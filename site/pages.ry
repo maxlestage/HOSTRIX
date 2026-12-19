@@ -1,0 +1,43 @@
+# The other pages: legal notice, privacy, offline, 404.
+
+use textes
+use icones
+use mise_en_page
+
+fn _simple(lang chemin titre intro contenu reglages) = mise_en_page.document(lang chemin mise_en_page.reglages({title: "{titre} · HOSTRIX" ..reglages}) [
+  section({class: "page-hero"} [
+    div({class: "hero-grid" "aria-hidden": "true"} [])
+    div({class: "wrap narrow"} [
+      span({class: "eyebrow rv"} "HOSTRIX")
+      h1({class: "page-title gradient-text"} titre)
+      p({class: "section-lead"} intro)
+    ])
+  ])
+  div({class: "wrap narrow prose"} contenu)
+])
+
+fn _sections(sections) = sections.enumerate.map { |[i [titre texte]]|
+  section({class: "card prose-card rv" style: {"--d": i % 3}} [h2([span({class: "prose-n"} "0{i + 1}") titre]) p(texte)])
+}
+
+fn mentions(lang) = do
+  t = textes.textes(lang)
+  _simple(lang "/legal" t.legal_titre t.legal_intro _sections(t.legal_sections) {})
+end
+
+fn vie_privee(lang) = do
+  t = textes.textes(lang)
+  _simple(lang "/privacy" t.privacy_titre t.privacy_intro _sections(t.privacy_sections) {})
+end
+
+fn _retour(lang t) = div({class: "cta cta-center"} [a({class: "btn btn-primary" href: textes.lien(lang "/")} [t.retour icones.fleche])])
+
+fn hors_ligne(lang) = do
+  t = textes.textes(lang)
+  _simple(lang "/offline" t.hors_ligne_titre t.hors_ligne_texte [div({class: "big-icon"} icones.nuage) _retour(lang t)] {noindex: true})
+end
+
+fn introuvable(lang) = do
+  t = textes.textes(lang)
+  _simple(lang "/404" t.introuvable_titre t.introuvable_texte [p({class: "big-404 gradient-text" "aria-hidden": "true"} "404") _retour(lang t)] {status: 404 noindex: true})
+end

@@ -14,3 +14,8 @@ Cargo.lock.bak
 .env
 .env.*
 !/.env.example
+
+# Site: the browser tests' dependencies
+/site/node_modules/
+/site/package.json
+/site/package-lock.json

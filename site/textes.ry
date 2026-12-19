@@ -1,0 +1,47 @@
+# The texts of the site in its three languages, and the addresses of its pages.
+
+use textes_fr
+use textes_en
+use textes_es
+
+langues = ["fr" "en" "es"]
+
+## The texts of a language (French when the language is unknown).
+fn textes(lang) = match lang
+  "en" -> textes_en.textes
+  "es" -> textes_es.textes
+  _ -> textes_fr.textes
+end
+
+## The address of the site, for canonical URLs, social cards and the sitemap.
+site_url = unwrap_or(env("SITE_URL") "https://hostrix.herokuapp.com")
+
+depot = "https://github.com/maxlestage/HOSTRIX"
+
+## The path of a page in a language: French at the root, the others under /en and /es.
+fn lien(lang chemin) = match [lang chemin]
+  ["fr" c] -> c
+  [l "/"] -> "/{l}"
+  [l c] -> "/{l}{c}"
+end
+
+## The language of a path: /en/... is English, /es/... Spanish, the rest French.
+fn langue_du_chemin(chemin) = if chemin == "/en" or starts_with(chemin "/en/") then "en"
+  else if chemin == "/es" or starts_with(chemin "/es/") then "es"
+  else "fr"
+
+noms_langues = {fr: "Français" en: "English" es: "Español"}
+
+## The technologies that the Project Detector recognizes, and their manifests.
+technologies = [
+  ["Rust" "Cargo.toml" "#f74c00"]
+  ["Node.js" "package.json" "#5fa04e"]
+  ["Python" "pyproject.toml" "#3776ab"]
+  ["PHP" "composer.json" "#777bb4"]
+  ["Go" "go.mod" "#00add8"]
+  ["Java" "pom.xml" "#e76f00"]
+  ["Ruby" "Gemfile" "#cc342d"]
+  [".NET" ".csproj" "#7a4ee3"]
+]
+
+alternatives = ["Heroku" "Railway" "Render" "Vercel" "Netlify" "Fly.io"]

@@ -1,0 +1,26 @@
+# The figures of the home page: each one counts up to its value when it appears.
+
+type Message = Tic
+
+pas_total = 40
+
+fn init(props) = with_effects({stats: props.stats pas: 0} [after(300 Tic)])
+
+fn update(etat message) = match message
+  Tic -> if etat.pas >= pas_total then etat else with_effects({..etat pas: etat.pas + 1} [after(30 Tic)])
+end
+
+## Fast at first, slow at the end (ease-out): 1 - (1 - t)^3, in whole numbers.
+fn valeur(cible pas) = do
+  reste = pas_total - pas
+  cible - cible * reste * reste * reste // (pas_total * pas_total * pas_total)
+end
+
+fn view(etat) = div({class: "stats"} etat.stats.enumerate.map { |[i [cible suffixe texte]]|
+  div({class: "stat" style: {"--i": i}} [
+    strong([span({class: "stat-n"} text(valeur(cible etat.pas))) suffixe])
+    span([texte])
+  ])
+})
+
+component = {name: "compteurs" init update view}

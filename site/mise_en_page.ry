@@ -1,0 +1,154 @@
+# The frame of every page: the head, the header, the menu, the footer.
+
+use textes
+use icones
+
+## A value given, or the default: `None` and `()` are not given.
+fn _ou(v defaut) = match v
+  None -> defaut
+  () -> defaut
+  Some(x) -> x
+  x -> x
+end
+
+fn _langues(lang actuel classe) = div({class: classe role: "group" "aria-label": textes.textes(lang).langue} textes.langues.map { |l|
+  a({href: textes.lien(l actuel) hreflang: l lang: l "aria-current": if l == lang then "true" else ()} [upper(l)])
+})
+
+fn _ancre(lang actuel ancre) = if actuel == "/" then ancre else textes.lien(lang "/") + ancre
+
+fn entete(lang actuel) = do
+  t = textes.textes(lang)
+  liens = t.nav.map { |[ancre nom]| a({href: _ancre(lang actuel ancre)} [nom]) }
+  header({class: "site-header"} [
+    div({class: "wrap header-row"} [
+      a({class: "brand" href: textes.lien(lang "/") "aria-label": "HOSTRIX"} [icones.logo span({class: "brand-name"} "HOSTRIX")])
+      nav({class: "nav-desktop" "aria-label": "Navigation"} liens)
+      _langues(lang actuel "lang-switch")
+      a({class: "btn btn-small btn-primary header-cta" href: textes.depot rel: "noopener"} [icones.github span("GitHub")])
+      h("details" {class: "menu"} [
+        h("summary" {class: "menu-toggle" "aria-label": t.menu} [span({class: "burger"} [span([]) span([]) span([])]) span({class: "sr-only"} t.menu)])
+        div({class: "menu-panel"} [
+          nav({class: "menu-nav" "aria-label": t.menu} t.nav.enumerate.map { |[i [ancre nom]]| a({href: _ancre(lang actuel ancre) style: {"--i": i}} [span({class: "menu-n"} pad_left(text(i + 1) 2 "0")) nom]) })
+          _langues(lang actuel "lang-switch lang-switch-menu")
+          a({class: "btn btn-primary menu-cta" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
+        ])
+      ])
+    ])
+  ])
+end
+
+fn _colonne(titre liens) = div({class: "footer-col"} [
+  h3({class: "footer-title"} [titre])
+  ul(liens.map { |[texte href]| li([a({href} texte)]) })
+])
+
+fn pied(lang actuel) = do
+  t = textes.textes(lang)
+  l = fn(c) = textes.lien(lang c)
+  ancre = fn(a) = _ancre(lang actuel a)
+  footer({class: "site-footer"} [
+    div({class: "footer-glow" "aria-hidden": "true"} [])
+    div({class: "footer-wave" "aria-hidden": "true"} [span([]) span([]) span([])])
+    div({class: "wrap"} [
+      div({class: "footer-cta"} [
+        p({class: "footer-slogan gradient-text"} t.slogan_pied)
+        div({class: "footer-cta-row"} [
+          a({class: "btn btn-primary" href: textes.depot rel: "noopener"} [icones.github t.depot])
+          a({class: "btn" href: ancre("#concept")} [t.cta_decouvrir icones.fleche])
+        ])
+      ])
+      div({class: "footer-top"} [
+        div({class: "footer-brand"} [
+          a({class: "brand" href: l("/")} [icones.logo span({class: "brand-name"} "HOSTRIX")])
+          p({class: "footer-tagline"} "Deploy. Run. Manage. Recover.")
+          p([t.footer_texte])
+          div({class: "footer-status"} [span({class: "pulse"} []) span(t.statut)])
+          div({class: "socials"} [
+            a({href: textes.depot "aria-label": "GitHub" rel: "noopener"} [icones.github])
+            a({href: textes.depot + "/commits/master.atom" "aria-label": t.commits rel: "noopener"} [icones.rss])
+            a({href: textes.depot + "/blob/master/docs/ARCHITECTURE.md" "aria-label": t.architecture_doc rel: "noopener"} [icones.livre])
+            a({href: textes.depot + "/issues" "aria-label": t.signaler rel: "noopener"} [icones.alerte])
+          ])
+        ])
+        _colonne(t.footer_produit t.nav.map { |[a nom]| [nom ancre(a)] })
+        _colonne(t.footer_plateforme t.footer_plateforme_liens.map { |[a nom]| [nom ancre(a)] })
+        _colonne(t.footer_eco [
+          ["HOSTRIX" textes.depot]
+          ["Paquets" "https://github.com/maxlestage/Paquets"]
+          ["nuage" "https://github.com/maxlestage/Nuage"]
+          ["Rythme" "https://github.com/maxlestage/Rythme"]
+          ["Facile" "https://github.com/maxlestage/Facile"]
+          ["RYFORGE" "https://github.com/maxlestage/RYFORGE"]
+        ])
+        _colonne(t.footer_ressources [
+          [t.depot textes.depot]
+          [t.architecture_doc textes.depot + "/blob/master/docs/ARCHITECTURE.md"]
+          [t.commits textes.depot + "/commits/master"]
+          [t.signaler textes.depot + "/issues"]
+          [t.plan "/sitemap.xml"]
+        ])
+        _colonne(t.footer_legal [
+          [t.mentions l("/legal")]
+          [t.confidentialite l("/privacy")]
+          [t.licence textes.depot + "/blob/master/Cargo.toml"]
+        ])
+      ])
+      div({class: "footer-langs"} [
+        span(t.langue)
+        div({class: "footer-lang-list"} textes.langues.map { |x| a({href: textes.lien(x actuel) hreflang: x lang: x "aria-current": if x == lang then "true" else ()} [get(textes.noms_langues x) |> unwrap_or(x)]) })
+      ])
+      div({class: "footer-stack" "aria-label": t.fait_avec} [
+        span({class: "chip"} "Rythme 2.2")
+        span({class: "chip"} "Facile 0.6")
+        span({class: "chip"} "RYFORGE")
+        span({class: "chip"} "WebAssembly")
+        span({class: "chip"} "PWA")
+        span({class: "chip"} "100 % Rust")
+      ])
+      p({class: "footer-giant" "aria-hidden": "true"} [span("HOSTRIX")])
+      div({class: "footer-bottom"} [
+        span(["© 2026 HOSTRIX · " t.droits])
+        span(t.version)
+        span(t.fait_avec)
+        a({class: "top-link" href: "#haut"} [t.haut icones.fleche_haut])
+      ])
+    ])
+  ])
+end
+
+## A whole page of the site: its head, its header, its content, its footer.
+fn document(lang actuel reglages contenu) = do
+  t = textes.textes(lang)
+  page({
+    lang: lang
+    title: _ou(reglages.title t.titre)
+    description: _ou(reglages.description t.description)
+    url: textes.site_url + textes.lien(lang actuel)
+    image: textes.site_url + "/static/img/og.png"
+    site_name: "HOSTRIX"
+    locale: t.locale
+    theme_color: "#07070f"
+    icon: "/static/img/icon.svg"
+    alternates: {fr: textes.site_url + textes.lien("fr" actuel) en: textes.site_url + textes.lien("en" actuel) es: textes.site_url + textes.lien("es" actuel) "x-default": textes.site_url + textes.lien("fr" actuel)}
+    css: ["/static/css/site.css"]
+    base_css: false
+    transitions: true
+    prefetch: :hover
+    json_ld: reglages.json_ld
+    status: reglages.status
+    noindex: reglages.noindex
+  } [
+    span({id: "haut"} [])
+    a({class: "skip" href: "#contenu"} [t.aller_au_contenu])
+    div({class: "progress" "aria-hidden": "true"} [])
+    div({class: "aurora" "aria-hidden": "true"} [span([]) span([]) span([]) span([])])
+    div({class: "grain" "aria-hidden": "true"} [])
+    entete(lang actuel)
+    main({id: "contenu"} contenu)
+    pied(lang actuel)
+  ])
+end
+
+## The settings of a page, all optional: `reglages({title: "..."})`.
+fn reglages(r) = {title: None description: None json_ld: () status: 200 noindex: false ..r}

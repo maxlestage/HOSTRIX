@@ -1,0 +1,55 @@
+# The tests of the site: every page in every language, the PWA, the SEO files.
+#   facile test
+
+use ../textes
+
+test "the home page answers in each language, with its language and its alternates"
+  for [lang chemin] in [["fr" "/"] ["en" "/en"] ["es" "/es"]] do
+    r = client.get(chemin)
+    assert_eq(r.status 200)
+    assert(r.body.contains("<html lang=\"{lang}\"") "the page says its language: {lang}")
+    assert(r.body.contains("hreflang=\"es\"") "the page links its Spanish version")
+    assert(r.body.contains("<facile-island") "the page has its islands")
+    assert(r.body.contains("site-footer") "the page has its footer")
+  end
+end
+
+test "the legal pages answer in each language"
+  for chemin in ["/legal" "/en/legal" "/es/legal" "/privacy" "/en/privacy" "/es/privacy" "/offline" "/en/offline" "/es/offline"] do
+    assert_eq(client.get(chemin).status 200)
+  end
+end
+
+test "an unknown address is a 404 in the language of its path"
+  r = client.get("/es/nada")
+  assert_eq(r.status 404)
+  assert(r.body.contains("Página no encontrada") "the 404 page is in Spanish")
+  assert(client.get("/rien").body.contains("Page introuvable") "the 404 page is in French")
+end
+
+test "the three languages have exactly the same texts"
+  fr = keys(textes.textes("fr"))
+  assert_eq(keys(textes.textes("en")) fr)
+  assert_eq(keys(textes.textes("es")) fr)
+  assert_eq(len(textes.textes("en").etapes) 19)
+  assert_eq(len(textes.textes("es").etapes) 19)
+  assert_eq(len(textes.textes("fr").etapes) 19)
+end
+
+test "the site is installable: manifest, service worker, icons"
+  m = client.get("/manifest.webmanifest")
+  assert_eq(m.status 200)
+  assert(m.body.contains("HOSTRIX") "the manifest names the app")
+  assert_eq(client.get("/sw.js").status 200)
+  for icone in ["icon.svg" "icon-192.png" "icon-512.png" "icon-maskable.png" "og.png"] do
+    assert_eq(client.get("/static/img/{icone}").status 200)
+  end
+  assert_eq(client.get("/static/css/site.css").status 200)
+end
+
+test "robots, sitemap and health"
+  assert(client.get("/robots.txt").body.contains("Sitemap:") "robots.txt points to the sitemap")
+  plan = client.get("/sitemap.xml").body
+  assert_eq(occurrences(plan "<loc>") 9)
+  assert_eq(client.get("/health").json.status "ok")
+end

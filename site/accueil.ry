@@ -1,0 +1,311 @@
+# The home page: what HOSTRIX is, shown with a lot of movement.
+
+use textes
+use icones
+use mise_en_page
+use client/terminal
+use client/compteurs
+use client/deploiement
+use client/domaines
+use client/monitoring
+use client/hors_ligne
+
+## The title of a section: a small label, a title, an introduction.
+fn _intro(eyebrow titre lead classe) = div({class: "intro {classe}"} [
+  span({class: "eyebrow rv"} [eyebrow])
+  h2({class: "section-title rv" style: {"--d": 1}} [titre])
+  if lead == "" then fragment([]) else p({class: "section-lead rv" style: {"--d": 2}} [lead])
+])
+
+fn _mots(texte) = split(texte " ").enumerate.map { |[i mot]| span({class: "word" style: {"--i": i}} [span(mot)]) }
+
+fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
+  div({class: "hero-grid" "aria-hidden": "true"} [])
+  div({class: "hero-orbs" "aria-hidden": "true"} [span([]) span([]) span([])])
+  div({class: "hero-rings" "aria-hidden": "true"} [span([]) span([]) span([])])
+  div({class: "wrap hero-inner"} [
+    div({class: "hero-copy"} [
+      a({class: "badge" href: textes.depot rel: "noopener"} [span({class: "badge-tag"} t.badge) span(t.badge_texte) icones.fleche])
+      h1({id: "titre-heros" class: "hero-title"} [
+        span({class: "hero-line"} _mots("Deploy. Run."))
+        span({class: "hero-line gradient-text"} _mots("Manage. Recover."))
+      ])
+      p({class: "hero-sub"} t.hero_sous)
+      p({class: "lead"} t.hero_lead)
+      div({class: "cta"} [
+        a({class: "btn btn-primary btn-shine" href: "#concept"} [t.cta_decouvrir icones.fleche])
+        a({class: "btn" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
+      ])
+    ])
+    div({class: "hero-visual"} [
+      island(terminal.component {titre: t.terminal_titre commande: t.terminal_commande etapes: t.etapes fin: t.terminal_fin})
+      div({class: "float-card fc-1" "aria-hidden": "true"} [icones.cadenas span("TLS · ACME")])
+      div({class: "float-card fc-2" "aria-hidden": "true"} [icones.pouls span("99.99 %")])
+      div({class: "float-card fc-3" "aria-hidden": "true"} [icones.base span("nuage")])
+    ])
+  ])
+  div({class: "wrap"} [island(compteurs.component {stats: t.stats})])
+  a({class: "scroll-hint" href: "#concept" "aria-label": t.cta_decouvrir} [span([])])
+])
+
+fn _defile(elements classe) = div({class: "marquee {classe}"} [
+  div({class: "marquee-track"} [..elements ..elements.map { |e| span({class: "marquee-copy" "aria-hidden": "true"} [e]) }])
+])
+
+fn alternatives(t) = section({class: "alt" "aria-label": t.alternatives_titre} [
+  p({class: "alt-title"} t.alternatives_titre)
+  _defile(textes.alternatives.map { |n| span({class: "marquee-item"} [n]) } "")
+])
+
+fn concept(t) = section({class: "section" id: "concept"} [
+  div({class: "wrap concept"} [
+    _intro(t.concept_eyebrow t.concept_titre t.concept_lead "")
+    div({class: "core-visual rv" style: {"--d": 2} "aria-hidden": "true"} [
+      div({class: "core"} [icones.logo strong("HOSTRIX Core")])
+      div({class: "core-orbit o1"} [span([]) span([]) span([])])
+      div({class: "core-orbit o2"} [span([]) span([]) span([]) span([])])
+    ])
+    ul({class: "chips chips-wave"} t.composants.enumerate.map { |[i c]| li({class: "chip rv" style: {"--d": i % 5 "--i": i}} [icones.coche c]) })
+  ])
+])
+
+fn philosophie(t) = section({class: "section" id: "philosophie"} [
+  div({class: "wrap"} [
+    _intro(t.philo_eyebrow t.philo_titre "" "center")
+    div({class: "grid grid-3"} t.principes.enumerate.map { |[i [ic titre texte]]|
+      article({class: "card card-glow rv" style: {"--d": i % 3}} [
+        span({class: "card-num"} "0{i + 1}")
+        div({class: "icon"} icones.par_nom(ic))
+        h3(titre)
+        p(texte)
+      ])
+    })
+  ])
+])
+
+## The phase of each of the 19 steps.
+fn _phase(i) = if i < 4 then 0 else if i < 7 then 1 else if i < 10 then 2 else if i < 13 then 3 else 4
+
+fn pipeline(t) = section({class: "section" id: "pipeline"} [
+  div({class: "wrap"} [
+    _intro(t.pipeline_eyebrow t.pipeline_titre t.pipeline_lead "center")
+    div({class: "phases rv"} t.phases.enumerate.map { |[i nom]| span({class: "phase p{i}"} [span({class: "phase-n"} text(i + 1)) nom]) })
+    ol({class: "timeline"} t.etapes.enumerate.map { |[i nom]|
+      li({class: "tl-step rv p{_phase(i)}" style: {"--d": i % 3}} [
+        span({class: "tl-dot"} pad_left(text(i + 1) 2 "0"))
+        div({class: "tl-card"} [small(t.phases[_phase(i)]) strong(nom)])
+      ])
+    })
+  ])
+])
+
+fn architecture(t) = section({class: "section" id: "architecture"} [
+  div({class: "wrap"} [
+    _intro(t.archi_eyebrow t.archi_titre t.archi_lead "center")
+    div({class: "layers"} t.couches.enumerate.map { |[i [nom composants]]|
+      div({class: "layer rv l{i}" style: {"--i": i "--d": i % 3}} [
+        div({class: "layer-head"} [span({class: "layer-n"} "{i + 1}") strong(nom)])
+        ul({class: "layer-items"} composants.map { |c| li(c) })
+      ])
+    })
+    div({class: "binaries rv"} [
+      div({class: "bin"} [icones.serveur div([strong("hostrixd") p(t.demon_texte)])])
+      div({class: "bin-link" "aria-hidden": "true"} [span([]) span([]) span([])])
+      div({class: "bin"} [icones.bouclier div([strong("hostrix-agent") p(t.agent_texte)])])
+    ])
+  ])
+])
+
+fn modules(t) = section({class: "section" id: "modules"} [
+  div({class: "wrap"} [
+    _intro(t.modules_eyebrow t.modules_titre t.modules_lead "")
+    div({class: "grid grid-3 modules"} t.modules.enumerate.map { |[i [ic titre texte]]|
+      article({class: "card module rv" style: {"--d": i % 3}} [
+        div({class: "module-icon"} icones.par_nom(ic))
+        h3(titre)
+        p(texte)
+      ])
+    })
+  ])
+])
+
+fn technologies(t) = section({class: "section" id: "technologies"} [
+  div({class: "wrap"} [
+    _intro(t.tech_eyebrow t.tech_titre t.tech_lead "center")
+    div({class: "techs"} textes.technologies.enumerate.map { |[i [nom manifeste couleur]]|
+      div({class: "tech rv" style: {"--c": couleur "--i": i "--d": i % 4}} [
+        span({class: "tech-mark"} take(nom 2))
+        strong(nom)
+        code(manifeste)
+      ])
+    })
+  ])
+])
+
+fn demos(t) = section({class: "section" id: "essayer"} [
+  div({class: "wrap"} [
+    _intro(t.demo_eyebrow t.demo_titre t.demo_lead "center")
+    div({class: "demos"} [
+      article({class: "demo demo-wide rv"} [
+        span({class: "live"} [span({class: "pulse"} []) "WebAssembly"])
+        h3(t.zd_titre)
+        p(t.zd_texte)
+        island(deploiement.component t.zd_props)
+      ])
+      article({class: "demo rv" style: {"--d": 1}} [
+        span({class: "live"} [span({class: "pulse"} []) "UUID v4"])
+        h3(t.dom_titre)
+        p(t.dom_texte)
+        island(domaines.component {..t.dom_props graine: 20261219})
+      ])
+      article({class: "demo rv" style: {"--d": 2}} [
+        span({class: "live"} [span({class: "pulse"} []) "Offline"])
+        h3(t.off_titre)
+        p(t.off_texte)
+        island(hors_ligne.component t.off_props)
+      ])
+    ])
+  ])
+])
+
+fn dashboard(t) = section({class: "section" id: "dashboard"} [
+  div({class: "wrap"} [
+    _intro(t.dash_eyebrow t.dash_titre t.dash_lead "center")
+    div({class: "window rv"} [
+      div({class: "window-bar"} [span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "window-url"} "https://hostrix.local/overview")])
+      div({class: "window-body"} [
+        aside({class: "side" "aria-hidden": "true"} [div({class: "side-track"} [..t.dash_pages.map { |n| span(n) } ..t.dash_pages.map { |n| span(n) }])])
+        div({class: "dash-main"} [
+          div({class: "dash-head"} [strong("Overview") span({class: "tag"} [span({class: "pulse"} []) "live"])])
+          ul({class: "apps"} t.dash_apps.enumerate.map { |[i [nom statut]]| li({style: {"--i": i}} [span({class: "app-dot s{i}"} []) strong(nom) span({class: "app-status"} statut)]) })
+          island(monitoring.component t.mon_props)
+        ])
+      ])
+    ])
+  ])
+])
+
+fn securite(t) = section({class: "section" id: "securite"} [
+  div({class: "wrap"} [
+    _intro(t.secu_eyebrow t.secu_titre t.secu_lead "center")
+    div({class: "shield-scene rv" "aria-hidden": "true"} [
+      span({class: "ring r1"} []) span({class: "ring r2"} []) span({class: "ring r3"} []) span({class: "ring r4"} [])
+      div({class: "shield"} icones.bouclier)
+    ])
+    _defile(take(t.protections 8).map { |n| span({class: "marquee-item chip"} [icones.coche n]) } "")
+    _defile(drop(t.protections 8).map { |n| span({class: "marquee-item chip"} [icones.coche n]) } "reverse")
+    div({class: "secu-grid"} [
+      div({class: "card rv"} [
+        h3(t.interdits_titre)
+        ul({class: "deny"} t.interdits.enumerate.map { |[i n]| li({style: {"--i": i}} [icones.croix n]) })
+      ])
+      div({class: "card rv" style: {"--d": 1}} [
+        h3(t.roles_titre)
+        ul({class: "roles"} t.roles.enumerate.map { |[i [nom texte]]| li({style: {"--i": i}} [strong(nom) span(texte)]) })
+      ])
+    ])
+  ])
+])
+
+fn sauvegardes(t) = section({class: "section" id: "sauvegardes"} [
+  div({class: "wrap"} [
+    _intro(t.backup_eyebrow t.backup_titre t.backup_lead "")
+    div({class: "backup-grid"} [
+      div({class: "card rv"} [
+        div({class: "retention"} t.retention.enumerate.map { |[i [nom duree largeur]]|
+          div({class: "ret-row" style: {"--w": "{largeur}%" "--i": i}} [span({class: "ret-name"} nom) div({class: "ret-track"} [span({class: "ret-bar"} [])]) span({class: "ret-val"} duree)])
+        })
+        div({class: "r2"} [icones.nuage span("Cloudflare R2 · AES · optional")])
+      ])
+      div({class: "card rv" style: {"--d": 1}} [
+        h3(t.restauration_titre)
+        ol({class: "restore"} t.restauration.enumerate.map { |[i n]| li({style: {"--i": i}} [span({class: "restore-n"} text(i + 1)) span(n)]) })
+      ])
+    ])
+  ])
+])
+
+fn feuille_de_route(t) = section({class: "section" id: "feuille-de-route"} [
+  div({class: "wrap"} [
+    _intro(t.roadmap_eyebrow t.roadmap_titre t.roadmap_lead "center")
+    ol({class: "road"} t.jalons.enumerate.map { |[i [v texte]]|
+      li({class: if v == "1.0" then "road-item rv road-final" else "road-item rv" style: {"--i": i "--d": i % 3}} [span({class: "road-v"} v) span({class: "road-t"} texte)])
+    })
+    h("details" {class: "phases-list rv"} [
+      h("summary" [t.phases_titre span({class: "plus"} [])])
+      ol(t.phases_liste.enumerate.map { |[i n]| li([span({class: "phase-num"} pad_left(text(i + 1) 2 "0")) span(n)]) })
+    ])
+    div({class: "after rv"} [h3(t.apres_titre) ul({class: "chips"} t.apres.map { |n| li({class: "chip"} [icones.fusee n]) })])
+  ])
+])
+
+fn ecosysteme(t) = section({class: "section" id: "ecosysteme"} [
+  div({class: "wrap"} [
+    _intro(t.eco_eyebrow t.eco_titre t.eco_lead "center")
+    div({class: "eco"} t.eco.enumerate.map { |[i [nom texte href]]|
+      a({class: "eco-card rv" href rel: "noopener" style: {"--i": i "--d": i % 3}} [strong(nom) p(texte) span({class: "eco-go"} icones.fleche)])
+    })
+  ])
+])
+
+fn faq(t) = section({class: "section" id: "faq"} [
+  div({class: "wrap narrow"} [
+    _intro(t.faq_eyebrow t.faq_titre "" "center")
+    div({class: "faq"} t.faq.enumerate.map { |[i [q r]]|
+      h("details" {class: "faq-item rv" style: {"--d": i % 3}} [h("summary" [span(q) span({class: "plus"} [])]) p(r)])
+    })
+  ])
+])
+
+fn appel(t) = section({class: "section final-section"} [
+  div({class: "wrap"} [
+    div({class: "final rv"} [
+      div({class: "final-logo"} icones.logo)
+      h2({class: "final-title gradient-text"} t.final_titre)
+      p(t.final_texte)
+      div({class: "install"} [
+        span({class: "install-label"} t.install_label)
+        code([span({class: "t-prompt"} "$ ") "sudo ./scripts/install-ovh-vps.sh"])
+      ])
+      div({class: "cta cta-center"} [
+        a({class: "btn btn-primary btn-shine" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
+        a({class: "btn" href: "#pipeline"} ["Pipeline" icones.fleche])
+      ])
+    ])
+  ])
+])
+
+## The page, in a language.
+fn page_accueil(lang) = do
+  t = textes.textes(lang)
+  ld = {
+    "@context": "https://schema.org"
+    "@type": "SoftwareApplication"
+    name: "HOSTRIX"
+    applicationCategory: "DeveloperApplication"
+    operatingSystem: "Linux"
+    description: t.description
+    programmingLanguage: "Rust"
+    license: "https://opensource.org/licenses/MIT"
+    codeRepository: textes.depot
+    offers: {"@type": "Offer" price: "0" priceCurrency: "EUR"}
+  }
+  mise_en_page.document(lang "/" mise_en_page.reglages({json_ld: ld}) [
+    heros(t lang)
+    alternatives(t)
+    concept(t)
+    philosophie(t)
+    pipeline(t)
+    architecture(t)
+    modules(t)
+    technologies(t)
+    demos(t)
+    dashboard(t)
+    securite(t)
+    sauvegardes(t)
+    feuille_de_route(t)
+    ecosysteme(t)
+    faq(t)
+    appel(t)
+  ])
+end

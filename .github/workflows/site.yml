@@ -1,0 +1,137 @@
+# The presentation site (site/): written in Rythme with Facile, deployed to
+# Heroku by the RYFORGE buildpack. Everything can be driven from a phone.
+#
+# - test: `facile check`, `rythme fmt --check`, `facile test`, then the site in
+#   Chromium at phone and desktop widths (no horizontal scrolling, no console error);
+# - merge: when the tests are green, any branch other than master is merged into
+#   master automatically;
+# - deploy: master is deployed to Heroku through the Platform API (no CLI).
+#   A push made by a workflow starts no other workflow, so the deployment runs
+#   here, right after the merge.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   HEROKU_API_KEY  required to deploy (Heroku → Account settings → API Key)
+#   REPOS_TOKEN     a token that can read maxlestage/RYFORGE while it is private
+# Variables (optional): HEROKU_APP_NAME (hostrix), HEROKU_REGION (eu).
+
+name: Site
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RELEASES: https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev
+
+jobs:
+  test:
+    name: Site (check, format, tests, browser)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rythme and Facile (latest releases, SHA-256 verified)
+        working-directory: .
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin" /tmp/dl
+          for pair in releases/rythme facile/facile; do
+            dir=${pair%/*} name=${pair#*/}
+            asset="$name-linux-x86_64.tar.gz"
+            curl -fsSL --retry 3 -o "/tmp/dl/$asset" "$RELEASES/$dir/latest/$asset"
+            curl -fsSL --retry 3 -o /tmp/dl/SHA256SUMS "$RELEASES/$dir/latest/SHA256SUMS"
+            (cd /tmp/dl && grep " $asset\$" SHA256SUMS | sha256sum -c -)
+            tar -xzf "/tmp/dl/$asset" -C "$HOME/bin"
+          done
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - run: facile version
+      - run: facile check
+      - run: rythme fmt --check .
+      - run: facile test
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Chromium (Playwright)
+        run: |
+          npm init -y >/dev/null
+          npm install --no-save playwright@latest
+          npx playwright install --with-deps chromium
+      - name: The site in Chromium, from 320 px to 1440 px
+        run: |
+          PORT=3000 facile serve > /tmp/facile.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS localhost:3000/health >/dev/null 2>&1 && break; sleep 1; done
+          node tests/browser/site.cjs http://localhost:3000 || { cat /tmp/facile.log; exit 1; }
+
+  merge:
+    name: Merge into master
+    needs: test
+    if: github.event_name == 'push' && github.ref_name != 'master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: merge-into-master
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Merge ${{ github.ref_name }}
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git merge-base --is-ancestor "$SHA" HEAD; then
+            echo "$BRANCH is already in master."
+          else
+            git fetch origin "$SHA"
+            git merge --no-ff --no-edit "$SHA" -m "Merge branch '$BRANCH' into master (auto-merge)"
+            git push origin HEAD:master
+            echo "::notice title=Auto-merge::$BRANCH merged into master"
+          fi
+
+  deploy:
+    name: Deploy to Heroku (RYFORGE)
+    needs: [test, merge]
+    if: >-
+      always() && needs.test.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref_name == 'master' || needs.merge.result == 'success')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-heroku
+      cancel-in-progress: false
+    env:
+      HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+      HEROKU_APP_NAME: ${{ vars.HEROKU_APP_NAME || 'hostrix' }}
+      HEROKU_REGION: ${{ vars.HEROKU_REGION || 'eu' }}
+      HAS_REPOS_TOKEN: ${{ secrets.REPOS_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+      - name: RYFORGE (the buildpack)
+        if: env.HAS_REPOS_TOKEN == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: maxlestage/RYFORGE
+          token: ${{ secrets.REPOS_TOKEN }}
+          path: .ryforge
+      - name: Deploy
+        run: |
+          if [ -z "$HEROKU_API_KEY" ]; then
+            echo "::warning title=Heroku::the HEROKU_API_KEY secret is missing: nothing was deployed"
+            exit 0
+          fi
+          export SOURCE_VERSION=$(git rev-parse HEAD)
+          if [ -d .ryforge ]; then scripts/deploy-site-heroku.sh .ryforge; else scripts/deploy-site-heroku.sh; fi

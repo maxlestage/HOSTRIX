@@ -1,0 +1,211 @@
+# Los textos del sitio en español.
+
+textes = {
+  lang: "es"
+  locale: "es_ES"
+  titre: "HOSTRIX — Deploy. Run. Manage. Recover."
+  description: "HOSTRIX es una plataforma independiente de alojamiento de aplicaciones, 100 % Rust: conecta GitHub y HOSTRIX detecta, compila, despliega y respalda tus aplicaciones en tu propio VPS."
+  aller_au_contenu: "Ir al contenido"
+  menu: "Menú"
+  langue: "Idioma"
+  nav: [["#concept" "Concepto"] ["#pipeline" "Pipeline"] ["#architecture" "Arquitectura"] ["#modules" "Módulos"] ["#securite" "Seguridad"] ["#feuille-de-route" "Hoja de ruta"] ["#faq" "FAQ"]]
+  badge: "Pliego de condiciones 1.0"
+  badge_texte: "Arquitectura de referencia validada"
+  hero_sous: "Tu VPS. Tus aplicaciones. Tu infraestructura."
+  hero_lead: "HOSTRIX es una plataforma independiente para alojar, compilar y desplegar aplicaciones web. Conecta un repositorio de GitHub: HOSTRIX detecta la tecnología, instala las dependencias, compila, elige el runtime y pone tu aplicación en línea, directamente en tu VPS."
+  cta_decouvrir: "Descubrir HOSTRIX"
+  cta_github: "Ver en GitHub"
+  stats: [[47 "" "crates Rust especializadas"] [19 "" "pasos de despliegue automatizados"] [100 " %" "Rust, del núcleo al dashboard"] [0 "" "PaaS obligatorio"]]
+  terminal_titre: "hostrix — despliegue"
+  terminal_commande: "hostrix deploy github.com/acme/tienda --branch main"
+  terminal_fin: "Aplicación en línea en https://tienda-9f3c2a7e.com"
+  etapes: ["Conexión a GitHub" "Selección del repositorio" "Selección de la rama" "Clonado local" "Detección del lenguaje y del framework" "Detección de las dependencias" "Instalación de las herramientas" "Entorno de build aislado" "Compilación" "Verificación de los artefactos" "Creación de la release" "Selección del runtime" "Preparación de la configuración" "Creación del dominio" "Asignación del puerto interno" "Arranque de la aplicación" "Comprobación de salud" "Activación del enrutamiento" "Actualización del dashboard"]
+  alternatives_titre: "Una alternativa autónoma a"
+  concept_eyebrow: "El concepto"
+  concept_titre: "Tu propia plataforma de alojamiento."
+  concept_lead: "HOSTRIX tiene todos sus componentes. Sin PaaS, sin SaaS obligatorio: toda la infraestructura de aplicaciones funciona en un VPS Linux que te pertenece, y el día a día se gestiona desde un dashboard web, sin línea de comandos."
+  composants: ["Motor de orquestación" "Gestor de repositorios" "Motor de compilación" "Gestor de dependencias" "Gestor de procesos" "Gestor de contenedores" "Proxy inverso" "Gestor de dominios" "Gestor SSL/TLS" "Almacenamiento" "Base de datos integrada" "Copias de seguridad" "Sistema de recuperación" "API" "Dashboard web"]
+  philo_eyebrow: "Filosofía"
+  philo_titre: "Seis principios, ninguna concesión."
+  principes: [
+    ["boussole" "Autonomía" "Toda la infraestructura de aplicaciones funciona localmente en el VPS. Una caída de GitHub no detiene ninguna aplicación ya desplegada."]
+    ["plume" "Sencillez" "Un despliegue se hace desde el dashboard, en unos clics. Ninguna CLI es obligatoria en el día a día."]
+    ["engrenage" "Automatización" "Detección, instalación, compilación y despliegue se encadenan solos, en cada push."]
+    ["bouclier" "Seguridad" "Aplicaciones y builds aislados, secretos cifrados, mínimo privilegio en cada capa."]
+    ["bouee" "Fiabilidad" "Snapshots, copias verificadas, restauración y recuperación automática tras un incidente."]
+    ["fusee" "Escalabilidad" "Un VPS hoy, varios nodos mañana: la arquitectura está lista para crecer."]
+  ]
+  pipeline_eyebrow: "El pipeline"
+  pipeline_titre: "Del push a producción, en 19 pasos."
+  pipeline_lead: "Cada despliegue sigue el mismo camino, verificado en cada paso. Si algo falla, la versión anterior sigue en línea."
+  phases: ["Fuente" "Análisis" "Build" "Release" "Puesta en línea"]
+  archi_eyebrow: "Arquitectura"
+  archi_titre: "Siete capas, un monolito modular."
+  archi_lead: "HOSTRIX Core orquesta todos los módulos mediante interfaces Rust internas claramente definidas. Dos ejecutables: hostrixd, el demonio central, y hostrix-agent, el agente aislado de ejecución."
+  couches: [
+    ["Interfaz" ["HOSTRIX Dashboard" "API REST" "WebSockets"]]
+    ["Orquestación" ["HOSTRIX Core" "Event Manager" "Task Manager" "Scheduler" "Permissions" "Authentication"]]
+    ["Gestión de proyectos" ["GitHub Integration" "Repository Manager" "Project Detector" "Dependency Manager" "Build Engine"]]
+    ["Ejecución" ["Native Runtime" "Container Runtime" "Process Manager" "Supervisor" "Resource Scheduler"]]
+    ["Alojamiento" ["Deployment Engine" "Reverse Proxy" "Domain Manager" "SSL Manager" "Network Manager" "Firewall"]]
+    ["Datos" ["nuage" "Storage Manager" "Artifact Manager" "Secrets Manager" "Snapshot Manager" "Backup Manager"]]
+    ["Fiabilidad" ["Monitoring" "Health Checks" "Recovery Engine" "Proxy HA" "Disaster Recovery"]]
+  ]
+  demon_texte: "Demonio central: orquestación, API, dashboard, datos."
+  agent_texte: "Agente aislado: ejecución autorizada, canal autenticado."
+  modules_eyebrow: "Módulos"
+  modules_titre: "Todo lo que necesita una plataforma de alojamiento."
+  modules_lead: "Cada responsabilidad tiene su módulo, y cada módulo su crate Rust. Sin duplicación, sin dependencias circulares."
+  modules: [
+    ["github" "Integración con GitHub" "GitHub App o token personal, repositorios privados, webhooks firmados y despliegue automático en cada push a una rama vigilada."]
+    ["loupe" "Project Detector" "Lenguaje, framework, lockfiles, comandos de build y de arranque, puerto, monorepos: todo se detecta, todo se puede cambiar."]
+    ["boite" "Dependencias híbridas" "Automático, manual o híbrido: versiones bloqueadas, caché controlada, y las herramientas del sistema de HOSTRIX nunca se tocan."]
+    ["puce" "Build Engine aislado" "Usuario sin privilegios, namespaces, cgroups v2, seccomp, Landlock, red restringida, límites de memoria, CPU y duración."]
+    ["couches" "Dos runtimes" "Ejecución nativa en Linux o contenedores Docker/OCI, elegida automáticamente según el proyecto, o impuesta por el administrador."]
+    ["eclair" "Cero interrupciones" "La nueva versión arranca, pasa sus health checks y el proxy cambia. Si falla, la anterior sigue activa."]
+    ["reseau" "Proxy inverso nativo" "HTTP, HTTPS, IPv4, IPv6, WebSockets, enrutamiento por dominio, limitación de peticiones. Sin Nginx ni Traefik."]
+    ["globe" "Dominios automáticos" "Cada aplicación recibe su dirección slug-uuid en tus dominios, o tus dominios personalizados, con OVHcloud DNS opcional."]
+    ["cadenas" "SSL automático" "ACME HTTP-01 y DNS-01, certificados wildcard, renovación automática y vigilancia de caducidades."]
+    ["cle" "Secretos cifrados" "Cifrado autenticado y de sobre, rotación, revocación, permisos por aplicación, ocultos en los logs."]
+    ["base" "Base nuage integrada" "Usuarios, builds, releases, dominios, eventos: todo se guarda localmente en nuage, sin base externa."]
+    ["pouls" "Monitorización y alertas" "CPU, RAM, disco, red, builds, certificados, copias: logs en tiempo real, filtros, alertas locales."]
+  ]
+  tech_eyebrow: "Project Detector"
+  tech_titre: "Ocho tecnologías reconocidas desde el primer día."
+  tech_lead: "Basta con un manifest. HOSTRIX elige las herramientas, las versiones y el comando de arranque."
+  demo_eyebrow: "En directo"
+  demo_titre: "Prueba los mecanismos de HOSTRIX."
+  demo_lead: "Estas demos funcionan en tu navegador, escritas en Rythme y compiladas a WebAssembly."
+  zd_titre: "Despliegue sin interrupciones"
+  zd_texte: "Lanza una nueva versión: el tráfico solo cambia tras la comprobación de salud."
+  zd_props: {
+    bouton: "Desplegar una nueva versión"
+    encore: "Volver a desplegar"
+    en_ligne: "en línea"
+    trafic: "tráfico"
+    etapes: ["Compilación de la nueva versión" "Preparación de la release" "Arranque de la nueva instancia" "Comprobación de salud" "Cambio del proxy" "Drenaje de conexiones y parada de la instancia antigua"]
+    fini: "Hecho, sin un solo segundo de interrupción."
+  }
+  dom_titre: "Dominios automáticos"
+  dom_texte: "Cada aplicación recibe un UUID v4 único. Cambia el nombre, genera una dirección."
+  dom_props: {
+    label: "Nombre de la aplicación"
+    bouton: "Generar una dirección"
+    note: "En dominios .fr o .com que te pertenecen."
+  }
+  mon_titre: "Monitorización en tiempo real"
+  mon_texte: "Recursos del VPS y estado de los servicios, actualizados sin parar."
+  mon_props: {
+    cpu: "CPU"
+    ram: "RAM"
+    disque: "Disco"
+    reseau: "Red"
+    services: [["Proxy" "activo"] ["nuage" "activo"] ["Copias" "al día"] ["Certificados" "válidos"]]
+  }
+  off_titre: "Modo sin conexión"
+  off_texte: "Corta Internet: tus aplicaciones siguen funcionando."
+  off_props: {
+    bouton_couper: "Cortar Internet"
+    bouton_retablir: "Restablecer Internet"
+    en_ligne: "Internet disponible"
+    hors_ligne: "Internet cortado"
+    garde: ["Aplicaciones desplegadas" "Dashboard y API locales" "Base nuage" "Logs y monitorización" "Reinicios y rollbacks" "Snapshots y restauraciones" "Builds con la caché"]
+    pause: ["Nuevos clonados de GitHub" "Webhooks" "Dependencias que faltan" "Renovación ACME" "Exportación R2"]
+    ok: "operativo"
+    attente: "en espera"
+  }
+  secu_eyebrow: "Seguridad"
+  secu_titre: "Seguridad en cada capa."
+  secu_lead: "Mínimo privilegio en todas partes. Un modo degradado nunca se presenta como seguro, y cada protección indispensable se verifica antes de cualquier compilación."
+  protections: ["Usuario sin privilegios" "Namespaces" "Cgroups v2" "Seccomp" "Landlock" "Directorio aislado" "Red restringida" "Límites de memoria y CPU" "Límite de procesos" "Límite de duración" "Limpieza automática" "Cortafuegos nftables" "Denegar por defecto" "Secretos cifrados" "Webhooks firmados" "Auditoría de operaciones"]
+  interdits_titre: "Un build nunca puede alcanzar"
+  interdits: ["Los secretos de HOSTRIX" "Los datos de otras aplicaciones" "Los archivos sensibles del sistema" "Los sockets de administración" "El socket de Docker" "Las claves privadas TLS"]
+  roles_titre: "Cuatro roles, permisos por aplicación"
+  roles: [["Owner" "Control total"] ["Administrator" "Administración general"] ["Developer" "Repositorios, builds y despliegues"] ["Viewer" "Solo consulta"]]
+  backup_eyebrow: "Copias de seguridad"
+  backup_titre: "Tus datos, protegidos y restaurables."
+  backup_lead: "Copias locales obligatorias y coherentes, una exportación cifrada a Cloudflare R2 opcional, y una restauración que nunca destruye los únicos datos disponibles."
+  retention: [["Cada hora" "24 snapshots" 100] ["Diaria" "7 días" 70] ["Semanal" "4 semanas" 50] ["Mensual" "3 meses" 35] ["Antes de migración" "hasta validación" 20]]
+  restauration_titre: "La restauración, paso a paso"
+  restauration: ["Detectar el incidente" "Aislar los datos afectados" "Preservar los datos dañados" "Diagnosticar" "Elegir un snapshot sano" "Restaurar en un espacio temporal" "Verificar la integridad" "Validar los datos" "Reactivar los servicios" "Redactar un informe"]
+  dash_eyebrow: "Dashboard"
+  dash_titre: "Toda tu infraestructura, una sola pantalla."
+  dash_lead: "El dashboard está escrito en Rust con Egui, compilado a WebAssembly y servido por el propio HOSTRIX. Modo oscuro, gráficos, búsqueda global, acciones rápidas."
+  dash_pages: ["Overview" "Applications" "GitHub" "Deployments" "Builds" "Releases" "Runtimes" "Containers" "Dependencies" "Domains" "SSL" "Storage" "Databases" "Snapshots" "Backups" "Recovery" "Secrets" "Logs" "Monitoring" "Security" "Users" "Permissions" "Settings"]
+  dash_apps: [["tienda" "en línea"] ["api-clientes" "en línea"] ["blog" "build"] ["worker-correos" "en línea"]]
+  roadmap_eyebrow: "Hoja de ruta"
+  roadmap_titre: "Veinte fases hasta HOSTRIX 1.0."
+  roadmap_lead: "Primero los cimientos: los contratos técnicos de paquets y nuage, luego cada módulo, hasta una producción autónoma y segura."
+  jalons: [["0.1" "Cimientos, Core, nuage y paquets"] ["0.2" "GitHub y repositorios"] ["0.3" "Detección y dependencias"] ["0.4" "Build Engine y aislamiento"] ["0.5" "Native Runtime"] ["0.6" "Docker Runtime"] ["0.7" "Despliegue automático"] ["0.8" "Proxy, dominios y HTTPS"] ["0.9" "Dashboard, monitorización y copias"] ["1.0" "Producción autónoma y segura"]]
+  phases_titre: "Las 20 fases de desarrollo"
+  phases_liste: ["Cimientos Rust y workspace" "HOSTRIX Core e integración de nuage" "API paquets y autenticación" "Integración con GitHub" "Repository Manager" "Project Detector" "Dependency Manager híbrido" "Build Engine y Build Isolation" "Native Runtime" "Container Runtime" "Hybrid Execution Selector" "Deployment Engine y Releases" "Supervisor y Recovery Engine" "Reverse Proxy, dominios y SSL" "Storage, Snapshots y Backups" "Monitorización, logs y alertas" "Dashboard web Egui" "Instalación en VPS y Firewall" "Seguridad avanzada y pruebas de producción" "HOSTRIX 1.0"]
+  apres_titre: "Después de la 1.0"
+  apres: ["Multinodo y alta disponibilidad" "Blue/Green y Canary" "Autoescalado" "Previsualización de ramas" "Organizaciones y equipos" "CLI y SDK opcionales"]
+  eco_eyebrow: "Ecosistema"
+  eco_titre: "Construido con piezas bajo control."
+  eco_lead: "HOSTRIX se apoya en proyectos independientes escritos en Rust. Y este mismo sitio está escrito en Rythme."
+  eco: [
+    ["Paquets" "El framework de servidor oficial: la API REST y los WebSockets de HOSTRIX." "https://github.com/maxlestage/Paquets"]
+    ["nuage" "La base de datos integrada: persistencia local, migraciones, snapshots." "https://github.com/maxlestage/Nuage"]
+    ["Rythme" "El lenguaje puramente funcional en el que está escrito este sitio." "https://github.com/maxlestage/Rythme"]
+    ["Facile" "El framework web de Rythme que sirve este sitio y sus islas WebAssembly." "https://github.com/maxlestage/Facile"]
+    ["RYFORGE" "El buildpack que construye y despliega este sitio." "https://github.com/maxlestage/RYFORGE"]
+  ]
+  faq_eyebrow: "FAQ"
+  faq_titre: "Preguntas frecuentes."
+  faq: [
+    ["¿HOSTRIX depende de un servicio externo?" "No. OVHcloud proporciona el VPS, la red y, si quieres, el DNS. GitHub sirve para obtener el código fuente. Cloudflare R2 es una copia externa opcional. Ningún PaaS ni SaaS es necesario en el día a día."]
+    ["¿Qué pasa si GitHub se cae?" "Los repositorios clonados, las releases, los artefactos y las configuraciones se guardan localmente: las aplicaciones desplegadas siguen funcionando y los rollbacks siguen disponibles."]
+    ["¿Hace falta Docker?" "No. Docker Engine solo es necesario si activas el runtime de contenedores. HOSTRIX sigue siendo plenamente funcional en modo nativo Linux."]
+    ["¿Qué tecnologías se admiten?" "Rust, Node.js, Python, PHP, Go, Java, Ruby y .NET, detectadas por su manifest. Lenguaje, versión, comandos y puerto se pueden fijar a mano."]
+    ["¿Puedo usar mis propios dominios?" "Sí: dominios personalizados, subdominios y dominios automáticos slug-uuid, en zonas DNS que controlas, con certificados HTTPS automáticos."]
+    ["¿Cómo se protegen mis datos?" "Snapshots coherentes de nuage, copias locales con retención de horaria a mensual, exportación cifrada a R2 opcional, y una restauración en diez pasos que siempre preserva los datos dañados."]
+    ["¿Hace falta la línea de comandos?" "Solo para la instalación inicial, automatizada por un script. Después, todo se hace desde el dashboard web."]
+  ]
+  final_titre: "Deploy. Run. Manage. Recover."
+  final_texte: "Una plataforma autónoma, segura, escalable y bajo tu control, para alojar tus aplicaciones sin depender de un proveedor de PaaS."
+  install_label: "Instalación en un VPS de OVHcloud"
+  footer_texte: "Plataforma independiente de alojamiento de aplicaciones, 100 % Rust. Diseñada para los VPS Linux de OVHcloud, en Francia."
+  footer_produit: "Producto"
+  footer_plateforme: "Plataforma"
+  footer_eco: "Ecosistema"
+  footer_ressources: "Recursos"
+  footer_legal: "Legal"
+  footer_plateforme_liens: [["#modules" "Build Engine"] ["#modules" "Runtimes nativo y OCI"] ["#modules" "Proxy inverso"] ["#essayer" "Dominios y SSL"] ["#sauvegardes" "Copias de seguridad"] ["#sauvegardes" "Recovery Engine"]]
+  depot: "Repositorio de GitHub"
+  architecture_doc: "Documento de arquitectura"
+  signaler: "Informar de un problema"
+  commits: "Últimos cambios"
+  plan: "Mapa del sitio"
+  installer_app: "Instalar la aplicación"
+  mentions: "Aviso legal"
+  confidentialite: "Privacidad"
+  licence: "Licencia MIT o Apache-2.0"
+  statut: "Arquitectura de referencia validada"
+  fait_avec: "Sitio escrito en Rythme con Facile, desplegado por RYFORGE"
+  droits: "Proyecto de código abierto"
+  haut: "Volver arriba"
+  slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
+  version: "Pliego de condiciones 1.0 · diciembre de 2026"
+  hors_ligne_titre: "Estás sin conexión"
+  hors_ligne_texte: "Esta página aún no se ha visitado. Las páginas ya abiertas siguen disponibles sin conexión."
+  introuvable_titre: "Página no encontrada"
+  introuvable_texte: "Esta dirección no lleva a ninguna parte. Ni siquiera HOSTRIX enruta hacia el vacío."
+  retour: "Volver al inicio"
+  legal_titre: "Aviso legal"
+  legal_intro: "La información sobre el editor y el alojamiento de este sitio."
+  legal_sections: [
+    ["Editor" "Este sitio presenta HOSTRIX, un proyecto de código abierto publicado en GitHub por maxlestage (github.com/maxlestage). Para cualquier pregunta, abre una issue en el repositorio del proyecto."]
+    ["Alojamiento" "El sitio está alojado por Heroku, una plataforma de Salesforce, Inc., 415 Mission Street, San Francisco, CA 94105, Estados Unidos. Se construye y despliega con el buildpack RYFORGE."]
+    ["Propiedad intelectual" "El código de HOSTRIX se distribuye bajo licencia MIT o Apache-2.0, a elección. Los nombres Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare y Docker pertenecen a sus respectivos propietarios y solo se citan a modo de comparación o integración."]
+    ["Estado del proyecto" "HOSTRIX está en fase de diseño. Las funciones descritas en este sitio son las del pliego de condiciones 1.0 y de la arquitectura de referencia; todavía no están todas implementadas."]
+  ]
+  privacy_titre: "Privacidad"
+  privacy_intro: "Este sitio no te rastrea. Esto es exactamente lo que pasa cuando lo visitas."
+  privacy_sections: [
+    ["Ningún rastreador" "Ninguna cookie publicitaria, ninguna analítica, ninguna fuente ni script cargados desde otro sitio. No se recoge ningún dato personal."]
+    ["Registros técnicos" "Como cualquier servidor, el alojamiento guarda registros técnicos (dirección IP, página pedida, fecha) por seguridad y para el buen funcionamiento del servicio. No se usan para nada más."]
+    ["Aplicación instalable" "Si instalas el sitio como aplicación, tu navegador guarda una copia de las páginas visitadas en tu dispositivo para mostrarlas sin conexión. Puedes borrarla en cualquier momento desinstalando la aplicación o borrando los datos del sitio."]
+    ["Tus derechos" "Conforme al RGPD, puedes pedir el acceso, la rectificación o el borrado de datos que te conciernen abriendo una issue en el repositorio de GitHub del proyecto."]
+  ]
+}
