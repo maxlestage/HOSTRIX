@@ -5,9 +5,10 @@
 #
 #   HEROKU_API_KEY=... scripts/deploy-site-heroku.sh [RYFORGE_DIR]
 #
-# RYFORGE_DIR, a checkout of the RYFORGE buildpack, is sent to Heroku as an
-# archive with the build: Heroku cannot read a private GitHub repository. Without
-# it, Heroku downloads the buildpack from https://github.com/maxlestage/RYFORGE.
+# RYFORGE_DIR, a checkout of the RYFORGE buildpack, is sent to Heroku inside the
+# archive of the site and run by the public "inline" buildpack: Heroku cannot read
+# a private GitHub repository. Without it, Heroku downloads the buildpack from
+# https://github.com/maxlestage/RYFORGE (once that repository is public).
 #
 # Settings (environment): HEROKU_APP_NAME (default hostrix), HEROKU_REGION (us or
 # eu, default eu), SITE_DIR (default site), SOURCE_VERSION (default: git HEAD).
@@ -54,16 +55,27 @@ site_url=${web_url%/}
 heroku PATCH "/apps/$APP/config-vars" -d "$(jq -n --arg u "$site_url" '{SITE_URL: $u}')" >/dev/null
 
 echo "→ Site archive ($SITE)"
-tar -czf "$work/site.tgz" -C "$SITE" --exclude='./tests/browser' --exclude='.env' .
-site_blob=$(upload "$work/site.tgz")
+mkdir -p "$work/app"
+tar -C "$SITE" --exclude='./tests/browser' --exclude='./node_modules' --exclude='.env' -cf - . | tar -C "$work/app" -xf -
 
 if [ -n "$RYFORGE_DIR" ]; then
-  echo "→ RYFORGE buildpack archive ($RYFORGE_DIR)"
-  tar -czf "$work/ryforge.tgz" -C "$RYFORGE_DIR" bin lib buildpack.toml
-  buildpack=$(upload "$work/ryforge.tgz")
+  # RYFORGE travels inside the archive, in .buildpack/ryforge, and the public
+  # "inline" buildpack runs it: Heroku cannot read RYFORGE on GitHub while the
+  # repository is private. bin/ only holds three wrappers that call RYFORGE.
+  echo "→ RYFORGE buildpack, inside the archive ($RYFORGE_DIR)"
+  mkdir -p "$work/app/.buildpack/ryforge" "$work/app/bin"
+  cp -R "$RYFORGE_DIR/bin" "$RYFORGE_DIR/lib" "$RYFORGE_DIR/buildpack.toml" "$work/app/.buildpack/ryforge/"
+  for step in detect compile release; do
+    printf '#!/bin/sh\n# Written by deploy-site-heroku.sh: the RYFORGE buildpack, carried by the app.\nexec "$1/.buildpack/ryforge/bin/%s" "$@"\n' "$step" > "$work/app/bin/$step"
+    chmod 755 "$work/app/bin/$step"
+  done
+  buildpack=https://github.com/kr/heroku-buildpack-inline#d094b444d6530dcc38dccf5d7844d6990380a08b
 else
   buildpack=https://github.com/maxlestage/RYFORGE
 fi
+
+tar -czf "$work/site.tgz" -C "$work/app" .
+site_blob=$(upload "$work/site.tgz")
 
 echo "→ Build $VERSION"
 build=$(heroku POST "/apps/$APP/builds" -d "$(jq -n --arg s "$site_blob" --arg v "$VERSION" --arg b "$buildpack" \
