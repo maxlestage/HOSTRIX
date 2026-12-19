@@ -107,5 +107,6 @@ MIT OR Apache-2.0
 
 [`site/`](site) is the presentation site of HOSTRIX, written in Rythme with
 Facile (English, French, Spanish; installable PWA), tested, merged into
-`master` and deployed to Heroku with the RYFORGE buildpack by
+`master`, exported as static files and published on GitHub Pages
+(<https://maxlestage.github.io/HOSTRIX/>) by
 [`.github/workflows/site.yml`](.github/workflows/site.yml).
