@@ -1,0 +1,44 @@
+# The terminal of the home page: the command is typed, then the 19 steps of a
+# deployment appear one after the other, then it starts again.
+
+type Message = Tape | Etape | Recommencer
+
+fn init(props) = with_effects({props: props lettres: 0 etapes: 0 fini: false} [after(600 Tape)])
+
+## How long each step took: made up, but always the same for the same step.
+fn duree(i) = "{40 + i * 137 % 900} ms"
+
+fn update(etat message) = match message
+  Tape -> if etat.lettres >= len(etat.props.commande)
+    then with_effects(etat [after(350 Etape)])
+    else with_effects({..etat lettres: etat.lettres + 2} [after(28 Tape)])
+  Etape -> if etat.etapes >= len(etat.props.etapes)
+    then with_effects({..etat fini: true} [after(5200 Recommencer)])
+    else with_effects({..etat etapes: etat.etapes + 1} [after(170 + etat.etapes * 37 % 160 Etape)])
+  Recommencer -> with_effects({..etat lettres: 0 etapes: 0 fini: false} [after(400 Tape)])
+end
+
+fn ligne(i nom) = div({class: "t-line t-step"} [
+  span({class: "t-ok"} "✓")
+  span({class: "t-num"} pad_left(text(i + 1) 2 "0"))
+  span({class: "t-name"} nom)
+  span({class: "t-time"} duree(i))
+])
+
+fn view(etat) = do
+  pr = etat.props
+  visibles = take(pr.etapes etat.etapes)
+  premieres = drop(visibles max(0 len(visibles) - 7))
+  depart = len(visibles) - len(premieres)
+  div({class: "terminal" role: "img" "aria-label": pr.titre} [
+    div({class: "t-bar"} [span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "t-title"} pr.titre)])
+    div({class: "t-body"} [
+      div({class: "t-line t-cmd"} [span({class: "t-prompt"} "$ ") span(take(pr.commande etat.lettres)) span({class: if etat.etapes == 0 then "t-caret" else "t-caret off"} [])])
+      ..premieres.enumerate.map { |[i nom]| ligne(depart + i nom) }
+      div({class: "t-progress"} [div({class: "t-progress-bar" style: {"--p": "{etat.etapes * 100 // len(pr.etapes)}%"}} [])])
+      div({class: if etat.fini then "t-line t-done on" else "t-line t-done"} [span("➜ ") span(pr.fin)])
+    ])
+  ])
+end
+
+component = {name: "terminal" init update view}

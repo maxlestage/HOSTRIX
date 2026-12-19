@@ -102,3 +102,10 @@ and the rationale behind the crate boundaries.
 ## License
 
 MIT OR Apache-2.0
+
+## Presentation site
+
+[`site/`](site) is the presentation site of HOSTRIX, written in Rythme with
+Facile (English, French, Spanish; installable PWA), tested, merged into
+`master` and deployed to Heroku with the RYFORGE buildpack by
+[`.github/workflows/site.yml`](.github/workflows/site.yml).

@@ -1,0 +1,27 @@
+# Offline mode: cut the Internet, and see what keeps running.
+
+type Message = Basculer
+
+fn init(props) = {props: props coupe: false}
+
+fn update(etat message) = match message
+  Basculer -> {..etat coupe: not etat.coupe}
+end
+
+fn view(etat) = do
+  pr = etat.props
+  div({class: if etat.coupe then "offline cut" else "offline"} [
+    div({class: "off-head"} [
+      span({class: "off-signal"} [span([]) span([]) span([])])
+      strong({"aria-live": "polite"} if etat.coupe then pr.hors_ligne else pr.en_ligne)
+      button({class: "switch" type: "button" role: "switch" "aria-checked": if etat.coupe then "true" else "false" on_click: Basculer} [span({class: "switch-knob"} []) span({class: "sr-only"} pr.bouton_couper)])
+    ])
+    ul({class: "off-list"} [
+      ..pr.garde.map { |nom| li({class: "keep"} [span({class: "pulse"} []) span(nom) small(pr.ok)]) }
+      ..pr.pause.map { |nom| li({class: "pause"} [span({class: "pulse"} []) span(nom) small(if etat.coupe then pr.attente else pr.ok)]) }
+    ])
+    button({class: "btn" type: "button" on_click: Basculer} [if etat.coupe then pr.bouton_retablir else pr.bouton_couper])
+  ])
+end
+
+component = {name: "hors_ligne" init update view}

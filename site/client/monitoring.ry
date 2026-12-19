@@ -1,0 +1,57 @@
+# The monitoring of the dashboard: the resources of the VPS move a little every
+# second, from a small generator of pseudo-random numbers kept in the state.
+
+type Message = Tic
+
+fn suivant(graine) = (graine * 1103515245 + 12345) % 2147483648
+
+## A value that wanders between two bounds.
+fn marcher(valeur graine bas haut) = constrain(valeur + graine % 13 - 6 bas haut)
+
+fn init(props) = with_effects({
+  props: props
+  graine: 7
+  tics: 0
+  cpu: [22 25 31 28 35 41 38 33 29 34 40 46 43 37 32 30 36 42 39 35 31 28 33 38]
+  ram: 58
+  disque: 41
+  reseau: 24
+} [after(900 Tic)])
+
+fn update(etat message) = match message
+  Tic -> do
+    a = suivant(etat.graine)
+    b = suivant(a)
+    c = suivant(b)
+    cpu = marcher(last(etat.cpu) |> unwrap_or(30) a 8 92)
+    with_effects({..etat
+      graine: c
+      tics: etat.tics + 1
+      cpu: drop(etat.cpu 1) + [cpu]
+      ram: marcher(etat.ram b 45 78)
+      disque: if etat.tics % 9 == 0 then constrain(etat.disque + 1 38 46) else etat.disque
+      reseau: marcher(etat.reseau c 6 88)
+    } [after(1100 Tic)])
+  end
+end
+
+fn jauge(nom valeur classe) = div({class: "gauge {classe}" style: {"--v": "{valeur}%"}} [
+  div({class: "gauge-ring"} [strong("{valeur}%")])
+  span({class: "gauge-name"} nom)
+])
+
+fn view(etat) = do
+  pr = etat.props
+  div({class: "mon"} [
+    div({class: "gauges"} [
+      jauge(pr.cpu unwrap_or(last(etat.cpu) 0) "g-cpu")
+      jauge(pr.ram etat.ram "g-ram")
+      jauge(pr.disque etat.disque "g-disk")
+      jauge(pr.reseau etat.reseau "g-net")
+    ])
+    div({class: "spark" "aria-hidden": "true"} etat.cpu.map { |v| span({style: {"--h": "{v}%"}} []) })
+    ul({class: "services"} pr.services.map { |[nom statut]| li([span({class: "pulse"} []) strong(nom) span(statut)]) })
+  ])
+end
+
+component = {name: "monitoring" init update view}

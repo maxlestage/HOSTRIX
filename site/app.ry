@@ -1,0 +1,72 @@
+# The presentation site of HOSTRIX, written in Rythme and served by Facile.
+# Three languages (French at the root, /en, /es), installable (PWA), no
+# JavaScript written by hand: the moving parts are Rythme islands and CSS.
+#   facile dev        http://localhost:3000
+#   facile test       the tests of tests/
+
+use textes
+use accueil
+use pages
+
+fn _accueil(lang) = fn(req) = accueil.page_accueil(lang)
+
+fn _page(f lang) = fn(req) = f(lang)
+
+fn introuvable(req) = pages.introuvable(textes.langue_du_chemin(req.path))
+
+fn robots(req) = "User-agent: *\nAllow: /\nSitemap: {textes.site_url}/sitemap.xml\n"
+
+chemins = ["/" "/legal" "/privacy"]
+
+fn _url(lang chemin) = do
+  liens = textes.langues.map { |l| "    <xhtml:link rel=\"alternate\" hreflang=\"{l}\" href=\"{textes.site_url}{textes.lien(l chemin)}\"/>" }.join("\n")
+  "  <url>\n    <loc>{textes.site_url}{textes.lien(lang chemin)}</loc>\n{liens}\n  </url>"
+end
+
+fn sitemap(req) = do
+  urls = chemins.flat_map { |c| textes.langues.map { |l| _url(l c) } }.join("\n")
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n{urls}\n</urlset>\n"
+    |> with_header("content-type" "application/xml; charset=utf-8")
+end
+
+## Requests per minute and per address that the shield lets through (RATE_LIMIT).
+fn _limite() = match env("RATE_LIMIT")
+  Some(t) -> unwrap_or(parse_int(t) 600)
+  None -> 600
+end
+
+fn sante(req) = {status: "ok" site: "HOSTRIX" langage: "Rythme" framework: "Facile"}
+
+## Every page, in every language.
+fn _routes(application lang) = application
+  |> on_get(textes.lien(lang "/") _accueil(lang))
+  |> on_get(textes.lien(lang "/legal") _page(pages.mentions lang))
+  |> on_get(textes.lien(lang "/privacy") _page(pages.vie_privee lang))
+  |> on_get(textes.lien(lang "/offline") _page(pages.hors_ligne lang))
+
+textes.langues.fold(app("HOSTRIX") _routes)
+  |> settings({lang: "fr"})
+  |> on_get("/robots.txt" robots)
+  |> on_get("/sitemap.xml" sitemap)
+  |> on_get("/health" sante)
+  |> not_found(introuvable)
+  |> assets("/static" "public")
+  |> pwa({
+    name: "HOSTRIX — Deploy. Run. Manage. Recover."
+    short_name: "HOSTRIX"
+    description: textes.textes("fr").description
+    theme_color: "#07070f"
+    background_color: "#07070f"
+    start_url: "/"
+    lang: "fr"
+    categories: ["developer" "productivity" "utilities"]
+    offline: "/offline"
+    precache: ["/static/css/site.css" "/static/img/icon.svg"]
+    icons: [
+      {src: "/static/img/icon-192.png" sizes: "192x192"}
+      {src: "/static/img/icon-512.png" sizes: "512x512"}
+      {src: "/static/img/icon-maskable.png" sizes: "512x512" purpose: :maskable}
+    ]
+  })
+  |> middleware(mw.shield({rate_limit: _limite()}))
+  |> middleware(mw.cache_control("public, max-age=300"))

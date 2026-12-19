@@ -1,0 +1,49 @@
+# Zero-downtime deployment: the new instance starts, passes its health check,
+# then the proxy switches the traffic and the old instance is drained.
+
+type Message = Lancer | Suivante
+
+fn init(props) = {props: props etape: -1 version: 1 bascule: false}
+
+fn update(etat message) = match message
+  Lancer -> if etat.etape >= 0 and etat.etape < len(etat.props.etapes)
+    then etat
+    else with_effects({..etat etape: 0 bascule: false} [after(900 Suivante)])
+  Suivante -> do
+    suivante = etat.etape + 1
+    total = len(etat.props.etapes)
+    if suivante >= total
+      then {..etat etape: total version: etat.version + 1 bascule: false}
+      else with_effects({..etat etape: suivante bascule: suivante >= 4} [after(if suivante == 3 then 1500 else 1000 Suivante)])
+  end
+end
+
+fn statut(etat i) = if etat.etape > i then "done" else if etat.etape == i then "now" else "todo"
+
+fn instance(nom version vivante trafic props) = div({class: if trafic then "inst on-air" else if vivante then "inst warm" else "inst idle"} [
+  div({class: "inst-head"} [span({class: "pulse"} []) strong(nom) span({class: "inst-v"} "v{version}")])
+  div({class: "inst-meta"} [span({class: if trafic then "tag" else "tag dim"} if trafic then "100 %" else if vivante then "0 %" else "—") small(props.trafic)])
+])
+
+fn view(etat) = do
+  pr = etat.props
+  total = len(pr.etapes)
+  en_cours = etat.etape >= 0 and etat.etape < total
+  nouvelle = etat.version + 1
+  ancienne_vivante = not (etat.etape == total - 1 and etat.etape >= 0)
+  div({class: "zd"} [
+    div({class: "zd-stage"} [
+      instance("blue" etat.version ancienne_vivante not etat.bascule pr)
+      div({class: if etat.bascule then "zd-proxy right" else "zd-proxy"} [span({class: "zd-flow"} []) span({class: "zd-label"} "proxy")])
+      instance("green" if en_cours then nouvelle else etat.version en_cours and etat.etape >= 2 etat.bascule pr)
+    ])
+    ol({class: "zd-steps"} pr.etapes.enumerate.map { |[i nom]| li({class: "zd-step {statut(etat i)}"} [span({class: "zd-dot"} []) span(nom)]) })
+    div({class: "zd-bar"} [div({class: "zd-fill" style: {"--p": "{max(0 etat.etape) * 100 // total}%"}} [])])
+    div({class: "zd-foot"} [
+      button({class: "btn btn-primary" type: "button" on_click: Lancer disabled: en_cours} [if etat.etape >= total then pr.encore else pr.bouton])
+      span({class: if etat.etape >= total then "zd-done on" else "zd-done"} pr.fini)
+    ])
+  ])
+end
+
+component = {name: "deploiement" init update view}
