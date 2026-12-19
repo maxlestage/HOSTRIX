@@ -1,0 +1,8 @@
+# The official Hostrix Rust toolchain.
+#
+# A minimal profile is used so the workspace builds without extra component
+# downloads. Install clippy/rustfmt on demand with:
+#   rustup component add clippy rustfmt
+[toolchain]
+channel = "stable"
+profile = "minimal"

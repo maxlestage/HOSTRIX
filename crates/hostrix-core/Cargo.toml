@@ -1,0 +1,18 @@
+[package]
+name = "hostrix-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix core: shared error, result, config and domain primitives"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

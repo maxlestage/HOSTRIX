@@ -1,0 +1,16 @@
+# Rust / Cargo
+/target
+**/target/
+Cargo.lock.bak
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local secrets / config
+*.local.toml
+.env
+.env.*
+!/.env.example

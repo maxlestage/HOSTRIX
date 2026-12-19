@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-metrics"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-metrics: Metrics collection and exposition"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

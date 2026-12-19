@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-rollback"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-rollback: Rollback strategy and execution"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-scheduler"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-scheduler: Cron/interval task scheduling"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

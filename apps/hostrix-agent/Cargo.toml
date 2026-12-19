@@ -1,0 +1,22 @@
+[package]
+name = "hostrix-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix node agent"
+
+[[bin]]
+name = "hostrix-agent"
+path = "src/main.rs"
+
+[dependencies]
+hostrix-core = { path = "../../crates/hostrix-core" }
+hostrix-runtime = { path = "../../crates/hostrix-runtime" }
+
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

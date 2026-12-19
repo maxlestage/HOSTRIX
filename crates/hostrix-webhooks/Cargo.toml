@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-webhooks"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-webhooks: Webhook ingestion, signature and dispatch"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

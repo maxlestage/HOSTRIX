@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-logs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-logs: Structured log collection and shipping"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

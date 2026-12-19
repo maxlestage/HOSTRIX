@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-permissions"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-permissions: Authorization, roles and capability checks"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

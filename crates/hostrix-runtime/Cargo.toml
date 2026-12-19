@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-runtime"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-runtime: Application runtime lifecycle"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

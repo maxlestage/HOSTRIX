@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-proxy: Reverse proxy core"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

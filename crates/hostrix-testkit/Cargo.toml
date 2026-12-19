@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-testkit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-testkit: Shared testing utilities and fixtures"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

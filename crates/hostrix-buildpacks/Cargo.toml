@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-buildpacks"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-buildpacks: Buildpack discovery, matching and execution"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

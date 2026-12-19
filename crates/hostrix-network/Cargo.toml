@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-network"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-network: Networking primitives and port management"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

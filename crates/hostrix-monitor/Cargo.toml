@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-monitor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-monitor: System and application monitoring"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

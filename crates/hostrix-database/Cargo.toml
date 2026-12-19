@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-database"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-database: Database abstraction and migrations"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

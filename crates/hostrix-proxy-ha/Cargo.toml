@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-proxy-ha"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-proxy-ha: High-availability proxy failover"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

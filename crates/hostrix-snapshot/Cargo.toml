@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-snapshot"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-snapshot: Filesystem and state snapshots"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

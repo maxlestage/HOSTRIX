@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-config"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-config: Configuration loading, validation and hot-reload"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

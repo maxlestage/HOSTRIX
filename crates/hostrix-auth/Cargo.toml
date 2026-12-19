@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-auth"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-auth: Authentication: sessions, tokens, identity"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

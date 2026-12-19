@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-deploy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-deploy: Deployment pipeline and orchestration"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true

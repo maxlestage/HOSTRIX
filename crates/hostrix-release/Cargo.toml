@@ -1,0 +1,12 @@
+[package]
+name = "hostrix-release"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hostrix hostrix-release: Release creation and promotion"
+
+[dependencies]
+hostrix-core = { path = "../hostrix-core" }
+
+[lints]
+workspace = true
