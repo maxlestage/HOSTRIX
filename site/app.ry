@@ -29,6 +29,12 @@ fn sitemap(req) = do
     |> with_header("content-type" "application/xml; charset=utf-8")
 end
 
+## Requests per minute and per address that the shield lets through (RATE_LIMIT).
+fn _limite() = match env("RATE_LIMIT")
+  Some(t) -> unwrap_or(parse_int(t) 600)
+  None -> 600
+end
+
 fn sante(req) = {status: "ok" site: "HOSTRIX" langage: "Rythme" framework: "Facile"}
 
 ## Every page, in every language.
@@ -62,5 +68,5 @@ textes.langues.fold(app("HOSTRIX") _routes)
       {src: "/static/img/icon-maskable.png" sizes: "512x512" purpose: :maskable}
     ]
   })
-  |> middleware(mw.shield())
+  |> middleware(mw.shield({rate_limit: _limite()}))
   |> middleware(mw.cache_control("public, max-age=300"))

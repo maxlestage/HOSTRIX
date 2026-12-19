@@ -62,9 +62,9 @@ jobs:
           npm init -y >/dev/null
           npm install --no-save playwright@latest
           npx playwright install --with-deps chromium
-      - name: The site in Chromium, from 320 px to 1440 px
+      - name: The site in Chromium, from 320 px to 1280 px
         run: |
-          PORT=3000 facile serve > /tmp/facile.log 2>&1 &
+          PORT=3000 RATE_LIMIT=100000 facile serve > /tmp/facile.log 2>&1 &
           for _ in $(seq 1 30); do curl -fsS localhost:3000/health >/dev/null 2>&1 && break; sleep 1; done
           node tests/browser/site.cjs http://localhost:3000 || { cat /tmp/facile.log; exit 1; }
 

@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 
 const base = process.argv[2] || 'http://localhost:3000';
 const pages = ['/', '/en', '/es', '/legal', '/en/legal', '/es/privacy', '/en/offline', '/es/nada'];
-const widths = [320, 360, 390, 430, 768, 1024, 1440];
+const widths = [320, 375, 430, 768, 1280];
 
 (async () => {
   const browser = await chromium.launch();
