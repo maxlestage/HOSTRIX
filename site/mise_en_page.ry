@@ -101,7 +101,7 @@ fn pied(lang actuel) = do
       div({class: "footer-stack" "aria-label": t.fait_avec} [
         span({class: "chip"} "Rythme 2.2")
         span({class: "chip"} "Facile 0.6")
-        span({class: "chip"} "RYFORGE")
+        span({class: "chip"} "GitHub Pages")
         span({class: "chip"} "WebAssembly")
         span({class: "chip"} "PWA")
         span({class: "chip"} "100 % Rust")

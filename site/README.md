@@ -1,7 +1,7 @@
 # HOSTRIX — le site de présentation
 
 Le site de HOSTRIX, **écrit uniquement en Rythme** avec [Facile](https://github.com/maxlestage/Facile)
-et déployé sur Heroku par le buildpack [RYFORGE](https://github.com/maxlestage/RYFORGE).
+et publié sur **GitHub Pages** : <https://maxlestage.github.io/HOSTRIX/>.
 
 - trois langues : français (`/`), anglais (`/en`), espagnol (`/es`), avec `hreflang`, sitemap et Open Graph ;
 - mobile first, sans aucun défilement horizontal de 320 px à 1440 px (vérifié dans Chromium à chaque push) ;
@@ -22,6 +22,8 @@ et déployé sur Heroku par le buildpack [RYFORGE](https://github.com/maxlestage
 | `client/*.ry` | les îlots (Rythme dans le navigateur, en WebAssembly) |
 | `public/` | la feuille de style et les icônes |
 | `tests/` | les tests Facile (`facile test`) et le test du navigateur |
+| `../scripts/export-site-static.mjs` | l'export statique pour GitHub Pages |
+| `../scripts/serve-pages.mjs` | sert l'export comme GitHub Pages, pour le tester |
 
 ```sh
 facile dev site      # http://localhost:3000
@@ -31,10 +33,17 @@ facile test          # dans site/
 ## Tout depuis un téléphone
 
 1. Modifier un fichier sur github.com ou dans l'application GitHub, sur n'importe quelle branche.
-2. Le workflow **Site** vérifie (`facile check`, `rythme fmt --check`, `facile test`, Chromium de 320 à 1440 px),
-   **fusionne automatiquement la branche dans `master`**, puis **déploie sur Heroku** avec RYFORGE.
-3. Une seule fois, dans *Settings → Secrets and variables → Actions* :
-   - le secret `HEROKU_API_KEY` (Heroku → Account settings → API Key) ;
-   - le secret `REPOS_TOKEN`, un jeton GitHub qui peut lire `maxlestage/RYFORGE` tant que ce dépôt est privé ;
-   - facultatif : les variables `HEROKU_APP_NAME` (`hostrix` par défaut) et `HEROKU_REGION` (`eu`).
-4. Redéployer à la main : *Actions → Site → Run workflow*.
+2. Le workflow **Site** vérifie (`facile check`, `rythme fmt --check`, `facile test`, Chromium de 320 à 1280 px),
+   exporte le site en fichiers statiques et repasse l'export dans Chromium,
+   **fusionne automatiquement la branche dans `master`**, puis **publie `master` sur GitHub Pages**.
+3. Une seule fois, dans *Settings → Pages → Build and deployment → Source* : choisir **GitHub Actions**.
+4. Republier à la main : *Actions → Site → Run workflow* (branche `master`).
+5. Avec un nom de domaine à vous : *Settings → Pages → Custom domain*, puis les variables
+   `SITE_URL` (`https://exemple.fr`) et `BASE_PATH` (`/`) dans *Settings → Secrets and variables → Actions → Variables*.
+
+### Pourquoi un export statique
+
+GitHub Pages ne sert que des fichiers. Le workflow lance donc `facile serve`, lit chaque page
+en suivant ses liens, enregistre les pages, les îlots (WebAssembly), le manifeste et le service
+worker, et place les adresses sous `/HOSTRIX/`. Les animations et les îlots fonctionnent
+dans le navigateur : rien ne change pour le visiteur.

@@ -149,7 +149,7 @@ textes = {
     ["nuage" "The built-in database: local persistence, migrations, snapshots." "https://github.com/maxlestage/Nuage"]
     ["Rythme" "The purely functional language this site is written in." "https://github.com/maxlestage/Rythme"]
     ["Facile" "Rythme's web framework, serving this site and its WebAssembly islands." "https://github.com/maxlestage/Facile"]
-    ["RYFORGE" "The buildpack that builds and deploys this site." "https://github.com/maxlestage/RYFORGE"]
+    ["RYFORGE" "The Heroku buildpack for Rythme and Facile applications." "https://github.com/maxlestage/RYFORGE"]
   ]
   faq_eyebrow: "FAQ"
   faq_titre: "Frequently asked questions."
@@ -182,7 +182,7 @@ textes = {
   confidentialite: "Privacy"
   licence: "MIT or Apache-2.0 license"
   statut: "Reference architecture approved"
-  fait_avec: "Site written in Rythme with Facile, deployed by RYFORGE"
+  fait_avec: "Site written in Rythme with Facile, published on GitHub Pages"
   droits: "Open source project"
   haut: "Back to top"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
@@ -196,7 +196,7 @@ textes = {
   legal_intro: "Information about the publisher and the hosting of this site."
   legal_sections: [
     ["Publisher" "This site presents HOSTRIX, an open source project published on GitHub by maxlestage (github.com/maxlestage). For any question, open an issue on the project's repository."]
-    ["Hosting" "The site is hosted by Heroku, a platform of Salesforce, Inc., 415 Mission Street, San Francisco, CA 94105, United States. It is built and deployed with the RYFORGE buildpack."]
+    ["Hosting" "The site is hosted by GitHub Pages, a service of GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States. It is written with Facile, then exported as static pages by GitHub Actions."]
     ["Intellectual property" "HOSTRIX's code is distributed under the MIT or Apache-2.0 license, at your option. The names Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare and Docker belong to their respective owners and are only mentioned for comparison or integration."]
     ["Project status" "HOSTRIX is being designed. The features described on this site are those of the 1.0 specification and the reference architecture; not all of them are implemented yet."]
   ]

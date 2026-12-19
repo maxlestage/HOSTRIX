@@ -149,7 +149,7 @@ textes = {
     ["nuage" "La base de données intégrée : persistance locale, migrations, snapshots." "https://github.com/maxlestage/Nuage"]
     ["Rythme" "Le langage purement fonctionnel dans lequel ce site est écrit." "https://github.com/maxlestage/Rythme"]
     ["Facile" "Le framework web de Rythme qui sert ce site et ses îlots WebAssembly." "https://github.com/maxlestage/Facile"]
-    ["RYFORGE" "Le buildpack qui construit et déploie ce site." "https://github.com/maxlestage/RYFORGE"]
+    ["RYFORGE" "Le buildpack Heroku des applications Rythme et Facile." "https://github.com/maxlestage/RYFORGE"]
   ]
   faq_eyebrow: "FAQ"
   faq_titre: "Questions fréquentes."
@@ -182,7 +182,7 @@ textes = {
   confidentialite: "Confidentialité"
   licence: "Licence MIT ou Apache-2.0"
   statut: "Architecture de référence validée"
-  fait_avec: "Site écrit en Rythme avec Facile, déployé par RYFORGE"
+  fait_avec: "Site écrit en Rythme avec Facile, publié sur GitHub Pages"
   droits: "Projet open source"
   haut: "Haut de page"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
@@ -196,7 +196,7 @@ textes = {
   legal_intro: "Les informations sur l'éditeur et l'hébergement de ce site."
   legal_sections: [
     ["Éditeur" "Ce site présente HOSTRIX, un projet open source publié sur GitHub par maxlestage (github.com/maxlestage). Pour toute question, ouvrez une issue sur le dépôt du projet."]
-    ["Hébergement" "Le site est hébergé par Heroku, une plateforme de Salesforce, Inc., 415 Mission Street, San Francisco, CA 94105, États-Unis. Il est construit et déployé avec le buildpack RYFORGE."]
+    ["Hébergement" "Le site est hébergé par GitHub Pages, un service de GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis. Il est écrit avec Facile puis exporté en pages statiques par GitHub Actions."]
     ["Propriété intellectuelle" "Le code de HOSTRIX est distribué sous licence MIT ou Apache-2.0, au choix. Les noms Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare et Docker appartiennent à leurs propriétaires respectifs et ne sont cités qu'à titre de comparaison ou d'intégration."]
     ["Statut du projet" "HOSTRIX est en cours de conception. Les fonctionnalités décrites sur ce site sont celles du cahier des charges 1.0 et de l'architecture de référence ; elles ne sont pas toutes encore implémentées."]
   ]

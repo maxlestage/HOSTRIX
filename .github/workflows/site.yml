@@ -1,18 +1,19 @@
-# The presentation site (site/): written in Rythme with Facile, deployed to
-# Heroku by the RYFORGE buildpack. Everything can be driven from a phone.
+# The presentation site (site/): written in Rythme with Facile, published on
+# GitHub Pages. Everything can be driven from a phone.
 #
 # - test: `facile check`, `rythme fmt --check`, `facile test`, then the site in
-#   Chromium at phone and desktop widths (no horizontal scrolling, no console error);
+#   Chromium at phone and desktop widths (no horizontal scrolling, no console
+#   error); then the site is exported as static files for GitHub Pages and the
+#   export goes through Chromium in the same way;
 # - merge: when the tests are green, any branch other than master is merged into
-#   master automatically;
-# - deploy: master is deployed to Heroku through the Platform API (no CLI).
-#   A push made by a workflow starts no other workflow, so the deployment runs
-#   here, right after the merge.
+#   master automatically; a push made by a workflow starts no other workflow, so
+#   the merge then starts this workflow on master (workflow_dispatch);
+# - pages: master is published on GitHub Pages (actions/deploy-pages).
 #
-# Secrets (Settings → Secrets and variables → Actions):
-#   HEROKU_API_KEY  required to deploy (Heroku → Account settings → API Key)
-#   REPOS_TOKEN     a token that can read maxlestage/RYFORGE while it is private
-# Variables (optional): HEROKU_APP_NAME (hostrix), HEROKU_REGION (eu).
+# Once, on github.com: Settings → Pages → Build and deployment → Source:
+# "GitHub Actions". The site is then at https://OWNER.github.io/REPO/.
+# With a domain of your own, set the variables SITE_URL (https://example.com) and
+# BASE_PATH (/) in Settings → Secrets and variables → Actions → Variables.
 
 name: Site
 
@@ -23,6 +24,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'master' }}
 
 env:
   RELEASES: https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev
@@ -62,11 +67,32 @@ jobs:
           npm init -y >/dev/null
           npm install --no-save playwright@latest
           npx playwright install --with-deps chromium
+      - name: The address of the site on GitHub Pages
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          BASE_PATH: ${{ vars.BASE_PATH }}
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,} repo=${GITHUB_REPOSITORY#*/}
+          [ -n "$BASE_PATH" ] || BASE_PATH=/$repo
+          [ -n "$SITE_URL" ] || SITE_URL=https://$owner.github.io$BASE_PATH
+          echo "SITE_URL=${SITE_URL%/}" >> "$GITHUB_ENV"
+          echo "BASE_PATH=${BASE_PATH%/}" >> "$GITHUB_ENV"
+          echo "::notice title=GitHub Pages::${SITE_URL%/}/"
       - name: The site in Chromium, from 320 px to 1280 px
         run: |
           PORT=3000 RATE_LIMIT=100000 facile serve > /tmp/facile.log 2>&1 &
           for _ in $(seq 1 30); do curl -fsS localhost:3000/health >/dev/null 2>&1 && break; sleep 1; done
           node tests/browser/site.cjs http://localhost:3000 || { cat /tmp/facile.log; exit 1; }
+      - name: Static export for GitHub Pages
+        run: node ../scripts/export-site-static.mjs http://localhost:3000 ../_site "$BASE_PATH"
+      - name: The export in Chromium, served as GitHub Pages serves it
+        run: |
+          node ../scripts/serve-pages.mjs ../_site "$BASE_PATH" 4000 &
+          sleep 1
+          node tests/browser/site.cjs "http://localhost:4000$BASE_PATH"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
 
   merge:
     name: Merge into master
@@ -75,6 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     concurrency:
       group: merge-into-master
       cancel-in-progress: false
@@ -85,6 +112,7 @@ jobs:
           fetch-depth: 0
       - name: Merge ${{ github.ref_name }}
         env:
+          GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
         run: |
@@ -98,40 +126,25 @@ jobs:
             git merge --no-ff --no-edit "$SHA" -m "Merge branch '$BRANCH' into master (auto-merge)"
             git push origin HEAD:master
             echo "::notice title=Auto-merge::$BRANCH merged into master"
+            # Publishes master: a workflow started by workflow_dispatch does run.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/site.yml/dispatches" -f ref=master
           fi
 
-  deploy:
-    name: Deploy to Heroku (RYFORGE)
-    needs: [test, merge]
-    if: >-
-      always() && needs.test.result == 'success' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      (github.ref_name == 'master' || needs.merge.result == 'success')
+  pages:
+    name: Publish on GitHub Pages
+    needs: test
+    if: github.ref_name == 'master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
-      group: deploy-heroku
+      group: pages
       cancel-in-progress: false
-    env:
-      HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
-      HEROKU_APP_NAME: ${{ vars.HEROKU_APP_NAME || 'hostrix' }}
-      HEROKU_REGION: ${{ vars.HEROKU_REGION || 'eu' }}
-      HAS_REPOS_TOKEN: ${{ secrets.REPOS_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: master
-      - name: RYFORGE (the buildpack)
-        if: env.HAS_REPOS_TOKEN == 'true'
-        uses: actions/checkout@v7
-        with:
-          repository: maxlestage/RYFORGE
-          token: ${{ secrets.REPOS_TOKEN }}
-          path: .ryforge
-      - name: Deploy
-        run: |
-          if [ -z "$HEROKU_API_KEY" ]; then
-            echo "::warning title=Heroku::the HEROKU_API_KEY secret is missing: nothing was deployed"
-            exit 0
-          fi
-          export SOURCE_VERSION=$(git rev-parse HEAD)
-          if [ -d .ryforge ]; then scripts/deploy-site-heroku.sh .ryforge; else scripts/deploy-site-heroku.sh; fi
+      - uses: actions/configure-pages@v6
+      - id: deployment
+        uses: actions/deploy-pages@v5
