@@ -322,6 +322,7 @@ fn deployer(
     events: &Arc<EventBus>,
     clock: SharedClock,
     secrets: hostrix_secrets::Vault,
+    proxy: hostrix_proxy::HttpProxy,
 ) -> HostrixResult<hostrix_deploy::Deployer> {
     let paths = &config.paths;
     let native =
@@ -376,7 +377,7 @@ fn deployer(
         default_grace: std::time::Duration::from_secs(60),
         probe: Arc::new(hostrix_dependency::choice::SystemProbe),
         engine,
-        proxy: None,
+        proxy: Some(Arc::new(proxy)),
         turns: Arc::default(),
         drain: std::time::Duration::from_secs(5),
         secrets: Some(secrets),
@@ -503,6 +504,36 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
     );
     api_state.secrets = Some(secrets.clone());
+    // The reverse proxy in front of the applications, on the HTTP port.
+    let proxy = hostrix_proxy::HttpProxy::new();
+    let proxying = match tokio::net::TcpListener::bind((
+        std::net::Ipv6Addr::UNSPECIFIED,
+        config.proxy.http_port,
+    ))
+    .await
+    .or(tokio::net::TcpListener::bind((
+        std::net::Ipv4Addr::UNSPECIFIED,
+        config.proxy.http_port,
+    ))
+    .await)
+    {
+        Ok(listener) => {
+            tracing::info!(port = config.proxy.http_port, "reverse proxy listening");
+            Some(tokio::spawn(proxy.clone().serve(
+                listener,
+                stopped.clone(),
+                std::time::Duration::from_secs(10),
+            )))
+        }
+        Err(error) => {
+            tracing::warn!(
+                port = config.proxy.http_port,
+                %error,
+                "the reverse proxy cannot listen: the applications answer on their local ports only"
+            );
+            None
+        }
+    };
     // Pushes marked to deploy become running applications.
     let deployer = deployer(
         &config,
@@ -511,6 +542,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         &events,
         Arc::clone(&clock),
         secrets,
+        proxy.clone(),
     )?;
     // Crashed instances start again, crash loops are left alone.
     let supervising = deployer
@@ -572,6 +604,9 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let _ = scheduling.await;
     if let Some(supervising) = supervising {
         let _ = supervising.await;
+    }
+    if let Some(proxying) = proxying {
+        let _ = proxying.await;
     }
     stores
         .audit()
