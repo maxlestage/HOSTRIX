@@ -849,17 +849,17 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         },
     )?;
     // The backups of the whole server, when a destination is configured.
+    let mut backed_up: Option<Arc<dyn hostrix_monitor::BackupSource>> = None;
     if config.backups.is_configured() {
         let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
             Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
             None => Arc::new(hostrix_snapshot::NoFreezer),
         };
-        let backups = backups(&config, storage.clone(), freezer, &events, &clock)?;
-        tokio::spawn(backups.run_every(
-            Arc::clone(&database),
-            std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600),
-            stopped.clone(),
-        ));
+        let every = std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600);
+        let backups =
+            backups(&config, storage.clone(), freezer, &events, &clock)?.with_every(every);
+        backed_up = Some(Arc::new(backups.clone()));
+        tokio::spawn(backups.run_every(Arc::clone(&database), every, stopped.clone()));
     }
     // Volumes over their quota are said; those of a deleted application go.
     // What the server and its applications use, every 15 seconds.
@@ -879,6 +879,26 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         None => tracing::warn!("the system cannot be read: no metrics"),
     }
     api_state.metrics = metrics.clone();
+    // The state of the whole server, checked every minute: alerts when it
+    // gets worse, and when it is fine again.
+    let mut monitor = hostrix_monitor::Monitor::new(
+        stores.clone(),
+        deployer.instances.clone(),
+        events.clone(),
+        Arc::clone(&clock),
+    );
+    if let Some(supervisor) = &deployer.supervisor {
+        monitor = monitor.with_supervisor(supervisor.clone());
+    }
+    if let Some(backups) = backed_up {
+        monitor = monitor.with_backups(backups);
+    }
+    if let Some(metrics) = &metrics {
+        monitor = monitor.with_metrics(Arc::clone(metrics));
+    }
+    let monitor = Arc::new(monitor);
+    api_state.monitor = Some(Arc::clone(&monitor));
+    tokio::spawn(monitor.run(std::time::Duration::from_secs(60), stopped.clone()));
     tokio::spawn(
         hostrix_logs::Collector::new(
             config.paths.logs().join("instances"),

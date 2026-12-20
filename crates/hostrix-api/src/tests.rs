@@ -2626,3 +2626,56 @@ async fn metrics_of_the_server_and_of_an_application() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn the_state_of_the_server_in_one_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock = Arc::new(ManualClock::default());
+    let stores = Stores::new(Arc::new(db), clock.clone());
+    let bus = hostrix_events::EventBus::new(16, 16);
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        bus.clone(),
+        clock.clone(),
+    );
+    let mut state = ApiState::new(stores.clone());
+    state.monitor = Some(Arc::new(hostrix_monitor::Monitor::new(
+        stores.clone(),
+        instances,
+        bus,
+        clock,
+    )));
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let report: Value = client
+        .get("/v1/status")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(report["level"], "warning");
+    assert_eq!(report["checks"][0]["subject"], "backups");
+    assert_eq!(
+        report["checks"][0]["message"],
+        "no backup destination is configured"
+    );
+    assert_eq!(client.get("/v1/status").await.status(), 401);
+    let res = TestClient::new(app(ApiState::new(stores.clone())))
+        .get("/v1/status")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 503);
+}

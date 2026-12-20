@@ -32,6 +32,7 @@ hostrix-deploy = { workspace = true }
 hostrix-domains = { workspace = true }
 hostrix-logs = { workspace = true }
 hostrix-metrics = { workspace = true }
+hostrix-monitor = { workspace = true }
 hostrix-native = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-process = { workspace = true }

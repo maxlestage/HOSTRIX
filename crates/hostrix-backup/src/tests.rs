@@ -680,3 +680,43 @@ async fn each_backup_is_proved_to_restore() {
     assert!(all.drill(&fine.name, wrong.as_ref()).await.is_err());
     assert!(all.drill(&fine.name, options.as_ref()).await.is_ok());
 }
+
+#[tokio::test]
+async fn the_last_backups_are_remembered() {
+    let w = world().await;
+    let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));
+    let all = backups(&w, vec![folder], 3).with_every(std::time::Duration::from_secs(3600));
+    assert_eq!(all.state(), BackupState::default());
+    assert_eq!(all.every(), std::time::Duration::from_secs(3600));
+    let report = all.run(&w.database).await.unwrap();
+    let key_file = w.dir.path().join("key");
+    all.drill(&report.name, &move |dir: &Path| {
+        DatabaseOptions::new(dir, &key_file)
+    })
+    .await
+    .unwrap();
+    let state = all.clone().state();
+    assert!(state.last_success_at.is_some());
+    assert_eq!(state.last_name.as_deref(), Some(report.name.as_str()));
+    assert_eq!(state.last_drill, Some(Ok(report.name.clone())));
+    // A failure is remembered, the last success kept.
+    let down: Arc<dyn BackupTarget> = Arc::new(
+        S3Target::new(
+            "http://127.0.0.1:9",
+            "b",
+            "",
+            "auto",
+            "K",
+            Secret::new("s".into()),
+        )
+        .unwrap(),
+    );
+    let failing = Backups {
+        targets: vec![down],
+        ..all.clone()
+    };
+    assert!(failing.run(&w.database).await.is_err());
+    let state = all.state();
+    assert!(state.last_error.is_some());
+    assert_eq!(state.last_name.as_deref(), Some(report.name.as_str()));
+}

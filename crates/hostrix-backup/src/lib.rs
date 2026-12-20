@@ -66,6 +66,19 @@ pub struct Report {
 /// The options of a database restored in a folder (its key above all).
 pub type DrillOptions = Arc<dyn Fn(&Path) -> DatabaseOptions + Send + Sync>;
 
+/// How the last backups went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupState {
+    /// When the last backup that reached a destination was made.
+    pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Its name.
+    pub last_name: Option<String>,
+    /// Why the last one failed, when it did.
+    pub last_error: Option<String>,
+    /// The last restore drill: the backup proved, or why it was not.
+    pub last_drill: Option<Result<String, String>>,
+}
+
 /// What a full restore did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FullRestore {
@@ -111,6 +124,8 @@ pub struct Backups {
     keep: usize,
     keep_snapshots: usize,
     drill_options: Option<DrillOptions>,
+    state: Arc<std::sync::Mutex<BackupState>>,
+    every: Duration,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
 }
@@ -152,6 +167,8 @@ impl Backups {
             keep: keep.max(1),
             keep_snapshots: 2,
             drill_options: None,
+            state: Arc::default(),
+            every: Duration::from_secs(24 * 3600),
             events,
             clock,
         }
@@ -162,6 +179,25 @@ impl Backups {
     pub fn with_drill(mut self, options: DrillOptions) -> Self {
         self.drill_options = Some(options);
         self
+    }
+
+    /// The same, meant to run every `every` (for the monitor to judge).
+    pub fn with_every(mut self, every: Duration) -> Self {
+        self.every = every;
+        self
+    }
+
+    /// How the last backups went.
+    pub fn state(&self) -> BackupState {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How often they are meant to run.
+    pub fn every(&self) -> Duration {
+        self.every
     }
 
     /// The destinations.
@@ -181,6 +217,23 @@ impl Backups {
 
     /// Backs the server up now.
     pub async fn run(&self, database: &Database) -> HostrixResult<Report> {
+        let outcome = self.run_once(database).await;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &outcome {
+            Ok(report) => {
+                state.last_success_at = Some(self.clock.now());
+                state.last_name = Some(report.name.clone());
+                state.last_error = None;
+            }
+            Err(error) => state.last_error = Some(error.to_string()),
+        }
+        outcome
+    }
+
+    async fn run_once(&self, database: &Database) -> HostrixResult<Report> {
         if self.targets.is_empty() {
             return Err(HostrixError::Config(
                 "no backup destination is configured".into(),
@@ -426,6 +479,13 @@ impl Backups {
             nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
         ));
         let outcome = self.drill_in(name, &scratch, options).await;
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .last_drill = Some(match &outcome {
+            Ok(_) => Ok(name.to_owned()),
+            Err(error) => Err(format!("{name}: {error}")),
+        });
         let _ = tokio::fs::remove_dir_all(&scratch).await;
         outcome
     }
@@ -480,11 +540,12 @@ impl Backups {
     /// Backs up every `every` until `stop` turns true (the first one after
     /// `every`).
     pub async fn run_every(
-        self,
+        mut self,
         database: Arc<Database>,
         every: Duration,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
+        self.every = every;
         let start = tokio::time::Instant::now() + every;
         let mut tick = tokio::time::interval_at(start, every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

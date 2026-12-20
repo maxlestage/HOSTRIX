@@ -2190,6 +2190,7 @@ dependencies = [
  "hostrix-github",
  "hostrix-logs",
  "hostrix-metrics",
+ "hostrix-monitor",
  "hostrix-permissions",
  "hostrix-release",
  "hostrix-rollback",
@@ -2563,7 +2564,20 @@ dependencies = [
 name = "hostrix-monitor"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "hostrix-backup",
  "hostrix-core",
+ "hostrix-database",
+ "hostrix-events",
+ "hostrix-metrics",
+ "hostrix-release",
+ "hostrix-runtime",
+ "hostrix-supervisor",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2882,6 +2896,7 @@ dependencies = [
  "hostrix-github",
  "hostrix-logs",
  "hostrix-metrics",
+ "hostrix-monitor",
  "hostrix-native",
  "hostrix-network",
  "hostrix-process",
