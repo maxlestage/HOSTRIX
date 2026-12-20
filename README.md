@@ -80,9 +80,30 @@ hostrix/
 ├── templates/                # deployable templates
 ├── tests/                    # workspace / integration tests
 ├── docs/                     # documentation (see docs/ARCHITECTURE.md)
+├── packaging/
+│   └── hostrixd.service      # systemd service
 └── scripts/
-    └── install-ovh-vps.sh    # VPS provisioning script
+    ├── install.sh            # one-command installer (Debian 13, Ubuntu 26.04)
+    ├── package.sh            # the archive install.sh installs
+    └── test-install.sh       # install.sh in Debian and Ubuntu containers
 ```
+
+## Installing on a server
+
+On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64), as root:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \
+  | HOSTRIX_EMAIL=you@example.com HOSTRIX_DOCKER=1 bash
+```
+
+It downloads the latest release and checks it against its SHA256SUMS, creates
+the system user `hostrix`, writes `/etc/hostrix/hostrix.toml` (kept on later
+runs, which upgrade), creates the owner account (the password is asked) and
+starts the `hostrixd` systemd service. The dashboard is then reached through an
+SSH tunnel: `ssh -L 7070:127.0.0.1:7070 root@server`, then
+http://127.0.0.1:7070/. The settings are listed at the top of
+[`scripts/install.sh`](scripts/install.sh).
 
 ## Getting started
 

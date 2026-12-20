@@ -4,7 +4,9 @@
 #
 # - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, then the
 #   release binaries (hostrixd, hostrix-agent) for Linux x86_64, and the
-#   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh);
+#   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh), then
+#   the archive of scripts/package.sh, installed by scripts/install.sh in
+#   Debian 13 and Ubuntu 26.04 containers (scripts/test-install.sh);
 # - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
 #   site in Chromium at phone and desktop widths (no horizontal scrolling, no
 #   console error); then the static export for GitHub Pages, through Chromium too;
@@ -80,13 +82,17 @@ jobs:
           version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
           ./scripts/build-dashboard.sh
+      - name: Installer (shellcheck, Debian 13, Ubuntu 26.04)
+        run: |
+          shellcheck scripts/*.sh
+          ./scripts/package.sh
+          ./scripts/test-install.sh
       - uses: actions/upload-artifact@v7
         with:
           name: hostrix-linux-x86_64
           path: |
-            target/release/hostrixd
-            target/release/hostrix-agent
-            dist/dashboard
+            dist/hostrix-linux-x86_64.tar.gz
+            dist/SHA256SUMS
           retention-days: 7
 
   test:
