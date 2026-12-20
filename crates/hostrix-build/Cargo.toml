@@ -6,10 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-build: Build orchestration and lifecycle"
+description = "HOSTRIX build engine: a pipeline of steps, the live log, the duration of each step"
 
 [dependencies]
 hostrix-core = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

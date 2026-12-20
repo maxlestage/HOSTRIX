@@ -1,17 +1,23 @@
 //! # Hostrix hostrix-build
 //!
-//! Build orchestration and lifecycle
+//! The build engine: a build is a [`Pipeline`] of steps (fetch the code,
+//! install the runtimes, restore the dependencies, build, package…) run in
+//! order, each reporting its state and its duration, all writing to the
+//! live [`BuildLog`] of the build.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - [`pipeline`]: the steps, their reports, the cancellation;
+//! - [`log`]: the live log (file, events, tail, secrets hidden);
+//! - [`command`]: the step running a shell command, with a time limit.
 
-use hostrix_core::prelude::HostrixResult;
+pub mod command;
+pub mod log;
+pub mod pipeline;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-build";
+pub use command::CommandStep;
+pub use log::BuildLog;
+pub use pipeline::{
+    BuildReport, BuildStatus, Cancel, Pipeline, Step, StepContext, StepOutcome, StepReport,
+};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
-}
+#[cfg(test)]
+mod tests;
