@@ -63,6 +63,8 @@ restores one by hand.
 - Every change is written in an **audit log** chained by hashes: an entry
   changed or removed is detected at startup ("audit log intact"). Read it with
   `GET /v1/audit`.
+- Each build is limited in processor, memory and processes (a cgroup of its own,
+  delegated by systemd to hostrixd) and in what it writes (`[builds]`).
 - Each build command runs in a sandbox (bubblewrap, installed with
   HOSTRIX): namespaces of its own, a read-only system where the data and the
   configuration of HOSTRIX are hidden, no capability, 44 dangerous system

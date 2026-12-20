@@ -51,7 +51,9 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `max_parallel` | `2` | Constructions simultanées |
 | `timeout_secs` | `1800` | Construction la plus longue |
-| `memory_mib` | `4096` | Mémoire d'une construction |
+| `memory_mib` | `4096` | Mémoire d'une construction ; au-delà, elle est arrêtée et le journal le dit |
+| `cpu_millis` | tous | Processeur d'une construction, en millièmes de CPU (`1500` : un et demi) |
+| `disk_mib` | `10240` | Ce qu'une construction peut écrire dans son dossier ; au-delà, elle est arrêtée |
 | `sandbox` | `true` | Lancer les commandes de construction dans un bac à sable (bubblewrap) : voir [Exploitation](operations.md#utilisateurs-et-sécurité) |
 | `network` | `open` | `open` : le réseau du serveur, pour télécharger les dépendances ; `none` : coupé |
 

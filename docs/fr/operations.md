@@ -67,6 +67,8 @@ dossier de base vide est restauré depuis eux au démarrage.
 - Chaque changement est écrit dans un **journal d'audit** chaîné par
   empreintes : une entrée modifiée ou supprimée est détectée au démarrage
   (« audit log intact »). Lisez-le avec `GET /v1/audit`.
+- Chaque construction est limitée en processeur, mémoire et processus (un
+  cgroup à elle, délégué par systemd à hostrixd) et en écriture (`[builds]`).
 - Chaque commande de construction tourne dans un bac à sable (bubblewrap,
   installé avec HOSTRIX) : espaces de noms à elle, un système en lecture seule
   où les données et la configuration de HOSTRIX sont cachées, aucune capacité,

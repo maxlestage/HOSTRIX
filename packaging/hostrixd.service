@@ -25,6 +25,9 @@ Restart=on-failure
 RestartSec=2
 TimeoutStopSec=60
 KillMode=mixed
+# The cgroup of the service is handed to hostrixd: it limits each build in a
+# cgroup of its own (processor, memory, processes), without any privilege.
+Delegate=cpu memory pids
 LimitNOFILE=65536
 
 # No privilege at all: neither for it nor for the applications it starts.

@@ -51,7 +51,9 @@ file works. The commented example is
 | --- | --- | --- |
 | `max_parallel` | `2` | Builds at once |
 | `timeout_secs` | `1800` | Longest build |
-| `memory_mib` | `4096` | Memory of a build |
+| `memory_mib` | `4096` | Memory of a build; past it, it is stopped and the log says so |
+| `cpu_millis` | all | Processor of a build, in thousandths of a CPU (`1500`: one and a half) |
+| `disk_mib` | `10240` | What a build may write in its folder; past it, it is stopped |
 | `sandbox` | `true` | Run the build commands in a sandbox (bubblewrap): see [Operations](operations.md#users-and-security) |
 | `network` | `open` | `open`: the network of the server, to download dependencies; `none`: cut |
 

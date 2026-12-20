@@ -53,7 +53,9 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `max_parallel` | `2` | Construcciones simultáneas |
 | `timeout_secs` | `1800` | Construcción más larga |
-| `memory_mib` | `4096` | Memoria de una construcción |
+| `memory_mib` | `4096` | Memoria de una construcción; por encima, se detiene y el registro lo dice |
+| `cpu_millis` | todos | Procesador de una construcción, en milésimas de CPU (`1500`: uno y medio) |
+| `disk_mib` | `10240` | Lo que una construcción puede escribir en su carpeta; por encima, se detiene |
 | `sandbox` | `true` | Ejecutar las órdenes de construcción en un entorno aislado (bubblewrap): vea [Operaciones](operations.md#usuarios-y-seguridad) |
 | `network` | `open` | `open`: la red del servidor, para descargar dependencias; `none`: cortada |
 
