@@ -14,7 +14,6 @@ path = "src/main.rs"
 
 [dependencies]
 hostrix-core = { workspace = true }
-hostrix-runtime = { workspace = true }
 
 clap = { workspace = true }
 tokio = { workspace = true }
