@@ -1,6 +1,7 @@
-//! `hostrixd`, the HOSTRIX daemon: it reads its configuration, starts the event
-//! bus, the task queue and the scheduler, then runs until SIGTERM or Ctrl-C and
-//! stops cleanly, letting the running tasks finish.
+//! `hostrixd`, the HOSTRIX daemon: it reads its configuration, opens the
+//! database, starts the event bus, the task queue, the scheduler and the API,
+//! then runs until SIGTERM or Ctrl-C and stops cleanly, letting the running
+//! tasks finish.
 //!
 //! ```text
 //! hostrixd                        # /etc/hostrix/hostrix.toml, if it exists
@@ -15,6 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
+use hostrix_api::ApiState;
 use hostrix_config::{HostrixConfig, LogFormat};
 use hostrix_core::prelude::*;
 use hostrix_database::audit::{Actor, AuditHead, NewEntry};
@@ -205,7 +207,16 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let resumed = tasks.start()?;
     let scheduler = Arc::new(Scheduler::new(Arc::clone(&clock)));
     let (stop, stopped) = watch::channel(false);
+    let mut api_stopped = stopped.clone();
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped));
+
+    let mut api_state = ApiState::new(stores.clone());
+    api_state.public_url = config.api.public_url.clone();
+    let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
+    let api_addr = server.local_addr();
+    let api = tokio::spawn(server.with_graceful_shutdown(async move {
+        let _ = api_stopped.wait_for(|stopped| *stopped).await;
+    }));
 
     events.publish(Event::new(
         clock.as_ref(),
@@ -218,7 +229,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     tracing::info!(
         version = hostrix_core::version(),
         data_dir = %paths.data_dir.display(),
-        api = %config.api.listen,
+        api = %api_addr,
         database = %paths.database().display(),
         migrations = ?migrated,
         resumed_tasks = resumed,
@@ -228,6 +239,11 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let signal = shutdown_signal().await?;
     tracing::info!(signal, "stopping: the running tasks finish first");
     stop.send_replace(true);
+    match api.await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!(error = %e, "the API stopped on an error"),
+        Err(e) => tracing::error!(error = %e, "the API stopped"),
+    }
     tasks.shutdown().await;
     let _ = scheduling.await;
     stores

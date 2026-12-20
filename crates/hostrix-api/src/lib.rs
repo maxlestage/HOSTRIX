@@ -1,17 +1,266 @@
-//! # Hostrix hostrix-api
+//! # HOSTRIX API
 //!
-//! REST/HTTP API surface, routes and handlers
+//! The HTTP API of `hostrixd`, served by Paquets (vitesse behind the securite
+//! shield tuned for JSON APIs: request ids, body limit, rate limit, WAF,
+//! security headers).
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - `GET /health`: whether `hostrixd` and its database answer (no version, for probes).
+//! - `GET /v1/info`: the version of HOSTRIX and of the API, and the uptime.
+//!
+//! The routes are versioned (`/v1/…`); a version this HOSTRIX does not serve
+//! gets a `404` that lists the versions it serves. Every error is a Problem
+//! Details document (RFC 9457, `application/problem+json`) with a stable
+//! `code` member (`not_found`, `conflict`…), and every response carries the
+//! `Hostrix-Api-Version` header.
+//!
+//! ```
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> hostrix_core::HostrixResult<()> {
+//! # use std::sync::Arc;
+//! # use hostrix_core::prelude::*;
+//! # use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
+//! # let dir = tempfile::tempdir()?;
+//! # let db = Database::open(DatabaseOptions::new(dir.path().join("db"), dir.path().join("key")))?;
+//! # migrations::migrate(&db).await?;
+//! # let stores = Stores::new(Arc::new(db), Arc::new(SystemClock));
+//! use hostrix_api::{ApiState, app};
+//!
+//! let client = paquets::test::TestClient::new(app(ApiState::new(stores)));
+//! let res = client.get("/v1/info").await;
+//! assert_eq!(res.status(), 200);
+//! assert_eq!(res.json::<serde_json::Value>()["api"]["version"], "v1");
+//! # Ok(()) }
+//! ```
 
-use hostrix_core::prelude::HostrixResult;
+use std::net::SocketAddr;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-api";
+use hostrix_core::prelude::*;
+use hostrix_database::stores::Stores;
+use paquets::securite::{ClientIpSource, ShieldBuilder};
+use paquets::vitesse::problem::Problem;
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response, Server};
+use serde::Serialize;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The version of the API served by this HOSTRIX.
+pub const API_VERSION: &str = "v1";
+
+/// Every version of the API this HOSTRIX serves, oldest first.
+pub const SUPPORTED_VERSIONS: &[&str] = &["v1"];
+
+/// The header that says which version of the API answered.
+pub const VERSION_HEADER: &str = "hostrix-api-version";
+
+/// What the handlers share.
+#[derive(Debug, Clone)]
+pub struct ApiState {
+    /// The data.
+    pub stores: Stores,
+    /// When `hostrixd` started.
+    pub started_at: Timestamp,
+    /// The address the API is reached at from outside, if known.
+    pub public_url: Option<String>,
 }
+
+impl ApiState {
+    /// The state over `stores`, started now.
+    pub fn new(stores: Stores) -> Self {
+        let started_at = stores.now();
+        Self {
+            stores,
+            started_at,
+            public_url: None,
+        }
+    }
+}
+
+/// A HOSTRIX error, answered as Problem Details.
+#[derive(Debug)]
+pub struct ApiError(pub HostrixError);
+
+impl From<HostrixError> for ApiError {
+    fn from(e: HostrixError) -> Self {
+        Self(e)
+    }
+}
+
+/// The `code` of an HTTP status that no HOSTRIX error chose (404 of the
+/// router, 405, 413 of the shield…).
+pub fn code_for_status(status: u16) -> &'static str {
+    match status {
+        400 | 422 => "invalid_input",
+        401 => "unauthenticated",
+        403 => "permission_denied",
+        404 => "not_found",
+        405 => "method_not_allowed",
+        409 => "conflict",
+        413 => "payload_too_large",
+        415 => "unsupported_media_type",
+        429 => "limit_exceeded",
+        501 => "not_implemented",
+        503 => "unavailable",
+        504 => "timeout",
+        _ if status >= 500 => "internal",
+        _ => "error",
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let kind = self.0.kind();
+        let status = kind.http_status();
+        // The details of an internal error stay in the logs.
+        let detail =
+            if status >= 500 && kind != ErrorKind::Unavailable && kind != ErrorKind::NotImplemented
+            {
+                tracing::error!(error = %self.0, "internal error in the API");
+                "an internal error occurred; it is in the logs of hostrixd".to_string()
+            } else {
+                self.0.to_string()
+            };
+        Problem::new(status)
+            .detail(detail)
+            .extension("code", kind.code())
+            .extension("retryable", kind.is_retryable())
+            .into_response()
+    }
+}
+
+/// The result of a handler.
+pub type ApiResult<T> = Result<Json<T>, ApiError>;
+
+fn state(req: &Request) -> &'static ApiState {
+    req.state::<ApiState>()
+}
+
+/// What `GET /health` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Health {
+    /// `ok` or `degraded`.
+    pub status: &'static str,
+    /// `ok`, or why the database does not answer.
+    pub database: String,
+}
+
+async fn health(req: Request) -> Response {
+    let state = state(&req);
+    match state.stores.database().tables().await {
+        Ok(_) => Json(Health {
+            status: "ok",
+            database: "ok".into(),
+        })
+        .into_response(),
+        Err(e) => {
+            tracing::warn!(error = %e, "health: the database does not answer");
+            (
+                503,
+                Json(Health {
+                    status: "degraded",
+                    database: e.to_string(),
+                }),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// What `GET /v1/info` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Info {
+    /// `HOSTRIX`.
+    pub name: &'static str,
+    /// The version of HOSTRIX.
+    pub version: &'static str,
+    /// The versions of the API.
+    pub api: ApiVersions,
+    /// When `hostrixd` started.
+    pub started_at: Timestamp,
+    /// Seconds since then.
+    pub uptime_secs: i64,
+    /// The address of the API from outside, if known.
+    pub public_url: Option<String>,
+}
+
+/// The versions of the API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApiVersions {
+    /// The current one.
+    pub version: &'static str,
+    /// Every one served.
+    pub supported: &'static [&'static str],
+}
+
+async fn info(req: Request) -> ApiResult<Info> {
+    let state = state(&req);
+    let now = state.stores.now();
+    Ok(Json(Info {
+        name: "HOSTRIX",
+        version: hostrix_core::version(),
+        api: ApiVersions {
+            version: API_VERSION,
+            supported: SUPPORTED_VERSIONS,
+        },
+        started_at: state.started_at,
+        uptime_secs: (now - state.started_at).num_seconds().max(0),
+        public_url: state.public_url.clone(),
+    }))
+}
+
+/// The version in a path (`/v2/apps` → `v2`), if it starts with one.
+fn path_version(path: &str) -> Option<&str> {
+    let first = path.trim_start_matches('/').split('/').next()?;
+    let digits = first.strip_prefix('v')?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(first)
+}
+
+async fn not_found(req: Request) -> Response {
+    let path = req.path().to_string();
+    match path_version(&path) {
+        Some(version) if !SUPPORTED_VERSIONS.contains(&version) => Problem::new(404)
+            .detail(format!(
+                "this HOSTRIX does not serve the API {version}; it serves {}",
+                SUPPORTED_VERSIONS.join(", ")
+            ))
+            .extension("code", "unsupported_version")
+            .extension("supported", SUPPORTED_VERSIONS.to_vec())
+            .instance(path)
+            .into_response(),
+        _ => Problem::new(404)
+            .detail(format!("there is nothing at {path}"))
+            .extension("code", "not_found")
+            .instance(path)
+            .into_response(),
+    }
+}
+
+/// The application: the routes, the shield and the error format.
+pub fn app(state: ApiState) -> App {
+    let mut app = App::new();
+    app.state(state);
+    // Behind the proxy of HOSTRIX the peer is the proxy itself; the client
+    // address will come from it (phase 7).
+    app.middleware(ShieldBuilder::api().client_ip(ClientIpSource::Peer).build());
+    app.problem_details_with(|err, problem| {
+        problem.extension("code", code_for_status(err.status().as_u16()))
+    });
+    app.on_response(|res| {
+        if let Ok(value) = API_VERSION.parse() {
+            res.headers_mut().insert(VERSION_HEADER, value);
+        }
+    });
+    app.get("/health", health);
+    app.get("/v1/info", info);
+    app.fallback(not_found);
+    app
+}
+
+/// Opens the port of the API: serve it with
+/// [`Server::with_graceful_shutdown`], and read the port actually opened
+/// with [`Server::local_addr`].
+pub async fn bind(app: App, addr: SocketAddr) -> HostrixResult<Server> {
+    app.bind(addr).await.map_err(|e| {
+        HostrixError::from(e).context(format!("opening the port of the API on {addr}"))
+    })
+}
+
+#[cfg(test)]
+mod tests;
