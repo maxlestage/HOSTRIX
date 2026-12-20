@@ -42,6 +42,12 @@ upstream_timeout_secs = 60
 max_parallel = 2
 timeout_secs = 1800
 memory_mib = 4096
+# The processor of a build, in thousandths of a CPU (1500: one and a half);
+# all of them when not given. Processor, memory and processes are limited in
+# the cgroup systemd hands to hostrixd (Delegate= in its unit).
+# cpu_millis = 2000
+# What a build may write in its folder (MiB); past it, it is stopped.
+disk_mib = 10240
 # The commands of builds run in a sandbox (bubblewrap): namespaces of their
 # own, read-only system, the data and configuration of HOSTRIX hidden, no
 # capability, dangerous system calls refused.

@@ -493,3 +493,168 @@ async fn without_bubblewrap_the_log_says_so() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn the_own_cgroup_is_read_from_proc() {
+    let mount = Path::new("/sys/fs/cgroup");
+    assert_eq!(
+        own_cgroup("0::/system.slice/hostrixd.service\n", mount),
+        Some(mount.join("system.slice/hostrixd.service"))
+    );
+    assert_eq!(own_cgroup("0::/\n", mount), None, "the root is nobody's");
+    assert_eq!(
+        own_cgroup("12:pids:/user.slice\n1:name=systemd:/\n", mount),
+        None,
+        "cgroups v1"
+    );
+}
+
+#[test]
+fn a_delegated_cgroup_is_taken_over() {
+    let own = fake_cgroups("cpuset cpu io memory pids\n");
+    std::fs::write(own.path().join("cgroup.procs"), "100\n200\n").unwrap();
+    let delegated = Delegated::take(own.path(), &[42]).unwrap();
+    assert_eq!(delegated.root(), own.path());
+    // The processes moved into the child (the last written, in this fake).
+    let moved = std::fs::read_to_string(own.path().join("hostrixd/cgroup.procs")).unwrap();
+    assert_eq!(moved, "200");
+    assert_eq!(
+        std::fs::read_to_string(own.path().join("cgroup.subtree_control")).unwrap(),
+        "+cpu +memory +pids"
+    );
+
+    // Not delegated: said so.
+    let bare = fake_cgroups("io\n");
+    let error = Delegated::take(bare.path(), &[42]).unwrap_err().to_string();
+    assert!(
+        error.contains("cpu, memory, pids are not delegated"),
+        "{error}"
+    );
+    assert!(error.contains("Delegate=yes"), "{error}");
+}
+
+#[tokio::test]
+async fn a_build_that_writes_too_much_is_stopped_and_told_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let jailer = Jailer::new(None).with_disk_limit(1);
+    let started = std::time::Instant::now();
+    let (report, lines) = jailed(
+        jailer,
+        dir.path(),
+        "dd if=/dev/zero of=big bs=1M count=20 2>/dev/null; sleep 30",
+        Cancel::default(),
+    )
+    .await;
+    assert_eq!(report.status, BuildStatus::Failed);
+    let error = report.error.unwrap_or_default();
+    assert!(
+        error.contains("wrote more than 1 MiB in its folder"),
+        "{error}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "stopped at once"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("at most 1 MiB written in its folder")),
+        "{lines:?}"
+    );
+    // A sparse file counts for what it holds.
+    std::fs::remove_file(dir.path().join("big")).unwrap();
+    let file = std::fs::File::create(dir.path().join("sparse")).unwrap();
+    file.set_len(100 * 1024 * 1024).unwrap();
+    assert!(disk_usage(dir.path()) < 1024 * 1024);
+}
+
+#[tokio::test]
+async fn a_build_out_of_memory_is_told_so() {
+    let root = fake_cgroups("cpuset cpu io memory hugetlb pids rdma misc\n");
+    let dir = tempfile::tempdir().unwrap();
+    let limits = Limits {
+        memory_mib: Some(512),
+        ..Limits::default()
+    };
+    let jailer = Jailer::new(None).with_cgroups(root.path(), limits);
+    let build = BuildId::new();
+    let isolation = jailer.confine(build, dir.path()).unwrap();
+    assert!(
+        isolation
+            .notes()
+            .iter()
+            .any(|n| n.contains("512 MiB of memory")),
+        "{:?}",
+        isolation.notes()
+    );
+    assert_eq!(isolation.failure(), None);
+    let cgroup = root.path().join("builds").join(build.to_string());
+    std::fs::write(
+        cgroup.join("memory.events"),
+        "low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\n",
+    )
+    .unwrap();
+    assert_eq!(
+        isolation.failure().as_deref(),
+        Some("the build ran out of memory (512 MiB) (builds.memory_mib)")
+    );
+}
+
+/// The limits for real, in a cgroup delegated by systemd as in production:
+/// run in the CI by `systemd-run -p Delegate=yes` (`CGROUP_DELEGATED`);
+/// skipped elsewhere.
+#[tokio::test]
+async fn delegated_limits_hold_for_real() {
+    if std::env::var_os("CGROUP_DELEGATED").is_none() {
+        eprintln!("skipped: not in a cgroup delegated by systemd");
+        return;
+    }
+    let delegated = Delegated::detect().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let limits = Limits {
+        cpu_millis: Some(500),
+        memory_mib: Some(64),
+        pids: 32,
+        timeout: Duration::from_secs(60),
+    };
+    let jailer = || Jailer::new(None).with_cgroups(delegated.root(), limits);
+
+    // Memory: past 64 MiB, the kernel stops it, and the log says why.
+    let (report, lines) = jailed(
+        jailer(),
+        dir.path(),
+        "python3 -c 'x = bytearray(300 * 1024 * 1024); print(len(x))'",
+        Cancel::default(),
+    )
+    .await;
+    assert_eq!(report.status, BuildStatus::Failed, "{lines:?}");
+    let error = report.error.unwrap_or_default();
+    assert!(
+        error.contains("ran out of memory (64 MiB)"),
+        "{error}\n{lines:?}"
+    );
+
+    // Processes: no more than 32 at once.
+    let (report, lines) = jailed(
+        jailer(),
+        dir.path(),
+        "for i in $(seq 1 100); do sleep 5 & done; wait",
+        Cancel::default(),
+    )
+    .await;
+    assert_eq!(report.status, BuildStatus::Failed, "{lines:?}");
+
+    // Within the limits, a build goes well; its cgroup is gone after.
+    let (report, lines) = jailed(jailer(), dir.path(), "echo fine", Cancel::default()).await;
+    assert_eq!(report.status, BuildStatus::Succeeded, "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("limits: 0.50 CPU, 64 MiB of memory, 32 processes")),
+        "{lines:?}"
+    );
+    let left: Vec<_> = std::fs::read_dir(delegated.root().join("builds"))
+        .unwrap()
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}

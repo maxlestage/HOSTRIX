@@ -65,6 +65,8 @@ carpeta de base vacía se restaura desde ellas al arrancar.
 - Cada cambio se escribe en un **registro de auditoría** encadenado por
   huellas: una entrada modificada o borrada se detecta al arrancar
   («audit log intact»). Léalo con `GET /v1/audit`.
+- Cada construcción está limitada en procesador, memoria y procesos (un cgroup
+  propio, delegado por systemd a hostrixd) y en escritura (`[builds]`).
 - Cada orden de construcción corre en un entorno aislado (bubblewrap,
   instalado con HOSTRIX): espacios de nombres propios, un sistema de solo
   lectura donde los datos y la configuración de HOSTRIX están ocultos, ninguna

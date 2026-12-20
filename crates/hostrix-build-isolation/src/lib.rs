@@ -194,6 +194,62 @@ pub struct Confinement {
     jail: Option<Jail>,
     notes: Vec<String>,
     group: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+    disk: Option<DiskLimit>,
+    watchdog: std::sync::Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    exceeded: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The most a build may write in its folder.
+#[derive(Debug, Clone)]
+struct DiskLimit {
+    dir: PathBuf,
+    bytes: u64,
+}
+
+/// What `dir` takes on the disk, in bytes (its blocks: a sparse file counts
+/// for what it really holds), without following links.
+pub fn disk_usage(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        #[cfg(unix)]
+        {
+            total += std::os::unix::fs::MetadataExt::blocks(&meta) * 512;
+        }
+        #[cfg(not(unix))]
+        {
+            total += meta.len();
+        }
+        if meta.is_dir()
+            && let Ok(entries) = std::fs::read_dir(&path)
+        {
+            pending.extend(entries.filter_map(Result::ok).map(|e| e.path()));
+        }
+    }
+    total
+}
+
+/// How often the folder of a build is measured.
+const DISK_EVERY: Duration = Duration::from_millis(500);
+
+impl Confinement {
+    /// Whether the build was out of memory (the kernel killed in its cgroup).
+    fn out_of_memory(&self) -> bool {
+        self.cgroup.as_ref().is_some_and(|cgroup| {
+            std::fs::read_to_string(cgroup.path().join("memory.events"))
+                .ok()
+                .and_then(|events| {
+                    events.lines().find_map(|line| {
+                        line.strip_prefix("oom_kill ")
+                            .and_then(|n| n.trim().parse::<u64>().ok())
+                    })
+                })
+                .is_some_and(|kills| kills > 0)
+        })
+    }
 }
 
 impl Confinement {
@@ -222,9 +278,42 @@ impl Isolation for Confinement {
     }
 
     fn release(&self) {
+        if let Some(watchdog) = self
+            .watchdog
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            watchdog.abort();
+        }
         if let Some(cgroup) = &self.cgroup {
             let _ = cgroup.remove();
         }
+    }
+
+    fn failure(&self) -> Option<String> {
+        if self.exceeded.load(std::sync::atomic::Ordering::SeqCst)
+            && let Some(disk) = &self.disk
+        {
+            return Some(format!(
+                "the build wrote more than {} MiB in its folder (builds.disk_mib)",
+                disk.bytes / (1024 * 1024)
+            ));
+        }
+        if self.out_of_memory() {
+            let limit = self
+                .cgroup
+                .as_ref()
+                .and_then(|c| std::fs::read_to_string(c.path().join("memory.max")).ok())
+                .and_then(|m| m.trim().parse::<u64>().ok())
+                .map_or_else(String::new, |bytes| {
+                    format!(" ({} MiB)", bytes / (1024 * 1024))
+                });
+            return Some(format!(
+                "the build ran out of memory{limit} (builds.memory_mib)"
+            ));
+        }
+        None
     }
 
     fn configure(&self, command: &mut tokio::process::Command) -> HostrixResult<()> {
@@ -258,6 +347,31 @@ impl Isolation for Confinement {
             .group
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pid);
+        // The folder measured while the command runs; past the limit, it
+        // is stopped.
+        if let Some(disk) = self.disk.clone()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let me = self.clone();
+            let watchdog = runtime.spawn(async move {
+                loop {
+                    tokio::time::sleep(DISK_EVERY).await;
+                    let dir = disk.dir.clone();
+                    let used = tokio::task::spawn_blocking(move || disk_usage(&dir))
+                        .await
+                        .unwrap_or(0);
+                    if used > disk.bytes {
+                        me.exceeded.store(true, std::sync::atomic::Ordering::SeqCst);
+                        me.kill_all();
+                        return;
+                    }
+                }
+            });
+            *self
+                .watchdog
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watchdog);
+        }
         match &self.cgroup {
             Some(cgroup) => cgroup.attach(pid),
             None => Ok(()),
@@ -414,6 +528,9 @@ impl Sandbox {
                 jail: None,
                 notes: Vec::new(),
                 group: std::sync::Arc::default(),
+                disk: None,
+                watchdog: std::sync::Arc::default(),
+                exceeded: std::sync::Arc::default(),
             },
             notes,
         })
@@ -427,6 +544,7 @@ pub struct Jailer {
     jail: Option<Jail>,
     cgroups: Option<PathBuf>,
     limits: Limits,
+    disk_mib: Option<u64>,
 }
 
 impl Jailer {
@@ -436,7 +554,14 @@ impl Jailer {
             jail,
             cgroups: None,
             limits: Limits::default(),
+            disk_mib: None,
         }
+    }
+
+    /// The same, a build stopped once its folder holds more than `mib`.
+    pub fn with_disk_limit(mut self, mib: u64) -> Self {
+        self.disk_mib = Some(mib);
+        self
     }
 
     /// The same, each command in a cgroup under `root` with `limits`.
@@ -448,7 +573,7 @@ impl Jailer {
 }
 
 impl Confiner for Jailer {
-    fn confine(&self, build: BuildId, _dir: &Path) -> HostrixResult<std::sync::Arc<dyn Isolation>> {
+    fn confine(&self, build: BuildId, dir: &Path) -> HostrixResult<std::sync::Arc<dyn Isolation>> {
         let mut notes = match &self.jail {
             Some(jail) => jail.notes(),
             None => vec!["sandbox: none (install bubblewrap: apt install bubblewrap)".to_owned()],
@@ -456,27 +581,63 @@ impl Confiner for Jailer {
         let cgroup = match &self.cgroups {
             Some(root) if Cgroup::available(root) => {
                 match Cgroup::create(root, build, &self.limits) {
-                    Ok(cgroup) => Some(cgroup),
+                    Ok(cgroup) => {
+                        notes.push(format!(
+                            "limits: {}, {}, {} processes",
+                            self.limits
+                                .cpu_millis
+                                .map_or("all the CPUs".to_owned(), |m| {
+                                    format!("{:.2} CPU", f64::from(m) / 1000.0)
+                                }),
+                            self.limits
+                                .memory_mib
+                                .map_or("all the memory".to_owned(), |m| format!(
+                                    "{m} MiB of memory"
+                                )),
+                            self.limits.pids
+                        ));
+                        Some(cgroup)
+                    }
                     Err(error) => {
                         notes.push(format!("the limits do not apply: {error}"));
                         None
                     }
                 }
             }
-            _ => None,
+            Some(_) => {
+                notes.push("limits: none (cgroups v2 not available)".to_owned());
+                None
+            }
+            None => {
+                notes
+                    .push("limits: none (Delegate=yes missing in the unit of hostrixd)".to_owned());
+                None
+            }
         };
+        let disk = self.disk_mib.map(|mib| {
+            notes.push(format!("at most {mib} MiB written in its folder"));
+            DiskLimit {
+                dir: dir.to_path_buf(),
+                bytes: mib * 1024 * 1024,
+            }
+        });
         Ok(std::sync::Arc::new(Confinement {
             user: None,
             cgroup,
             jail: self.jail.clone(),
             notes,
             group: std::sync::Arc::default(),
+            disk,
+            watchdog: std::sync::Arc::default(),
+            exceeded: std::sync::Arc::default(),
         }))
     }
 }
 
+mod delegation;
 mod jail;
 
+pub use delegation::{CGROUP_MOUNT, Delegated, own_cgroup};
 pub use jail::{DENIED, Jail, Network, seccomp_filter};
 
 #[cfg(test)]

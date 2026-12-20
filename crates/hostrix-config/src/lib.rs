@@ -254,6 +254,12 @@ pub struct Builds {
     pub timeout_secs: u32,
     /// The memory of a build, in mebibytes.
     pub memory_mib: u32,
+    /// The processor time of a build, in thousandths of a CPU (`1500`: one
+    /// and a half); none: all of them.
+    pub cpu_millis: Option<u32>,
+    /// What a build may write in its folder, in mebibytes; past it, it is
+    /// stopped.
+    pub disk_mib: u32,
     /// Whether the commands of builds run in a sandbox (bubblewrap):
     /// namespaces of their own, read-only system, HOSTRIX's data hidden, no
     /// capability, dangerous system calls refused.
@@ -269,6 +275,8 @@ impl Default for Builds {
             max_parallel: 2,
             timeout_secs: 1800,
             memory_mib: 4096,
+            cpu_millis: None,
+            disk_mib: 10240,
             sandbox: true,
             network: "open".to_owned(),
         }
@@ -918,6 +926,15 @@ impl HostrixConfig {
         if f.ban_secs == 0 || f.ban_secs > f.max_ban_secs || f.failure_window_secs == 0 {
             out.push(
                 "firewall: ban_secs and failure_window_secs must be at least 1, ban_secs at most max_ban_secs"
+                    .into(),
+            );
+        }
+        if self.builds.disk_mib < 100
+            || self.builds.memory_mib < 64
+            || self.builds.cpu_millis == Some(0)
+        {
+            out.push(
+                "builds: disk_mib at least 100, memory_mib at least 64, cpu_millis at least 1"
                     .into(),
             );
         }

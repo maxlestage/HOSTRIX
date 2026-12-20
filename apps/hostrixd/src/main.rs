@@ -444,15 +444,18 @@ fn deployer(
 /// What confines the commands of builds: bubblewrap, HOSTRIX's data and
 /// configuration hidden, the shared download caches writable.
 fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {
-    if !config.builds.sandbox {
-        tracing::warn!("builds run without a sandbox ([builds] sandbox = false)");
-        return Ok(None);
-    }
     let network = match config.builds.network.as_str() {
         "none" => hostrix_build_isolation::Network::None,
         _ => hostrix_build_isolation::Network::Open,
     };
-    let jail = match hostrix_build_isolation::Jail::find() {
+    // Without the sandbox, the limits still hold.
+    let found = if config.builds.sandbox {
+        hostrix_build_isolation::Jail::find()
+    } else {
+        tracing::warn!("builds run without a sandbox ([builds] sandbox = false)");
+        None
+    };
+    let jail = match found {
         Some(bwrap) => {
             let paths = &config.paths;
             let mut jail = hostrix_build_isolation::Jail::new(bwrap, network)?
@@ -464,13 +467,40 @@ fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_buil
             Some(jail)
         }
         None => {
-            tracing::warn!(
-                "bubblewrap is missing: builds run without a sandbox (apt install bubblewrap)"
-            );
+            if config.builds.sandbox {
+                tracing::warn!(
+                    "bubblewrap is missing: builds run without a sandbox (apt install bubblewrap)"
+                );
+            }
             None
         }
     };
-    Ok(Some(Arc::new(hostrix_build_isolation::Jailer::new(jail))))
+    let mut jailer = hostrix_build_isolation::Jailer::new(jail)
+        .with_disk_limit(u64::from(config.builds.disk_mib));
+    // The limits of processor, memory and processes: in the cgroup systemd
+    // delegated to the service (Delegate=yes), when started by systemd.
+    if std::env::var_os("INVOCATION_ID").is_some() {
+        match hostrix_build_isolation::Delegated::detect() {
+            Ok(delegated) => {
+                tracing::info!(cgroup = %delegated.root().display(), "builds limited in their cgroups");
+                jailer = jailer.with_cgroups(
+                    delegated.root(),
+                    hostrix_build_isolation::Limits {
+                        cpu_millis: config.builds.cpu_millis,
+                        memory_mib: Some(config.builds.memory_mib),
+                        pids: 4096,
+                        timeout: std::time::Duration::from_secs(u64::from(
+                            config.builds.timeout_secs,
+                        )),
+                    },
+                );
+            }
+            Err(error) => {
+                tracing::warn!(%error, "builds not limited in processor, memory and processes");
+            }
+        }
+    }
+    Ok(Some(Arc::new(jailer)))
 }
 
 fn backups(

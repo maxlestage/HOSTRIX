@@ -46,6 +46,11 @@ pub trait Isolation: Send + Sync + std::fmt::Debug {
     }
     /// Frees what confined the command, once it is over.
     fn release(&self) {}
+    /// Why the command was stopped, when its confinement stopped it (out
+    /// of memory, too much written…), in words.
+    fn failure(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Confines each command of a build when it starts: an [`Isolation`] of its
@@ -208,6 +213,10 @@ impl CommandStep {
         if status.success() {
             Ok(StepOutcome::Done)
         } else {
+            // A limit reached says so.
+            if let Some(reason) = isolation.and_then(|i| i.failure()) {
+                return Err(HostrixError::LimitExceeded(reason));
+            }
             // The project failed, not HOSTRIX.
             Err(HostrixError::invalid(match status.code() {
                 Some(code) => format!("the command failed (exit code {code})"),
