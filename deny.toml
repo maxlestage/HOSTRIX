@@ -1,0 +1,161 @@
+# cargo deny check: what HOSTRIX may depend on. Run by the CI on every push
+# (with cargo audit): a dependency with a known vulnerability, yanked, under a
+# license not listed here, or from a source not listed here, stops the build.
+
+[graph]
+# The dashboard is built for the browser too: its dependencies count.
+targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+
+[advisories]
+# RustSec: every vulnerability, unmaintained crate or yanked version is an error.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    # chrono is unmaintained (no vulnerability): HOSTRIX, but also Memoire,
+    # Nuage and croner, read and write their times with it. To be replaced by
+    # jiff in all of them together.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no vulnerability: replaced by jiff with Memoire and Nuage" },
+    # heapless 0.8 is unsound in Deque, IndexMap, Spsc, HistoryBuf, Vec's
+    # IntoIter…: rstar (through parry3d, for Active) uses its BinaryHeap only.
+    # Gone when parry3d takes rstar 0.14 (heapless 0.9.4).
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.8: rstar (through parry3d, Active) uses only binary_heap, untouched; parry3d 0.31.1 still asks for rstar 0.13" },
+]
+
+[licenses]
+version = 2
+# Permissive licenses only (and the fonts of the dashboard).
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The crates of HOSTRIX itself (not published).
+ignore = true
+
+# The libraries of the same author (Paquets, Vitesse, Memoire, Nuage, Active,
+# Securite), under the license of their author: allowed for them only.
+[[licenses.exceptions]]
+crate = "active"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "memoire-orm"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "memoire-orm-derive"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "nuage"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "paquets"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "paquets-macros"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "pratique"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "securite"
+allow = ["LicenseRef-Lestage"]
+
+[[licenses.exceptions]]
+crate = "vitesse"
+allow = ["LicenseRef-Lestage"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The libraries of the same author, at fixed commits.
+allow-git = [
+    "https://github.com/maxlestage/Paquets",
+    "https://github.com/maxlestage/Vitesse",
+    "https://github.com/maxlestage/Memoire",
+    "https://github.com/maxlestage/Nuage",
+    "https://github.com/maxlestage/Active",
+    "https://github.com/maxlestage/Securite",
+]
+
+[[licenses.clarify]]
+crate = "active"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "memoire-orm"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "memoire-orm-derive"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "nuage"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "paquets"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "paquets-macros"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "pratique"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "securite"
+expression = "LicenseRef-Lestage"
+license-files = []
+
+[[licenses.clarify]]
+crate = "vitesse"
+expression = "LicenseRef-Lestage"
+license-files = []

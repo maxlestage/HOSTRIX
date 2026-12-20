@@ -1,0 +1,26 @@
+# cargo audit: the CI fails on any advisory of RustSec, warnings included
+# (unmaintained, unsound, yanked), but those below, each explained (the same
+# as in deny.toml).
+[advisories]
+ignore = [
+    # chrono is unmaintained (no vulnerability): HOSTRIX, but also Memoire,
+    # Nuage and croner, read and write their times with it. To be replaced by
+    # jiff in all of them together.
+    "RUSTSEC-2026-0543",
+    # heapless 0.8 is unsound in Deque, IndexMap, Spsc, HistoryBuf, Vec's
+    # IntoIter…: rstar (through parry3d, for Active) uses its BinaryHeap only.
+    # Gone when parry3d takes rstar 0.14 (heapless 0.9.4).
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+]
+
+[output]
+deny = ["warnings"]
+quiet = false

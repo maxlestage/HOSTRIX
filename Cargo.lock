@@ -667,6 +667,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "command-fds"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f7cac61f94c3dde1a995a8819fa609572d309118648f02d166c21ed1bdfd977"
+dependencies = [
+ "nix",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "compression-codecs"
 version = "0.4.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2708,11 +2718,17 @@ dependencies = [
 name = "hostrix-agent"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "clap",
+ "flate2",
  "hostrix-config",
  "hostrix-core",
  "hostrix-firewall",
+ "reqwest",
+ "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "tracing",
@@ -3463,6 +3479,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "clap",
+ "command-fds",
  "hostrix-alerts",
  "hostrix-api",
  "hostrix-artifacts",
@@ -3496,6 +3513,7 @@ dependencies = [
  "hostrix-storage",
  "hostrix-supervisor",
  "hostrix-tasks",
+ "listenfd",
  "serde_json",
  "tempfile",
  "tokio",
@@ -4118,6 +4136,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "listenfd"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b87bc54a4629b4294d0b3ef041b64c40c611097a677d9dc07b2c67739fe39dba"
+dependencies = [
+ "libc",
+ "uuid",
+ "winapi",
+]
+
+[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4380,6 +4409,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
 ]
 
 [[package]]

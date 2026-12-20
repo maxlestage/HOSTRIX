@@ -50,12 +50,14 @@ hostrix-supervisor = { workspace = true }
 hostrix-tasks = { workspace = true }
 
 clap = { workspace = true }
+listenfd = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+command-fds = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

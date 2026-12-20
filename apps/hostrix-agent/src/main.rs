@@ -1,14 +1,18 @@
 //! hostrix-agent — the part of HOSTRIX that runs as root, kept small so
 //! that `hostrixd`, and the applications it starts, need no privilege.
 //!
-//! It applies the firewall of the server (`[firewall]` in `hostrix.toml`):
-//! the nftables table `inet hostrix`, then the journal of the SSH server
-//! read as it is written, the addresses failing to come in banned.
+//! - it applies the firewall of the server (`[firewall]` in `hostrix.toml`):
+//!   the nftables table `inet hostrix`, then the journal of the SSH server
+//!   read as it is written, the addresses failing to come in banned;
+//! - it updates HOSTRIX, itself included (`[updates]`, [`update`]): by
+//!   hand, or every `check_every_hours` when `auto` is on.
 //!
 //! ```text
 //! hostrix-agent --config /etc/hostrix/hostrix.toml
 //! hostrix-agent --print-firewall          # the rules it would apply, nothing applied
 //! hostrix-agent --unban 203.0.113.5       # lifts a ban (then: systemctl reload hostrix-agent)
+//! hostrix-agent --check-update            # says whether a newer release is out
+//! hostrix-agent --update                  # installs it
 //! ```
 //!
 //! `systemctl reload hostrix-agent` (SIGHUP) reads the configuration and
@@ -26,6 +30,8 @@ use hostrix_core::clock::{SharedClock, SystemClock};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_firewall::{Cidr, Firewall, GuardPolicy, NftCommand, Policy};
 use tokio::io::BufReader;
+
+mod update;
 
 /// The configuration read when none is given, if it exists.
 const DEFAULT_CONFIG: &str = "/etc/hostrix/hostrix.toml";
@@ -49,6 +55,12 @@ struct Cli {
     /// Lifts the ban of this address, and exits.
     #[arg(long)]
     unban: Option<IpAddr>,
+    /// Says whether a newer release is out, and exits.
+    #[arg(long)]
+    check_update: bool,
+    /// Installs the latest release if newer, and exits.
+    #[arg(long)]
+    update: bool,
     /// RUST_LOG-style log filter.
     #[arg(short, long, default_value = "info")]
     log: String,
@@ -95,6 +107,41 @@ fn firewall(config: &HostrixConfig, state_dir: &Path) -> HostrixResult<Firewall>
     let nft = Arc::new(NftCommand::new(&config.firewall.nft));
     Firewall::new(policy(config)?, guard_policy(config), nft, clock)?
         .with_state_file(&state_dir.join("bans.json"))
+}
+
+fn updater(
+    config: &HostrixConfig,
+    path: Option<&Path>,
+    state_dir: &Path,
+) -> HostrixResult<update::Updater> {
+    let services = Arc::new(update::Systemd::new(config.api.listen)?);
+    let config_file = path.unwrap_or(Path::new(DEFAULT_CONFIG));
+    Ok(update::Updater::new(
+        update::releases(&config.updates.url)?,
+        services,
+        update::Layout::system(state_dir),
+        hostrix_core::version(),
+        config_file,
+    )
+    .with_health_timeout(Duration::from_secs(config.updates.health_timeout_secs)))
+}
+
+/// Updates HOSTRIX every `check_every_hours` (the first look ten minutes
+/// after the start); returns once updated, for the agent to restart on its
+/// new program.
+async fn update_every(updater: update::Updater, every: Duration) {
+    tokio::time::sleep(Duration::from_secs(600).min(every)).await;
+    loop {
+        match updater.update(false).await {
+            Ok(update::Outcome::Updated { from, to }) => {
+                tracing::info!(%from, %to, "HOSTRIX updated: the agent restarts on its new program");
+                return;
+            }
+            Ok(update::Outcome::UpToDate(_)) => {}
+            Err(error) => tracing::error!(%error, "the update failed"),
+        }
+        tokio::time::sleep(every).await;
+    }
 }
 
 fn load(path: Option<&Path>) -> HostrixResult<HostrixConfig> {
@@ -145,11 +192,23 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
             tracing::info!("firewall off ([firewall] enabled = false): nothing applied");
             None
         };
+        let mut updating = if config.updates.auto {
+            let every = Duration::from_secs(u64::from(config.updates.check_every_hours) * 3600);
+            tokio::spawn(update_every(
+                updater(&config, path.as_deref(), &state_dir)?,
+                every,
+            ))
+        } else {
+            tokio::spawn(std::future::pending())
+        };
         let reload = tokio::select! {
             _ = hangup.recv() => true,
             _ = terminate.recv() => false,
             _ = tokio::signal::ctrl_c() => false,
+            // Updated: out, for systemd to start the new program.
+            _ = &mut updating => false,
         };
+        updating.abort();
         if let Some(watching) = watching {
             watching.abort();
         }
@@ -197,6 +256,25 @@ fn main() -> ExitCode {
                 "{address}: {}; then `systemctl reload hostrix-agent`",
                 if had { "ban lifted" } else { "was not banned" }
             );
+            return Ok(());
+        }
+        if cli.check_update || cli.update {
+            let config = load(path.as_deref())?;
+            let updater = updater(&config, path.as_deref(), &cli.state_dir)?;
+            if cli.check_update {
+                match updater.newer().await? {
+                    Some(version) => println!(
+                        "HOSTRIX {version} is out (this is {}): hostrix-agent --update",
+                        hostrix_core::version()
+                    ),
+                    None => println!("HOSTRIX {} is the latest", hostrix_core::version()),
+                }
+                return Ok(());
+            }
+            match updater.update(true).await? {
+                update::Outcome::Updated { from, to } => println!("HOSTRIX updated: {from} → {to}"),
+                update::Outcome::UpToDate(version) => println!("HOSTRIX {version} is the latest"),
+            }
             return Ok(());
         }
         tracing::info!(version = %hostrix_core::version(), "hostrix-agent starting");

@@ -143,7 +143,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config, path)) {
+    // Taken before any thread starts: the variables are read then removed.
+    let inherited = inherited_listeners();
+    match runtime.block_on(run(config, path, inherited)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "hostrixd stopped on an error");
@@ -707,6 +709,43 @@ async fn bind_any(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     }
 }
 
+/// The listening sockets handed over by systemd (`hostrixd.socket`, the
+/// ports of the proxy). systemd keeps them open while `hostrixd` restarts
+/// (an update): a client connecting meanwhile waits in their queue, for
+/// the next `hostrixd`, instead of being refused.
+fn inherited_listeners() -> Vec<std::net::TcpListener> {
+    let mut fds = listenfd::ListenFd::from_env();
+    (0..fds.len())
+        .filter_map(|index| match fds.take_tcp_listener(index) {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("hostrixd: socket {index} from systemd not taken: {error}");
+                None
+            }
+        })
+        .collect()
+}
+
+/// A listener on `port`: the one systemd handed over for it, or one of
+/// our own.
+async fn listener_for(
+    port: u16,
+    inherited: &mut Vec<std::net::TcpListener>,
+) -> std::io::Result<tokio::net::TcpListener> {
+    let handed = inherited
+        .iter()
+        .position(|listener| listener.local_addr().is_ok_and(|addr| addr.port() == port));
+    match handed {
+        Some(index) => {
+            let listener = inherited.swap_remove(index);
+            listener.set_nonblocking(true)?;
+            tracing::debug!(port, "listening on the socket kept by systemd");
+            tokio::net::TcpListener::from_std(listener)
+        }
+        None => bind_any(port).await,
+    }
+}
+
 /// The private key of the GitHub App, when the App is configured.
 fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
     match (&config.github.app_id, &config.github.private_key_path) {
@@ -735,7 +774,11 @@ fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Optio
     Ok(Some(app))
 }
 
-async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResult<()> {
+async fn run(
+    config: HostrixConfig,
+    config_file: Option<PathBuf>,
+    mut inherited: Vec<std::net::TcpListener>,
+) -> HostrixResult<()> {
     let paths = &config.paths;
     for dir in [
         paths.data_dir.clone(),
@@ -879,7 +922,7 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
             Err(error) => tracing::warn!(%error, "certificates not loaded"),
         }
     }
-    match bind_any(config.proxy.http_port).await {
+    match listener_for(config.proxy.http_port, &mut inherited).await {
         Ok(listener) => {
             tracing::info!(port = config.proxy.http_port, "reverse proxy listening");
             proxying.push(tokio::spawn(proxy.clone().serve(
@@ -896,7 +939,7 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
     }
     if let Some(certificates) = &certificates {
         match (
-            bind_any(config.proxy.https_port).await,
+            listener_for(config.proxy.https_port, &mut inherited).await,
             certificates.resolver().server_config(),
         ) {
             (Ok(listener), Ok(tls)) => {

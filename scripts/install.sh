@@ -7,8 +7,9 @@
 # On Debian 13 or Ubuntu 26.04 LTS (x86_64). It installs what HOSTRIX needs,
 # makes the user `hostrix`, installs hostrixd, hostrix-agent and the
 # dashboard, the configuration (/etc/hostrix/hostrix.toml, never
-# overwritten) and the services hostrixd and hostrix-agent (the firewall,
-# off until asked), then starts them. Run again, it
+# overwritten) and the services hostrixd (its ports held by systemd:
+# hostrixd.socket) and hostrix-agent (the firewall, off until asked; the
+# updates: hostrix-agent --update), then starts them. Run again, it
 # upgrades HOSTRIX and keeps everything else.
 #
 # Settings, by variables (sudo -E, or before bash: `... | sudo VAR=x bash`):
@@ -51,6 +52,7 @@ ETC="$ROOT/etc/hostrix"
 DATA="$ROOT/var/lib/hostrix"
 UNIT="$ROOT/etc/systemd/system/hostrixd.service"
 AGENT_UNIT="$ROOT/etc/systemd/system/hostrix-agent.service"
+SOCKET_UNIT="$ROOT/etc/systemd/system/hostrixd.socket"
 CONFIG=/etc/hostrix/hostrix.toml
 
 say()  { printf '\033[1;32m[hostrix]\033[0m %s\n' "$*"; }
@@ -175,6 +177,7 @@ install_files() {
     fi
   fi
   install -m 0644 "$from/hostrixd.service" "$UNIT"
+  install -m 0644 "$from/hostrixd.socket" "$SOCKET_UNIT"
   install -m 0644 "$from/hostrix-agent.service" "$AGENT_UNIT"
   chmod 0750 "$DATA"
   if real; then
@@ -237,11 +240,18 @@ start_service() {
     return 0
   fi
   systemctl daemon-reload
-  systemctl enable hostrix-agent hostrixd >/dev/null 2>&1
+  systemctl enable hostrix-agent hostrixd.socket hostrixd >/dev/null 2>&1
   # The firewall first (when on), then HOSTRIX.
   systemctl restart hostrix-agent
-  # A new version replaces the old one; a first start starts it.
-  systemctl restart hostrixd
+  if systemctl is-active --quiet hostrixd.socket; then
+    # A new version replaces the old one; the ports stay open meanwhile.
+    systemctl restart hostrixd
+  else
+    # The ports go to systemd (an older hostrixd listened on them itself).
+    systemctl stop hostrixd
+    systemctl start hostrixd.socket
+    systemctl start hostrixd
+  fi
   local listen
   listen=$(awk -F'"' '/^listen *=/{ print $2; exit }' "$ETC/hostrix.toml" 2>/dev/null)
   listen="${listen:-127.0.0.1:7070}"

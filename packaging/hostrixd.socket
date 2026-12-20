@@ -1,0 +1,23 @@
+# The ports of the proxy of HOSTRIX (80 and 443), installed by
+# scripts/install.sh into /etc/systemd/system/hostrixd.socket.
+#
+# systemd opens them and hands them to hostrixd, and keeps them open while
+# hostrixd restarts (an update): a client connecting meanwhile waits in
+# their queue for the next hostrixd, and is not refused. hostrixd needs no
+# privilege for them. With other ports in [proxy] (http_port, https_port),
+# change them here too.
+
+[Unit]
+Description=HOSTRIX: the ports of the proxy, kept open across restarts
+Documentation=https://github.com/maxlestage/HOSTRIX
+
+[Socket]
+ListenStream=80
+ListenStream=443
+BindIPv6Only=both
+Backlog=4096
+NoDelay=true
+Service=hostrixd.service
+
+[Install]
+WantedBy=sockets.target

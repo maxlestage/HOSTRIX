@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Packs HOSTRIX for scripts/install.sh: dist/hostrix-linux-x86_64.tar.gz
 # (hostrixd, hostrix-agent, the dashboard, the example configuration, the
-# systemd services) and dist/SHA256SUMS.
+# systemd units), dist/SHA256SUMS and dist/VERSION: the files of a release.
 #
 # Needs the release binaries (cargo build --release -p hostrixd -p
 # hostrix-agent) and the dashboard (scripts/build-dashboard.sh).
@@ -16,9 +16,12 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/$name"
 cp target/release/hostrixd target/release/hostrix-agent "$work/$name/"
 cp -R dist/dashboard "$work/$name/dashboard"
-cp config/hostrix.example.toml packaging/hostrixd.service packaging/hostrix-agent.service "$work/$name/"
+cp config/hostrix.example.toml packaging/hostrixd.service packaging/hostrixd.socket \
+  packaging/hostrix-agent.service "$work/$name/"
 version=$(awk -F'"' '/^version = /{ print $2; exit }' Cargo.toml)
 echo "$version" > "$work/$name/VERSION"
 tar -C "$work" -czf "dist/$name.tar.gz" "$name"
 (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
+# What hostrix-agent --update reads first.
+echo "$version" > dist/VERSION
 echo "packed dist/$name.tar.gz ($version, $(du -h "dist/$name.tar.gz" | cut -f1))"
