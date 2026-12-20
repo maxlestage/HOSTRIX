@@ -804,14 +804,20 @@ impl Deployer {
 
         // 15. Route the traffic to the new instances.
         t.begin().await?;
-        let domains: Vec<String> = self
+        // HTTPS is forced only where a certificate serves it.
+        let domains: Vec<(String, bool)> = self
             .stores
             .domains()
             .of_app(app)
             .await?
             .into_iter()
             .filter(|d| d.environment == environment)
-            .map(|d| d.hostname)
+            .map(|d| {
+                (
+                    d.hostname,
+                    d.tls == hostrix_database::models::TlsStatus::Active,
+                )
+            })
             .collect();
         let upstreams: Vec<String> = started
             .iter()
@@ -821,12 +827,12 @@ impl Deployer {
             (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
             (Some(proxy), false) => {
-                for domain in &domains {
+                for (domain, secure) in &domains {
                     let route = Route {
                         domain: domain.clone(),
                         app,
                         upstreams: upstreams.clone(),
-                        force_https: true,
+                        force_https: *secure,
                     };
                     if let Err(error) = proxy.set_route(route).await {
                         abandon(started).await;

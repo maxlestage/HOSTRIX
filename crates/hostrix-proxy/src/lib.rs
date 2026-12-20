@@ -29,8 +29,11 @@
 //! - **limits** ([`Limits`]): the size of a request body (413), the number
 //!   of connections at once, the time to send the headers (against slow
 //!   clients holding connections);
-//! - a domain whose route asks for it is redirected to HTTPS (308), except
-//!   the challenges of Let's Encrypt (`/.well-known/acme-challenge/`).
+//! - **HTTPS** ([`HttpProxy::serve_tls`]): TLS by rustls, the certificate
+//!   chosen by SNI among those of [`hostrix_ssl`], HTTP/2 or HTTP/1.1 by
+//!   ALPN; a domain whose route asks for it is redirected from HTTP to
+//!   HTTPS (308), except the challenges of Let's Encrypt
+//!   (`/.well-known/acme-challenge/`), which the proxy answers itself.
 //!
 //! An unknown domain is answered 404, an instance that cannot be reached
 //! 502, one that does not answer in time 504, with a short page.
@@ -48,6 +51,7 @@ use futures_util::TryStreamExt as _;
 use hostrix_core::model::Route;
 use hostrix_core::ports::Proxy;
 use hostrix_core::prelude::HostrixResult;
+use hostrix_ssl::Challenges;
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::combinators::BoxBody;
@@ -124,6 +128,7 @@ pub struct HttpProxy {
     limits: Limits,
     https: bool,
     requests: Arc<AtomicU64>,
+    challenges: Option<Challenges>,
 }
 
 impl std::fmt::Debug for HttpProxy {
@@ -257,7 +262,15 @@ impl HttpProxy {
             limits,
             https: false,
             requests: Arc::default(),
+            challenges: None,
         }
+    }
+
+    /// The same, answering the ACME challenges of `challenges` (on any
+    /// domain, routed or not).
+    pub fn with_challenges(mut self, challenges: Challenges) -> Self {
+        self.challenges = Some(challenges);
+        self
     }
 
     /// Its limits.
@@ -285,6 +298,17 @@ impl HttpProxy {
     }
 
     async fn forward(&self, mut request: Request<Body>, peer: SocketAddr) -> Response<Body> {
+        if let Some(challenges) = &self.challenges
+            && let Some(token) = request.uri().path().strip_prefix(ACME_CHALLENGE)
+            && let Some(answer) = challenges.answer(token)
+        {
+            let mut response = Response::new(full(answer));
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
+            return response;
+        }
         let host = request
             .uri()
             .authority()
@@ -488,11 +512,36 @@ impl HttpProxy {
         Response::from_parts(parts, StreamBody::new(stream).boxed())
     }
 
-    /// Serves the clients connecting to `listener` until `stop` turns true;
-    /// the connections under way finish first (at most `grace`).
+    /// Serves the clients connecting to `listener` in plain HTTP until
+    /// `stop` turns true; the connections under way finish first (at most
+    /// `grace`).
     pub async fn serve(
         self,
         listener: TcpListener,
+        stop: tokio::sync::watch::Receiver<bool>,
+        grace: Duration,
+    ) {
+        self.serve_on(listener, None, stop, grace).await;
+    }
+
+    /// The same over TLS, with the certificates of `config` (chosen by
+    /// SNI); the instances are told the requests came over HTTPS.
+    pub async fn serve_tls(
+        mut self,
+        listener: TcpListener,
+        config: Arc<rustls::ServerConfig>,
+        stop: tokio::sync::watch::Receiver<bool>,
+        grace: Duration,
+    ) {
+        self.https = true;
+        let acceptor = tokio_rustls::TlsAcceptor::from(config);
+        self.serve_on(listener, Some(acceptor), stop, grace).await;
+    }
+
+    async fn serve_on(
+        self,
+        listener: TcpListener,
+        tls: Option<tokio_rustls::TlsAcceptor>,
         mut stop: tokio::sync::watch::Receiver<bool>,
         grace: Duration,
     ) {
@@ -527,22 +576,56 @@ impl HttpProxy {
             };
             let _ = stream.set_nodelay(true);
             let proxy = self.clone();
-            let service = hyper::service::service_fn(move |request: Request<Incoming>| {
-                let proxy = proxy.clone();
-                async move { Ok::<_, Infallible>(proxy.handle(request, peer).await) }
-            });
-            let connection = builder
-                .serve_connection_with_upgrades(TokioIo::new(stream), service)
-                .into_owned();
-            let connection = graceful.watch(connection);
+            let builder = builder.clone();
+            let watcher = graceful.watcher();
+            let tls = tls.clone();
             tokio::spawn(async move {
-                if let Err(error) = connection.await {
-                    tracing::debug!(%error, "connection ended");
+                match tls {
+                    None => proxy.connection(&builder, watcher, stream, peer).await,
+                    Some(acceptor) => {
+                        // The handshake within the time given to headers.
+                        let handshake = tokio::time::timeout(
+                            proxy.limits.header_timeout,
+                            acceptor.accept(stream),
+                        )
+                        .await;
+                        match handshake {
+                            Ok(Ok(stream)) => {
+                                proxy.connection(&builder, watcher, stream, peer).await
+                            }
+                            Ok(Err(error)) => {
+                                tracing::debug!(%peer, %error, "TLS handshake failed")
+                            }
+                            Err(_) => tracing::debug!(%peer, "TLS handshake too slow"),
+                        }
+                    }
                 }
                 drop(slot);
             });
         }
         let _ = tokio::time::timeout(grace, graceful.shutdown()).await;
+    }
+
+    /// Serves one client connection.
+    async fn connection<I>(
+        self,
+        builder: &hyper_util::server::conn::auto::Builder<TokioExecutor>,
+        watcher: hyper_util::server::graceful::Watcher,
+        io: I,
+        peer: SocketAddr,
+    ) where
+        I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let service = hyper::service::service_fn(move |request: Request<Incoming>| {
+            let proxy = self.clone();
+            async move { Ok::<_, Infallible>(proxy.handle(request, peer).await) }
+        });
+        let connection = builder
+            .serve_connection_with_upgrades(TokioIo::new(io), service)
+            .into_owned();
+        if let Err(error) = watcher.watch(connection).await {
+            tracing::debug!(%error, "connection ended");
+        }
     }
 }
 

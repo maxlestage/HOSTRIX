@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+mod certify;
+
 use clap::Parser;
 use hostrix_api::ApiState;
 use hostrix_config::{HostrixConfig, LogFormat};
@@ -386,6 +388,15 @@ fn deployer(
     })
 }
 
+/// A listener on `port` of every address: IPv6 (and IPv4 with it), or IPv4
+/// alone.
+async fn bind_any(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    match tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port)).await {
+        Ok(listener) => Ok(listener),
+        Err(_) => tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await,
+    }
+}
+
 /// The private key of the GitHub App, when the App is configured.
 fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
     match (&config.github.app_id, &config.github.private_key_path) {
@@ -504,36 +515,65 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
     );
     api_state.secrets = Some(secrets.clone());
-    // The reverse proxy in front of the applications, on the HTTP port.
-    let proxy = hostrix_proxy::HttpProxy::new();
-    let proxying = match tokio::net::TcpListener::bind((
-        std::net::Ipv6Addr::UNSPECIFIED,
-        config.proxy.http_port,
-    ))
-    .await
-    .or(tokio::net::TcpListener::bind((
-        std::net::Ipv4Addr::UNSPECIFIED,
-        config.proxy.http_port,
-    ))
-    .await)
-    {
+    // Certificates from Let's Encrypt, once an address is given for it.
+    let certificates = config.proxy.acme_email.as_ref().map(|email| {
+        let ssl = config.paths.data_dir.join("ssl");
+        hostrix_ssl::Certificates::new(
+            hostrix_ssl::CertificateStore::new(ssl.join("certificates")),
+            Arc::new(hostrix_ssl::AcmeIssuer::new(
+                hostrix_ssl::LETS_ENCRYPT,
+                Some(email.clone()),
+                ssl.join("account.json"),
+            )),
+        )
+    });
+    // The reverse proxy in front of the applications, on the HTTP port,
+    // and on the HTTPS port once there are certificates.
+    let mut proxy = hostrix_proxy::HttpProxy::new();
+    let grace = std::time::Duration::from_secs(10);
+    let mut proxying = Vec::new();
+    if let Some(certificates) = &certificates {
+        proxy = proxy.with_challenges(certificates.challenges().clone());
+        match certificates.load_all() {
+            Ok(count) => tracing::info!(count, "certificates loaded"),
+            Err(error) => tracing::warn!(%error, "certificates not loaded"),
+        }
+    }
+    match bind_any(config.proxy.http_port).await {
         Ok(listener) => {
             tracing::info!(port = config.proxy.http_port, "reverse proxy listening");
-            Some(tokio::spawn(proxy.clone().serve(
+            proxying.push(tokio::spawn(proxy.clone().serve(
                 listener,
                 stopped.clone(),
-                std::time::Duration::from_secs(10),
-            )))
+                grace,
+            )));
         }
-        Err(error) => {
-            tracing::warn!(
-                port = config.proxy.http_port,
-                %error,
-                "the reverse proxy cannot listen: the applications answer on their local ports only"
-            );
-            None
+        Err(error) => tracing::warn!(
+            port = config.proxy.http_port,
+            %error,
+            "the reverse proxy cannot listen: the applications answer on their local ports only"
+        ),
+    }
+    if let Some(certificates) = &certificates {
+        match (
+            bind_any(config.proxy.https_port).await,
+            certificates.resolver().server_config(),
+        ) {
+            (Ok(listener), Ok(tls)) => {
+                tracing::info!(port = config.proxy.https_port, "HTTPS listening");
+                proxying.push(tokio::spawn(proxy.clone().serve_tls(
+                    listener,
+                    tls,
+                    stopped.clone(),
+                    grace,
+                )));
+            }
+            (Err(error), _) => {
+                tracing::warn!(port = config.proxy.https_port, %error, "HTTPS cannot listen");
+            }
+            (_, Err(error)) => tracing::warn!(%error, "HTTPS cannot be set up"),
         }
-    };
+    }
     // Pushes marked to deploy become running applications.
     let deployer = deployer(
         &config,
@@ -562,6 +602,22 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
             ),
             Err(error) => tracing::error!(%error, "the recovery failed"),
         }
+    });
+    // The domains of the applications that go live get their certificates;
+    // they are renewed every day.
+    let certifying = certificates.map(|certificates| {
+        certify::Certifier {
+            certificates,
+            stores: stores.clone(),
+            proxy: proxy.clone(),
+            events: events.clone(),
+            clock: Arc::clone(&clock),
+        }
+        .run(
+            &events,
+            std::time::Duration::from_secs(24 * 3600),
+            stopped.clone(),
+        )
     });
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;
@@ -605,8 +661,11 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     if let Some(supervising) = supervising {
         let _ = supervising.await;
     }
-    if let Some(proxying) = proxying {
+    for proxying in proxying {
         let _ = proxying.await;
+    }
+    if let Some(certifying) = certifying {
+        let _ = certifying.await;
     }
     stores
         .audit()

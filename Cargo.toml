@@ -74,6 +74,12 @@ http = "1.6.0"
 bytes = "1.12.2"
 async-compression = { version = "0.4.54", features = ["tokio", "gzip"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+instant-acme = "0.8.6"
+rcgen = { version = "0.14.12", default-features = false, features = ["pem", "aws_lc_rs"] }
+x509-parser = "0.18.1"
+time = "0.3.55"
 sha2 = "0.11.3"
 argon2 = "0.6.0"
 getrandom = "0.4.4"

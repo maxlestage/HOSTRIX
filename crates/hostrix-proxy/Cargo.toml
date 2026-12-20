@@ -6,10 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX reverse proxy: HTTP/1.1 and HTTP/2 (hyper), routing by domain, WebSockets, X-Forwarded headers, gzip, limits"
+description = "HOSTRIX reverse proxy: HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-ssl = { workspace = true }
 async-compression = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
@@ -18,7 +19,9 @@ http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+rustls = { workspace = true }
 tokio = { workspace = true }
+tokio-rustls = { workspace = true }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 

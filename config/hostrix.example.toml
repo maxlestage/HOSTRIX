@@ -19,7 +19,9 @@ trust_proxy = false
 [proxy]
 http_port = 80
 https_port = 443
-# The e-mail address given to Let's Encrypt.
+# The e-mail address given to Let's Encrypt. With it, every domain of an
+# application gets a certificate once live (HTTP-01 on http_port), served on
+# https_port and renewed 30 days before it expires; HTTP then redirects to HTTPS.
 # acme_email = "admin@example.com"
 # The ports given to the applications, one per instance.
 app_port_start = 41000

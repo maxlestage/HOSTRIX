@@ -720,3 +720,139 @@ async fn slow_clients_and_too_many_connections() {
     running.stop.send_replace(true);
     running.served.await.unwrap();
 }
+
+mod https {
+    use hostrix_ssl::{Issuer as _, LocalIssuer, Resolver};
+    use rustls::pki_types::pem::PemObject as _;
+    use rustls::pki_types::{CertificateDer, ServerName};
+
+    use super::*;
+
+    struct Secure {
+        running: Running,
+        connector: tokio_rustls::TlsConnector,
+        h1: tokio_rustls::TlsConnector,
+    }
+
+    async fn secure() -> Secure {
+        let authority = LocalIssuer::new().unwrap();
+        let resolver = Resolver::default();
+        let issued = authority
+            .issue("shop.example.com", &hostrix_ssl::Challenges::default())
+            .await
+            .unwrap();
+        resolver.set("shop.example.com", &issued).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let proxy = HttpProxy::new();
+        let served = tokio::spawn(proxy.clone().serve_tls(
+            listener,
+            resolver.server_config().unwrap(),
+            stopped,
+            Duration::from_secs(2),
+        ));
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(authority.root_pem().as_bytes()).unwrap())
+            .unwrap();
+        let client = |alpn: &[&[u8]]| {
+            let mut config = rustls::ClientConfig::builder_with_provider(hostrix_ssl::provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots.clone())
+                .with_no_client_auth();
+            config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+            tokio_rustls::TlsConnector::from(Arc::new(config))
+        };
+        Secure {
+            running: Running {
+                addr,
+                proxy,
+                stop,
+                served,
+            },
+            connector: client(&[b"h2", b"http/1.1"]),
+            h1: client(&[b"http/1.1"]),
+        }
+    }
+
+    #[tokio::test]
+    async fn https_by_sni_over_http2_and_http1() {
+        let one = instance("one").await;
+        let s = secure().await;
+        let mut route = route("shop.example.com", &[one]);
+        route.force_https = true;
+        s.running.proxy.set_route(route).await.unwrap();
+
+        // HTTP/2, chosen by ALPN.
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let name = ServerName::try_from("shop.example.com").unwrap();
+        let tls = s.connector.connect(name.clone(), tcp).await.unwrap();
+        assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+        let (mut sender, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(tls))
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        let request = Request::builder()
+            .uri("https://shop.example.com/headers")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        assert_eq!(response.status(), 200, "no redirect over HTTPS");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("proto=https host=shop.example.com"), "{body}");
+
+        // HTTP/1.1, for a client that offers only that.
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let tls = s.h1.connect(name, tcp).await.unwrap();
+        assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"http/1.1"[..]));
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        let request = Request::builder()
+            .uri("/")
+            .header(header::HOST, "shop.example.com")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+
+        // A name with no certificate: no handshake.
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let other = ServerName::try_from("other.example.com").unwrap();
+        assert!(s.connector.connect(other, tcp).await.is_err());
+
+        s.running.stop.send_replace(true);
+        s.running.served.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn acme_challenges_are_answered_on_http() {
+        let challenges = hostrix_ssl::Challenges::default();
+        let running = proxy(HttpProxy::new().with_challenges(challenges.clone())).await;
+        challenges.put("tok123", "tok123.thumb");
+        // Answered even for a domain not routed yet.
+        let (status, _, body) = get(
+            running.addr,
+            "new.example.com",
+            "/.well-known/acme-challenge/tok123",
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (200, "tok123.thumb"));
+        let (status, _, _) = get(
+            running.addr,
+            "new.example.com",
+            "/.well-known/acme-challenge/other",
+        )
+        .await;
+        assert_eq!(status, 404);
+        running.stop.send_replace(true);
+        running.served.await.unwrap();
+    }
+}
