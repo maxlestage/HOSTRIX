@@ -650,3 +650,42 @@ fn sizes_and_queries_read_well() {
     assert_eq!(bytes(320 * 1024 * 1024), "320 MiB");
     assert_eq!(encode("GET /pay?x=1"), "GET%20%2Fpay%3Fx%3D1");
 }
+
+/// Draws one frame `width` points wide; answers the rectangle used.
+fn frame_at(ctx: &egui::Context, dashboard: &mut Dashboard, width: f32) -> egui::Rect {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, 640.0),
+        )),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| dashboard.show(ui));
+    output.textures_delta.clear();
+    ctx.globally_used_rect()
+}
+
+#[test]
+fn made_for_fingers_and_small_screens() {
+    let fake = server();
+    signed(&fake);
+    let mut dashboard = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    Dashboard::style(&ctx);
+    let style = ctx.style_of(egui::Theme::Dark);
+    assert!(style.spacing.interact_size.y >= TOUCH);
+    assert_eq!(style.text_styles[&egui::TextStyle::Body].size, 16.0);
+    // The sign-in, then the overview, fit in 320 points: nothing sideways.
+    for _ in 0..3 {
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{used:?}");
+    }
+    dashboard.form.email = "max@example.com".into();
+    dashboard.form.password = "x".into();
+    dashboard.sign_in();
+    for _ in 0..3 {
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{used:?}");
+    }
+    assert!(dashboard.signed_in());
+}

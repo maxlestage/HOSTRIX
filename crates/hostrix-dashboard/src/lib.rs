@@ -33,6 +33,28 @@ pub mod web;
 
 pub use model::{Info, LiveDeployments};
 
+/// The least height of what a finger touches, in points.
+pub const TOUCH: f32 = 36.0;
+
+/// The sizes of the dashboard: text of 16 points, targets of at least
+/// [`TOUCH`] points high, room between them.
+fn touch(style: &mut egui::Style) {
+    use egui::{FontId, TextStyle};
+    style.text_styles = [
+        (TextStyle::Small, FontId::proportional(13.0)),
+        (TextStyle::Body, FontId::proportional(16.0)),
+        (TextStyle::Button, FontId::proportional(16.0)),
+        (TextStyle::Heading, FontId::proportional(22.0)),
+        (TextStyle::Monospace, FontId::monospace(14.0)),
+    ]
+    .into();
+    style.spacing.interact_size.y = TOUCH;
+    style.spacing.button_padding = egui::vec2(12.0, 8.0);
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.icon_width = 20.0;
+    style.spacing.scroll.bar_width = 8.0;
+}
+
 /// The color of HOSTRIX (emerald).
 pub const ACCENT: egui::Color32 = egui::Color32::from_rgb(16, 185, 129);
 
@@ -682,6 +704,8 @@ impl Dashboard {
         // Dark whatever the system prefers: the colors are chosen for it.
         ctx.set_theme(egui::Theme::Dark);
         ctx.set_visuals_of(egui::Theme::Dark, visuals);
+        // Made for fingers: larger text, buttons and fields than egui's.
+        ctx.all_styles_mut(touch);
     }
 
     /// Draws one frame.

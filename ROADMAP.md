@@ -154,7 +154,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 17.1 `hostrix-dashboard` : application Egui compilée en WebAssembly, servie par `hostrixd`
 - [x] 17.2 Connexion, vue d'ensemble, applications, déploiements en direct
 - [x] 17.3 Logs, monitoring, domaines, SSL, secrets, sauvegardes, utilisateurs
-- [ ] 17.4 Mobile first : utilisable sur téléphone
+- [x] 17.4 Mobile first : utilisable sur téléphone
 
 ## Version 1.0 — Production autonome et sécurisée
 
