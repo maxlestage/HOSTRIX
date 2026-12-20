@@ -6,10 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-repository: Repository abstraction and CRUD"
+description = "HOSTRIX repositories: the cache of fetched repositories, its cleanup and one lock per repository"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-git = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+hostrix-git = { workspace = true, features = ["testing"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

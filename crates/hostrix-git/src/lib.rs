@@ -164,6 +164,13 @@ fn open_or_init(dir: &Path) -> HostrixResult<gix::Repository> {
     }
 }
 
+/// Whether the repository at `repo_dir` exists and opens: a copy left
+/// broken by a crash does not.
+pub fn opens(repo_dir: &Path) -> bool {
+    repo_dir.join("HEAD").is_file()
+        && gix::open_opts(repo_dir, gix::open::Options::isolated()).is_ok()
+}
+
 /// The local reference a fetched branch is kept under.
 fn tracking_ref(branch: &str) -> String {
     format!("refs/remotes/origin/{branch}")
@@ -392,6 +399,9 @@ impl Git {
         .map_err(|e| HostrixError::other(format!("the git task failed: {e}")))?
     }
 }
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 #[cfg(test)]
 mod tests;

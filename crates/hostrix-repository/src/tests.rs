@@ -1,0 +1,253 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use hostrix_core::clock::ManualClock;
+use hostrix_git::testing::origin;
+
+use super::*;
+
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+fn cache(dir: &Path) -> (RepositoryCache, ManualClock) {
+    let clock = ManualClock::default();
+    let cache = RepositoryCache::new(dir.join("repos"), Arc::new(clock.clone()));
+    (cache, clock)
+}
+
+#[tokio::test]
+async fn the_next_build_reuses_the_cached_repository() {
+    let mut origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, clock) = cache(dir.path());
+
+    let first = cache
+        .checkout(
+            "acme/shop",
+            FetchRequest::branch(&origin.url, "main"),
+            dir.path().join("b1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.commit, origin.commits[2]);
+    let listed = cache.list().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].repository, "acme/shop");
+    assert_eq!(listed[0].last_used, clock.now());
+    assert!(listed[0].bytes > 0);
+
+    let new = origin.commit("CHANGELOG", "v2\n");
+    clock.advance(DAY);
+    let second = cache
+        .checkout(
+            "acme/shop",
+            FetchRequest::branch(&origin.url, "main"),
+            dir.path().join("b2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.commit, new);
+    assert!(dir.path().join("b2/CHANGELOG").exists());
+    let listed = cache.list().await.unwrap();
+    assert_eq!(listed[0].last_used, clock.now(), "the use is remembered");
+}
+
+#[tokio::test]
+async fn a_broken_copy_is_fetched_again() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(dir.path());
+    let repo_dir = cache.root().join("acme/shop.git");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    std::fs::write(repo_dir.join("HEAD"), "garbage").unwrap();
+    std::fs::write(repo_dir.join("config"), "[[[").unwrap();
+
+    let checkout = cache
+        .checkout(
+            "acme/shop",
+            FetchRequest::branch(&origin.url, "main"),
+            dir.path().join("b1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(checkout.commit, origin.commits[2]);
+    assert!(hostrix_git::opens(&repo_dir));
+}
+
+#[tokio::test]
+async fn a_missing_branch_does_not_drop_the_cache() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(dir.path());
+    cache
+        .checkout(
+            "acme/shop",
+            FetchRequest::branch(&origin.url, "main"),
+            dir.path().join("b1"),
+        )
+        .await
+        .unwrap();
+
+    let error = cache
+        .checkout(
+            "acme/shop",
+            FetchRequest::branch(&origin.url, "gone"),
+            dir.path().join("b2"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    assert!(hostrix_git::opens(&cache.root().join("acme/shop.git")));
+}
+
+#[tokio::test]
+async fn builds_of_one_repository_wait_for_each_other() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(dir.path());
+
+    let guard = cache.lock("acme/shop").await.unwrap();
+    let waiting = {
+        let cache = cache.clone();
+        let request = FetchRequest::branch(&origin.url, "main");
+        let dest = dir.path().join("b1");
+        tokio::spawn(async move { cache.checkout("acme/shop", request, dest).await })
+    };
+    // Another repository is not held up.
+    cache
+        .checkout(
+            "acme/blog",
+            FetchRequest::branch(&origin.url, "main"),
+            dir.path().join("b2"),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!waiting.is_finished(), "the build waits for the lock");
+    assert!(!dir.path().join("b1").exists());
+
+    drop(guard);
+    let checkout = tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkout.commit, origin.commits[2]);
+}
+
+#[tokio::test]
+async fn the_cleanup_forgets_what_was_not_used_for_a_while() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, clock) = cache(dir.path());
+    let request = || FetchRequest::branch(&origin.url, "main");
+
+    cache
+        .checkout("acme/old", request(), dir.path().join("b1"))
+        .await
+        .unwrap();
+    cache
+        .checkout("acme/busy", request(), dir.path().join("b2"))
+        .await
+        .unwrap();
+    clock.advance(10 * DAY);
+    cache
+        .checkout("other/new", request(), dir.path().join("b3"))
+        .await
+        .unwrap();
+    clock.advance(5 * DAY);
+
+    let busy = cache.lock("acme/busy").await.unwrap();
+    let policy = CachePolicy {
+        keep_unused: 14 * DAY,
+        max_bytes: u64::MAX,
+    };
+    let report = cache.cleanup(policy).await.unwrap();
+    assert_eq!(report.removed, ["acme/old"]);
+    assert_eq!(report.busy, ["acme/busy"], "a repository in use stays");
+    assert!(report.freed_bytes > 0);
+    assert!(!cache.root().join("acme/old.git").exists());
+
+    drop(busy);
+    let report = cache.cleanup(policy).await.unwrap();
+    assert_eq!(report.removed, ["acme/busy"]);
+    assert!(
+        !cache.root().join("acme").exists(),
+        "the empty owner goes too"
+    );
+    let left: Vec<_> = cache
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.repository)
+        .collect();
+    assert_eq!(left, ["other/new"]);
+    assert_eq!(report.remaining_bytes, cache.list().await.unwrap()[0].bytes);
+}
+
+#[tokio::test]
+async fn the_cleanup_keeps_the_cache_under_its_size() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, clock) = cache(dir.path());
+    for name in ["acme/a", "acme/b", "acme/c"] {
+        let request = FetchRequest::branch(&origin.url, "main");
+        cache
+            .checkout(name, request, dir.path().join(name))
+            .await
+            .unwrap();
+        clock.advance(Duration::from_secs(60));
+    }
+    let sizes: Vec<u64> = cache
+        .list()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.bytes)
+        .collect();
+
+    let policy = CachePolicy {
+        keep_unused: 14 * DAY,
+        max_bytes: sizes[1] + sizes[2],
+    };
+    let report = cache.cleanup(policy).await.unwrap();
+    assert_eq!(
+        report.removed,
+        ["acme/a"],
+        "the least recently used goes first"
+    );
+    assert_eq!(report.remaining_bytes, sizes[1] + sizes[2]);
+    assert_eq!(
+        cache.cleanup(policy).await.unwrap(),
+        CleanupReport {
+            remaining_bytes: sizes[1] + sizes[2],
+            ..CleanupReport::default()
+        }
+    );
+}
+
+#[tokio::test]
+async fn repositories_can_be_removed_and_listed() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(dir.path());
+    assert!(cache.list().await.unwrap().is_empty(), "no directory yet");
+
+    let request = FetchRequest::branch(&origin.url, "main");
+    cache
+        .checkout("acme/shop", request, dir.path().join("b1"))
+        .await
+        .unwrap();
+    std::fs::write(cache.root().join("acme/notes.txt"), "not a repository").unwrap();
+    std::fs::create_dir_all(cache.root().join("acme/scratch")).unwrap();
+    assert_eq!(
+        cache.list().await.unwrap().len(),
+        1,
+        "only owner/name.git counts"
+    );
+
+    assert!(cache.remove("acme/shop").await.unwrap());
+    assert!(!cache.remove("acme/shop").await.unwrap());
+    assert!(cache.remove("../etc").await.is_err());
+    assert!(cache.list().await.unwrap().is_empty());
+}

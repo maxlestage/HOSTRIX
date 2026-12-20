@@ -25,6 +25,7 @@ use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
 use hostrix_github::{AppKey, CheckReporter, DeploymentTarget, Deployments, GitHubApp};
+use hostrix_repository::{CachePolicy, RepositoryCache};
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
 use tokio::sync::watch;
@@ -267,9 +268,24 @@ const CLEANUP_SCHEDULE: &str = "17 4 * * *";
 const DELIVERIES_KEPT_DAYS: i64 = 30;
 
 /// Forgets what is no longer needed: old webhook deliveries, sessions that
-/// ended or expired a while ago.
+/// ended or expired a while ago, cached repositories no build uses.
 struct Cleanup {
     stores: Stores,
+    repositories: RepositoryCache,
+    policy: CachePolicy,
+}
+
+/// The cache policy the configuration asks for.
+fn cache_policy(config: &HostrixConfig) -> CachePolicy {
+    CachePolicy {
+        keep_unused: std::time::Duration::from_secs(
+            u64::from(config.repositories.keep_unused_days) * 24 * 3600,
+        ),
+        max_bytes: config
+            .repositories
+            .max_cache_mib
+            .saturating_mul(1024 * 1024),
+    }
 }
 
 #[async_trait::async_trait]
@@ -286,7 +302,13 @@ impl hostrix_scheduler::Job for Cleanup {
             .sessions()
             .purge(now - chrono::Duration::days(1))
             .await?;
-        tracing::info!(deliveries, sessions, "cleanup done");
+        let repositories = self.repositories.cleanup(self.policy).await?;
+        tracing::info!(
+            deliveries,
+            sessions,
+            repositories = repositories.removed.len(),
+            "cleanup done"
+        );
         Ok(())
     }
 }
@@ -369,6 +391,8 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         CLEANUP_SCHEDULE,
         Cleanup {
             stores: stores.clone(),
+            repositories: RepositoryCache::new(config.paths.repositories(), Arc::clone(&clock)),
+            policy: cache_policy(&config),
         },
     )?;
     let (stop, stopped) = watch::channel(false);
@@ -479,6 +503,20 @@ mod tests {
     use hostrix_database::stores::NewApp;
 
     use super::*;
+
+    #[test]
+    fn the_cache_policy_follows_the_configuration() {
+        let config =
+            HostrixConfig::from_toml_str("[repositories]\nkeep_unused_days = 2\nmax_cache_mib = 3")
+                .unwrap();
+        assert_eq!(
+            cache_policy(&config),
+            CachePolicy {
+                keep_unused: std::time::Duration::from_secs(2 * 24 * 3600),
+                max_bytes: 3 * 1024 * 1024,
+            }
+        );
+    }
 
     #[tokio::test]
     async fn github_learns_the_repository_and_commit_of_a_deployment() {

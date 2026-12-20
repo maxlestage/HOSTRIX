@@ -2293,7 +2293,12 @@ dependencies = [
 name = "hostrix-repository"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "hostrix-core",
+ "hostrix-git",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2411,6 +2416,7 @@ dependencies = [
  "hostrix-database",
  "hostrix-events",
  "hostrix-github",
+ "hostrix-repository",
  "hostrix-scheduler",
  "hostrix-tasks",
  "serde_json",
