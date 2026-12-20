@@ -435,3 +435,157 @@ mod node {
         );
     }
 }
+
+mod python {
+    use super::*;
+
+    fn python(dir: &Path) -> Finding {
+        crate::python::detect(dir).unwrap().unwrap()
+    }
+
+    const MANAGE: &str =
+        "import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mysite.settings')\n";
+
+    #[test]
+    fn a_django_site_with_pip_and_gunicorn() {
+        let (_tmp, dir) = project(
+            "site",
+            &[
+                (
+                    "requirements.txt",
+                    "# web\nDjango>=5.2\ngunicorn==23.0.0\n-e ./local\npsycopg[binary]\n",
+                ),
+                ("manage.py", MANAGE),
+                ("runtime.txt", "python-3.13.1\n"),
+            ],
+        );
+        let found = python(&dir);
+        assert_eq!(found.detection.stack, Stack::Python);
+        assert_eq!(found.detection.framework.as_deref(), Some("django"));
+        assert_eq!(found.detection.confidence, 90);
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("pip install -r requirements.txt && python manage.py collectstatic --noinput")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("gunicorn mysite.wsgi --bind 0.0.0.0:$PORT")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("3.13.1"));
+    }
+
+    #[test]
+    fn a_fastapi_service_with_uv() {
+        let (_tmp, dir) = project(
+            "api",
+            &[
+                (
+                    "pyproject.toml",
+                    "[project]\nname = \"api\"\nrequires-python = \">=3.12\"\ndependencies = [\"fastapi[standard]>=0.120\", \"uvicorn\"]\n",
+                ),
+                ("uv.lock", ""),
+                (
+                    "app/main.py",
+                    "from fastapi import FastAPI\n\napi: FastAPI = FastAPI(title=\"x\")\n",
+                ),
+            ],
+        );
+        let found = python(&dir);
+        assert_eq!(found.detection.framework.as_deref(), Some("fastapi"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("uv sync --frozen --no-dev")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("uv run uvicorn app.main:api --host 0.0.0.0 --port $PORT")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some(">=3.12"));
+    }
+
+    #[test]
+    fn a_flask_app_with_poetry() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                (
+                    "pyproject.toml",
+                    "[tool.poetry.dependencies]\npython = \"^3.12\"\nFlask = \"^3.1\"\n",
+                ),
+                ("poetry.lock", ""),
+                ("app.py", "import flask\napp = flask.Flask(__name__)\n"),
+                (".python-version", "3.12.8\n"),
+            ],
+        );
+        let found = python(&dir);
+        assert_eq!(found.detection.framework.as_deref(), Some("flask"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("poetry install --only main --no-interaction")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("poetry run flask --app app:app run --host 0.0.0.0 --port $PORT")
+        );
+        assert!(
+            found
+                .detection
+                .reasons
+                .iter()
+                .any(|r| r.contains("gunicorn"))
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("3.12.8"));
+    }
+
+    #[test]
+    fn the_procfile_wins() {
+        let (_tmp, dir) = project(
+            "app",
+            &[
+                (
+                    "Pipfile",
+                    "[packages]\nflask = \"*\"\ngunicorn = \"*\"\n[requires]\npython_version = \"3.11\"\n",
+                ),
+                (
+                    "Procfile",
+                    "release: ./migrate\nweb: gunicorn wsgi:application --workers 4\n",
+                ),
+            ],
+        );
+        let found = python(&dir);
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("pipenv install --deploy")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("gunicorn wsgi:application --workers 4")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("3.11"));
+    }
+
+    #[test]
+    fn a_script_or_nothing() {
+        let (_tmp, dir) = project(
+            "bot",
+            &[("requirements.txt", "requests\n"), ("main.py", "")],
+        );
+        let found = python(&dir);
+        assert_eq!(found.detection.framework, None);
+        assert_eq!(found.hints.run.as_deref(), Some("python main.py"));
+        assert_eq!(found.detection.confidence, 75);
+
+        let (_tmp, dir) = project("lib", &[("setup.py", "")]);
+        let found = python(&dir);
+        assert_eq!(found.hints.build.as_deref(), Some("pip install ."));
+        assert_eq!(found.hints.run, None);
+        assert_eq!(found.detection.confidence, 50);
+    }
+
+    #[test]
+    fn other_projects_are_not_python() {
+        let (_tmp, dir) = project("web", &[("package.json", "{}")]);
+        assert!(crate::python::detect(&dir).unwrap().is_none());
+        assert!(PythonDetector.detect(&dir).unwrap().is_none());
+    }
+}
