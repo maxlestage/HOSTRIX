@@ -122,6 +122,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     db_options.encryption_key = config.database.encryption_key.clone();
     db_options.cache_mb = config.database.cache_mb;
     let database = Database::open(db_options)?;
+    let migrated = hostrix_database::migrations::migrate(&database).await?;
 
     let clock: SharedClock = Arc::new(SystemClock);
     let events = EventBus::new(1024, 10_000);
@@ -147,6 +148,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         data_dir = %paths.data_dir.display(),
         api = %config.api.listen,
         database = %database.dir().display(),
+        migrations = ?migrated,
         resumed_tasks = resumed,
         "hostrixd is ready"
     );
