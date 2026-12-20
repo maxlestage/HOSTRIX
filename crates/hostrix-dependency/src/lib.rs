@@ -1,17 +1,471 @@
 //! # Hostrix hostrix-dependency
 //!
-//! Dependency resolution and graph
+//! The runtimes a project needs, and the versions it asks for.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! [`requests`] reads what the project pins, in the files of each
+//! ecosystem and in the version files shared by several tools
+//! (`.tool-versions` of asdf, `mise.toml`):
+//!
+//! | Runtime | Files, the first found wins |
+//! |---|---|
+//! | Node.js | `.nvmrc`, `.node-version`, `engines.node`, `volta.node` |
+//! | Bun | `packageManager: bun@…`, `engines.bun` |
+//! | Python | `.python-version`, `runtime.txt`, `requires-python`, `Pipfile` |
+//! | Rust | `rust-toolchain.toml`, `rust-toolchain`, `rust-version` (a minimum) |
+//! | Go | the `toolchain` line of `go.mod`, else its `go` line (a minimum) |
+//! | Ruby | `.ruby-version`, the `ruby` line of the `Gemfile` |
+//! | PHP | `config.platform.php`, `require.php` of `composer.json` |
+//! | Java | `.java-version`, `system.properties`, `java.version` of `pom.xml` |
+//! | .NET | `global.json`, the `TargetFramework` of the project |
+//!
+//! Without a pin, the newest stable version is used (the newest LTS for
+//! Node.js, Java and .NET). [`version::Requirement`] reads the constraint
+//! in the syntax of each ecosystem and chooses among the versions
+//! available.
 
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+use hostrix_core::model::Stack;
 use hostrix_core::prelude::HostrixResult;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-dependency";
+pub mod version;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+pub use version::{Requirement, Version};
+
+/// A runtime or toolchain a project is built or run with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    /// Node.js.
+    Node,
+    /// Bun.
+    Bun,
+    /// Deno.
+    Deno,
+    /// Python.
+    Python,
+    /// Rust (rustup toolchain).
+    Rust,
+    /// Go.
+    Go,
+    /// Ruby.
+    Ruby,
+    /// PHP.
+    Php,
+    /// Java (a JDK).
+    Java,
+    /// .NET (an SDK).
+    Dotnet,
+    /// Rythme.
+    Rythme,
+    /// Facile.
+    Facile,
 }
+
+impl Runtime {
+    /// Its name in files such as `.tool-versions`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Runtime::Node => "node",
+            Runtime::Bun => "bun",
+            Runtime::Deno => "deno",
+            Runtime::Python => "python",
+            Runtime::Rust => "rust",
+            Runtime::Go => "go",
+            Runtime::Ruby => "ruby",
+            Runtime::Php => "php",
+            Runtime::Java => "java",
+            Runtime::Dotnet => "dotnet",
+            Runtime::Rythme => "rythme",
+            Runtime::Facile => "facile",
+        }
+    }
+
+    /// The runtime of a name used by asdf or mise.
+    pub fn from_tool_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "node" | "nodejs" => Runtime::Node,
+            "bun" => Runtime::Bun,
+            "deno" => Runtime::Deno,
+            "python" => Runtime::Python,
+            "rust" => Runtime::Rust,
+            "go" | "golang" => Runtime::Go,
+            "ruby" => Runtime::Ruby,
+            "php" => Runtime::Php,
+            "java" => Runtime::Java,
+            "dotnet" | "dotnet-core" => Runtime::Dotnet,
+            "rythme" => Runtime::Rythme,
+            "facile" => Runtime::Facile,
+            _ => return None,
+        })
+    }
+
+    /// Whether `version` is a long-term support release. Runtimes without
+    /// such releases count every stable one.
+    pub fn is_lts(self, version: &Version) -> bool {
+        match self {
+            Runtime::Node | Runtime::Dotnet => version.major.is_multiple_of(2),
+            Runtime::Java => {
+                matches!(version.major, 8 | 11)
+                    || (version.major >= 17 && (version.major - 17).is_multiple_of(4))
+            }
+            _ => version.is_stable(),
+        }
+    }
+
+    /// Whether, without a pin, the newest LTS is preferred to the newest.
+    pub const fn prefers_lts(self) -> bool {
+        matches!(self, Runtime::Node | Runtime::Java | Runtime::Dotnet)
+    }
+}
+
+impl fmt::Display for Runtime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A runtime, the version asked for, and where that was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeRequest {
+    /// The runtime.
+    pub runtime: Runtime,
+    /// The versions accepted.
+    pub requirement: Requirement,
+    /// The file it was read from, or `default`.
+    pub source: String,
+}
+
+impl RuntimeRequest {
+    /// The version to install among `available`.
+    pub fn resolve<'a>(&self, available: &'a [Version]) -> Option<&'a Version> {
+        self.requirement
+            .resolve(available, |v| self.runtime.is_lts(v))
+    }
+}
+
+fn read(dir: &Path, name: &str) -> HostrixResult<Option<String>> {
+    let path = dir.join(name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && meta.len() <= 1024 * 1024 => {
+            Ok(String::from_utf8(std::fs::read(path)?).ok())
+        }
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn first_line(text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    Some(line.to_owned())
+}
+
+/// What `.tool-versions` and `mise.toml` pin, by runtime.
+fn shared_pins(dir: &Path) -> HostrixResult<BTreeMap<Runtime, (String, String)>> {
+    let mut pins = BTreeMap::new();
+    if let Some(text) = read(dir, ".tool-versions")? {
+        for line in text.lines() {
+            let mut words = line
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .split_whitespace();
+            if let (Some(tool), Some(version)) = (words.next(), words.next())
+                && let Some(runtime) = Runtime::from_tool_name(tool)
+            {
+                pins.entry(runtime)
+                    .or_insert((clean(runtime, version), ".tool-versions".to_owned()));
+            }
+        }
+    }
+    for file in ["mise.toml", ".mise.toml"] {
+        if let Some(text) = read(dir, file)?
+            && let Ok(table) = text.parse::<toml::Table>()
+            && let Some(tools) = table.get("tools").and_then(toml::Value::as_table)
+        {
+            for (tool, value) in tools {
+                let version = match value {
+                    toml::Value::String(s) => Some(s.clone()),
+                    toml::Value::Array(list) => {
+                        list.first().and_then(|v| v.as_str()).map(str::to_owned)
+                    }
+                    toml::Value::Table(t) => {
+                        t.get("version").and_then(|v| v.as_str()).map(str::to_owned)
+                    }
+                    _ => None,
+                };
+                if let (Some(runtime), Some(version)) = (Runtime::from_tool_name(tool), version) {
+                    pins.entry(runtime)
+                        .or_insert((clean(runtime, &version), file.to_owned()));
+                }
+            }
+        }
+    }
+    Ok(pins)
+}
+
+/// `temurin-21.0.5` → `21.0.5`, `go1.25.3` → `1.25.3`, `ruby-3.4.1` → `3.4.1`.
+fn clean(runtime: Runtime, version: &str) -> String {
+    let version = version.trim();
+    let version = match runtime {
+        Runtime::Java => version.rsplit_once('-').map_or(version, |(_, v)| v),
+        Runtime::Go => version.strip_prefix("go").unwrap_or(version),
+        Runtime::Ruby => version.strip_prefix("ruby-").unwrap_or(version),
+        Runtime::Python => version.strip_prefix("python-").unwrap_or(version),
+        _ => version,
+    };
+    version.to_owned()
+}
+
+/// The pin of `runtime` in its own files: `(constraint, file)`.
+fn own_pin(dir: &Path, runtime: Runtime) -> HostrixResult<Option<(String, String)>> {
+    let package = || -> HostrixResult<Value> {
+        Ok(read(dir, "package.json")?
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null))
+    };
+    let found = match runtime {
+        Runtime::Node => {
+            for file in [".nvmrc", ".node-version"] {
+                if let Some(version) = read(dir, file)?.as_deref().and_then(first_line) {
+                    return Ok(Some((
+                        version.trim_start_matches('v').to_owned(),
+                        file.to_owned(),
+                    )));
+                }
+            }
+            let package = package()?;
+            let engines = package.pointer("/engines/node").and_then(Value::as_str);
+            let volta = package.pointer("/volta/node").and_then(Value::as_str);
+            engines
+                .map(|v| (v.to_owned(), "package.json engines.node".to_owned()))
+                .or_else(|| volta.map(|v| (v.to_owned(), "package.json volta.node".to_owned())))
+        }
+        Runtime::Bun => {
+            let package = package()?;
+            let manager = package
+                .get("packageManager")
+                .and_then(Value::as_str)
+                .and_then(|pm| pm.strip_prefix("bun@"))
+                .map(|v| v.split('+').next().unwrap_or(v));
+            let engines = package.pointer("/engines/bun").and_then(Value::as_str);
+            manager
+                .map(|v| (v.to_owned(), "package.json packageManager".to_owned()))
+                .or_else(|| engines.map(|v| (v.to_owned(), "package.json engines.bun".to_owned())))
+        }
+        Runtime::Python => {
+            if let Some(version) = read(dir, ".python-version")?
+                .as_deref()
+                .and_then(first_line)
+            {
+                return Ok(Some((version, ".python-version".to_owned())));
+            }
+            if let Some(version) = read(dir, "runtime.txt")?
+                .as_deref()
+                .and_then(first_line)
+                .and_then(|l| l.strip_prefix("python-").map(str::to_owned))
+            {
+                return Ok(Some((version, "runtime.txt".to_owned())));
+            }
+            let pyproject =
+                read(dir, "pyproject.toml")?.and_then(|t| t.parse::<toml::Table>().ok());
+            let requires = pyproject.as_ref().and_then(|p| {
+                p.get("project")?
+                    .get("requires-python")?
+                    .as_str()
+                    .map(str::to_owned)
+            });
+            let poetry = pyproject.as_ref().and_then(|p| {
+                p.get("tool")?
+                    .get("poetry")?
+                    .get("dependencies")?
+                    .get("python")?
+                    .as_str()
+                    .map(str::to_owned)
+            });
+            let pipfile = read(dir, "Pipfile")?
+                .and_then(|t| t.parse::<toml::Table>().ok())
+                .and_then(|p| {
+                    p.get("requires")?
+                        .get("python_version")?
+                        .as_str()
+                        .map(str::to_owned)
+                });
+            requires
+                .map(|v| (v, "pyproject.toml requires-python".to_owned()))
+                .or_else(|| poetry.map(|v| (v, "pyproject.toml tool.poetry".to_owned())))
+                .or_else(|| pipfile.map(|v| (v, "Pipfile".to_owned())))
+        }
+        Runtime::Rust => {
+            let toolchain = read(dir, "rust-toolchain.toml")?
+                .and_then(|t| t.parse::<toml::Table>().ok())
+                .and_then(|t| {
+                    t.get("toolchain")?
+                        .get("channel")?
+                        .as_str()
+                        .map(str::to_owned)
+                });
+            if let Some(channel) = toolchain {
+                return Ok(Some((channel, "rust-toolchain.toml".to_owned())));
+            }
+            if let Some(channel) = read(dir, "rust-toolchain")?.as_deref().and_then(first_line) {
+                return Ok(Some((channel, "rust-toolchain".to_owned())));
+            }
+            let cargo = read(dir, "Cargo.toml")?.and_then(|t| t.parse::<toml::Table>().ok());
+            cargo
+                .as_ref()
+                .and_then(|c| {
+                    c.get("package")
+                        .and_then(|p| p.get("rust-version"))
+                        .or_else(|| c.get("workspace")?.get("package")?.get("rust-version"))
+                        .and_then(toml::Value::as_str)
+                })
+                .map(|v| (format!(">={v}"), "Cargo.toml rust-version".to_owned()))
+        }
+        Runtime::Go => {
+            let go_mod = read(dir, "go.mod")?.unwrap_or_default();
+            let directive = |name: &str| {
+                go_mod.lines().map(str::trim).find_map(|l| {
+                    l.strip_prefix(name)
+                        .filter(|r| r.starts_with(' '))
+                        .map(|r| r.trim().to_owned())
+                })
+            };
+            directive("toolchain")
+                .map(|t| (clean(Runtime::Go, &t), "go.mod toolchain".to_owned()))
+                .or_else(|| directive("go").map(|v| (format!(">={v}"), "go.mod go".to_owned())))
+        }
+        Runtime::Ruby => {
+            if let Some(version) = read(dir, ".ruby-version")?.as_deref().and_then(first_line) {
+                return Ok(Some((
+                    clean(Runtime::Ruby, &version),
+                    ".ruby-version".to_owned(),
+                )));
+            }
+            read(dir, "Gemfile")?.and_then(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .find_map(|l| l.strip_prefix("ruby "))
+                    .and_then(|rest| rest.split(['\'', '"']).nth(1))
+                    .map(|v| (v.to_owned(), "Gemfile".to_owned()))
+            })
+        }
+        Runtime::Php => {
+            let composer: Value = read(dir, "composer.json")?
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(Value::Null);
+            let platform = composer
+                .pointer("/config/platform/php")
+                .and_then(Value::as_str);
+            let required = composer.pointer("/require/php").and_then(Value::as_str);
+            platform
+                .map(|v| (v.to_owned(), "composer.json config.platform.php".to_owned()))
+                .or_else(|| {
+                    required.map(|v| (v.to_owned(), "composer.json require.php".to_owned()))
+                })
+        }
+        Runtime::Java => {
+            if let Some(version) = read(dir, ".java-version")?.as_deref().and_then(first_line) {
+                return Ok(Some((version, ".java-version".to_owned())));
+            }
+            let properties = read(dir, "system.properties")?.and_then(|t| {
+                t.lines().find_map(|l| {
+                    l.trim()
+                        .strip_prefix("java.runtime.version=")
+                        .map(|v| v.trim().to_owned())
+                })
+            });
+            let pom = read(dir, "pom.xml")?.and_then(|pom| {
+                ["java.version", "maven.compiler.release"]
+                    .iter()
+                    .find_map(|tag| {
+                        let start = pom.find(&format!("<{tag}>"))? + tag.len() + 2;
+                        let end = pom[start..].find('<')? + start;
+                        Some(pom[start..end].trim().to_owned())
+                    })
+            });
+            properties
+                .map(|v| (v, "system.properties".to_owned()))
+                .or_else(|| pom.map(|v| (v, "pom.xml".to_owned())))
+        }
+        Runtime::Dotnet => read(dir, "global.json")?
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|json| {
+                json.pointer("/sdk/version")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .map(|v| (v, "global.json".to_owned())),
+        Runtime::Deno | Runtime::Rythme | Runtime::Facile => None,
+    };
+    Ok(found)
+}
+
+/// The runtimes a project of `stack` needs, before what the files add.
+fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
+    let has = |name: &str| dir.join(name).is_file();
+    let package = read(dir, "package.json")?.unwrap_or_default();
+    let bun = has("bun.lock") || has("bun.lockb") || package.contains("\"bun@");
+    let frontend = has("package.json");
+    Ok(match stack {
+        Stack::Node if bun => vec![Runtime::Bun],
+        Stack::Node => vec![Runtime::Node],
+        Stack::Python => vec![Runtime::Python],
+        Stack::Rust => vec![Runtime::Rust],
+        Stack::Go => vec![Runtime::Go],
+        Stack::Php if frontend => vec![Runtime::Php, Runtime::Node],
+        Stack::Php => vec![Runtime::Php],
+        Stack::Ruby if frontend => vec![Runtime::Ruby, Runtime::Node],
+        Stack::Ruby => vec![Runtime::Ruby],
+        Stack::Java => vec![Runtime::Java],
+        Stack::Dotnet => vec![Runtime::Dotnet],
+        Stack::Rythme if has("app.ry") => vec![Runtime::Rythme, Runtime::Facile],
+        Stack::Rythme => vec![Runtime::Rythme],
+        Stack::Static | Stack::Docker => Vec::new(),
+    })
+}
+
+/// The runtimes the project in `dir` (of `stack`) needs, with the versions
+/// it asks for.
+pub fn requests(dir: &Path, stack: Stack) -> HostrixResult<Vec<RuntimeRequest>> {
+    let shared = shared_pins(dir)?;
+    let mut runtimes = needed(dir, stack)?;
+    for runtime in shared.keys() {
+        if !runtimes.contains(runtime) {
+            runtimes.push(*runtime);
+        }
+    }
+    let mut found = Vec::new();
+    for runtime in runtimes {
+        let (text, source) = match own_pin(dir, runtime)? {
+            Some(pin) => pin,
+            None => match shared.get(&runtime) {
+                Some(pin) => pin.clone(),
+                None if runtime.prefers_lts() => ("lts".to_owned(), "default".to_owned()),
+                None => ("stable".to_owned(), "default".to_owned()),
+            },
+        };
+        let requirement = text
+            .parse()
+            .map_err(|e: hostrix_core::prelude::HostrixError| {
+                e.context(format!("the {runtime} version in {source}"))
+            })?;
+        found.push(RuntimeRequest {
+            runtime,
+            requirement,
+            source,
+        });
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests;
