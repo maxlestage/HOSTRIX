@@ -27,10 +27,12 @@
 //! volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
 //!
 //! [health]
-//! path = "/health"
+//! path = "/health"         # or command = "./healthcheck", or tcp = true
 //! interval_secs = 10
 //! timeout_secs = 3
 //! grace_secs = 30
+//! healthy_threshold = 1     # consecutive successes to be healthy
+//! unhealthy_threshold = 3   # consecutive failures to be unhealthy
 //!
 //! [deploy]
 //! branch = "main"
@@ -141,6 +143,15 @@ pub struct RunSection {
 pub struct HealthSection {
     /// The HTTP path answering 2xx when the application is well.
     pub path: Option<String>,
+    /// A command that exits with 0 when the application is well (`$PORT`
+    /// is its port).
+    pub command: Option<String>,
+    /// Whether an open port is enough.
+    pub tcp: Option<bool>,
+    /// Consecutive successes before an instance counts as healthy.
+    pub healthy_threshold: Option<u32>,
+    /// Consecutive failures before an instance counts as unhealthy.
+    pub unhealthy_threshold: Option<u32>,
     /// Seconds between two checks.
     pub interval_secs: Option<u32>,
     /// Seconds a check may take.
@@ -271,6 +282,34 @@ impl Manifest {
             out.push(format!(
                 "health.timeout_secs ({timeout}) must not be longer than health.interval_secs ({interval})"
             ));
+        }
+        let kinds = [
+            self.health.path.is_some(),
+            self.health.command.is_some(),
+            self.health.tcp == Some(true),
+        ];
+        if kinds.iter().filter(|k| **k).count() > 1 {
+            out.push("health: choose one of path, command and tcp".to_owned());
+        }
+        if let Some(command) = &self.health.command
+            && (command.trim().is_empty() || command.len() > MAX_COMMAND)
+        {
+            out.push(format!(
+                "health.command must hold 1 to {MAX_COMMAND} characters"
+            ));
+        }
+        for (name, value) in [
+            ("health.healthy_threshold", self.health.healthy_threshold),
+            (
+                "health.unhealthy_threshold",
+                self.health.unhealthy_threshold,
+            ),
+        ] {
+            if let Some(value) = value
+                && !(1..=10).contains(&value)
+            {
+                out.push(format!("{name} ({value}) must be between 1 and 10"));
+            }
         }
         if let Some(path) = &self.health.path
             && (!path.starts_with('/') || path.contains(char::is_whitespace) || path.contains('#'))

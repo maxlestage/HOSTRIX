@@ -1,0 +1,276 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+use hostrix_core::clock::ManualClock;
+use hostrix_core::events::NoEvents;
+use hostrix_core::id::{AppId, BuildId, ReleaseId};
+use hostrix_core::model::{Artifact, ExecutionMode, InstanceSpec, InstanceState, ResourceLimits};
+use hostrix_core::ports::NullLogs;
+use hostrix_runtime::MemoryRuntime;
+
+use super::*;
+
+/// A server whose answer can change: the status of every response.
+async fn server(status: Arc<AtomicU16>) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let status = status.load(Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut buffer = [0u8; 512];
+                let _ = socket.read(&mut buffer).await;
+                if status == 0 {
+                    // Never answers.
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    return;
+                }
+                let _ = socket
+                    .write_all(
+                        format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n").as_bytes(),
+                    )
+                    .await;
+            });
+        }
+    });
+    port
+}
+
+fn policy(check: HealthCheck) -> Policy {
+    Policy {
+        check,
+        interval: Duration::from_millis(20),
+        timeout: Duration::from_millis(300),
+        grace: Duration::from_secs(2),
+        healthy_threshold: 1,
+        unhealthy_threshold: 2,
+    }
+}
+
+fn http(path: &str) -> HealthCheck {
+    HealthCheck::Http { path: path.into() }
+}
+
+#[tokio::test]
+async fn http_checks_read_the_status() {
+    let status = Arc::new(AtomicU16::new(200));
+    let port = server(Arc::clone(&status)).await;
+    let none = CommandContext::default();
+    let short = Duration::from_millis(300);
+    assert!(probe(&http("/up"), port, short, &none).await.healthy);
+    status.store(302, Ordering::SeqCst);
+    assert!(
+        probe(&http("/up"), port, short, &none).await.healthy,
+        "a redirection is well"
+    );
+    status.store(503, Ordering::SeqCst);
+    let report = probe(&http("/up"), port, short, &none).await;
+    assert!(!report.healthy);
+    assert_eq!(report.detail.as_deref(), Some("GET /up answered 503"));
+    status.store(0, Ordering::SeqCst);
+    let report = probe(&http("/up"), port, short, &none).await;
+    assert!(report.detail.unwrap().contains("no answer within 300 ms"));
+    assert!(report.latency_ms >= 300);
+}
+
+#[tokio::test]
+async fn tcp_and_command_checks() {
+    let port = server(Arc::new(AtomicU16::new(200))).await;
+    let none = CommandContext::default();
+    let short = Duration::from_millis(500);
+    assert!(probe(&HealthCheck::Tcp, port, short, &none).await.healthy);
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    assert!(!probe(&HealthCheck::Tcp, closed, short, &none).await.healthy);
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ready"), "").unwrap();
+    let context = CommandContext {
+        dir: Some(dir.path().to_path_buf()),
+        env: BTreeMap::from([("WANTED".to_owned(), "41000".to_owned())]),
+    };
+    let check = |text: &str| HealthCheck::Command {
+        command: text.into(),
+    };
+    assert!(
+        probe(
+            &check("test -f ready && [ \"$PORT\" = 41000 ]"),
+            41000,
+            short,
+            &context
+        )
+        .await
+        .healthy
+    );
+    let report = probe(
+        &check("echo database down >&2; exit 2"),
+        41000,
+        short,
+        &context,
+    )
+    .await;
+    assert_eq!(
+        report.detail.as_deref(),
+        Some("the check exited with 2: database down")
+    );
+    let report = probe(
+        &check("sleep 5"),
+        41000,
+        Duration::from_millis(200),
+        &context,
+    )
+    .await;
+    assert!(report.detail.unwrap().contains("no answer within"));
+}
+
+#[tokio::test]
+async fn at_start_the_threshold_must_be_met_within_the_grace() {
+    let status = Arc::new(AtomicU16::new(503));
+    let port = server(Arc::clone(&status)).await;
+    let mut slow = policy(http("/"));
+    slow.healthy_threshold = 3;
+    let flip = {
+        let status = Arc::clone(&status);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            status.store(200, Ordering::SeqCst);
+        })
+    };
+    let took = wait_until_healthy(&slow, port, &CommandContext::default())
+        .await
+        .unwrap();
+    assert!(took >= Duration::from_millis(150));
+    flip.await.unwrap();
+
+    status.store(500, Ordering::SeqCst);
+    let mut short = policy(http("/health"));
+    short.grace = Duration::from_millis(200);
+    let error = wait_until_healthy(&short, port, &CommandContext::default())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("GET /health answered 500"),
+        "the last reason is said: {error}"
+    );
+}
+
+#[test]
+fn verdicts_follow_the_thresholds() {
+    let mut rules = policy(HealthCheck::Tcp);
+    rules.healthy_threshold = 2;
+    rules.unhealthy_threshold = 3;
+    let mut verdict = Verdict::healthy();
+    assert_eq!(verdict.record(false, &rules), None);
+    assert_eq!(
+        verdict.record(false, &rules),
+        None,
+        "two failures are not enough"
+    );
+    assert_eq!(verdict.record(true, &rules), None);
+    assert_eq!(
+        verdict.record(false, &rules),
+        None,
+        "a success resets the count"
+    );
+    assert_eq!(verdict.record(false, &rules), None);
+    assert_eq!(verdict.record(false, &rules), Some(false));
+    assert!(!verdict.is_healthy());
+    assert_eq!(verdict.record(true, &rules), None);
+    assert_eq!(verdict.record(true, &rules), Some(true));
+}
+
+#[tokio::test]
+async fn an_instance_is_watched_until_it_stops() {
+    let status = Arc::new(AtomicU16::new(200));
+    let port = server(Arc::clone(&status)).await;
+    let instances = Instances::new(
+        MemoryRuntime::new(),
+        Arc::new(NoEvents),
+        Arc::new(ManualClock::default()),
+    );
+    let spec = InstanceSpec {
+        instance: InstanceId::new(),
+        app: AppId::new(),
+        release: ReleaseId::new(),
+        artifact: Artifact {
+            build: BuildId::new(),
+            location: "/x".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some("x".into()),
+        },
+        port,
+        env: BTreeMap::new(),
+        limits: ResourceLimits::default(),
+        volumes: Vec::new(),
+    };
+    instances.start(&spec, &NullLogs).await.unwrap();
+    instances.health(spec.instance, true).unwrap();
+    let watcher = watch(
+        instances.clone(),
+        spec.instance,
+        port,
+        policy(http("/")),
+        CommandContext::default(),
+    );
+
+    status.store(503, Ordering::SeqCst);
+    instances
+        .wait_for(
+            spec.instance,
+            InstanceState::Unhealthy,
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+    status.store(200, Ordering::SeqCst);
+    instances
+        .wait_for(
+            spec.instance,
+            InstanceState::Running,
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+    instances
+        .stop(spec.instance, Duration::from_secs(1))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), watcher)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_port_of_the_core_is_served() {
+    let port = server(Arc::new(AtomicU16::new(204))).await;
+    let report = LocalChecker::default()
+        .check(&http("/"), port)
+        .await
+        .unwrap();
+    assert!(report.healthy);
+}
+
+#[test]
+fn a_policy_comes_from_the_plan() {
+    let plan = HealthPlan {
+        check: HealthCheck::Tcp,
+        interval_secs: 10,
+        timeout_secs: 3,
+        grace_secs: 60,
+        healthy_threshold: 2,
+        unhealthy_threshold: 5,
+    };
+    let policy = Policy::from(&plan);
+    assert_eq!(policy.interval, Duration::from_secs(10));
+    assert_eq!(
+        (policy.healthy_threshold, policy.unhealthy_threshold),
+        (2, 5)
+    );
+}

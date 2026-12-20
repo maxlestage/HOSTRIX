@@ -117,7 +117,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 12.1 `hostrix-deploy` : le workflow de déploiement en 19 étapes, chaque étape observable
 - [x] 12.2 `hostrix-release` : releases numérotées, configuration figée par release
 - [x] 12.3 Déploiement sans interruption : la nouvelle instance démarre, passe la santé, puis remplace l'ancienne
-- [ ] 12.4 `hostrix-health` : contrôles HTTP, TCP et commande, délais et seuils
+- [x] 12.4 `hostrix-health` : contrôles HTTP, TCP et commande, délais et seuils
 - [ ] 12.5 `hostrix-rollback` : retour à une release précédente en une action
 - [ ] 12.6 `hostrix-secrets` : secrets chiffrés (enveloppe), rotation, masquage dans les journaux
 

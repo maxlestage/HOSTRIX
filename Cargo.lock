@@ -2272,6 +2272,7 @@ dependencies = [
  "hostrix-detector",
  "hostrix-events",
  "hostrix-git",
+ "hostrix-health",
  "hostrix-manifest",
  "hostrix-native",
  "hostrix-process",
@@ -2359,7 +2360,13 @@ dependencies = [
 name = "hostrix-health"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "hostrix-core",
+ "hostrix-manifest",
+ "hostrix-runtime",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

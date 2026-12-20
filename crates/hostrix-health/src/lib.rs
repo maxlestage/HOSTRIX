@@ -1,17 +1,317 @@
 //! # Hostrix hostrix-health
 //!
-//! Health checks and readiness probes
+//! Is an instance well? Three ways to ask, each bounded in time:
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - **HTTP**: `GET <path>` on its port, healthy on a 2xx or 3xx status;
+//! - **TCP**: its port accepts a connection;
+//! - **command**: `sh -c <command>` exits with 0 (`$PORT` is its port).
+//!
+//! [`Policy`] says how often, how long each check may take, and the
+//! thresholds: how many successes in a row make an instance healthy, how
+//! many failures in a row make it unhealthy (one slow answer does not take
+//! it out of the traffic).
+//!
+//! - [`wait_until_healthy`]: at start, the successes in a row within the
+//!   grace period;
+//! - [`watch`]: then, all along, the instance marked unhealthy and healthy
+//!   again as the thresholds say, until it stops;
+//! - [`LocalChecker`]: the [`HealthChecker`] port of the core.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-health";
+use async_trait::async_trait;
+use hostrix_core::id::InstanceId;
+use hostrix_core::model::{HealthCheck, HealthReport};
+use hostrix_core::ports::HealthChecker;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_manifest::plan::HealthPlan;
+use hostrix_runtime::{Instances, is_alive};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// How health is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    /// The check.
+    pub check: HealthCheck,
+    /// Between two checks.
+    pub interval: Duration,
+    /// How long one check may take.
+    pub timeout: Duration,
+    /// How long a new instance has to become healthy.
+    pub grace: Duration,
+    /// Successes in a row before healthy.
+    pub healthy_threshold: u32,
+    /// Failures in a row before unhealthy.
+    pub unhealthy_threshold: u32,
 }
+
+impl From<&HealthPlan> for Policy {
+    fn from(plan: &HealthPlan) -> Self {
+        Policy {
+            check: plan.check.clone(),
+            interval: Duration::from_secs(u64::from(plan.interval_secs.max(1))),
+            timeout: Duration::from_secs(u64::from(plan.timeout_secs.max(1))),
+            grace: Duration::from_secs(u64::from(plan.grace_secs)),
+            healthy_threshold: plan.healthy_threshold.max(1),
+            unhealthy_threshold: plan.unhealthy_threshold.max(1),
+        }
+    }
+}
+
+impl Policy {
+    /// `GET /` every second, three failures to be unhealthy.
+    pub fn http_root(grace: Duration) -> Self {
+        Policy {
+            check: HealthCheck::Http { path: "/".into() },
+            interval: Duration::from_secs(1),
+            timeout: Duration::from_secs(5),
+            grace,
+            healthy_threshold: 1,
+            unhealthy_threshold: 3,
+        }
+    }
+}
+
+/// Where a command check runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandContext {
+    /// Its folder (the artifact of a native instance).
+    pub dir: Option<PathBuf>,
+    /// Its variables (`PORT` is added).
+    pub env: BTreeMap<String, String>,
+}
+
+fn millis(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+async fn http(path: &str, port: u16) -> Result<(), String> {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("cannot connect to port {port}: {e}"))?;
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: HOSTRIX-health\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|e| format!("cannot send the request: {e}"))?;
+    let mut head = [0u8; 64];
+    let read = stream
+        .read(&mut head)
+        .await
+        .map_err(|e| format!("no answer: {e}"))?;
+    let line = String::from_utf8_lossy(&head[..read]);
+    let status: u16 = line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    if (200..400).contains(&status) {
+        Ok(())
+    } else if status == 0 {
+        Err("not an HTTP answer".to_owned())
+    } else {
+        Err(format!("GET {path} answered {status}"))
+    }
+}
+
+async fn command(command: &str, port: u16, context: &CommandContext) -> Result<(), String> {
+    let mut child = tokio::process::Command::new("sh");
+    child
+        .arg("-c")
+        .arg(command)
+        .env_clear()
+        .envs(&context.env)
+        .env("PORT", port.to_string())
+        .env(
+            "PATH",
+            context
+                .env
+                .get("PATH")
+                .map_or("/usr/local/bin:/usr/bin:/bin", String::as_str),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(dir) = &context.dir {
+        child.current_dir(dir);
+    }
+    let output = child
+        .output()
+        .await
+        .map_err(|e| format!("cannot run the check: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.lines().last().unwrap_or_default().trim();
+        Err(match output.status.code() {
+            Some(code) if said.is_empty() => format!("the check exited with {code}"),
+            Some(code) => format!("the check exited with {code}: {said}"),
+            None => "the check was killed".to_owned(),
+        })
+    }
+}
+
+/// Checks the instance on `port` once, within `timeout`.
+pub async fn probe(
+    check: &HealthCheck,
+    port: u16,
+    timeout: Duration,
+    context: &CommandContext,
+) -> HealthReport {
+    let started = Instant::now();
+    let attempt = async {
+        match check {
+            HealthCheck::Http { path } => http(path, port).await,
+            HealthCheck::Tcp => tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("port {port} refuses connections: {e}")),
+            HealthCheck::Command { command: text } => command(text, port, context).await,
+        }
+    };
+    let result = tokio::time::timeout(timeout, attempt)
+        .await
+        .unwrap_or_else(|_| Err(format!("no answer within {} ms", timeout.as_millis())));
+    HealthReport {
+        healthy: result.is_ok(),
+        latency_ms: millis(started),
+        detail: result.err(),
+    }
+}
+
+/// Waits until the instance on `port` passes `policy.healthy_threshold`
+/// checks in a row, for at most `policy.grace`; how long it took.
+pub async fn wait_until_healthy(
+    policy: &Policy,
+    port: u16,
+    context: &CommandContext,
+) -> HostrixResult<Duration> {
+    let started = Instant::now();
+    let mut in_a_row = 0;
+    let mut last = None;
+    loop {
+        let report = probe(&policy.check, port, policy.timeout, context).await;
+        if report.healthy {
+            in_a_row += 1;
+            if in_a_row >= policy.healthy_threshold {
+                return Ok(started.elapsed());
+            }
+        } else {
+            in_a_row = 0;
+            last = report.detail;
+        }
+        if started.elapsed() >= policy.grace {
+            return Err(HostrixError::Timeout(format!(
+                "the instance did not become healthy within {} s{}",
+                policy.grace.as_secs(),
+                last.map(|l| format!(" ({l})")).unwrap_or_default()
+            )));
+        }
+        // At start, ask more often than once the instance runs.
+        tokio::time::sleep(policy.interval.min(Duration::from_millis(200))).await;
+    }
+}
+
+/// The verdict of a run of checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verdict {
+    healthy: bool,
+    successes: u32,
+    failures: u32,
+}
+
+impl Verdict {
+    /// Starts healthy (the instance passed its start).
+    pub const fn healthy() -> Self {
+        Verdict {
+            healthy: true,
+            successes: 0,
+            failures: 0,
+        }
+    }
+
+    /// Whether it is healthy now.
+    pub const fn is_healthy(&self) -> bool {
+        self.healthy
+    }
+
+    /// Records a check; `Some(healthy)` when the verdict changes.
+    pub fn record(&mut self, ok: bool, policy: &Policy) -> Option<bool> {
+        if ok {
+            self.successes += 1;
+            self.failures = 0;
+            if !self.healthy && self.successes >= policy.healthy_threshold {
+                self.healthy = true;
+                return Some(true);
+            }
+        } else {
+            self.failures += 1;
+            self.successes = 0;
+            if self.healthy && self.failures >= policy.unhealthy_threshold {
+                self.healthy = false;
+                return Some(false);
+            }
+        }
+        None
+    }
+}
+
+/// Checks the instance all along, marking it unhealthy and healthy again
+/// in `instances` as the thresholds say; ends when it stops.
+pub fn watch(
+    instances: Instances,
+    instance: InstanceId,
+    port: u16,
+    policy: Policy,
+    context: CommandContext,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut verdict = Verdict::healthy();
+        loop {
+            tokio::time::sleep(policy.interval).await;
+            match instances.get(instance) {
+                Ok(current)
+                    if is_alive(current.status.state)
+                        && current.status.state != hostrix_core::model::InstanceState::Stopping => {
+                }
+                _ => return,
+            }
+            let report = probe(&policy.check, port, policy.timeout, &context).await;
+            if let Some(healthy) = verdict.record(report.healthy, &policy) {
+                if !healthy {
+                    tracing::warn!(%instance, detail = ?report.detail, "instance unhealthy");
+                } else {
+                    tracing::info!(%instance, "instance healthy again");
+                }
+                if instances.health(instance, healthy).is_err() {
+                    return;
+                }
+            }
+        }
+    })
+}
+
+/// Checks instances on this server.
+#[derive(Debug, Clone, Default)]
+pub struct LocalChecker {
+    /// How long a check may take.
+    pub timeout: Option<Duration>,
+}
+
+#[async_trait]
+impl HealthChecker for LocalChecker {
+    async fn check(&self, check: &HealthCheck, port: u16) -> HostrixResult<HealthReport> {
+        let timeout = self.timeout.unwrap_or(Duration::from_secs(5));
+        Ok(probe(check, port, timeout, &CommandContext::default()).await)
+    }
+}
+
+#[cfg(test)]
+mod tests;
