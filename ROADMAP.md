@@ -122,7 +122,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 12.6 `hostrix-secrets` : secrets chiffrés (enveloppe), rotation, masquage dans les journaux
 
 ### Phase 13 · Supervisor et Recovery Engine
-- [ ] 13.1 `hostrix-supervisor` : redémarrage avec délai croissant, détection des boucles de crash
+- [x] 13.1 `hostrix-supervisor` : redémarrage avec délai croissant, détection des boucles de crash
 - [ ] 13.2 `hostrix-recovery` : reprise de l'état complet au redémarrage du VPS
 - [ ] 13.3 Retour automatique à la dernière release saine
 

@@ -147,6 +147,26 @@ pub enum EventKind {
         /// Its new state.
         state: InstanceState,
     },
+    /// The supervisor restarts an instance that crashed, after a delay
+    /// that grows with each crash.
+    InstanceRestarting {
+        /// The instance.
+        instance: InstanceId,
+        /// Its restart in a row (1 for the first).
+        attempt: u32,
+        /// How long the supervisor waits before starting it again.
+        delay_ms: u64,
+    },
+    /// An instance crashed too often in too short a time: the supervisor
+    /// no longer restarts it.
+    CrashLoop {
+        /// The instance.
+        instance: InstanceId,
+        /// How many crashes.
+        crashes: u32,
+        /// Within how many seconds.
+        window_secs: u64,
+    },
     /// A certificate was issued or renewed.
     CertificateIssued {
         /// Its domain.
@@ -212,7 +232,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 17] = [
+    pub const NAMES: [&'static str; 19] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -224,6 +244,8 @@ impl EventKind {
         "rollback_requested",
         "build_log",
         "instance_changed",
+        "instance_restarting",
+        "crash_loop",
         "certificate_issued",
         "backup_completed",
         "git_pushed",
@@ -246,6 +268,8 @@ impl EventKind {
             EventKind::RollbackRequested { .. } => "rollback_requested",
             EventKind::BuildLog { .. } => "build_log",
             EventKind::InstanceChanged { .. } => "instance_changed",
+            EventKind::InstanceRestarting { .. } => "instance_restarting",
+            EventKind::CrashLoop { .. } => "crash_loop",
             EventKind::CertificateIssued { .. } => "certificate_issued",
             EventKind::BackupCompleted { .. } => "backup_completed",
             EventKind::GitPushed { .. } => "git_pushed",
@@ -343,6 +367,16 @@ mod tests {
             EventKind::InstanceChanged {
                 instance: InstanceId::new(),
                 state: InstanceState::Running,
+            },
+            EventKind::InstanceRestarting {
+                instance: InstanceId::new(),
+                attempt: 2,
+                delay_ms: 2000,
+            },
+            EventKind::CrashLoop {
+                instance: InstanceId::new(),
+                crashes: 5,
+                window_secs: 300,
             },
             EventKind::CertificateIssued { domain: "d".into() },
             EventKind::BackupCompleted {

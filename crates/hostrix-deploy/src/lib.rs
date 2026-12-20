@@ -64,6 +64,7 @@ use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::{Instances, is_alive};
 use hostrix_secrets::Vault;
+use hostrix_supervisor::Supervisor;
 use serde::{Deserialize, Serialize};
 
 pub mod mode;
@@ -139,6 +140,8 @@ pub struct Deployer {
     pub turns: Arc<Turns>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<Vault>,
+    /// Restarts the instances that crash, once they are live.
+    pub supervisor: Option<Supervisor>,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -761,12 +764,14 @@ impl Deployer {
 
         // 13. Start the instances, exactly as the release describes them.
         t.begin().await?;
+        let mut specs = Vec::with_capacity(started.len());
         for (instance, port) in &started {
             let spec = frozen.spec(app, release.id, release.version, *instance, *port, &secrets)?;
             if let Err(error) = self.instances.start(&spec, &NullLogs).await {
                 abandon(started).await;
                 return Err(error);
             }
+            specs.push(spec);
         }
         t.done();
 
@@ -844,6 +849,10 @@ impl Deployer {
         } else {
             tokio::time::sleep(self.drain).await;
             for old in previous {
+                // Stopped on purpose: not to be restarted.
+                if let Some(supervisor) = &self.supervisor {
+                    supervisor.unwatch(old.id);
+                }
                 let _ = self.instances.stop(old.id, Duration::from_secs(10)).await;
                 self.ports.release(old.id);
             }
@@ -860,6 +869,13 @@ impl Deployer {
                 policy.clone(),
                 context.clone(),
             );
+        }
+        // From now on, a crash is restarted rather than failing the
+        // deployment.
+        if let Some(supervisor) = &self.supervisor {
+            for spec in specs {
+                supervisor.watch(spec);
+            }
         }
         self.stores
             .environments()

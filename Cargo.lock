@@ -2283,6 +2283,7 @@ dependencies = [
  "hostrix-rollback",
  "hostrix-runtime",
  "hostrix-secrets",
+ "hostrix-supervisor",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -2580,6 +2581,13 @@ name = "hostrix-supervisor"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "hostrix-events",
+ "hostrix-native",
+ "hostrix-runtime",
+ "serde",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2640,6 +2648,7 @@ dependencies = [
  "hostrix-runtime",
  "hostrix-scheduler",
  "hostrix-secrets",
+ "hostrix-supervisor",
  "hostrix-tasks",
  "serde_json",
  "tempfile",
