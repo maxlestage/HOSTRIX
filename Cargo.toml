@@ -2,6 +2,10 @@
 resolver = "3"
 members = ["crates/*", "apps/*"]
 
+# The binary HOSTRIX runs when it deploys itself.
+[workspace.metadata.hostrix]
+bin = "hostrixd"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

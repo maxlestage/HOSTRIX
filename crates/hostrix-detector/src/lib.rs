@@ -19,6 +19,9 @@
 //! - [`rythme`]: Facile applications and Rythme programs;
 //! - [`docker`]: a `Dockerfile`, its port and health check;
 //! - [`static_site`]: plain files, Hugo, Zola, Jekyll, MkDocs.
+//!
+//! [`analysis::analyze`] runs them all on a repository, monorepos
+//! included, chooses, and explains the choice.
 
 use std::path::Path;
 
@@ -27,6 +30,9 @@ use hostrix_core::ports::Detector;
 use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
+pub use analysis::{Analysis, Candidate, analyze};
+
+pub mod analysis;
 pub mod docker;
 pub mod dotnet;
 pub mod go;

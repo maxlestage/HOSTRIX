@@ -1146,3 +1146,174 @@ mod static_site {
         }
     }
 }
+
+mod analysis {
+    use super::*;
+
+    const AXUM: &str = "[package]\nname = \"api\"\n[dependencies]\naxum = \"0.8\"\n";
+
+    #[test]
+    fn the_language_wins_over_its_dockerfile() {
+        let (_tmp, dir) = project(
+            "api",
+            &[
+                ("Cargo.toml", AXUM),
+                ("src/main.rs", MAIN),
+                ("Dockerfile", "FROM debian\nEXPOSE 8080\n"),
+            ],
+        );
+        let analysis = analyze(&dir, None).unwrap();
+        let chosen = analysis.chosen.as_ref().unwrap();
+        assert_eq!(chosen.finding.detection.stack, Stack::Rust);
+        assert_eq!(chosen.root, ".");
+        assert_eq!(analysis.confidence, 95);
+        assert!(!analysis.monorepo && !analysis.ambiguous);
+        assert_eq!(
+            analysis.alternatives[0].finding.detection.stack,
+            Stack::Docker
+        );
+        let text = analysis.explain();
+        for expected in [
+            "Rust (axum), 95 % sure.",
+            "- binary `api`: the only binary",
+            "Start: ./target/release/api",
+            "Also possible: Docker 90 %.",
+        ] {
+            assert!(text.contains(expected), "{expected} in:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_monorepo_is_looked_into() {
+        let (_tmp, dir) = project(
+            "mono",
+            &[
+                (
+                    "package.json",
+                    r#"{"private":true,"workspaces":["apps/*"]}"#,
+                ),
+                ("turbo.json", "{}"),
+                (
+                    "apps/web/package.json",
+                    r#"{"scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"16"}}"#,
+                ),
+                ("apps/docs/index.html", ""),
+                ("packages/ui/package.json", r#"{"name":"ui"}"#),
+            ],
+        );
+        let analysis = analyze(&dir, None).unwrap();
+        assert!(analysis.monorepo);
+        let chosen = analysis.chosen.as_ref().unwrap();
+        assert_eq!(chosen.root, "apps/web");
+        assert_eq!(chosen.finding.detection.framework.as_deref(), Some("next"));
+        assert!(!analysis.ambiguous, "the docs are much less likely");
+        assert!(
+            analysis.alternatives.iter().all(|c| c.root != "."),
+            "the workspace root runs nothing"
+        );
+        let text = analysis.explain();
+        assert!(
+            text.starts_with("Node.js (next) in apps/web/, 90 % sure."),
+            "{text}"
+        );
+        assert!(text.contains("several projects"), "{text}");
+    }
+
+    #[test]
+    fn two_likely_projects_are_ambiguous_until_the_root_is_given() {
+        let (_tmp, dir) = project(
+            "two",
+            &[
+                ("api/Cargo.toml", AXUM),
+                ("api/src/main.rs", MAIN),
+                ("worker/go.mod", "module example.com/worker\n"),
+                ("worker/main.go", "package main\n"),
+                ("README.md", ""),
+            ],
+        );
+        let analysis = analyze(&dir, None).unwrap();
+        assert!(analysis.monorepo);
+        assert!(analysis.ambiguous);
+        assert_eq!(analysis.confidence, 75, "95 minus the ambiguity");
+        assert!(analysis.explain().contains("app.root"));
+
+        let analysis = analyze(&dir, Some("worker")).unwrap();
+        let chosen = analysis.chosen.unwrap();
+        assert_eq!(chosen.finding.detection.stack, Stack::Go);
+        assert_eq!(chosen.root, "worker");
+        assert!(!analysis.ambiguous);
+
+        assert!(analyze(&dir, Some("../etc")).is_err());
+        assert!(analyze(&dir, Some("missing")).is_err());
+    }
+
+    #[test]
+    fn nothing_recognized_is_said_plainly() {
+        let (_tmp, dir) = project(
+            "notes",
+            &[
+                ("README.md", "# notes"),
+                ("node_modules/x/package.json", "{}"),
+            ],
+        );
+        let analysis = analyze(&dir, None).unwrap();
+        assert_eq!(analysis.chosen, None);
+        assert_eq!(analysis.confidence, 0);
+        assert!(analysis.explain().contains("Nothing was recognized"));
+    }
+
+    #[test]
+    fn the_presentation_site_of_hostrix_is_analyzed() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let analysis = analyze(&repo, Some("site")).unwrap();
+        let chosen = analysis.chosen.unwrap();
+        assert_eq!(
+            chosen.finding.detection.framework.as_deref(),
+            Some("facile")
+        );
+        // The repository itself is a Rust workspace built from its root,
+        // whose daemon (hostrixd) is named in [workspace.metadata.hostrix].
+        let analysis = analyze(&repo, None).unwrap();
+        assert!(!analysis.monorepo);
+        let chosen = analysis.chosen.unwrap();
+        assert_eq!(chosen.root, ".");
+        assert_eq!(chosen.finding.detection.stack, Stack::Rust);
+        assert_eq!(
+            chosen.finding.hints.build.as_deref(),
+            Some("cargo build --release --locked -p hostrixd --bin hostrixd")
+        );
+        assert_eq!(
+            chosen.finding.hints.run.as_deref(),
+            Some("./target/release/hostrixd")
+        );
+    }
+}
+
+#[test]
+fn a_rust_workspace_with_several_binaries_stays_at_its_root() {
+    let (_tmp, dir) = project(
+        "platform",
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"apps/*\"]\n"),
+            ("apps/server/Cargo.toml", "[package]\nname = \"server\"\n"),
+            ("apps/server/src/main.rs", MAIN),
+            ("apps/agent/Cargo.toml", "[package]\nname = \"agent\"\n"),
+            ("apps/agent/src/main.rs", MAIN),
+        ],
+    );
+    let analysis = analyze(&dir, None).unwrap();
+    let chosen = analysis.chosen.unwrap();
+    assert_eq!(
+        chosen.root, ".",
+        "a member alone would build into the wrong target/"
+    );
+    assert_eq!(chosen.finding.hints.run, None);
+    assert!(
+        chosen
+            .finding
+            .detection
+            .reasons
+            .iter()
+            .any(|r| r.contains("[workspace.metadata.hostrix] bin"))
+    );
+}
