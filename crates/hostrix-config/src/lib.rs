@@ -249,6 +249,13 @@ pub struct Builds {
     pub timeout_secs: u32,
     /// The memory of a build, in mebibytes.
     pub memory_mib: u32,
+    /// Whether the commands of builds run in a sandbox (bubblewrap):
+    /// namespaces of their own, read-only system, HOSTRIX's data hidden, no
+    /// capability, dangerous system calls refused.
+    pub sandbox: bool,
+    /// What builds may reach: `open` (the network of the server, to
+    /// download dependencies) or `none` (cut).
+    pub network: String,
 }
 
 impl Default for Builds {
@@ -257,6 +264,8 @@ impl Default for Builds {
             max_parallel: 2,
             timeout_secs: 1800,
             memory_mib: 4096,
+            sandbox: true,
+            network: "open".to_owned(),
         }
     }
 }
@@ -872,6 +881,12 @@ impl HostrixConfig {
                     .into(),
             );
         }
+        if !matches!(self.builds.network.as_str(), "open" | "none") {
+            out.push(format!(
+                "builds.network is `{}`: `open` or `none`",
+                self.builds.network
+            ));
+        }
         let u = &self.updates;
         if u.url.trim().is_empty() || u.check_every_hours == 0 || u.health_timeout_secs < 5 {
             out.push(
@@ -1221,6 +1236,18 @@ mod tests {
         assert_eq!(vars.keys().collect::<Vec<_>>(), ["HOSTRIX_API__LISTEN"]);
         let config = HostrixConfig::load_with(None, &vars).unwrap();
         assert_eq!(config.api.listen.port(), 9000);
+    }
+
+    #[test]
+    fn builds_are_sandboxed_and_their_network_is_checked() {
+        let config = HostrixConfig::default();
+        assert!(config.builds.sandbox);
+        assert_eq!(config.builds.network, "open");
+        assert!(HostrixConfig::from_toml_str("[builds]\nnetwork = \"none\"").is_ok());
+        let err = HostrixConfig::from_toml_str("[builds]\nnetwork = \"lan\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("builds.network is `lan`"), "{err}");
     }
 
     #[test]

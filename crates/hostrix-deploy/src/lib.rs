@@ -555,11 +555,10 @@ impl Deployer {
             (None, _) => t.skip("no build.test in hostrix.toml"),
             (Some(_), false) => t.skip("the tests run in native builds"),
             (Some(test), true) => {
-                let tests = Pipeline::new().then(CommandStep::new(
-                    "tests",
-                    test.clone(),
-                    self.toolbox.build_timeout,
-                ));
+                let tests = Pipeline::new().then(
+                    CommandStep::new("tests", test.clone(), self.toolbox.build_timeout)
+                        .confined(self.toolbox.confiner.clone()),
+                );
                 let report = tests
                     .run(
                         StepContext {

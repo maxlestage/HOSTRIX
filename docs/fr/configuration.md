@@ -51,6 +51,8 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | `max_parallel` | `2` | Constructions simultanées |
 | `timeout_secs` | `1800` | Construction la plus longue |
 | `memory_mib` | `4096` | Mémoire d'une construction |
+| `sandbox` | `true` | Lancer les commandes de construction dans un bac à sable (bubblewrap) : voir [Exploitation](operations.md#utilisateurs-et-sécurité) |
+| `network` | `open` | `open` : le réseau du serveur, pour télécharger les dépendances ; `none` : coupé |
 
 ## `[deployments]`
 

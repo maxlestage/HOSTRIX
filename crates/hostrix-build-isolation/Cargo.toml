@@ -13,9 +13,14 @@ hostrix-core = { workspace = true }
 hostrix-build = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+command-fds = { workspace = true }
+libc = { workspace = true }
+seccompiler = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

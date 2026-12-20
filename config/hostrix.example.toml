@@ -39,6 +39,12 @@ upstream_timeout_secs = 60
 max_parallel = 2
 timeout_secs = 1800
 memory_mib = 4096
+# The commands of builds run in a sandbox (bubblewrap): namespaces of their
+# own, read-only system, the data and configuration of HOSTRIX hidden, no
+# capability, dangerous system calls refused.
+sandbox = true
+# open: the network of the server, to download dependencies; none: cut.
+network = "open"
 
 [deployments]
 # A release that crashes in a loop once live (5 crashes in 5 minutes) is

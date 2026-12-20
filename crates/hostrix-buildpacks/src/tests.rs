@@ -372,6 +372,7 @@ mod incremental {
         let artifacts = tempfile::tempdir().unwrap();
         let toolbox = Toolbox {
             build_cache: Some(BuildCache::new(cache_root.path())),
+            confiner: None,
             ..Toolbox::bare(artifacts.path())
         };
         let app = AppId::new();

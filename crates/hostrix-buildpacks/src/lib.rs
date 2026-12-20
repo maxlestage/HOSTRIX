@@ -187,6 +187,9 @@ pub struct Toolbox {
     pub build_timeout: Duration,
     /// Keeps the compiler caches between builds of an application.
     pub build_cache: Option<BuildCache>,
+    /// Confines the commands of the build (bubblewrap, cgroups): none runs
+    /// them as they are.
+    pub confiner: Option<std::sync::Arc<dyn hostrix_build::Confiner>>,
 }
 
 /// Installs the runtimes and puts them first in `PATH`.
@@ -530,11 +533,10 @@ pub fn pipeline(
             cache: toolbox.cache.clone(),
         });
     pipeline = match &plan.build {
-        Some(command) => pipeline.then(CommandStep::new(
-            "build",
-            command.clone(),
-            toolbox.build_timeout,
-        )),
+        Some(command) => pipeline.then(
+            CommandStep::new("build", command.clone(), toolbox.build_timeout)
+                .confined(toolbox.confiner.clone()),
+        ),
         None => pipeline.then(NothingToBuild),
     };
     Ok(pipeline
@@ -561,6 +563,7 @@ impl Toolbox {
             artifacts: artifacts.into(),
             build_timeout: Duration::from_secs(1800),
             build_cache: None,
+            confiner: None,
         }
     }
 }

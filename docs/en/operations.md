@@ -56,6 +56,10 @@ restores one by hand.
 - Every change is written in an **audit log** chained by hashes: an entry
   changed or removed is detected at startup ("audit log intact"). Read it with
   `GET /v1/audit`.
+- Each build command runs in a sandbox (bubblewrap, installed with
+  HOSTRIX): namespaces of its own, a read-only system where the data and the
+  configuration of HOSTRIX are hidden, no capability, 44 dangerous system
+  calls refused (seccomp), the network cut if `[builds] network = "none"`.
 - hostrixd runs without any privilege; the database and the secrets are
   encrypted; the API answers only on `127.0.0.1` by default.
 

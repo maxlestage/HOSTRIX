@@ -15,7 +15,7 @@ pub mod log;
 pub mod pipeline;
 pub mod queue;
 
-pub use command::{CommandStep, Isolation};
+pub use command::{CommandStep, Confiner, Isolation};
 pub use log::BuildLog;
 pub use pipeline::{
     BuildReport, BuildStatus, Cancel, Pipeline, Step, StepContext, StepOutcome, StepReport,
