@@ -1,0 +1,92 @@
+//! Native or container, for each application, and why.
+//!
+//! The first that speaks decides:
+//!
+//! 1. the **dashboard** (the `mode` of the application, set by a person);
+//! 2. **`hostrix.toml`** (`app.mode`);
+//! 3. the **project**: a Dockerfile asks for a container;
+//! 4. the **server**: native when every runtime is there or can be
+//!    installed, a container from the official image of the runtime
+//!    otherwise ([`hostrix_dependency::choose`]).
+//!
+//! A choice the server cannot honor is refused with what is missing; the
+//! reasons go into the release, so the dashboard can always say why an
+//! application runs the way it does.
+
+use hostrix_core::model::{ExecutionMode, Stack};
+use hostrix_core::prelude::HostrixResult;
+use hostrix_dependency::{Capabilities, RuntimeRequest, choose};
+use hostrix_manifest::{Origin, Plan};
+use serde::{Deserialize, Serialize};
+
+/// Who decided the mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decider {
+    /// A person, in the dashboard.
+    Dashboard,
+    /// `hostrix.toml`.
+    Manifest,
+    /// The project brings a Dockerfile.
+    Project,
+    /// What the server can do.
+    Server,
+}
+
+/// The mode of a deployment, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selection {
+    /// Native process or container.
+    pub mode: ExecutionMode,
+    /// Who decided.
+    pub decided_by: Decider,
+    /// The official image to build from, when HOSTRIX writes the Dockerfile.
+    pub base_image: Option<String>,
+    /// The runtimes HOSTRIX installs first (native).
+    pub to_install: Vec<RuntimeRequest>,
+    /// Why, in plain words.
+    pub reasons: Vec<String>,
+}
+
+/// Chooses the mode of a deployment.
+pub fn select(
+    dashboard: Option<ExecutionMode>,
+    plan: &Plan,
+    dockerfile: bool,
+    requests: &[RuntimeRequest],
+    capabilities: &Capabilities,
+    installable: impl Fn(hostrix_dependency::Runtime) -> bool,
+) -> HostrixResult<Selection> {
+    let manifest = (plan.origins.get("mode") == Some(&Origin::Manifest)).then_some(plan.mode);
+    let (asked, decided_by, why) = match (dashboard, manifest) {
+        (Some(mode), _) => (
+            Some(mode),
+            Decider::Dashboard,
+            Some("chosen in the dashboard"),
+        ),
+        (None, Some(mode)) => (Some(mode), Decider::Manifest, Some("asked by hostrix.toml")),
+        (None, None) if dockerfile || plan.stack == Stack::Docker => (None, Decider::Project, None),
+        (None, None) => (None, Decider::Server, None),
+    };
+    // A Dockerfile only matters when nothing above chose native.
+    let dockerfile = dockerfile && asked != Some(ExecutionMode::Native);
+    let decision = choose(requests, capabilities, asked, dockerfile, installable)?;
+    let mut reasons = Vec::new();
+    if let Some(why) = why {
+        reasons.push(format!(
+            "{} {why}",
+            match decision.mode {
+                ExecutionMode::Native => "native",
+                ExecutionMode::Container => "container",
+            }
+        ));
+    }
+    reasons.extend(decision.reasons);
+    Ok(Selection {
+        mode: decision.mode,
+        decided_by,
+        base_image: decision.image,
+        to_install: decision.to_install,
+        reasons,
+    })
+}

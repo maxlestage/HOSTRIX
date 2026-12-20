@@ -233,6 +233,36 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "ModeSwitch",
+        object(
+            &["override", "redeploying"],
+            json!({
+                "override": { "type": ["string", "null"], "enum": ["native", "container", null] },
+                "redeploying": { "type": "boolean", "description": "Whether the running commit is being deployed again." }
+            }),
+        ),
+    )
+    .schema(
+        "AppMode",
+        object(
+            &["override", "current"],
+            json!({
+                "override": { "type": ["string", "null"], "enum": ["native", "container", null], "description": "The mode chosen in the dashboard." },
+                "current": {
+                    "type": ["object", "null"],
+                    "required": ["release", "version", "mode", "decided_by", "reasons"],
+                    "properties": {
+                        "release": { "type": "string" },
+                        "version": { "type": "integer" },
+                        "mode": { "type": ["string", "null"], "enum": ["native", "container", null] },
+                        "decided_by": { "type": ["string", "null"], "enum": ["dashboard", "manifest", "project", "server", null] },
+                        "reasons": { "type": "array", "items": { "type": "string" } }
+                    }
+                }
+            }),
+        ),
+    )
+    .schema(
         "Repository",
         object(
             &["installation", "full_name", "default_branch", "private", "archived", "apps"],
@@ -531,6 +561,39 @@ fn describe(method: &str, path: &str) -> Operation {
             app_id(op.summary("One application").tag("apps").operation_id("getApp")),
             "The application, its environments and domains",
             schema("AppDetail"),
+        )),
+        ("GET", "/v1/apps/:id/mode") => missing(ok(
+            app_id(
+                op.summary("How an application runs, and why")
+                    .description(
+                        "Native process or container: the mode chosen in the dashboard (`override`), \
+                         and the mode of the release running in production with who decided it \
+                         (`dashboard`, `manifest`, `project`, `server`) and the reasons. \
+                         Set or clear the override with `PATCH /v1/apps/:id` `{mode}`.",
+                    )
+                    .tag("apps")
+                    .operation_id("getAppMode"),
+            ),
+            "The mode of the application",
+            schema("AppMode"),
+        )),
+        ("POST", "/v1/apps/:id/mode") => missing(invalid(
+            app_id(
+                op.summary("Switches an application to another mode")
+                    .description(
+                        "Native process, container, or `null` for the choice of HOSTRIX. The commit \
+                         running in production is deployed again in that mode, with the same \
+                         variables, domains and volumes; the release before keeps running until \
+                         the new one is healthy, and the mode comes back if the switch fails. \
+                         Follow it with the `deployment_*` events.",
+                    )
+                    .tag("apps")
+                    .operation_id("switchAppMode")
+                    .body(body(&["mode"], json!({
+                        "mode": { "type": ["string", "null"], "enum": ["native", "container", null] }
+                    })))
+                    .response_json(202, "The mode is set; `redeploying` says whether a deployment started", schema("ModeSwitch")),
+            ),
         )),
         ("PATCH", "/v1/apps/:id") => missing(invalid(ok(
             app_id(

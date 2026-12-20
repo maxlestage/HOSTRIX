@@ -108,8 +108,8 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 10.3 Limites de ressources, volumes, utilisateur non root
 
 ### Phase 11 · Hybrid Execution Selector
-- [ ] 11.1 Choix natif ou conteneur par application, explicable et surchargeable
-- [ ] 11.2 Bascule d'un mode à l'autre sans perdre la configuration
+- [x] 11.1 Choix natif ou conteneur par application, explicable et surchargeable
+- [x] 11.2 Bascule d'un mode à l'autre sans perdre la configuration
 
 ## Version 0.7 — Déploiement automatique
 

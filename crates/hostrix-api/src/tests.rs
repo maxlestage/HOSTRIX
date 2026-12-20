@@ -1741,3 +1741,214 @@ mod repositories {
         assert_eq!(res.status(), 503);
     }
 }
+
+#[tokio::test]
+async fn the_mode_of_an_application_is_explained() {
+    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+
+    let fresh: Value = client
+        .get("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(
+        fresh,
+        serde_json::json!({ "override": null, "current": null })
+    );
+
+    // A release running as a container, chosen by the server.
+    let build = stores
+        .builds()
+        .create(app_id, &"a".repeat(40))
+        .await
+        .unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let artifact = Artifact {
+        build: build.id,
+        location: "hostrix/shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    stores
+        .builds()
+        .finish(build.id, Ok(&artifact))
+        .await
+        .unwrap();
+    let environment = stores.environments().production(app_id).await.unwrap();
+    let config = serde_json::json!({
+        "mode": "container",
+        "mode_decided_by": "server",
+        "mode_reasons": ["ruby 3.4.1 cannot be installed natively: a container"]
+    });
+    let release = stores
+        .releases()
+        .create(environment.id, build.id, &config)
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(environment.id, release.id)
+        .await
+        .unwrap();
+
+    // A person then asks for native: the override shows, the running
+    // release still says how it was decided.
+    let changed = client
+        .patch("/v1/apps/shop")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": "native" }))
+        .await;
+    assert_eq!(changed.status(), 200);
+    let res = client
+        .get("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200);
+    let mode: Value = res.json();
+    assert_eq!(mode["override"], "native");
+    assert_eq!(mode["current"]["mode"], "container");
+    assert_eq!(mode["current"]["decided_by"], "server");
+    assert_eq!(mode["current"]["version"], 1);
+    assert_eq!(
+        mode["current"]["reasons"][0],
+        "ruby 3.4.1 cannot be installed natively: a container"
+    );
+    assert_eq!(client.get("/v1/apps/shop/mode").await.status(), 401);
+}
+
+#[tokio::test]
+async fn switching_the_mode_asks_for_a_redeployment() {
+    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_database::stores::NewApp;
+    use hostrix_events::Filter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let bus = Arc::clone(&state.events);
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+
+    // Nothing runs yet: the mode applies at the next deployment.
+    let res = client
+        .post("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": "container" }))
+        .await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let body: Value = res.json();
+    assert_eq!(
+        body,
+        serde_json::json!({ "override": "container", "redeploying": false })
+    );
+
+    // With a release running, the switch is published for the deployer.
+    let build = stores
+        .builds()
+        .create(app_id, &"b".repeat(40))
+        .await
+        .unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let artifact = Artifact {
+        build: build.id,
+        location: "hostrix/shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    stores
+        .builds()
+        .finish(build.id, Ok(&artifact))
+        .await
+        .unwrap();
+    let environment = stores.environments().production(app_id).await.unwrap();
+    let release = stores
+        .releases()
+        .create(environment.id, build.id, &serde_json::json!({}))
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(environment.id, release.id)
+        .await
+        .unwrap();
+
+    let res = client
+        .post("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": "native" }))
+        .await;
+    assert_eq!(res.status(), 202);
+    assert_eq!(res.json::<Value>()["redeploying"], true);
+    let published = bus.history(&Filter::all().app(app_id).kind("mode_switch_requested"));
+    assert_eq!(published.len(), 1);
+    match &published[0].kind {
+        EventKind::ModeSwitchRequested { mode, previous } => {
+            assert_eq!(
+                (*mode, *previous),
+                (Some(ExecutionMode::Native), Some(ExecutionMode::Container))
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        stores.apps().get(app_id).await.unwrap().mode,
+        Some(ExecutionMode::Native)
+    );
+
+    let bad = client
+        .post("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": "vm" }))
+        .await;
+    assert_eq!(bad.status(), 400);
+    let back: Value = client
+        .post("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": null }))
+        .await
+        .json();
+    assert_eq!(
+        back["override"],
+        Value::Null,
+        "back to the choice of HOSTRIX"
+    );
+}

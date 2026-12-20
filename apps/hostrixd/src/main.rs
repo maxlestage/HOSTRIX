@@ -325,8 +325,22 @@ fn deployer(
     let paths = &config.paths;
     let native =
         hostrix_native::NativeRuntime::new(paths.logs().join("instances"), Arc::clone(&clock));
-    let instances =
+    let mut instances =
         hostrix_runtime::Instances::new(Arc::new(native), events.clone(), Arc::clone(&clock));
+    // Containers when the server has a Docker (or Podman) socket.
+    let engine: Option<Arc<dyn hostrix_container::ContainerEngine>> =
+        match hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
+            Ok(engine) => Some(Arc::new(engine)),
+            Err(error) => {
+                tracing::info!(%error, "no container engine: applications run natively");
+                None
+            }
+        };
+    if let Some(engine) = &engine {
+        let containers =
+            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock));
+        instances = instances.with_containers(Arc::new(containers));
+    }
     let toolbox = hostrix_buildpacks::Toolbox {
         installer: None,
         cache: Some(hostrix_dependency::DependencyCache::new(
@@ -352,6 +366,8 @@ fn deployer(
         events: events.clone(),
         clock,
         default_grace: std::time::Duration::from_secs(60),
+        probe: Arc::new(hostrix_dependency::choice::SystemProbe),
+        engine,
     })
 }
 

@@ -403,13 +403,15 @@ mod lfs {
     async fn lfs_server(objects: Vec<(String, Vec<u8>)>) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let objects = Arc::new(objects);
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
+        // Bound to port 0 at once (taking a free port and binding later
+        // races with the other tests); the links learn the address after.
+        let bound: Arc<std::sync::OnceLock<SocketAddr>> = Arc::default();
         let mut app = App::new();
         let seen = Arc::clone(&asked);
+        let known = Arc::clone(&bound);
         app.post("/lfs/objects/batch", move |req: Request| {
             let seen = Arc::clone(&seen);
+            let addr = *known.get().expect("bound before any request");
             async move {
                 assert_eq!(req.header("accept"), Some("application/vnd.git-lfs+json"));
                 let body: serde_json::Value =
@@ -445,7 +447,12 @@ mod lfs {
                 }
             }
         });
-        let server = app.bind(addr).await.unwrap();
+        let server = app
+            .bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .await
+            .unwrap();
+        let addr = server.local_addr();
+        bound.set(addr).unwrap();
         tokio::spawn(server.with_graceful_shutdown(std::future::pending::<()>()));
         (addr, asked)
     }

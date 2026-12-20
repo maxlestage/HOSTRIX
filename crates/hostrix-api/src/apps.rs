@@ -5,6 +5,11 @@
 //!   application, with its `production` environment (developers and above).
 //! - `GET /v1/apps/:id`: one application, by id or by name, with its
 //!   environments and domains.
+//! - `GET /v1/apps/:id/mode`: how it runs (native or container), who
+//!   decided, and why; the mode chosen in the dashboard, if any;
+//! - `POST /v1/apps/:id/mode` `{mode}`: switches it to `native`,
+//!   `container` or back to the choice of HOSTRIX (`null`), and deploys
+//!   the running commit again in that mode, keeping its configuration;
 //! - `PATCH /v1/apps/:id` `{name?, repository?, branch?, auto_deploy?, mode?}`:
 //!   changes it; `null` clears the repository or the mode.
 //! - `DELETE /v1/apps/:id?confirm=<name>`: deletes it (admins and owners). The
@@ -277,6 +282,122 @@ async fn delete_app(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+/// How an application runs, and why.
+#[derive(Debug, Serialize)]
+struct ModeView {
+    /// The mode a person chose in the dashboard, when there is one.
+    #[serde(rename = "override")]
+    chosen: Option<ExecutionMode>,
+    /// The mode of the release running in production, and why.
+    current: Option<CurrentMode>,
+}
+
+#[derive(Debug, Serialize)]
+struct CurrentMode {
+    release: ReleaseId,
+    version: i64,
+    mode: Option<String>,
+    decided_by: Option<String>,
+    reasons: Vec<String>,
+}
+
+async fn get_mode(req: Request) -> Result<Json<ModeView>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let stores = &state(&req).stores;
+    let environment = stores.environments().production(app.id).await?;
+    let current = match environment.current_release {
+        Some(id) => {
+            let release = stores.releases().get(id).await?;
+            let config: serde_json::Value =
+                serde_json::from_str(&release.config).unwrap_or_default();
+            let text = |key: &str| {
+                config
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            Some(CurrentMode {
+                release: release.id,
+                version: release.version,
+                mode: text("mode"),
+                decided_by: text("mode_decided_by"),
+                reasons: config
+                    .get("mode_reasons")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|reasons| {
+                        reasons
+                            .iter()
+                            .filter_map(|r| r.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+        }
+        None => None,
+    };
+    Ok(Json(ModeView {
+        chosen: app.mode,
+        current,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwitchBody {
+    mode: Option<ExecutionMode>,
+}
+
+#[derive(Debug, Serialize)]
+struct Switched {
+    #[serde(rename = "override")]
+    chosen: Option<ExecutionMode>,
+    redeploying: bool,
+}
+
+async fn switch_mode(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let mut app = find(&req).await?;
+    let input: SwitchBody = body(&req).await?;
+    let previous = app.mode;
+    app.mode = input.mode;
+    let state = state(&req);
+    let app = state.stores.apps().update(app).await?;
+    let running = state
+        .stores
+        .environments()
+        .production(app.id)
+        .await?
+        .current_release
+        .is_some();
+    if running {
+        state.events.publish(Event::new(
+            state.stores.clock().as_ref(),
+            Some(app.id),
+            EventKind::ModeSwitchRequested {
+                mode: app.mode,
+                previous,
+            },
+        ));
+    }
+    audit(
+        &req,
+        who.user.id,
+        "app.mode.switch",
+        &app,
+        serde_json::json!({ "from": previous, "to": app.mode, "redeploying": running }),
+    )
+    .await;
+    Ok((
+        202,
+        Json(Switched {
+            chosen: app.mode,
+            redeploying: running,
+        }),
+    )
+        .into_response())
+}
+
 /// Adds the routes of the applications.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps", list_apps)
@@ -289,4 +410,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("PATCH", "/v1/apps/:id"));
     app.delete("/v1/apps/:id", delete_app)
         .doc(crate::openapi::operation("DELETE", "/v1/apps/:id"));
+    app.get("/v1/apps/:id/mode", get_mode)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/mode"));
+    app.post("/v1/apps/:id/mode", switch_mode)
+        .doc(crate::openapi::operation("POST", "/v1/apps/:id/mode"));
 }

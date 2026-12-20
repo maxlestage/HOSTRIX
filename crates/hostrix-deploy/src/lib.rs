@@ -18,6 +18,9 @@
 //! leaves the previous release running. [`Deployer::follow`] deploys every
 //! push the webhook marks as to deploy.
 //!
+//! The mode, native or container, is chosen for each deployment
+//! ([`mode`]): an image is then built and run in place of a native build.
+//!
 //! The 19 steps of the full workflow (domains, certificates, proxy,
 //! rollback…) come with phase 12.
 
@@ -28,6 +31,7 @@ use std::time::{Duration, Instant};
 use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
+use hostrix_container::{ContainerEngine, image};
 use hostrix_core::clock::Clock;
 use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
 use hostrix_core::id::{AppId, DeploymentId, InstanceId, ReleaseId};
@@ -36,6 +40,7 @@ use hostrix_core::ports::NullLogs;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{RunStatus, Trigger};
 use hostrix_database::stores::Stores;
+use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
 use hostrix_manifest::{Plan, plan_for};
@@ -43,6 +48,10 @@ use hostrix_process::Ports;
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::{Instances, is_alive};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+pub mod mode;
+
+pub use mode::{Decider, Selection};
 
 /// The steps of this path.
 pub const STEPS: [&str; 8] = [
@@ -84,6 +93,10 @@ pub struct Deployer {
     pub clock: Arc<dyn Clock>,
     /// How long an instance has to become healthy, unless its plan says.
     pub default_grace: Duration,
+    /// What the server has (container engine, runtimes).
+    pub probe: Arc<dyn Probe>,
+    /// The container engine, when the server has one.
+    pub engine: Option<Arc<dyn ContainerEngine>>,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -315,17 +328,31 @@ impl Deployer {
                 .await
                 .map_err(|e| HostrixError::other(e.to_string()))??
         };
-        if plan.mode == ExecutionMode::Container {
-            return Err(HostrixError::NotImplemented(
-                "containers come with the Docker runtime (phase 10)".into(),
-            ));
-        }
         let project = if plan.root == "." {
             checkout.path.clone()
         } else {
             checkout.path.join(&plan.root)
         };
         let requests = hostrix_dependency::requests(&project, plan.stack)?;
+        let dockerfile = image::own_dockerfile(&project).is_some();
+        let capabilities = self.probe.capabilities().await?;
+        let installer = self.toolbox.installer.clone();
+        let selection = mode::select(
+            record.mode,
+            &plan,
+            dockerfile,
+            &requests,
+            &capabilities,
+            |runtime| installer.as_ref().is_some_and(|i| i.installs(runtime)),
+        )?;
+        tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
+        if selection.mode == ExecutionMode::Native && !plan.volumes.is_empty() {
+            let names: Vec<&str> = plan.volumes.iter().map(|v| v.name.as_str()).collect();
+            return Err(HostrixError::invalid(format!(
+                "the volumes {} need a container: their data would not be reachable natively",
+                names.join(", ")
+            )));
+        }
         done!(2);
 
         // 3. Build.
@@ -338,66 +365,107 @@ impl Deployer {
             Arc::clone(&self.events),
             Arc::clone(&self.clock),
         )?;
-        let steps = pipeline(app, &plan, requests, &self.toolbox)?;
-        let report = steps
-            .run(
-                StepContext {
-                    build: build.id,
-                    dir: project.clone(),
-                    env: build_env(&plan),
-                    values: Default::default(),
-                    log,
-                    cancel: Cancel::default(),
-                },
-                Some(app),
-                self.events.as_ref(),
-                self.clock.as_ref(),
-            )
-            .await;
-        if report.status != BuildStatus::Succeeded {
-            let reason = report
-                .error
-                .unwrap_or_else(|| "the build failed".to_owned());
-            self.stores.builds().finish(build.id, Err(&reason)).await?;
-            return Err(HostrixError::invalid(reason));
-        }
-        done!(3);
+        let artifact;
+        let version;
+        if selection.mode == ExecutionMode::Container {
+            let engine = self.engine.as_ref().ok_or_else(|| {
+                HostrixError::Unavailable("no container engine is configured on this server".into())
+            })?;
+            let tag = image::tag(app, build.id);
+            if let Err(error) =
+                image::build(engine.as_ref(), &project, &plan, &requests, &tag, &log).await
+            {
+                self.stores
+                    .builds()
+                    .finish(build.id, Err(&error.to_string()))
+                    .await?;
+                return Err(error);
+            }
+            done!(3);
 
-        // 4. Store the artifact.
-        begin!(4);
-        let packaged = PathBuf::from(
-            report
-                .values
-                .get("artifact")
-                .ok_or_else(|| HostrixError::other("the build packaged nothing"))?,
-        );
-        let start_command = if plan.serve_static {
-            // Plain files: served by a minimal server until the proxy does.
-            Some("python3 -m http.server \"$PORT\" --bind 127.0.0.1".to_owned())
+            // 4. The image is the artifact.
+            begin!(4);
+            let digest = {
+                let dir = project.clone();
+                tokio::task::spawn_blocking(move || hostrix_artifacts::digest(&dir))
+                    .await
+                    .map_err(|e| HostrixError::other(e.to_string()))??
+            };
+            artifact = Artifact {
+                build: build.id,
+                location: tag,
+                sha256: digest,
+                mode: ExecutionMode::Container,
+                // The command of the image (its own, or the one HOSTRIX wrote).
+                start_command: None,
+            };
+            version = None;
+            self.stores.builds().finish(build.id, Ok(&artifact)).await?;
+            let _ = tokio::fs::remove_dir_all(&workspace).await;
+            done!(4);
         } else {
-            plan.run.clone()
-        };
-        let stored = self
-            .artifacts
-            .adopt(
-                app,
-                build.id,
-                &packaged,
-                ExecutionMode::Native,
-                start_command.clone(),
-            )
-            .await?;
-        self.artifacts.verify(&stored).await?;
-        let artifact = Artifact {
-            build: build.id,
-            location: self.artifacts.files(&stored).display().to_string(),
-            sha256: stored.sha256.clone(),
-            mode: ExecutionMode::Native,
-            start_command,
-        };
-        self.stores.builds().finish(build.id, Ok(&artifact)).await?;
-        let _ = tokio::fs::remove_dir_all(&workspace).await;
-        done!(4);
+            let steps = pipeline(app, &plan, requests.clone(), &self.toolbox)?;
+            let report = steps
+                .run(
+                    StepContext {
+                        build: build.id,
+                        dir: project.clone(),
+                        env: build_env(&plan),
+                        values: Default::default(),
+                        log,
+                        cancel: Cancel::default(),
+                    },
+                    Some(app),
+                    self.events.as_ref(),
+                    self.clock.as_ref(),
+                )
+                .await;
+            if report.status != BuildStatus::Succeeded {
+                let reason = report
+                    .error
+                    .unwrap_or_else(|| "the build failed".to_owned());
+                self.stores.builds().finish(build.id, Err(&reason)).await?;
+                return Err(HostrixError::invalid(reason));
+            }
+            done!(3);
+
+            // 4. Store the artifact.
+            begin!(4);
+            let packaged = PathBuf::from(
+                report
+                    .values
+                    .get("artifact")
+                    .ok_or_else(|| HostrixError::other("the build packaged nothing"))?,
+            );
+            let start_command = if plan.serve_static {
+                // Plain files: served by a minimal server until the proxy does.
+                Some("python3 -m http.server \"$PORT\" --bind 127.0.0.1".to_owned())
+            } else {
+                plan.run.clone()
+            };
+            let stored = self
+                .artifacts
+                .adopt(
+                    app,
+                    build.id,
+                    &packaged,
+                    ExecutionMode::Native,
+                    start_command.clone(),
+                )
+                .await?;
+            self.artifacts.verify(&stored).await?;
+            artifact = Artifact {
+                build: build.id,
+                location: self.artifacts.files(&stored).display().to_string(),
+                sha256: stored.sha256.clone(),
+                mode: ExecutionMode::Native,
+                start_command,
+            };
+            version = Some(stored.version);
+            self.stores.builds().finish(build.id, Ok(&artifact)).await?;
+            let _ = tokio::fs::remove_dir_all(&workspace).await;
+            done!(4);
+        }
 
         // 5. Release.
         begin!(5);
@@ -405,7 +473,10 @@ impl Deployer {
             "start": artifact.start_command,
             "health": plan.health.as_ref().map(|h| format!("{:?}", h.check)),
             "stack": plan.stack,
-            "version": stored.version,
+            "version": version,
+            "mode": selection.mode,
+            "mode_decided_by": selection.decided_by,
+            "mode_reasons": selection.reasons,
         });
         let release = self
             .stores
@@ -478,11 +549,65 @@ impl Deployer {
         })
     }
 
-    /// Deploys every push the webhook marks as to deploy, one at a time.
+    /// Deploys again, in the mode now set for `app`, the commit running in
+    /// production; `None` when nothing runs yet (the mode applies at the
+    /// next deployment). The previous release keeps running until the new
+    /// one is healthy; if the switch fails, the application gets back
+    /// `previous`, its mode before.
+    pub async fn redeploy_after_switch(
+        &self,
+        app: AppId,
+        previous: Option<ExecutionMode>,
+    ) -> HostrixResult<Option<Deployed>> {
+        let environment = self.stores.environments().production(app).await?;
+        let Some(release) = environment.current_release else {
+            return Ok(None);
+        };
+        let release = self.stores.releases().get(release).await?;
+        let commit = self.stores.builds().get(release.build).await?.commit;
+        match self.deploy(app, &commit, Trigger::Manual).await {
+            Ok(deployed) => Ok(Some(deployed)),
+            Err(error) => {
+                let mut record = self.stores.apps().get(app).await?;
+                record.mode = previous;
+                self.stores.apps().update(record).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Sets the mode of `app` (`None`: HOSTRIX chooses) and deploys its
+    /// running commit again in that mode.
+    pub async fn switch_mode(
+        &self,
+        app: AppId,
+        mode: Option<ExecutionMode>,
+    ) -> HostrixResult<Option<Deployed>> {
+        let mut record = self.stores.apps().get(app).await?;
+        let previous = record.mode;
+        record.mode = mode;
+        self.stores.apps().update(record).await?;
+        self.redeploy_after_switch(app, previous).await
+    }
+
+    /// Deploys every push the webhook marks as to deploy, and every switch
+    /// of mode, one at a time.
     pub fn follow(self, bus: &Arc<EventBus>) -> tokio::task::JoinHandle<()> {
-        let mut subscription = bus.subscribe(Filter::all().kind("git_pushed"));
+        let mut subscription = bus.subscribe(
+            Filter::all()
+                .kind("git_pushed")
+                .kind("mode_switch_requested"),
+        );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
+                if let (Some(app), EventKind::ModeSwitchRequested { previous, .. }) =
+                    (event.app, &event.kind)
+                {
+                    if let Err(error) = self.redeploy_after_switch(app, *previous).await {
+                        tracing::warn!(%app, %error, "the switch of mode failed");
+                    }
+                    continue;
+                }
                 let (
                     Some(app),
                     EventKind::GitPushed {
