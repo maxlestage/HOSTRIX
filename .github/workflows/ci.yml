@@ -78,9 +78,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: nftables (the firewall's rules are tried in a network namespace)
         run: sudo apt-get install -y -qq nftables || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
+      - name: User namespaces (the failure tests give hostrixd a small disk of its own)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo test --workspace --locked
         env:
           NFT_REQUIRED: "1"
+          FAILURES_REQUIRED: "1"
       - run: cargo build --release --locked -p hostrixd -p hostrix-agent
       - name: Dashboard (Egui, WebAssembly)
         run: |

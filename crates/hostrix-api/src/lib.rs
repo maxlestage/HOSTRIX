@@ -386,14 +386,20 @@ impl IntoResponse for ApiError {
         let kind = self.0.kind();
         let status = kind.http_status();
         // The details of an internal error stay in the logs.
-        let detail =
-            if status >= 500 && kind != ErrorKind::Unavailable && kind != ErrorKind::NotImplemented
-            {
+        let detail = match kind {
+            // Said as it is: the owner has room to make.
+            ErrorKind::StorageFull => {
+                tracing::error!(error = %self.0, "the disk of the server is full");
+                "the disk of the server is full: nothing can be written until room is made"
+                    .to_string()
+            }
+            ErrorKind::Unavailable | ErrorKind::NotImplemented => self.0.to_string(),
+            _ if status >= 500 => {
                 tracing::error!(error = %self.0, "internal error in the API");
                 "an internal error occurred; it is in the logs of hostrixd".to_string()
-            } else {
-                self.0.to_string()
-            };
+            }
+            _ => self.0.to_string(),
+        };
         Problem::new(status)
             .detail(detail)
             .extension("code", kind.code())

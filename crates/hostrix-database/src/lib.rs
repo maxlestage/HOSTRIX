@@ -321,8 +321,20 @@ pub fn db_error(e: memoire_orm::Error) -> HostrixError {
         E::NoSuchTable(table) => HostrixError::not_found("table", table),
         E::Pool(_) => HostrixError::Unavailable(e.to_string()),
         E::Unsupported(_) => HostrixError::NotImplemented(e.to_string()),
+        other if is_disk_full(&other.to_string()) => HostrixError::StorageFull(format!(
+            "nothing can be written until room is made ({other})"
+        )),
         other => HostrixError::other(format!("database: {other}")),
     }
+}
+
+/// Whether the database says the disk is full (its errors carry the one of
+/// the system as text: ENOSPC, EDQUOT).
+fn is_disk_full(message: &str) -> bool {
+    message.contains("os error 28")
+        || message.contains("No space left on device")
+        || message.contains("os error 122")
+        || message.contains("Disk quota exceeded")
 }
 
 /// Reads the key file, or makes it with a new random key (readable by its owner only).
@@ -374,6 +386,17 @@ mod tests {
 
     use super::Database;
     use super::*;
+
+    #[test]
+    fn a_full_disk_is_said_so() {
+        for message in [
+            "Nuage DB storage: write-ahead log: No space left on device (os error 28)",
+            "pages: Disk quota exceeded (os error 122)",
+        ] {
+            assert!(is_disk_full(message), "{message}");
+        }
+        assert!(!is_disk_full("Nuage DB storage: checksum mismatch"));
+    }
 
     #[derive(Model, Debug, Clone, PartialEq)]
     #[memoire(table = "notes")]
