@@ -70,7 +70,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 6.1 `hostrix-detector` : Rust (Cargo.toml, workspaces, binaire à lancer)
 - [x] 6.2 Node.js (npm, pnpm, yarn, bun ; Next, Nuxt, Astro, Express…)
 - [x] 6.3 Python (pip, Poetry, uv ; Django, FastAPI, Flask)
-- [ ] 6.4 Go, PHP (Composer, Laravel), Ruby (Bundler, Rails), Java (Maven, Gradle), .NET
+- [x] 6.4 Go, PHP (Composer, Laravel), Ruby (Bundler, Rails), Java (Maven, Gradle), .NET
 - [ ] 6.5 Sites statiques, Rythme et Facile, Dockerfile
 - [ ] 6.6 Score de confiance, monorepos, explication lisible du choix
 - [ ] 6.7 `hostrix-manifest` : manifeste final (commande de build, de lancement, port, santé)
