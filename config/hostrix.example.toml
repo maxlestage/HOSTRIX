@@ -59,6 +59,11 @@ service_port_end = 40999
 # Add the address of the container bridge (172.17.0.1) for containers.
 listen = ["127.0.0.1"]
 
+[storage]
+# What all the persistent volumes of one application may hold (MiB); an alert
+# at 90 % and past it.
+volume_quota_mib = 10240
+
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.
 # A repository no build has used for this many days is removed (every night).

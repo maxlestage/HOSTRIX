@@ -271,6 +271,25 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Volumes",
+        object(
+            &["quota", "volumes"],
+            json!({
+                "quota": object(&["used", "quota", "level"], json!({
+                    "used": { "type": "integer", "description": "The bytes of all its volumes." },
+                    "quota": { "type": "integer", "description": "Its quota, in bytes." },
+                    "level": { "type": "string", "enum": ["fine", "near", "over"], "description": "Near from 90 %." }
+                })),
+                "volumes": { "type": "array", "items": object(&["name", "path", "bytes", "files"], json!({
+                    "name": { "type": "string" },
+                    "path": { "type": ["string", "null"], "description": "Where the running release mounts it; null when it no longer does." },
+                    "bytes": { "type": "integer" },
+                    "files": { "type": "integer" }
+                })) }
+            }),
+        ),
+    )
+    .schema(
         "SecretInfo",
         object(
             &["name", "version", "updated_at", "updated_by", "versions"],
@@ -465,6 +484,13 @@ fn describe(method: &str, path: &str) -> Operation {
         op.path_param(
             "hostname",
             "The domain, like `shop.com`",
+            json!({ "type": "string" }),
+        )
+    };
+    let volume_name = |op: Operation| {
+        op.path_param(
+            "name",
+            "The name of the volume",
             json!({ "type": "string" }),
         )
     };
@@ -756,6 +782,35 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server manages no domains", schema("Problem")),
             ))
             .response(204, "Removed"),
+        ),
+        ("GET", "/v1/apps/:id/volumes") => missing(ok(
+            app_id(
+                op.summary("The volumes of an application")
+                    .description(
+                        "Its persistent volumes (folders of the server, kept across releases), where \
+                         the running release mounts them, what they hold, and its quota for all of \
+                         them together. Answers 503 when the server keeps no volumes.",
+                    )
+                    .tag("apps")
+                    .operation_id("listVolumes")
+                    .response_json(503, "The server keeps no volumes", schema("Problem")),
+            ),
+            "The volumes and the quota",
+            schema("Volumes"),
+        )),
+        ("DELETE", "/v1/apps/:id/volumes/:name") => missing(
+            volume_name(app_id(
+                op.summary("Deletes a volume and its data")
+                    .description(
+                        "For good. Refused (409) while the running release mounts it: deploy a \
+                         release without it first.",
+                    )
+                    .tag("apps")
+                    .operation_id("deleteVolume")
+                    .response_json(409, "The running release mounts it", schema("Problem"))
+                    .response_json(503, "The server keeps no volumes", schema("Problem")),
+            ))
+            .response(204, "Deleted"),
         ),
         ("GET", "/v1/apps/:id/secrets") => missing(ok(
             app_id(

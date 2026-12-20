@@ -1,17 +1,263 @@
 //! # Hostrix hostrix-storage
 //!
-//! Object/file storage abstraction
+//! The persistent volumes of the applications:
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - a volume is a folder of the server, `data_dir/volumes/<app>/<name>`,
+//!   mounted where the manifest says (`[run] volumes = { data =
+//!   "/var/lib/data" }`); it outlives the releases, the rollbacks and the
+//!   restarts, and goes only when it is deleted, or with its application;
+//! - its folder belongs to the user the containers run as (when the
+//!   server can give it), readable by no one else;
+//! - each application has a **quota** for all its volumes together: the
+//!   usage is measured ([`Storage::usage`]), an alert is raised at 90 %
+//!   and again past the quota ([`Storage::check`]), and the volumes are
+//!   shown with their size.
+//!
+//! Measuring walks the folders (symbolic links are not followed): kernel
+//! quotas need a file system prepared for them, which a VPS rarely has.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-storage";
+use hostrix_core::id::AppId;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use serde::{Deserialize, Serialize};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The share of the quota past which an application is warned.
+pub const WARN_AT: f64 = 0.9;
+
+/// What one volume holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeUsage {
+    /// Its name.
+    pub name: String,
+    /// The bytes of its files.
+    pub bytes: u64,
+    /// How many files.
+    pub files: u64,
 }
+
+/// Where an application stands with its quota.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    /// Below 90 %.
+    Fine,
+    /// 90 % or more.
+    Near,
+    /// Past the quota.
+    Over,
+}
+
+/// The volumes of an application against its quota.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaState {
+    /// The bytes of all its volumes.
+    pub used: u64,
+    /// Its quota, in bytes.
+    pub quota: u64,
+    /// Where it stands.
+    pub level: Level,
+}
+
+fn check_name(name: &str) -> HostrixResult<()> {
+    let ok = (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(HostrixError::invalid(format!(
+            "`{name}` is not a volume name (lowercase letters, digits, - and _)"
+        )))
+    }
+}
+
+/// Adds up the files under `dir`, without following links.
+fn measure(dir: &Path) -> HostrixResult<(u64, u64)> {
+    let (mut bytes, mut files) = (0u64, 0u64);
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else {
+                bytes = bytes.saturating_add(meta.len());
+                files += 1;
+            }
+        }
+    }
+    Ok((bytes, files))
+}
+
+/// The volumes of the server.
+#[derive(Debug, Clone)]
+pub struct Storage {
+    root: PathBuf,
+    quota: u64,
+    owner: Option<(u32, u32)>,
+    levels: Arc<Mutex<HashMap<AppId, Level>>>,
+}
+
+impl Storage {
+    /// Volumes under `root`, `quota` bytes per application.
+    pub fn new(root: impl Into<PathBuf>, quota: u64) -> Self {
+        Storage {
+            root: root.into(),
+            quota,
+            owner: None,
+            levels: Arc::default(),
+        }
+    }
+
+    /// The same, the folders given to `uid:gid` (the user of the
+    /// containers) when the server can.
+    pub fn owned_by(mut self, uid: u32, gid: u32) -> Self {
+        self.owner = Some((uid, gid));
+        self
+    }
+
+    /// Where the volumes are.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The quota of an application, in bytes.
+    pub fn quota(&self) -> u64 {
+        self.quota
+    }
+
+    /// The folder of the volume `name` of `app`.
+    pub fn path(&self, app: AppId, name: &str) -> HostrixResult<PathBuf> {
+        check_name(name)?;
+        Ok(self.root.join(app.to_string()).join(name))
+    }
+
+    /// The folder of the volume, made if it does not exist yet.
+    pub fn ensure(&self, app: AppId, name: &str) -> HostrixResult<PathBuf> {
+        let path = self.path(app, name)?;
+        if !path.is_dir() {
+            std::fs::create_dir_all(&path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o770))?;
+                if let Some((uid, gid)) = self.owner
+                    && let Err(error) = std::os::unix::fs::chown(&path, Some(uid), Some(gid))
+                {
+                    tracing::warn!(path = %path.display(), %error, "volume not given to the container user");
+                }
+            }
+            tracing::info!(%app, volume = name, "volume made");
+        }
+        Ok(path)
+    }
+
+    /// The volumes of `app`, by name, with what they hold.
+    pub fn usage(&self, app: AppId) -> HostrixResult<Vec<VolumeUsage>> {
+        let dir = self.root.join(app.to_string());
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return Ok(Vec::new());
+        };
+        let mut volumes = Vec::new();
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let (bytes, files) = measure(&entry.path())?;
+            volumes.push(VolumeUsage {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                bytes,
+                files,
+            });
+        }
+        volumes.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(volumes)
+    }
+
+    /// Where `app` stands with its quota.
+    pub fn state(&self, app: AppId) -> HostrixResult<QuotaState> {
+        let used = self.usage(app)?.iter().map(|v| v.bytes).sum::<u64>();
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = if self.quota == 0 {
+            f64::INFINITY
+        } else {
+            used as f64 / self.quota as f64
+        };
+        let level = if used > self.quota {
+            Level::Over
+        } else if ratio >= WARN_AT {
+            Level::Near
+        } else {
+            Level::Fine
+        };
+        Ok(QuotaState {
+            used,
+            quota: self.quota,
+            level,
+        })
+    }
+
+    /// The applications whose level got worse since the last check (to
+    /// alert once per crossing, not at every check).
+    pub fn check(&self) -> HostrixResult<Vec<(AppId, QuotaState)>> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return Ok(Vec::new());
+        };
+        let mut worse = Vec::new();
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(app) = entry.file_name().to_string_lossy().parse::<AppId>() else {
+                continue;
+            };
+            let state = self.state(app)?;
+            let mut levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = levels.insert(app, state.level).unwrap_or(Level::Fine);
+            let rank = |l: Level| match l {
+                Level::Fine => 0,
+                Level::Near => 1,
+                Level::Over => 2,
+            };
+            if rank(state.level) > rank(before) {
+                worse.push((app, state));
+            }
+        }
+        Ok(worse)
+    }
+
+    /// Deletes the volume `name` of `app`; whether it existed.
+    pub fn remove(&self, app: AppId, name: &str) -> HostrixResult<bool> {
+        let path = self.path(app, name)?;
+        if !path.exists() {
+            return Ok(false);
+        }
+        std::fs::remove_dir_all(&path)?;
+        tracing::info!(%app, volume = name, "volume deleted");
+        Ok(true)
+    }
+
+    /// Deletes every volume of `app` (it is deleted).
+    pub fn remove_app(&self, app: AppId) -> HostrixResult<()> {
+        let dir = self.root.join(app.to_string());
+        if dir.exists() {
+            std::fs::remove_dir_all(dir)?;
+        }
+        self.levels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&app);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

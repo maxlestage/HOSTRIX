@@ -670,6 +670,29 @@ async fn limits_volumes_and_a_non_root_user() {
         volume_name(spec.app, "data")
     );
 
+    // With the storage of the server: a folder of it, that stays.
+    let dir = tempfile::tempdir().unwrap();
+    let storage = hostrix_storage::Storage::new(dir.path().join("volumes"), 1 << 30);
+    let stored = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()))
+        .with_storage(storage.clone());
+    let third = InstanceSpec {
+        instance: InstanceId::new(),
+        port: spec.port + 1,
+        ..spec.clone()
+    };
+    let id = stored
+        .start(&third, &NullLogs)
+        .await
+        .unwrap()
+        .handle
+        .unwrap();
+    let folder = storage.path(spec.app, "data").unwrap();
+    assert!(folder.is_dir());
+    assert_eq!(
+        engine.spec_of(&id).unwrap().volumes,
+        [(folder.display().to_string(), "/var/lib/data".to_owned())]
+    );
+
     // The image's own user, when asked.
     let root =
         ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default())).as_user(None);

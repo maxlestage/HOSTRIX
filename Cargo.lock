@@ -2192,6 +2192,7 @@ dependencies = [
  "hostrix-release",
  "hostrix-rollback",
  "hostrix-secrets",
+ "hostrix-storage",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -2301,6 +2302,7 @@ dependencies = [
  "hostrix-dependency",
  "hostrix-manifest",
  "hostrix-runtime",
+ "hostrix-storage",
  "serde",
  "serde_json",
  "tar",
@@ -2746,6 +2748,9 @@ name = "hostrix-storage"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "serde",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -2826,6 +2831,7 @@ dependencies = [
  "hostrix-scheduler",
  "hostrix-secrets",
  "hostrix-ssl",
+ "hostrix-storage",
  "hostrix-supervisor",
  "hostrix-tasks",
  "serde_json",
