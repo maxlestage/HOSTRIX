@@ -37,6 +37,7 @@ file works. The commented example is
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | The ports of the proxy (also in `hostrixd.socket`) |
+| `certificates` | `acme` | `acme`: Let's Encrypt (with `acme_email`); `local`: an authority of the server (internal or staging servers), its root to trust in `data_dir/ssl/local-authority.pem` |
 | `acme_email` | none | With it, every domain of an application gets a Let's Encrypt certificate, renewed 30 days before it expires; HTTP then redirects to HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | The local ports given to the instances |
 | `max_body_mib` | `100` | The largest request body |
@@ -160,6 +161,8 @@ The GitHub App HOSTRIX acts as; the three together.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `url` | `https://github.com` | Where repositories are fetched: GitHub, a GitHub Enterprise Server, or a mirror (`file:///srv/git`) |
+| `api_url` | `https://api.github.com` | Its API (`https://<server>/api/v3` for GitHub Enterprise) |
 | `app_id` | none | Its number |
 | `private_key_path` | none | Its private key (PEM) |
 | `webhook_secret` | none | The secret of its webhook, pointing to `https://<public_url>/v1/webhooks/github` |

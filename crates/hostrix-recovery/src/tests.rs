@@ -174,7 +174,7 @@ async fn after_a_reboot_everything_runs_again() {
         .await
         .unwrap();
     server.engine.start(&left).await.unwrap();
-    // The artifact of `gone` was lost.
+    // What was built for `gone` is lost (a new server).
     let gone_release = server
         .stores
         .environments()
@@ -215,17 +215,13 @@ async fn after_a_reboot_everything_runs_again() {
         .iter()
         .map(|r| (r.name.as_str(), r.version, r.instances))
         .collect();
-    assert_eq!(restored, [("blog", 1, 1), ("shop", 2, 1)]);
-    assert_eq!(report.failed.len(), 1);
-    assert_eq!(report.failed[0].name, "gone");
-    assert!(
-        report.failed[0].error.contains("cleaned up"),
-        "{:?}",
-        report.failed
-    );
+    // `gone` lost what was built (a server restored from a backup): built
+    // again from its commit, as a new release.
+    assert_eq!(restored, [("blog", 1, 1), ("gone", 2, 1), ("shop", 2, 1)]);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
 
     // They answer, as they were.
-    for (app, version) in [(shop, "2"), (blog, "1")] {
+    for (app, version) in [(shop, "2"), (blog, "1"), (gone, "1")] {
         let live: Vec<_> = after
             .instances
             .of_app(app)
@@ -255,9 +251,9 @@ async fn after_a_reboot_everything_runs_again() {
         (Trigger::Recovery, RunStatus::Succeeded)
     );
 
-    // The failure is an alert, and the whole is audited.
+    // Nothing failed, so no alert; the whole is audited.
     let alerts = bus.history(&Filter::all().app(gone).kind("alert"));
-    assert_eq!(alerts.len(), 1);
+    assert!(alerts.is_empty(), "{alerts:?}");
     let log = server
         .stores
         .audit()
@@ -270,10 +266,10 @@ async fn after_a_reboot_everything_runs_again() {
     // Recovering again changes nothing: they already run.
     let again = recover(&after).await.unwrap();
     assert!(again.restored.is_empty());
-    assert_eq!(again.idle, 3);
-    assert_eq!(again.failed.len(), 1);
+    assert_eq!(again.idle, 4);
+    assert!(again.failed.is_empty());
 
-    for app in [shop, blog] {
+    for app in [shop, blog, gone] {
         after
             .instances
             .stop_app(app, Duration::from_secs(5))

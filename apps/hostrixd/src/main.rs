@@ -401,7 +401,10 @@ fn deployer(
     Ok(hostrix_deploy::Deployer {
         stores: stores.clone(),
         repositories,
-        url_of: Arc::new(|repository: &str| hostrix_github::clone_url(repository)),
+        url_of: {
+            let github = config.github.clone();
+            Arc::new(move |repository: &str| github.clone_url(repository))
+        },
         toolbox,
         workspaces: paths.builds().join("workspaces"),
         artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock)),
@@ -647,7 +650,36 @@ fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> E
                 }
             }
             Some(name) => {
-                let restored = backups.restore_full(name, database_options(config)).await?;
+                // The database of a backup stays encrypted with the key of the
+                // server it comes from: without it, nothing can be read.
+                let secrets = config.paths.secrets();
+                let needed = || {
+                    format!(
+                        "copy the folder secrets/ of the server the backup comes from (database.key, \
+                         backup.key, master.key) into {}, or give [database] encryption_key",
+                        secrets.display()
+                    )
+                };
+                if config.database.encryption_key.is_none() && !config.paths.database_key().exists()
+                {
+                    return Err(HostrixError::Config(format!(
+                        "the key of the database is missing: {}",
+                        needed()
+                    )));
+                }
+                let restored = backups
+                    .restore_full(name, database_options(config))
+                    .await
+                    .map_err(|e| {
+                        if e.to_string().contains("wrong encryption key") {
+                            HostrixError::Config(format!(
+                                "this backup was made with another database key: {}",
+                                needed()
+                            ))
+                        } else {
+                            e
+                        }
+                    })?;
                 tracing::info!(
                     backup = %restored.name,
                     volumes = restored.volumes,
@@ -798,7 +830,8 @@ fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Optio
         tracing::info!("no GitHub App configured: deployments on push are off");
         return Ok(None);
     };
-    let app = GitHubApp::https(id, key, clock)?;
+    let transport = hostrix_github::HttpTransport::new(config.github.api_url.as_str())?;
+    let app = GitHubApp::new(id, key, Arc::new(transport), clock);
     let check = app.clone();
     tokio::spawn(async move {
         match check.app().await {
@@ -933,18 +966,31 @@ async fn run(
         addresses,
         config.domains.base.as_deref(),
     )?);
-    // Certificates from Let's Encrypt, once an address is given for it.
-    let certificates = config.proxy.acme_email.as_ref().map(|email| {
-        let ssl = config.paths.data_dir.join("ssl");
-        hostrix_ssl::Certificates::new(
+    // Certificates from Let's Encrypt, once an address is given for it; or
+    // from the authority of the server (`certificates = "local"`).
+    let ssl = config.paths.data_dir.join("ssl");
+    let certificates = if config.proxy.certificates == "local" {
+        let authority = hostrix_ssl::LocalIssuer::open(&ssl)?;
+        tracing::info!(
+            root = %ssl.join("local-authority.pem").display(),
+            "certificates from the local authority: trust its root"
+        );
+        Some(hostrix_ssl::Certificates::new(
             hostrix_ssl::CertificateStore::new(ssl.join("certificates")),
-            Arc::new(hostrix_ssl::AcmeIssuer::new(
-                hostrix_ssl::LETS_ENCRYPT,
-                Some(email.clone()),
-                ssl.join("account.json"),
-            )),
-        )
-    });
+            Arc::new(authority),
+        ))
+    } else {
+        config.proxy.acme_email.as_ref().map(|email| {
+            hostrix_ssl::Certificates::new(
+                hostrix_ssl::CertificateStore::new(ssl.join("certificates")),
+                Arc::new(hostrix_ssl::AcmeIssuer::new(
+                    hostrix_ssl::LETS_ENCRYPT,
+                    Some(email.clone()),
+                    ssl.join("account.json"),
+                )),
+            )
+        })
+    };
     // The reverse proxy in front of the applications, on the HTTP port,
     // and on the HTTPS port once there are certificates.
     let mut proxy = hostrix_proxy::HttpProxy::with_limits(hostrix_proxy_ha::limits(&config.proxy));
@@ -1083,22 +1129,9 @@ async fn run(
         .supervisor
         .clone()
         .map(|supervisor| tokio::spawn(supervisor.run(stopped.clone())));
-    // What ran before the restart runs again; the API answers meanwhile.
-    let recovering = deployer.clone();
-    tokio::spawn(async move {
-        match hostrix_recovery::recover(&recovering).await {
-            Ok(report) => tracing::info!(
-                restored = report.restored.len(),
-                failed = report.failed.len(),
-                interrupted = report.interrupted_deployments + report.interrupted_builds,
-                orphans = report.orphans_removed,
-                "recovery done"
-            ),
-            Err(error) => tracing::error!(%error, "the recovery failed"),
-        }
-    });
     // The domains of the applications that go live get their certificates;
-    // they are renewed every day.
+    // they are renewed every day. Listening before the recovery: what it
+    // starts again on a new server gets its certificates too.
     let certifying = certificates.clone().map(|certificates| {
         certify::Certifier {
             certificates,
@@ -1112,6 +1145,20 @@ async fn run(
             std::time::Duration::from_secs(24 * 3600),
             stopped.clone(),
         )
+    });
+    // What ran before the restart runs again; the API answers meanwhile.
+    let recovering = deployer.clone();
+    tokio::spawn(async move {
+        match hostrix_recovery::recover(&recovering).await {
+            Ok(report) => tracing::info!(
+                restored = report.restored.len(),
+                failed = report.failed.len(),
+                interrupted = report.interrupted_deployments + report.interrupted_builds,
+                orphans = report.orphans_removed,
+                "recovery done"
+            ),
+            Err(error) => tracing::error!(%error, "the recovery failed"),
+        }
     });
     // SIGHUP: the configuration of the proxy is read again and applied
     // without closing a connection, the certificates and routes with it.

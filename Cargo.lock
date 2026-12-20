@@ -3536,6 +3536,7 @@ dependencies = [
  "hostrix-storage",
  "hostrix-supervisor",
  "hostrix-tasks",
+ "hostrix-webhooks",
  "listenfd",
  "serde_json",
  "tempfile",

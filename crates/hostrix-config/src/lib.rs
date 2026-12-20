@@ -209,6 +209,10 @@ pub struct ProxySettings {
     pub https_port: u16,
     /// The e-mail address given to Let's Encrypt.
     pub acme_email: Option<String>,
+    /// Where the certificates come from: `acme` (Let's Encrypt, once
+    /// `acme_email` is given) or `local` (an authority of the server, for
+    /// internal or staging servers; its root in `data_dir/ssl`).
+    pub certificates: String,
     /// The first port given to the applications; each instance gets the next free one.
     pub app_port_start: u16,
     /// The last port given to the applications.
@@ -229,6 +233,7 @@ impl Default for ProxySettings {
             http_port: 80,
             https_port: 443,
             acme_email: None,
+            certificates: "acme".to_owned(),
             app_port_start: 41000,
             app_port_end: 41999,
             max_body_mib: 100,
@@ -635,9 +640,15 @@ impl Default for Log {
 }
 
 /// The GitHub App HOSTRIX acts as.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GitHub {
+    /// Where repositories are fetched from: `https://github.com`, a GitHub
+    /// Enterprise Server, or a mirror (`file:///srv/git`):
+    /// `<url>/<owner>/<name>.git`.
+    pub url: String,
+    /// Its API: `https://api.github.com`, or `https://<server>/api/v3`.
+    pub api_url: String,
     /// The identifier of the App.
     pub app_id: Option<u64>,
     /// The file of its private key (PEM).
@@ -646,7 +657,36 @@ pub struct GitHub {
     pub webhook_secret: Option<Secret<String>>,
 }
 
+impl Default for GitHub {
+    fn default() -> Self {
+        Self {
+            url: "https://github.com".to_owned(),
+            api_url: "https://api.github.com".to_owned(),
+            app_id: None,
+            private_key_path: None,
+            webhook_secret: None,
+        }
+    }
+}
+
+/// Whether `url` is HTTPS, or plain HTTP to this server only (a test, a
+/// local relay).
+fn safe_url(url: &str) -> bool {
+    url.starts_with("https://")
+        || ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+            .iter()
+            .any(|local| {
+                url.strip_prefix(local)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+            })
+}
+
 impl GitHub {
+    /// Where git fetches `repository` (`owner/name`) from.
+    pub fn clone_url(&self, repository: &str) -> String {
+        format!("{}/{repository}.git", self.url.trim_end_matches('/'))
+    }
+
     /// Whether the App is configured.
     pub fn is_configured(&self) -> bool {
         self.app_id.is_some() && self.private_key_path.is_some() && self.webhook_secret.is_some()
@@ -885,6 +925,24 @@ impl HostrixConfig {
             out.push(format!(
                 "builds.network is `{}`: `open` or `none`",
                 self.builds.network
+            ));
+        }
+        if !matches!(self.proxy.certificates.as_str(), "acme" | "local") {
+            out.push(format!(
+                "proxy.certificates is `{}`: `acme` or `local`",
+                self.proxy.certificates
+            ));
+        }
+        if !safe_url(&self.github.url) && !self.github.url.starts_with("file:///") {
+            out.push(format!(
+                "github.url `{}`: https://, or file:/// for a mirror on this server",
+                self.github.url
+            ));
+        }
+        if !safe_url(&self.github.api_url) {
+            out.push(format!(
+                "github.api_url `{}`: https://",
+                self.github.api_url
             ));
         }
         let u = &self.updates;
@@ -1236,6 +1294,38 @@ mod tests {
         assert_eq!(vars.keys().collect::<Vec<_>>(), ["HOSTRIX_API__LISTEN"]);
         let config = HostrixConfig::load_with(None, &vars).unwrap();
         assert_eq!(config.api.listen.port(), 9000);
+    }
+
+    #[test]
+    fn github_enterprise_mirrors_and_local_certificates() {
+        let config = HostrixConfig::default();
+        assert_eq!(
+            config.github.clone_url("acme/shop"),
+            "https://github.com/acme/shop.git"
+        );
+        assert_eq!(config.proxy.certificates, "acme");
+        let config = HostrixConfig::from_toml_str(
+            "[github]\nurl = \"https://ghe.example.com/\"\napi_url = \"https://ghe.example.com/api/v3\"\n[proxy]\ncertificates = \"local\"",
+        )
+        .unwrap();
+        assert_eq!(
+            config.github.clone_url("acme/shop"),
+            "https://ghe.example.com/acme/shop.git"
+        );
+        assert!(
+            HostrixConfig::from_toml_str(
+                "[github]\nurl = \"file:///srv/git\"\napi_url = \"http://127.0.0.1:9999\""
+            )
+            .is_ok()
+        );
+        let err = HostrixConfig::from_toml_str(
+            "[github]\nurl = \"http://github.example.com\"\napi_url = \"http://localhost.evil.com\"\n[proxy]\ncertificates = \"self\"",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("github.url"), "{err}");
+        assert!(err.contains("github.api_url"), "{err}");
+        assert!(err.contains("proxy.certificates is `self`"), "{err}");
     }
 
     #[test]

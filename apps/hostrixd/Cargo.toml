@@ -59,6 +59,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+hostrix-webhooks = { workspace = true }
 command-fds = { workspace = true }
 tempfile = { workspace = true }
 

@@ -40,12 +40,14 @@ impl Certifier {
     }
 
     /// Whether `domain` needs a certificate: verified (it points here, so
-    /// the authority can check it), and with none, a failed one, or one
-    /// due.
+    /// the authority can check it), and with none (none recorded, or its
+    /// files missing: a server restored), a failed one, or one due.
     fn needs(&self, domain: &Domain) -> bool {
         let soon = self.clock.now() + chrono::Duration::days(30);
         domain.verified
-            && !(domain.tls == TlsStatus::Active && domain.tls_expires_at.is_some_and(|t| t > soon))
+            && !(domain.tls == TlsStatus::Active
+                && domain.tls_expires_at.is_some_and(|t| t > soon)
+                && self.certificates.holds(&domain.hostname))
     }
 
     /// A certificate for each domain of `app` that needs one; answers how
@@ -324,5 +326,19 @@ mod tests {
             .unwrap();
         assert_eq!(domain.tls, TlsStatus::Failed);
         assert_eq!(bus.history(&Filter::all().kind("alert")).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_certificate_recorded_but_not_on_disk_is_issued_again() {
+        let (dir, certifier, app, _bus) = world(Arc::new(LocalIssuer::new().unwrap())).await;
+        assert_eq!(certifier.certify_app(app).await.unwrap(), 1);
+        // Up to date: nothing to do.
+        assert_eq!(certifier.certify_app(app).await.unwrap(), 0);
+        // A server restored from a backup: the database says it is there,
+        // its files are not.
+        std::fs::remove_dir_all(dir.path().join("ssl")).unwrap();
+        assert!(!certifier.certificates.holds("shop.example.com"));
+        assert_eq!(certifier.certify_app(app).await.unwrap(), 1);
+        assert!(certifier.certificates.holds("shop.example.com"));
     }
 }

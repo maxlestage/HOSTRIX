@@ -4,6 +4,15 @@ Workspace-level and cross-crate integration tests. Unit tests live inside each
 crate's `tests/` module; this directory holds end-to-end scenarios that
 exercise several crates together (e.g. build → deploy → health).
 
+## The whole journey
+
+`apps/hostrixd/tests/journey.rs`: the real hostrixd, driven from outside as its
+owner and GitHub would: a Git repository served as a mirror and a stand-in for
+the API of GitHub; a signed push; the build (in its sandbox), the deployment;
+the site in HTTP and HTTPS (the server's own authority); a backup proved to
+restore; the backup restored on a new server, where the site is built again
+from its commit and answers again in HTTPS.
+
 ## Load and failures
 
 - `crates/hostrix-proxy/src/tests.rs` (`under_load_every_request_is_answered`):
