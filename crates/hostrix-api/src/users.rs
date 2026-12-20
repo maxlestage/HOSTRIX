@@ -184,8 +184,12 @@ async fn list_audit(req: Request) -> Result<Json<Vec<AuditView>>, ApiError> {
 
 /// Adds the routes.
 pub fn routes(app: &mut App) {
-    app.get("/v1/users", list_users);
-    app.post("/v1/users", create_user);
-    app.patch("/v1/users/:id", change_user);
-    app.get("/v1/audit", list_audit);
+    app.get("/v1/users", list_users)
+        .doc(crate::openapi::operation("GET", "/v1/users"));
+    app.post("/v1/users", create_user)
+        .doc(crate::openapi::operation("POST", "/v1/users"));
+    app.patch("/v1/users/:id", change_user)
+        .doc(crate::openapi::operation("PATCH", "/v1/users/:id"));
+    app.get("/v1/audit", list_audit)
+        .doc(crate::openapi::operation("GET", "/v1/audit"));
 }
