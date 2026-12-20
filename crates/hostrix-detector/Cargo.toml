@@ -1,12 +1,15 @@
 [package]
 name = "hostrix-detector"
-version = "0.1.0"
-edition = "2021"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "Hostrix hostrix-detector: Language/runtime stack detection"
 
 [dependencies]
-hostrix-core = { path = "../hostrix-core" }
+hostrix-core = { workspace = true }
 
 [lints]
 workspace = true

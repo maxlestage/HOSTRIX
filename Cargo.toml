@@ -1,39 +1,107 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/maxlestage/HOSTRIX"
 publish = false
 
 [workspace.dependencies]
-# Internal
+# Internal crates
+hostrix-alerts = { path = "crates/hostrix-alerts" }
+hostrix-api = { path = "crates/hostrix-api" }
+hostrix-artifacts = { path = "crates/hostrix-artifacts" }
+hostrix-auth = { path = "crates/hostrix-auth" }
+hostrix-backup = { path = "crates/hostrix-backup" }
+hostrix-build = { path = "crates/hostrix-build" }
+hostrix-build-isolation = { path = "crates/hostrix-build-isolation" }
+hostrix-buildpacks = { path = "crates/hostrix-buildpacks" }
+hostrix-config = { path = "crates/hostrix-config" }
+hostrix-container = { path = "crates/hostrix-container" }
 hostrix-core = { path = "crates/hostrix-core" }
+hostrix-dashboard = { path = "crates/hostrix-dashboard" }
+hostrix-database = { path = "crates/hostrix-database" }
+hostrix-dependency = { path = "crates/hostrix-dependency" }
+hostrix-deploy = { path = "crates/hostrix-deploy" }
+hostrix-detector = { path = "crates/hostrix-detector" }
+hostrix-domains = { path = "crates/hostrix-domains" }
+hostrix-events = { path = "crates/hostrix-events" }
+hostrix-firewall = { path = "crates/hostrix-firewall" }
+hostrix-git = { path = "crates/hostrix-git" }
+hostrix-github = { path = "crates/hostrix-github" }
+hostrix-health = { path = "crates/hostrix-health" }
+hostrix-logs = { path = "crates/hostrix-logs" }
+hostrix-manifest = { path = "crates/hostrix-manifest" }
+hostrix-metrics = { path = "crates/hostrix-metrics" }
+hostrix-monitor = { path = "crates/hostrix-monitor" }
+hostrix-native = { path = "crates/hostrix-native" }
+hostrix-network = { path = "crates/hostrix-network" }
+hostrix-permissions = { path = "crates/hostrix-permissions" }
+hostrix-process = { path = "crates/hostrix-process" }
+hostrix-proxy = { path = "crates/hostrix-proxy" }
+hostrix-proxy-ha = { path = "crates/hostrix-proxy-ha" }
+hostrix-recovery = { path = "crates/hostrix-recovery" }
+hostrix-release = { path = "crates/hostrix-release" }
+hostrix-repository = { path = "crates/hostrix-repository" }
+hostrix-rollback = { path = "crates/hostrix-rollback" }
+hostrix-runtime = { path = "crates/hostrix-runtime" }
+hostrix-scheduler = { path = "crates/hostrix-scheduler" }
+hostrix-sdk = { path = "crates/hostrix-sdk" }
+hostrix-secrets = { path = "crates/hostrix-secrets" }
+hostrix-snapshot = { path = "crates/hostrix-snapshot" }
+hostrix-ssl = { path = "crates/hostrix-ssl" }
+hostrix-storage = { path = "crates/hostrix-storage" }
+hostrix-supervisor = { path = "crates/hostrix-supervisor" }
+hostrix-tasks = { path = "crates/hostrix-tasks" }
+hostrix-testkit = { path = "crates/hostrix-testkit" }
+hostrix-webhooks = { path = "crates/hostrix-webhooks" }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
 
 # Async runtime
-tokio = { version = "1", features = ["full"] }
-async-trait = "0.1"
+tokio = { version = "1.54.2", features = ["full"] }
+async-trait = "0.1.92"
 
 # Errors
-thiserror = "2"
-anyhow = "1"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+
+# Identifiers and time
+uuid = { version = "1.29.3", features = ["v7", "serde"] }
 
 # Observability
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 
 # CLI
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+
+# Tests
+tempfile = "3.27.0"
+
+# Every crate of the platform is listed in [workspace.dependencies] before it is used.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+missing_docs = "warn"
 
 [workspace.lints.clippy]
-all = "warn"
-missing_docs = "allow"
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

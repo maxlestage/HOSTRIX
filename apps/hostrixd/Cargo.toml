@@ -1,8 +1,11 @@
 [package]
 name = "hostrixd"
-version = "0.1.0"
-edition = "2021"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "Hostrix management daemon"
 
 [[bin]]
@@ -10,9 +13,9 @@ name = "hostrixd"
 path = "src/main.rs"
 
 [dependencies]
-hostrix-core = { path = "../../crates/hostrix-core" }
-hostrix-api = { path = "../../crates/hostrix-api" }
-hostrix-runtime = { path = "../../crates/hostrix-runtime" }
+hostrix-core = { workspace = true }
+hostrix-api = { workspace = true }
+hostrix-runtime = { workspace = true }
 
 clap = { workspace = true }
 tokio = { workspace = true }

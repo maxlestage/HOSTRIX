@@ -14,6 +14,8 @@ pub struct Config {
 impl Config {
     /// Build a named configuration envelope.
     pub fn named(name: impl Into<String>) -> Self {
-        Config { name: Some(name.into()) }
+        Config {
+            name: Some(name.into()),
+        }
     }
 }

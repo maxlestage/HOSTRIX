@@ -5,6 +5,8 @@ applications across managed and self-hosted nodes. This repository contains the
 **official Rust architecture**: a Cargo workspace that decomposes the platform
 into small, single-responsibility crates plus two binaries.
 
+Progress, phase by phase: [`ROADMAP.md`](ROADMAP.md).
+
 ## Layout
 
 ```
@@ -109,4 +111,4 @@ MIT OR Apache-2.0
 Facile (English, French, Spanish; installable PWA), tested, merged into
 `master`, exported as static files and published on GitHub Pages
 (<https://maxlestage.github.io/HOSTRIX/>) by
-[`.github/workflows/site.yml`](.github/workflows/site.yml).
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml).
