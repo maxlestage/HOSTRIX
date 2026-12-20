@@ -405,6 +405,7 @@ name = "hostrix-events"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "tokio",
 ]
 
 [[package]]

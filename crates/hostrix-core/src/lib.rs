@@ -9,6 +9,7 @@
 pub mod clock;
 pub mod config;
 pub mod error;
+pub mod events;
 pub mod id;
 pub mod model;
 pub mod ports;

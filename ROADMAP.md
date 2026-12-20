@@ -25,7 +25,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 1.3 `hostrix-core` : erreurs typées (`HostrixError` avec contexte), identifiants (`AppId`, `DeploymentId`, `BuildId`… en UUID v7), horloge injectable
 - [x] 1.4 `hostrix-core` : interfaces des couches (traits `Detector`, `Builder`, `Runtime`, `Proxy`, `Store`…) pour que les modules se parlent sans dépendre les uns des autres
 - [x] 1.5 `hostrix-config` : configuration TOML + variables d'environnement, valeurs par défaut, validation avec messages clairs, `hostrix.toml` d'exemple
-- [ ] 1.6 `hostrix-events` : bus d'événements asynchrone typé (publication, abonnements, historique borné)
+- [x] 1.6 `hostrix-events` : bus d'événements asynchrone typé (publication, abonnements, historique borné)
 - [ ] 1.7 `hostrix-tasks` : file de tâches avec priorités, annulation, délai maximal, reprise après redémarrage
 - [ ] 1.8 `hostrix-scheduler` : tâches périodiques (expressions cron), sans double exécution
 - [ ] 1.9 `hostrixd` : démarrage, journal structuré (`tracing`), arrêt propre sur SIGTERM, `--check-config`
