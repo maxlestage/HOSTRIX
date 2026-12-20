@@ -9,11 +9,12 @@ publish.workspace = true
 description = "HOSTRIX database: nuage embedded and encrypted, its models and migrations"
 
 [dependencies]
-hostrix-core = { workspace = true }
+hostrix-core = { workspace = true, features = ["db"] }
 nuage = { workspace = true }
 memoire-orm = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
+chrono = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

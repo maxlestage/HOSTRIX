@@ -591,6 +591,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "memoire-orm",
  "serde",
  "serde_json",
  "thiserror",
@@ -609,6 +610,7 @@ dependencies = [
 name = "hostrix-database"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "hostrix-core",
  "memoire-orm",
  "nuage",

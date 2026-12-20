@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use hostrix_core::prelude::*;
 pub use memoire_orm;
+pub mod models;
 use nuage::{Embedded, Encryption, EngineOptions};
 
 /// How to open the database.

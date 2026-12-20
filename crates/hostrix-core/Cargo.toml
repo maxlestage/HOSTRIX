@@ -14,6 +14,12 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 async-trait = { workspace = true }
+memoire-orm = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[features]
+## Stores the identifiers and enums of the Core in Memoire (nuage) columns.
+db = ["dep:memoire-orm", "dep:serde_json"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
