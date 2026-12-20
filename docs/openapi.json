@@ -964,6 +964,64 @@
         ],
         "type": "object"
       },
+      "Status": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "properties": {
+                "app": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "level": {
+                  "enum": [
+                    "ok",
+                    "warning",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "subject": {
+                  "description": "app <name>, certificate <domain>, backups, disk",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "subject",
+                "app",
+                "level",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "level": {
+            "description": "The worst of the checks.",
+            "enum": [
+              "ok",
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "checks"
+        ],
+        "type": "object"
+      },
       "Ticket": {
         "properties": {
           "expires_in": {
@@ -4719,6 +4777,80 @@
           }
         },
         "summary": "What the server uses",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "description": "Checked now: each application against its release (instances running, unhealthy, crash loop), each certificate against its end, the backups against their interval and their last restore drill, the disk of the data. The worst first; `level` is the worst of all.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "The report"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server has no monitor"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The state of the whole server",
         "tags": [
           "system"
         ],

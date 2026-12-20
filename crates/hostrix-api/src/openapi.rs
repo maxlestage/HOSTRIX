@@ -271,6 +271,22 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Status",
+        object(
+            &["at", "level", "checks"],
+            json!({
+                "at": { "type": "string", "format": "date-time" },
+                "level": { "type": "string", "enum": ["ok", "warning", "critical"], "description": "The worst of the checks." },
+                "checks": { "type": "array", "items": object(&["subject", "app", "level", "message"], json!({
+                    "subject": { "type": "string", "description": "app <name>, certificate <domain>, backups, disk" },
+                    "app": { "type": ["string", "null"] },
+                    "level": { "type": "string", "enum": ["ok", "warning", "critical"] },
+                    "message": { "type": "string" }
+                })) }
+            }),
+        ),
+    )
+    .schema(
         "HostMetrics",
         object(
             &["latest", "points"],
@@ -848,6 +864,20 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server manages no domains", schema("Problem")),
             ))
             .response(204, "Removed"),
+        ),
+        ("GET", "/v1/status") => ok(
+            op.summary("The state of the whole server")
+                .description(
+                    "Checked now: each application against its release (instances running, \
+                     unhealthy, crash loop), each certificate against its end, the backups against \
+                     their interval and their last restore drill, the disk of the data. The worst \
+                     first; `level` is the worst of all.",
+                )
+                .tag("system")
+                .operation_id("status")
+                .response_json(503, "The server has no monitor", schema("Problem")),
+            "The report",
+            schema("Status"),
         ),
         ("GET", "/v1/metrics") => invalid(ok(
             op.summary("What the server uses")
