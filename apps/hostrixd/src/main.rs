@@ -24,6 +24,7 @@ use hostrix_database::audit::{Actor, AuditHead, NewEntry};
 use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
+use hostrix_github::{AppKey, GitHubApp};
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
 use tokio::sync::watch;
@@ -70,6 +71,11 @@ fn main() -> ExitCode {
         }
     };
     if cli.check_config {
+        // A key that cannot be read is a configuration error too.
+        if let Err(e) = github_key(&config) {
+            eprintln!("hostrixd: {e}");
+            return ExitCode::from(2);
+        }
         println!(
             "hostrixd: the configuration{} is valid",
             path.map(|p| format!(" {}", p.display()))
@@ -219,6 +225,34 @@ fn write_audit_head(config: &HostrixConfig, head: &AuditHead) -> HostrixResult<(
     Ok(())
 }
 
+/// The private key of the GitHub App, when the App is configured.
+fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
+    match (&config.github.app_id, &config.github.private_key_path) {
+        (Some(id), Some(path)) if config.github.is_configured() => {
+            Ok(Some((*id, AppKey::from_file(path)?)))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The GitHub App, when it is configured. GitHub is asked in the background
+/// whether the App and its key are right: HOSTRIX starts without it.
+fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Option<GitHubApp>> {
+    let Some((id, key)) = github_key(config)? else {
+        tracing::info!("no GitHub App configured: deployments on push are off");
+        return Ok(None);
+    };
+    let app = GitHubApp::https(id, key, clock)?;
+    let check = app.clone();
+    tokio::spawn(async move {
+        match check.app().await {
+            Ok(info) => tracing::info!(app = %info.slug, "GitHub App ready"),
+            Err(e) => tracing::warn!(error = %e, "the GitHub App does not answer as expected"),
+        }
+    });
+    Ok(Some(app))
+}
+
 async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let paths = &config.paths;
     for dir in [
@@ -256,6 +290,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
                 .details(serde_json::json!({ "version": hostrix_core::version() })),
         )
         .await?;
+    let github = github_app(&config, Arc::clone(&clock))?;
     let events = EventBus::new(1024, 10_000);
     // The tasks are kept in memory until the nuage store (phase 2).
     let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
@@ -275,6 +310,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     );
     api_state.trust_proxy = config.api.trust_proxy;
     api_state.events = Arc::clone(&events);
+    api_state.github = github;
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     let api = tokio::spawn(server.with_graceful_shutdown(async move {

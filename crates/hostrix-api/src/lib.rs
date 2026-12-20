@@ -177,6 +177,8 @@ pub struct ApiState {
     pub tickets: events::Tickets,
     /// How often the credential of a WebSocket is checked again.
     pub recheck_every: std::time::Duration,
+    /// The GitHub App, when it is configured.
+    pub github: Option<hostrix_github::GitHubApp>,
 }
 
 impl ApiState {
@@ -193,6 +195,7 @@ impl ApiState {
             events: EventBus::new(256, 1000),
             tickets: events::Tickets::default(),
             recheck_every: events::RECHECK_EVERY,
+            github: None,
         }
     }
 }

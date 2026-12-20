@@ -52,7 +52,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 ## Version 0.2 — GitHub et dépôts
 
 ### Phase 4 · Intégration GitHub
-- [ ] 4.1 `hostrix-github` : GitHub App (JWT, jetons d'installation), cache des jetons
+- [x] 4.1 `hostrix-github` : GitHub App (JWT, jetons d'installation), cache des jetons
 - [ ] 4.2 `hostrix-webhooks` : réception, vérification de signature HMAC, anti-rejeu
 - [ ] 4.3 Événements `push`, `pull_request`, `release` → événements HOSTRIX
 - [ ] 4.4 Statuts de commit et checks GitHub pendant un déploiement

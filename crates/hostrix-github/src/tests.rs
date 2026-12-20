@@ -1,0 +1,385 @@
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hostrix_core::clock::ManualClock;
+use rsa::pkcs1::EncodeRsaPrivateKey;
+use rsa::pkcs1v15::{Signature, VerifyingKey};
+use rsa::pkcs8::{EncodePrivateKey, LineEnding};
+use rsa::sha2::Sha256;
+use rsa::signature::Verifier;
+use rsa::{Generate, PrivateKey};
+use serde_json::json;
+
+use super::*;
+
+/// One key for every test: making one takes a moment.
+fn private_key() -> &'static PrivateKey {
+    static KEY: OnceLock<PrivateKey> = OnceLock::new();
+    KEY.get_or_init(|| PrivateKey::try_generate().unwrap())
+}
+
+type Handler = dyn Fn(&ApiRequest, usize) -> HostrixResult<ApiResponse> + Send + Sync;
+
+/// A GitHub that answers with `handler` and remembers every request.
+struct FakeGitHub {
+    handler: Box<Handler>,
+    calls: Mutex<Vec<ApiRequest>>,
+    count: AtomicUsize,
+    delay: Duration,
+}
+
+impl fmt::Debug for FakeGitHub {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FakeGitHub")
+    }
+}
+
+impl FakeGitHub {
+    fn new(
+        handler: impl Fn(&ApiRequest, usize) -> HostrixResult<ApiResponse> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            handler: Box::new(handler),
+            calls: Mutex::default(),
+            count: AtomicUsize::new(0),
+            delay: Duration::from_millis(20),
+        })
+    }
+
+    fn calls(&self) -> Vec<ApiRequest> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn token_requests(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| c.path.ends_with("/access_tokens"))
+            .count()
+    }
+}
+
+impl Transport for FakeGitHub {
+    fn send(&self, request: ApiRequest) -> transport::Reply<'_> {
+        Box::pin(async move {
+            tokio::time::sleep(self.delay).await;
+            let n = self.count.fetch_add(1, Ordering::SeqCst);
+            self.calls.lock().unwrap().push(request.clone());
+            (self.handler)(&request, n)
+        })
+    }
+}
+
+fn answer(status: u16, body: Value) -> HostrixResult<ApiResponse> {
+    Ok(ApiResponse {
+        status,
+        headers: Default::default(),
+        body,
+    })
+}
+
+/// A GitHub that hands out tokens valid for an hour, numbered.
+fn issuing(clock: ManualClock) -> Arc<FakeGitHub> {
+    FakeGitHub::new(move |req, n| {
+        if req.path.ends_with("/access_tokens") {
+            let expires = clock.now() + chrono::Duration::hours(1);
+            answer(
+                201,
+                json!({ "token": format!("ghs_{n}"), "expires_at": expires }),
+            )
+        } else {
+            answer(200, json!({ "ok": req.bearer.expose() }))
+        }
+    })
+}
+
+fn app(transport: Arc<FakeGitHub>, clock: &ManualClock) -> GitHubApp {
+    GitHubApp::new(
+        42,
+        AppKey::from_key(private_key().clone()),
+        transport,
+        Arc::new(clock.clone()),
+    )
+}
+
+#[test]
+fn the_jwt_is_signed_by_the_key_and_short_lived() {
+    let clock = ManualClock::default();
+    let key = AppKey::from_key(private_key().clone());
+    let jwt = key.jwt("42", clock.now());
+    let parts: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+    assert_eq!(header, json!({ "alg": "RS256", "typ": "JWT" }));
+    let claims: Claims =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+    let now = clock.now().timestamp();
+    assert_eq!(
+        claims,
+        Claims {
+            iat: now - 60,
+            exp: now + 540,
+            iss: "42".into()
+        }
+    );
+    assert!(
+        claims.exp - claims.iat <= 600,
+        "GitHub refuses more than ten minutes"
+    );
+
+    let verifier = VerifyingKey::<Sha256>::new(private_key().to_public_key());
+    let signature =
+        Signature::try_from(URL_SAFE_NO_PAD.decode(parts[2]).unwrap().as_slice()).unwrap();
+    let signed = format!("{}.{}", parts[0], parts[1]);
+    assert!(verifier.verify(signed.as_bytes(), &signature).is_ok());
+    assert!(verifier.verify(b"something else", &signature).is_err());
+}
+
+#[test]
+fn the_key_is_read_from_both_pem_forms_and_never_shown() {
+    let pkcs1 = private_key().to_pkcs1_pem(LineEnding::LF).unwrap();
+    let pkcs8 = private_key().to_pkcs8_pem(LineEnding::LF).unwrap();
+    let now = ManualClock::default().now();
+    let a = AppKey::from_pem(&pkcs1).unwrap();
+    let b = AppKey::from_pem(&pkcs8).unwrap();
+    // RS256 is deterministic: the same key signs the same JWT.
+    assert_eq!(a.jwt("1", now), b.jwt("1", now));
+    assert_eq!(format!("{a:?}"), "AppKey(***)");
+
+    let dir = tempfile_dir();
+    let path = dir.join("github.pem");
+    std::fs::write(&path, pkcs1.as_bytes()).unwrap();
+    assert_eq!(
+        AppKey::from_file(&path).unwrap().jwt("1", now),
+        a.jwt("1", now)
+    );
+
+    for bad in [
+        "",
+        "hello",
+        "-----BEGIN RSA PRIVATE KEY-----\nnope\n-----END RSA PRIVATE KEY-----",
+    ] {
+        let err = AppKey::from_pem(bad).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Config, "{bad}");
+    }
+    let err = AppKey::from_file(&dir.join("missing.pem")).unwrap_err();
+    assert!(err.to_string().contains("missing.pem"), "{err}");
+}
+
+fn tempfile_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("hostrix-github-{}", EventId::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn installation_tokens_are_kept_until_shortly_before_they_expire() {
+    let clock = ManualClock::default();
+    let github = issuing(clock.clone());
+    let app = app(Arc::clone(&github), &clock);
+
+    let first = app.installation_token(7).await.unwrap();
+    assert_eq!(first.token.expose(), "ghs_0");
+    assert!(!format!("{first:?}").contains("ghs_"));
+    let again = app.installation_token(7).await.unwrap();
+    assert_eq!(again.token.expose(), "ghs_0");
+    assert_eq!(github.token_requests(), 1);
+    // The token was asked for with a JWT of the App.
+    let call = &github.calls()[0];
+    assert_eq!(
+        (call.method, call.path.as_str()),
+        (Method::Post, "/app/installations/7/access_tokens")
+    );
+    assert_eq!(call.bearer.expose().split('.').count(), 3);
+
+    // Another installation has its own token.
+    assert_eq!(
+        app.installation_token(8).await.unwrap().token.expose(),
+        "ghs_1"
+    );
+    assert_eq!(app.kept_tokens(), 2);
+
+    // 54 minutes later, still kept; 56 minutes later, renewed.
+    clock.advance(Duration::from_secs(54 * 60));
+    assert_eq!(
+        app.installation_token(7).await.unwrap().token.expose(),
+        "ghs_0"
+    );
+    clock.advance(Duration::from_secs(2 * 60));
+    assert_eq!(
+        app.installation_token(7).await.unwrap().token.expose(),
+        "ghs_2"
+    );
+
+    app.forget(7);
+    assert_eq!(
+        app.installation_token(7).await.unwrap().token.expose(),
+        "ghs_3"
+    );
+}
+
+#[tokio::test]
+async fn tasks_asking_at_once_share_one_request() {
+    let clock = ManualClock::default();
+    let github = issuing(clock.clone());
+    let app = app(Arc::clone(&github), &clock);
+    let mut tasks = Vec::new();
+    for _ in 0..10 {
+        let app = app.clone();
+        tasks.push(tokio::spawn(async move { app.installation_token(7).await }));
+    }
+    for task in tasks {
+        assert_eq!(task.await.unwrap().unwrap().token.expose(), "ghs_0");
+    }
+    assert_eq!(github.token_requests(), 1);
+}
+
+#[tokio::test]
+async fn the_answers_of_github_become_hostrix_errors() {
+    let clock = ManualClock::default();
+    type Case = (
+        u16,
+        Vec<(&'static str, &'static str)>,
+        &'static str,
+        ErrorKind,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            401,
+            vec![],
+            "A JSON web token could not be decoded",
+            ErrorKind::Unauthenticated,
+        ),
+        (404, vec![], "Not Found", ErrorKind::NotFound),
+        (
+            403,
+            vec![("x-ratelimit-remaining", "0")],
+            "API rate limit exceeded",
+            ErrorKind::LimitExceeded,
+        ),
+        (
+            429,
+            vec![("retry-after", "30")],
+            "slow down",
+            ErrorKind::LimitExceeded,
+        ),
+        (
+            403,
+            vec![],
+            "Resource not accessible by integration",
+            ErrorKind::PermissionDenied,
+        ),
+        (422, vec![], "Validation Failed", ErrorKind::InvalidInput),
+        (502, vec![], "Bad Gateway", ErrorKind::Unavailable),
+    ];
+    for (status, headers, message, kind) in cases {
+        let headers: std::collections::BTreeMap<String, String> = headers
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let github = FakeGitHub::new(move |_, _| {
+            Ok(ApiResponse {
+                status,
+                headers: headers.clone(),
+                body: json!({ "message": message }),
+            })
+        });
+        let err = app(github, &clock).installation_token(7).await.unwrap_err();
+        assert_eq!(err.kind(), kind, "{status}: {err}");
+        if kind != ErrorKind::NotFound {
+            assert!(err.to_string().contains(message), "{err}");
+        }
+    }
+    let unreachable =
+        FakeGitHub::new(|_, _| Err(HostrixError::Unavailable("connection refused".into())));
+    let err = app(unreachable, &clock)
+        .installation_token(7)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unavailable);
+    let garbled = FakeGitHub::new(|_, _| answer(201, json!({ "token": 3 })));
+    let err = app(garbled, &clock)
+        .installation_token(7)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("unknown form"), "{err}");
+}
+
+#[tokio::test]
+async fn a_token_github_no_longer_accepts_is_replaced_once() {
+    let clock = ManualClock::default();
+    // The first token is refused by the API, the next ones work.
+    let issued = issuing(clock.clone());
+    let github = FakeGitHub::new(move |req, n| {
+        if !req.path.ends_with("/access_tokens") && req.bearer.expose() == "ghs_0" {
+            return answer(401, json!({ "message": "Bad credentials" }));
+        }
+        (issued.handler)(req, n)
+    });
+    let app = app(Arc::clone(&github), &clock);
+    let res = app
+        .request(7, Method::Get, "/repos/max/shop", None)
+        .await
+        .unwrap();
+    assert_eq!(res.status, 200);
+    assert_eq!(res.body["ok"], "ghs_2");
+    assert_eq!(github.token_requests(), 2);
+
+    // A GitHub that refuses every token: one retry, then the 401 is the answer.
+    let refusing = issuing(clock.clone());
+    let github = FakeGitHub::new(move |req, n| {
+        if req.path.ends_with("/access_tokens") {
+            return (refusing.handler)(req, n);
+        }
+        answer(401, json!({ "message": "Bad credentials" }))
+    });
+    let app = self::app(Arc::clone(&github), &clock);
+    let res = app
+        .request(7, Method::Get, "/repos/max/shop", None)
+        .await
+        .unwrap();
+    assert_eq!(res.status, 401);
+    assert_eq!(github.calls().len(), 4);
+}
+
+#[tokio::test]
+async fn the_app_and_all_its_installations_are_listed() {
+    let clock = ManualClock::default();
+    let github = FakeGitHub::new(|req, _| {
+        if req.path == "/app" {
+            return answer(
+                200,
+                json!({ "id": 42, "slug": "hostrix-max", "name": "HOSTRIX Max", "owner": {} }),
+            );
+        }
+        let page: usize = req.path.rsplit("page=").next().unwrap().parse().unwrap();
+        let count = if page == 1 { 100 } else { 1 };
+        let list: Vec<Value> = (0..count)
+            .map(|i| {
+                json!({
+                    "id": page * 1000 + i,
+                    "account": { "login": format!("org{i}"), "type": "Organization" },
+                    "repository_selection": "selected",
+                    "suspended_at": null
+                })
+            })
+            .collect();
+        answer(200, Value::Array(list))
+    });
+    let app = app(Arc::clone(&github), &clock);
+    let info = app.app().await.unwrap();
+    assert_eq!((info.id, info.slug.as_str()), (42, "hostrix-max"));
+    let installations = app.installations().await.unwrap();
+    assert_eq!(installations.len(), 101);
+    assert_eq!(installations[100].id, 2000);
+    assert_eq!(installations[0].account.kind, "Organization");
+    assert_eq!(github.calls().len(), 3);
+    assert!(
+        github
+            .calls()
+            .iter()
+            .all(|c| c.bearer.expose().split('.').count() == 3)
+    );
+}
