@@ -2301,7 +2301,11 @@ dependencies = [
 name = "hostrix-native"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "hostrix-core",
+ "hostrix-runtime",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

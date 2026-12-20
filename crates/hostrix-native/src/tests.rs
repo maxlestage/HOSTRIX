@@ -1,0 +1,182 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use hostrix_core::clock::ManualClock;
+use hostrix_core::id::{AppId, BuildId, ReleaseId};
+use hostrix_core::model::{Artifact, ExecutionMode, ResourceLimits};
+use hostrix_core::ports::NullLogs;
+
+use super::*;
+
+struct World {
+    _dir: tempfile::TempDir,
+    artifact: PathBuf,
+    runtime: NativeRuntime,
+}
+
+fn world() -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = dir.path().join("artifact");
+    std::fs::create_dir_all(&artifact).unwrap();
+    std::fs::write(artifact.join("hello.txt"), "from the artifact").unwrap();
+    let runtime = NativeRuntime::new(dir.path().join("logs"), Arc::new(ManualClock::default()));
+    World {
+        _dir: dir,
+        artifact,
+        runtime,
+    }
+}
+
+fn spec(world: &World, command: &str, port: u16) -> InstanceSpec {
+    InstanceSpec {
+        instance: InstanceId::new(),
+        app: AppId::new(),
+        release: ReleaseId::new(),
+        artifact: Artifact {
+            build: BuildId::new(),
+            location: world.artifact.display().to_string(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some(command.to_owned()),
+        },
+        port,
+        env: BTreeMap::from([
+            ("GREETING".to_owned(), "bonjour".to_owned()),
+            ("PORT".to_owned(), "1".to_owned()),
+        ]),
+        limits: ResourceLimits::default(),
+    }
+}
+
+async fn log_contains(runtime: &NativeRuntime, instance: InstanceId, text: &str) -> String {
+    for _ in 0..200 {
+        let log = std::fs::read_to_string(runtime.log_file(instance)).unwrap_or_default();
+        if log.contains(text) {
+            return log;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{text:?} never reached the log");
+}
+
+async fn state_becomes(runtime: &NativeRuntime, instance: InstanceId, state: InstanceState) {
+    for _ in 0..300 {
+        if runtime.status(instance).await.unwrap().state == state {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the instance never became {state:?}");
+}
+
+#[tokio::test]
+async fn the_command_runs_with_its_variables_in_the_artifact() {
+    let world = world();
+    let spec = spec(
+        &world,
+        "echo \"$GREETING $PORT $HOST\"; cat hello.txt; echo; echo oops >&2; exec sleep 30",
+        41005,
+    );
+    let status = world.runtime.start(&spec, &NullLogs).await.unwrap();
+    assert_eq!(status.state, InstanceState::Starting);
+    let pid: u32 = status.handle.unwrap().parse().unwrap();
+    assert!(pid > 1);
+    let log = log_contains(&world.runtime, spec.instance, "oops").await;
+    assert!(
+        log.contains("bonjour 41005 127.0.0.1"),
+        "PORT is the one given: {log}"
+    );
+    assert!(log.contains("from the artifact"));
+
+    let stopped = world.runtime.stop(spec.instance, 5).await.unwrap();
+    assert_eq!(stopped.state, InstanceState::Stopped);
+    assert!(
+        world.runtime.start(&spec, &NullLogs).await.is_ok(),
+        "it can start again once stopped"
+    );
+    world.runtime.stop(spec.instance, 5).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unexpected_exit_is_a_crash_with_its_code() {
+    let world = world();
+    let spec = spec(&world, "echo starting; exit 3", 41006);
+    world.runtime.start(&spec, &NullLogs).await.unwrap();
+    state_becomes(&world.runtime, spec.instance, InstanceState::Crashed).await;
+    assert_eq!(world.runtime.exit_code(spec.instance), Some(3));
+    let status = world.runtime.stop(spec.instance, 1).await.unwrap();
+    assert_eq!(
+        status.state,
+        InstanceState::Crashed,
+        "stopping a crashed instance changes nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_graceful_stop_lets_the_application_finish() {
+    let world = world();
+    let spec = spec(
+        &world,
+        "trap 'echo bye; exit 0' TERM; echo ready; while true; do sleep 0.05; done",
+        41007,
+    );
+    world.runtime.start(&spec, &NullLogs).await.unwrap();
+    log_contains(&world.runtime, spec.instance, "ready").await;
+    let status = world.runtime.stop(spec.instance, 5).await.unwrap();
+    assert_eq!(status.state, InstanceState::Stopped);
+    log_contains(&world.runtime, spec.instance, "bye").await;
+}
+
+#[tokio::test]
+async fn an_application_ignoring_sigterm_is_killed_after_the_grace_period() {
+    let world = world();
+    let spec = spec(&world, "trap '' TERM; echo stubborn; sleep 30", 41008);
+    world.runtime.start(&spec, &NullLogs).await.unwrap();
+    log_contains(&world.runtime, spec.instance, "stubborn").await;
+    let started = std::time::Instant::now();
+    let status = world.runtime.stop(spec.instance, 1).await.unwrap();
+    assert_eq!(status.state, InstanceState::Stopped);
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(900) && waited < Duration::from_secs(8),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test]
+async fn what_cannot_start_is_refused() {
+    let world = world();
+    let mut no_command = spec(&world, "true", 41009);
+    no_command.artifact.start_command = None;
+    assert!(world.runtime.start(&no_command, &NullLogs).await.is_err());
+    let mut no_folder = spec(&world, "true", 41009);
+    no_folder.artifact.location = "/nonexistent/artifact".into();
+    assert!(world.runtime.start(&no_folder, &NullLogs).await.is_err());
+    let running = spec(&world, "sleep 30", 41009);
+    world.runtime.start(&running, &NullLogs).await.unwrap();
+    assert!(
+        world.runtime.start(&running, &NullLogs).await.is_err(),
+        "already running"
+    );
+    world.runtime.stop(running.instance, 1).await.unwrap();
+}
+
+#[tokio::test]
+async fn it_works_behind_the_common_layer() {
+    use hostrix_core::events::NoEvents;
+    use hostrix_runtime::Instances;
+    let world = world();
+    let instances = Instances::new(
+        Arc::new(world.runtime.clone()),
+        Arc::new(NoEvents),
+        Arc::new(ManualClock::default()),
+    );
+    let spec = spec(&world, "exec sleep 30", 41020);
+    instances.start(&spec, &NullLogs).await.unwrap();
+    instances.health(spec.instance, true).unwrap();
+    let stopped = instances
+        .stop(spec.instance, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(stopped.status.state, InstanceState::Stopped);
+}
