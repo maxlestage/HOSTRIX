@@ -93,6 +93,78 @@
           }
         ]
       },
+      "AppMode": {
+        "properties": {
+          "current": {
+            "properties": {
+              "decided_by": {
+                "enum": [
+                  "dashboard",
+                  "manifest",
+                  "project",
+                  "server",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "native",
+                  "container",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reasons": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "release": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "release",
+              "version",
+              "mode",
+              "decided_by",
+              "reasons"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "override": {
+            "description": "The mode chosen in the dashboard.",
+            "enum": [
+              "native",
+              "container",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "override",
+          "current"
+        ],
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "action": {
@@ -1172,6 +1244,91 @@
         ],
         "x-hostrix-minimum-role": "developer",
         "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/apps/{id}/mode": {
+      "get": {
+        "description": "Native process or container: the mode chosen in the dashboard (`override`), and the mode of the release running in production with who decided it (`dashboard`, `manifest`, `project`, `server`) and the reasons. Set or clear the override with `PATCH /v1/apps/:id` `{mode}`.",
+        "operationId": "getAppMode",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMode"
+                }
+              }
+            },
+            "description": "The mode of the application"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How an application runs, and why",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
       }
     },
     "/v1/apps/{id}/repository": {

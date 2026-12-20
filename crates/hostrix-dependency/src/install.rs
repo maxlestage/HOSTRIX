@@ -222,6 +222,11 @@ impl Installer {
         self
     }
 
+    /// Whether this installer knows where to find `runtime`.
+    pub fn installs(&self, runtime: Runtime) -> bool {
+        self.sources.contains_key(&runtime)
+    }
+
     fn home(&self, runtime: Runtime, version: &Version) -> PathBuf {
         self.root.join(runtime.name()).join(version.to_string())
     }

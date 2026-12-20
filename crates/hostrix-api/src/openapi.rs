@@ -233,6 +233,26 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "AppMode",
+        object(
+            &["override", "current"],
+            json!({
+                "override": { "type": ["string", "null"], "enum": ["native", "container", null], "description": "The mode chosen in the dashboard." },
+                "current": {
+                    "type": ["object", "null"],
+                    "required": ["release", "version", "mode", "decided_by", "reasons"],
+                    "properties": {
+                        "release": { "type": "string" },
+                        "version": { "type": "integer" },
+                        "mode": { "type": ["string", "null"], "enum": ["native", "container", null] },
+                        "decided_by": { "type": ["string", "null"], "enum": ["dashboard", "manifest", "project", "server", null] },
+                        "reasons": { "type": "array", "items": { "type": "string" } }
+                    }
+                }
+            }),
+        ),
+    )
+    .schema(
         "Repository",
         object(
             &["installation", "full_name", "default_branch", "private", "archived", "apps"],
@@ -531,6 +551,21 @@ fn describe(method: &str, path: &str) -> Operation {
             app_id(op.summary("One application").tag("apps").operation_id("getApp")),
             "The application, its environments and domains",
             schema("AppDetail"),
+        )),
+        ("GET", "/v1/apps/:id/mode") => missing(ok(
+            app_id(
+                op.summary("How an application runs, and why")
+                    .description(
+                        "Native process or container: the mode chosen in the dashboard (`override`), \
+                         and the mode of the release running in production with who decided it \
+                         (`dashboard`, `manifest`, `project`, `server`) and the reasons. \
+                         Set or clear the override with `PATCH /v1/apps/:id` `{mode}`.",
+                    )
+                    .tag("apps")
+                    .operation_id("getAppMode"),
+            ),
+            "The mode of the application",
+            schema("AppMode"),
         )),
         ("PATCH", "/v1/apps/:id") => missing(invalid(ok(
             app_id(

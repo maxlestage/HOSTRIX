@@ -39,6 +39,19 @@ interval_secs = 1
 timeout_secs = 1
 "#;
 
+/// A server with Python and no container engine.
+fn python_server() -> hostrix_dependency::Capabilities {
+    hostrix_dependency::Capabilities {
+        engine: None,
+        cgroups_v2: true,
+        runtimes: [(
+            hostrix_dependency::Runtime::Python,
+            hostrix_dependency::Version::new(3, 13, 0),
+        )]
+        .into(),
+    }
+}
+
 struct World {
     _dir: tempfile::TempDir,
     origin: Origin,
@@ -94,6 +107,8 @@ async fn world() -> World {
         events: bus.clone(),
         clock,
         default_grace: Duration::from_secs(30),
+        probe: Arc::new(hostrix_dependency::choice::FixedProbe(python_server())),
+        engine: None,
     };
     deployer.follow(&bus);
     World {
@@ -317,4 +332,261 @@ async fn health_checks_read_the_status_line() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("did not become healthy"));
+}
+
+mod modes {
+    use hostrix_container::{ContainerRuntime, MemoryEngine};
+    use hostrix_core::model::ExecutionMode;
+    use hostrix_dependency::choice::{Engine, FixedProbe};
+    use hostrix_dependency::{Capabilities, Runtime, Version};
+
+    use super::*;
+    use crate::mode::{Decider, select};
+
+    fn server(engine: bool, python: bool) -> Capabilities {
+        Capabilities {
+            engine: engine.then(|| Engine {
+                name: "docker".into(),
+                version: Version::new(28, 1, 1),
+            }),
+            cgroups_v2: true,
+            runtimes: if python {
+                [(Runtime::Python, Version::new(3, 13, 0))].into()
+            } else {
+                Default::default()
+            },
+        }
+    }
+
+    fn plan_of(
+        files: &[(&str, &str)],
+    ) -> (
+        tempfile::TempDir,
+        Plan,
+        Vec<hostrix_dependency::RuntimeRequest>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in files {
+            std::fs::write(dir.path().join(path), content).unwrap();
+        }
+        let plan = plan_for(dir.path()).unwrap();
+        let requests = hostrix_dependency::requests(dir.path(), plan.stack).unwrap();
+        (dir, plan, requests)
+    }
+
+    const APP: (&str, &str) = (
+        "hostrix.toml",
+        "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 app.py\"\n",
+    );
+
+    #[test]
+    fn the_first_that_speaks_decides() {
+        let (_d, plan, requests) = plan_of(&[APP]);
+        let none = |_| false;
+        let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
+        assert_eq!(
+            (chosen.mode, chosen.decided_by),
+            (ExecutionMode::Native, Decider::Server)
+        );
+        assert!(
+            chosen
+                .reasons
+                .iter()
+                .any(|r| r.contains("python 3.13.0 is on the server"))
+        );
+
+        let chosen = select(None, &plan, false, &requests, &server(true, false), none).unwrap();
+        assert_eq!(
+            (chosen.mode, chosen.decided_by),
+            (ExecutionMode::Container, Decider::Server)
+        );
+        assert_eq!(
+            chosen.base_image.as_deref(),
+            Some("docker.io/library/python:slim")
+        );
+
+        let chosen = select(None, &plan, true, &requests, &server(true, true), none).unwrap();
+        assert_eq!(
+            (chosen.mode, chosen.decided_by),
+            (ExecutionMode::Container, Decider::Project)
+        );
+
+        let chosen = select(
+            Some(ExecutionMode::Native),
+            &plan,
+            true,
+            &requests,
+            &server(true, true),
+            none,
+        )
+        .unwrap();
+        assert_eq!(
+            (chosen.mode, chosen.decided_by),
+            (ExecutionMode::Native, Decider::Dashboard)
+        );
+        assert_eq!(chosen.reasons[0], "native chosen in the dashboard");
+
+        let (_d, plan, requests) = plan_of(&[(
+            "hostrix.toml",
+            "[app]\nstack = \"python\"\nmode = \"container\"\n[run]\ncommand = \"python3 app.py\"\n",
+        )]);
+        let chosen = select(None, &plan, false, &requests, &server(true, true), none).unwrap();
+        assert_eq!(
+            (chosen.mode, chosen.decided_by),
+            (ExecutionMode::Container, Decider::Manifest)
+        );
+
+        let error = select(None, &plan, false, &requests, &server(false, true), none).unwrap_err();
+        assert!(error.to_string().contains("no container engine"), "{error}");
+        let (_d, plan, requests) = plan_of(&[APP]);
+        let error = select(None, &plan, false, &requests, &server(false, false), none).unwrap_err();
+        assert!(
+            error.to_string().contains("no container engine"),
+            "nothing can run it: {error}"
+        );
+    }
+
+    /// A deployer with a simulated container engine, its single port held
+    /// by a listener standing in for the container.
+    async fn container_world(
+        files: &[(&str, &str)],
+        dashboard: Option<ExecutionMode>,
+    ) -> (
+        Origin,
+        tempfile::TempDir,
+        Arc<MemoryEngine>,
+        Stores,
+        AppId,
+        Deployer,
+        tokio::net::TcpListener,
+        String,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut options = DatabaseOptions::new(root.join("db"), root.join("key"));
+        options.sync = false;
+        let db = Database::open(options).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let stores = Stores::new(Arc::new(db), Arc::clone(&clock));
+        let mut created = stores
+            .apps()
+            .create(NewApp::new("api").repository("acme/api").branch("main"))
+            .await
+            .unwrap();
+        if dashboard.is_some() {
+            created.mode = dashboard;
+            created = stores.apps().update(created).await.unwrap();
+        }
+        let mut origin = origin();
+        for (path, content) in files {
+            origin.commit(path, content);
+        }
+        let commit = origin.commits.last().unwrap().clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let engine = MemoryEngine::new();
+        let containers = ContainerRuntime::new(engine.clone(), Arc::clone(&clock));
+        let instances = Instances::new(
+            hostrix_runtime::MemoryRuntime::new(),
+            Arc::new(hostrix_core::events::NoEvents),
+            Arc::clone(&clock),
+        )
+        .with_containers(Arc::new(containers));
+        let url = origin.url.clone();
+        let deployer = Deployer {
+            stores: stores.clone(),
+            repositories: RepositoryCache::new(root.join("repos"), Arc::clone(&clock)),
+            url_of: Arc::new(move |_: &str| url.clone()),
+            toolbox: Toolbox::bare(root.join("packaged")),
+            workspaces: root.join("workspaces"),
+            artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
+            instances,
+            ports: Ports::with_probe(port..=port, |_| true).unwrap(),
+            events: Arc::new(hostrix_core::events::NoEvents),
+            clock,
+            default_grace: Duration::from_secs(5),
+            probe: Arc::new(FixedProbe(server(true, true))),
+            engine: Some(engine.clone()),
+        };
+        (
+            origin, dir, engine, stores, created.id, deployer, listener, commit,
+        )
+    }
+
+    const HEALTH: &str = "[health]\npath = \"/\"\ngrace_secs = 5\n";
+
+    #[tokio::test]
+    async fn a_project_with_a_dockerfile_runs_as_a_container() {
+        let manifest = format!("[app]\nstack = \"docker\"\n{HEALTH}");
+        let files = [
+            ("Dockerfile", "FROM busybox\nCMD [\"httpd\", \"-f\"]\n"),
+            ("hostrix.toml", manifest.as_str()),
+        ];
+        let (_origin, _dir, engine, stores, app, deployer, listener, commit) =
+            container_world(&files, None).await;
+        tokio::spawn(answer_200(listener));
+        let deployed = deployer
+            .deploy(app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+
+        let builds = engine.builds();
+        assert_eq!(builds.len(), 1);
+        assert_eq!(builds[0].1, "Dockerfile", "the project's own");
+        assert!(builds[0].0.starts_with("hostrix/"));
+        let release = stores.releases().get(deployed.release).await.unwrap();
+        let config: serde_json::Value = serde_json::from_str(&release.config).unwrap();
+        assert_eq!(config["mode"], "container");
+        assert_eq!(config["mode_decided_by"], "project");
+        assert!(
+            config["mode_reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r.as_str().unwrap().contains("Dockerfile"))
+        );
+        assert_eq!(engine.containers(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_dashboard_can_ask_for_a_container() {
+        let manifest = format!(
+            "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\n{HEALTH}"
+        );
+        let files = [("hostrix.toml", manifest.as_str()), ("app.py", "")];
+        let (_origin, _dir, engine, stores, app, deployer, listener, commit) =
+            container_world(&files, Some(ExecutionMode::Container)).await;
+        tokio::spawn(answer_200(listener));
+        let deployed = deployer
+            .deploy(app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+        let builds = engine.builds();
+        assert_eq!(
+            builds[0].1,
+            hostrix_container::image::GENERATED,
+            "HOSTRIX writes the Dockerfile"
+        );
+        let release = stores.releases().get(deployed.release).await.unwrap();
+        let config: serde_json::Value = serde_json::from_str(&release.config).unwrap();
+        assert_eq!(config["mode_decided_by"], "dashboard");
+        assert_eq!(
+            config["mode_reasons"][0],
+            "container chosen in the dashboard"
+        );
+    }
+
+    /// Answers `200 OK` to every connection, like the application would.
+    async fn answer_200(listener: tokio::net::TcpListener) {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buffer = [0u8; 1024];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await;
+            });
+        }
+    }
 }
