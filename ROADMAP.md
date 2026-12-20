@@ -85,7 +85,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 8 · Build Engine et Build Isolation
 - [x] 8.1 `hostrix-build` : pipeline de build en étapes, journal en direct, durée de chaque étape
-- [ ] 8.2 `hostrix-buildpacks` : un buildpack par langage détecté
+- [x] 8.2 `hostrix-buildpacks` : un buildpack par langage détecté
 - [ ] 8.3 `hostrix-build-isolation` : utilisateur dédié, répertoire jetable, limites CPU, mémoire et durée (cgroups v2)
 - [ ] 8.4 Builds en file, nombre maximal en parallèle, annulation
 - [ ] 8.5 `hostrix-artifacts` : artefacts versionnés, empreinte SHA-256, nettoyage
