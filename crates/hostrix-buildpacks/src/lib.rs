@@ -15,6 +15,13 @@
 //!    `migrations/`…); for interpreted ones, the project without `.git`;
 //!    for static sites, the output folder. Its SHA-256 covers every path
 //!    and every byte, so the same build gives the same digest.
+//!
+//! With a [`BuildCache`], the compiler caches of the previous build are
+//! put back before building and saved after ([`incremental`]).
+
+pub mod incremental;
+
+pub use incremental::{BuildCache, source_key};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +29,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_build::{CommandStep, Pipeline, Step, StepContext, StepOutcome};
+use hostrix_core::id::AppId;
 use hostrix_core::model::Stack;
 use hostrix_core::ports::LogSink;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
@@ -177,6 +185,8 @@ pub struct Toolbox {
     pub artifacts: PathBuf,
     /// How long the build command may take.
     pub build_timeout: Duration,
+    /// Keeps the compiler caches between builds of an application.
+    pub build_cache: Option<BuildCache>,
 }
 
 /// Installs the runtimes and puts them first in `PATH`.
@@ -493,8 +503,9 @@ pub fn build_env(plan: &Plan) -> BTreeMap<String, String> {
     env
 }
 
-/// The pipeline of the native build of `plan`.
+/// The pipeline of the native build of `plan`, for `app`.
 pub fn pipeline(
+    app: AppId,
     plan: &Plan,
     requests: Vec<RuntimeRequest>,
     toolbox: &Toolbox,
@@ -509,6 +520,11 @@ pub fn pipeline(
         .then(RuntimesStep {
             installer: toolbox.installer.clone(),
             requests,
+        })
+        .then(incremental::RestoreIncremental {
+            cache: toolbox.build_cache.clone(),
+            app,
+            stack: plan.stack,
         })
         .then(RestoreStep {
             cache: toolbox.cache.clone(),
@@ -525,6 +541,11 @@ pub fn pipeline(
         .then(SaveStep {
             cache: toolbox.cache.clone(),
         })
+        .then(incremental::SaveIncremental {
+            cache: toolbox.build_cache.clone(),
+            app,
+            stack: plan.stack,
+        })
         .then(PackageStep {
             package: pack.package,
             artifacts: toolbox.artifacts.clone(),
@@ -539,6 +560,7 @@ impl Toolbox {
             cache: None,
             artifacts: artifacts.into(),
             build_timeout: Duration::from_secs(1800),
+            build_cache: None,
         }
     }
 }
