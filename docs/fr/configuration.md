@@ -1,0 +1,163 @@
+# Configuration
+
+[Documentation](README.md) · [English](../en/configuration.md) · [Español](../es/configuration.md)
+
+hostrixd et hostrix-agent lisent `/etc/hostrix/hostrix.toml` (ou le fichier
+donné par `--config`, ou dans `HOSTRIX_CONFIG`). Chaque réglage a une valeur par
+défaut : un fichier vide fonctionne. L'exemple commenté est
+[config/hostrix.example.toml](../../config/hostrix.example.toml).
+
+- Tout réglage peut aussi être donné en variable : `HOSTRIX_<SECTION>__<CLÉ>`,
+  deux tirets bas entre section et clé (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
+  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Les secrets sont mieux donnés ainsi.
+- Une clé inconnue est une erreur, et tous les problèmes sont signalés d'un
+  coup : `hostrixd --check-config` (code de sortie 2 si quelque chose ne va pas).
+- `hostrixd --print-config` affiche la configuration en vigueur, secrets masqués.
+- `systemctl reload hostrixd` applique les limites du proxy ;
+  `systemctl reload hostrix-agent` le pare-feu. Pour le reste : redémarrer.
+
+## `[paths]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `data_dir` | `/var/lib/hostrix` | La base, les dépôts, constructions, artefacts, journaux, volumes et sauvegardes |
+
+## `[api]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `listen` | `127.0.0.1:7070` | Où écoutent l'API et le tableau de bord |
+| `dashboard_dir` | `/usr/share/hostrix/dashboard` | Le tableau de bord servi sur `/` |
+| `public_url` | aucune | L'adresse du tableau de bord, s'il est publié |
+| `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requêtes permises par adresse |
+| `trust_proxy` | `false` | Lire l'adresse du client dans `X-Forwarded-For` (seulement derrière un proxy qui l'écrit) |
+
+## `[proxy]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `http_port`, `https_port` | `80`, `443` | Les ports du proxy (aussi dans `hostrixd.socket`) |
+| `acme_email` | aucune | Avec elle, chaque domaine d'une application reçoit un certificat Let's Encrypt, renouvelé 30 jours avant son expiration ; HTTP redirige alors vers HTTPS |
+| `app_port_start`, `app_port_end` | `41000`, `41999` | Les ports locaux donnés aux instances |
+| `max_body_mib` | `100` | Le plus grand corps de requête |
+| `max_connections` | `10000` | Connexions clientes simultanées ; les suivantes attendent |
+| `header_timeout_secs` | `10` | Temps laissé à un client pour envoyer ses en-têtes |
+| `upstream_timeout_secs` | `60` | Temps laissé à une instance pour répondre |
+
+## `[builds]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `max_parallel` | `2` | Constructions simultanées |
+| `timeout_secs` | `1800` | Construction la plus longue |
+| `memory_mib` | `4096` | Mémoire d'une construction |
+
+## `[deployments]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `auto_rollback` | `true` | Une version qui plante en boucle une fois en ligne (5 plantages en 5 minutes) est remplacée par la dernière version passée en ligne |
+
+## `[domains]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `base` | aucune | Chaque application reçoit `<nom>.<base>` ; le joker `*.<base>` doit pointer vers le serveur |
+| `server_addresses` | aucune | Les adresses publiques du serveur : un domaine personnalisé est vérifié s'il ne résout que vers elles |
+
+## `[network]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `service_port_start`, `service_port_end` | `40000`, `40999` | Un port stable par application, pour les autres : `HOSTRIX_SERVICE_<NOM>` |
+| `listen` | `["127.0.0.1"]` | Où écoutent les ports de service ; ajoutez `172.17.0.1` pour les conteneurs |
+
+## `[firewall]`
+
+Appliqué par hostrix-agent. Voir [Exploitation](operations.md#pare-feu).
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `enabled` | `false` | L'agent l'applique-t-il |
+| `ssh_ports` | `[22]` | Les ports SSH (jamais vide : le serveur doit rester joignable) |
+| `open_tcp`, `open_udp` | `[]` | D'autres ports ouverts à tous (ceux du proxy le sont de toute façon) |
+| `trusted` | `[]` | Adresses ou réseaux admis partout et jamais bannis |
+| `trusted_interfaces` | `["docker0"]` | Interfaces admises partout (`br-*` pour toutes les `br-…`) |
+| `ping` | `true` | Répondre au ping (10 par seconde au plus) |
+| `ssh_connections_per_minute` | `6` | Nouvelles connexions SSH par adresse et par minute |
+| `ban_after_failures`, `failure_window_secs` | `5`, `600` | Échecs de connexion qui bannissent une adresse, et en combien de temps |
+| `ban_secs`, `max_ban_secs` | `3600`, `604800` | Premier bannissement ; chaque suivant deux fois plus long, jusqu'au maximum |
+| `nft` | `nft` | Le programme nftables |
+
+## `[updates]`
+
+Utilisé par hostrix-agent. Voir [Exploitation](operations.md#mises-à-jour).
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `auto` | `false` | Se mettre à jour tout seul |
+| `url` | la dernière version sur GitHub | Où se trouvent `VERSION`, l'archive et `SHA256SUMS` (ou `file:///dossier`) |
+| `check_every_hours` | `24` | Fréquence de vérification |
+| `health_timeout_secs` | `60` | Temps laissé au nouveau hostrixd pour répondre avant d'être remis en arrière |
+
+## `[storage]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `volume_quota_mib` | `10240` | Ce que tous les volumes d'une application peuvent contenir ; une alerte à 90 % |
+
+## `[backups]`
+
+Voir [Exploitation](operations.md#sauvegardes).
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `every_hours` | `24` | Fréquence |
+| `keep` | `7` | Sauvegardes gardées sur chaque destination |
+| `dir` | aucune | Une destination dossier (un autre disque) |
+| `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | aucune | Une destination compatible S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
+
+## `[alerts]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `server_name` | `hostrix` | Nommé dans chaque alerte |
+| `cooldown_minutes` | `15` | La même alerte n'est pas renvoyée avant ce délai |
+| `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | aucune | Le serveur de courrier des canaux e-mail (`starttls`, `tls` ou `none`) |
+| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` ou `url`, `secret` pour les webhooks signés |
+| `[[alerts.rules]]` | aucune | `min_severity` et `channels` ; sans règle, avertissements et alertes critiques vont partout |
+
+## `[repositories]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `keep_unused_days` | `14` | Un dépôt inutilisé depuis ce délai est supprimé |
+| `max_cache_mib` | `10240` | Au-delà de cette taille, les moins récemment utilisés partent d'abord |
+
+## `[log]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `level` | `info` | `info`, `debug`, ou par crate : `hostrix_deploy=debug,info` |
+| `format` | `text` | `text` ou `json` |
+
+## `[database]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `encryption_key` | créée au premier démarrage | La clé de la base (64 chiffres hexadécimaux) ; sinon dans `data_dir/secrets/database.key` : gardez-en une copie |
+| `cache_mb` | `64` | Mémoire pour les pages |
+| `backup` | `true` | Instantanés de la base, restaurés d'eux-mêmes dans un dossier de base vide |
+| `backup_dir` | `data_dir/backups/database` | Où, de préférence sur un autre disque |
+| `snapshot_every_minutes`, `keep_snapshots` | `60`, `7` | Fréquence, nombre |
+| `restore_required` | `false` | Refuser de démarrer sur une base vide quand la sauvegarde ne contient rien |
+
+## `[github]`
+
+L'application GitHub au nom de laquelle HOSTRIX agit ; les trois ensemble.
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `app_id` | aucun | Son numéro |
+| `private_key_path` | aucun | Sa clé privée (PEM) |
+| `webhook_secret` | aucun | Le secret de son webhook, qui pointe vers `https://<public_url>/v1/webhooks/github` |

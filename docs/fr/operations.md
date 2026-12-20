@@ -1,0 +1,121 @@
+# Exploitation
+
+[Documentation](README.md) · [English](../en/operations.md) · [Español](../es/operations.md)
+
+## Sauvegardes
+
+Une sauvegarde contient la base et tous les volumes, chiffrés avec la clé de
+`data_dir/secrets/backup.key` (**gardez-en une copie ailleurs** : sans elle, une
+sauvegarde est illisible). Elle est envoyée à chaque destination de
+`[backups]` (un dossier, un bucket compatible S3), toutes les `every_hours` ;
+les `keep` plus récentes sont gardées. Chaque sauvegarde programmée est
+restaurée à part juste après sa création, pour prouver qu'elle peut l'être (un
+exercice).
+
+```sh
+hostrixd --list-backups                     # les sauvegardes, la plus récente d'abord
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --backup-now # une maintenant (hostrixd arrêté), dont la restauration est prouvée
+```
+
+Pour restaurer tout le serveur, depuis un dossier de base vide (un nouveau
+serveur, la même `backup.key` copiée dans `data_dir/secrets/`) :
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup hostrix-20261220T030000Z-….hxb
+systemctl start hostrixd
+```
+
+Par ailleurs, la base garde ses propres instantanés (`[database] backup`) ; un
+dossier de base vide est restauré depuis eux au démarrage.
+`hostrixd --restore <dossier>` en restaure un à la main.
+
+## Surveillance et alertes
+
+- `GET /v1/status` (et le tableau de bord) : l'état de chaque application, des
+  certificats (bientôt expirés ?), des sauvegardes (en retard ?), du disque.
+- `GET /v1/metrics` : le serveur, processeur, mémoire, disque, réseau.
+- Les alertes (un déploiement qui échoue, une application qui plante en boucle,
+  un certificat qui expire, une sauvegarde en retard, un disque presque plein,
+  un volume au-delà de 90 % de son quota…) vont aux canaux de `[alerts]` :
+  e-mail, Slack, Discord, un webhook signé. `POST /v1/alerts/test` envoie un
+  essai à chaque canal.
+
+## Utilisateurs et sécurité
+
+| Rôle | Peut |
+| --- | --- |
+| `viewer` | Voir les applications, leurs journaux et métriques |
+| `developer` | Et créer, configurer et déployer des applications, leurs domaines et secrets ; créer des jetons d'API |
+| `admin` | Et supprimer des applications, gérer les utilisateurs, lire le journal d'audit, changer les réglages |
+| `owner` | Tout, propriétaires compris |
+
+- Les mots de passe sont hachés avec Argon2id ; les tentatives de connexion
+  sont limitées.
+- Authentification à deux facteurs (TOTP), avec codes de secours : dans le
+  tableau de bord, ou `POST /v1/me/totp/setup` puis `/v1/me/totp/enable`.
+- Jetons d'API (`POST /v1/tokens`), chacun avec son expiration, révocables.
+- Chaque changement est écrit dans un **journal d'audit** chaîné par
+  empreintes : une entrée modifiée ou supprimée est détectée au démarrage
+  (« audit log intact »). Lisez-le avec `GET /v1/audit`.
+- hostrixd tourne sans aucun privilège ; la base et les secrets sont chiffrés ;
+  l'API ne répond que sur `127.0.0.1` par défaut.
+
+## Pare-feu
+
+`[firewall] enabled = true` (ou `HOSTRIX_FIREWALL=1` à l'installation), puis
+`systemctl reload hostrix-agent`. L'agent écrit la table nftables
+`inet hostrix`, remplacée d'un bloc en une transaction (les tables de Docker et
+les vôtres ne sont pas touchées) :
+
+- tout ce qui entre est refusé, sauf SSH, les ports 80 et 443, `open_tcp` et
+  `open_udp` ; les réponses, la boucle locale, `trusted_interfaces`, ce dont
+  IPv4 et IPv6 ont besoin (erreurs ICMP, découverte des voisins, DHCP) passent ;
+- chaque adresse peut ouvrir `ssh_connections_per_minute` connexions SSH par
+  minute ;
+- une adresse qui échoue à se connecter `ban_after_failures` fois en
+  `failure_window_secs` (lu dans le journal du serveur SSH) est bannie
+  `ban_secs`, deux fois plus longtemps à chaque récidive, jusqu'à
+  `max_ban_secs` ; les bannissements survivent aux redémarrages ; les réseaux
+  `trusted` ne sont jamais bannis.
+
+```sh
+hostrix-agent --print-firewall          # les règles qu'il appliquerait ; rien n'est appliqué
+hostrix-agent --unban 203.0.113.5       # lève un bannissement ; puis systemctl reload hostrix-agent
+nft list table inet hostrix             # les règles en place
+```
+
+Mettez votre propre adresse dans `trusted` avant de l'activer, et vérifiez que
+`ssh_ports` contient le port d'écoute de votre serveur SSH.
+
+## Mises à jour
+
+```sh
+hostrix-agent --check-update            # une version plus récente est-elle sortie ?
+hostrix-agent --update                  # l'installe
+```
+
+L'agent lit la `VERSION` de la dernière version (`[updates] url`), télécharge
+son archive et la vérifie avec `SHA256SUMS`, la dépaquette à part, lance
+d'abord les nouveaux programmes (leur version, la configuration lue par le
+nouveau hostrixd), garde ce qui est installé dans
+`/var/lib/hostrix-agent/previous`, remplace les fichiers par renommage, et
+redémarre hostrixd. Les ports 80 et 443 restent ouverts pendant ce temps
+(`hostrixd.socket`) : un client attend un instant, aucun n'est refusé. Si le
+nouveau hostrixd ne répond pas avec sa nouvelle version dans
+`health_timeout_secs`, la version précédente est remise. Avec
+`[updates] auto = true`, l'agent le fait toutes les `check_every_hours`.
+
+## Dépannage
+
+| Symptôme | Où regarder |
+| --- | --- |
+| hostrixd ne démarre pas | `journalctl -u hostrixd -e` ; `hostrixd --check-config` |
+| « AUDIT LOG BROKEN » au démarrage | Des entrées ont été modifiées ou supprimées : restaurez une sauvegarde, cherchez qui avait accès |
+| Un déploiement échoue | Ses étapes et journaux dans le tableau de bord ; la construction dans `hostrix.toml` |
+| Un domaine n'a pas de certificat | Résout-il vers le serveur ? Le port 80 est-il joignable ? `proxy.acme_email` est-il donné ? |
+| `507 storage_full` | Le disque est plein : faites de la place ; hostrixd écrit de nouveau aussitôt |
+| `503` « the database is busy » | Beaucoup de changements à la fois : réessayez |
+| Bloqué par le pare-feu | Depuis la console de l'hébergeur : `nft delete table inet hostrix`, puis corrigez `[firewall]` |
+| Une adresse bannie par erreur | `hostrix-agent --unban <adresse>` |

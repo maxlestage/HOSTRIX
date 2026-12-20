@@ -1,0 +1,122 @@
+# Aplicaciones
+
+[Documentación](README.md) · [English](../en/apps.md) · [Français](../fr/apps.md)
+
+## De un push a una aplicación en línea
+
+1. **Cree** la aplicación en el panel (o `POST /v1/apps` con
+   `{"name": "tienda"}`): un nombre de minúsculas, cifras y guiones.
+2. **Vincule** su repositorio de GitHub y su rama
+   (`PUT /v1/apps/:id/repository`). Hace falta la aplicación de GitHub de
+   `[github]`, instalada en el repositorio.
+3. **Haga push**. GitHub llama a `/v1/webhooks/github` (la entrega se comprueba
+   con el secreto del webhook, y se procesa una sola vez); HOSTRIX obtiene el
+   commit y:
+   - **detecta** la tecnología (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+     Rythme, un sitio estático o un Dockerfile), o lee `hostrix.toml`;
+   - la **construye**, aislada, dentro de los límites de `[builds]`, y ejecuta
+     las pruebas si el manifiesto lo pide (un fallo detiene el despliegue);
+   - **arranca** la nueva versión junto a la anterior, espera a que esté sana,
+     **cambia** el tráfico, y después detiene la anterior: no se pierde ninguna
+     petición;
+   - **enruta** `<nombre>.<domains.base>` y los dominios propios hacia ella,
+     con un certificado cuando se da `proxy.acme_email`.
+4. Sígalo en directo en el panel: cada paso, sus registros, su resultado.
+
+Una versión que nunca llega a estar sana no recibe el tráfico. Una versión que
+cae en bucle una vez en línea se sustituye por la anterior
+(`deployments.auto_rollback`). Cualquier versión puede volver a ponerse a mano:
+`POST /v1/apps/:id/rollback` con `{"version": 3}`.
+
+## Nativa o contenedor
+
+Cada aplicación corre de forma nativa (un proceso del servidor, como `hostrix`,
+con límites) o en un contenedor Docker (`HOSTRIX_DOCKER=1` en la instalación).
+La detección elige; `[app] mode` en el manifiesto o `POST /v1/apps/:id/mode`
+decide.
+
+## El `hostrix.toml` de un repositorio
+
+Opcional, en la raíz del repositorio, para decir lo que la detección no puede
+adivinar. Cada parte es opcional; una clave desconocida es un error, indicado
+con su ubicación.
+
+```toml
+[app]
+stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+mode = "native"           # o "container"
+root = "services/api"     # dónde está el proyecto, en un monorrepositorio
+
+[build]
+command = "cargo build --release --locked"
+test = "cargo test --release --locked"   # un fallo detiene el despliegue
+output = "target/release/api"
+memory_mib = 4096
+timeout_secs = 1800
+env = { RUSTFLAGS = "-C target-cpu=native" }
+
+[run]
+command = "./target/release/api --port $PORT"
+port = 8080
+instances = 2
+memory_mib = 512
+cpu_millis = 500
+volumes = { data = "/var/lib/data" }   # conservados entre despliegues (contenedores)
+
+[health]
+path = "/health"          # o command = "./healthcheck", o tcp = true
+interval_secs = 10
+timeout_secs = 3
+grace_secs = 30
+healthy_threshold = 1
+unhealthy_threshold = 3
+
+[deploy]
+branch = "main"
+auto = true
+
+[env]                     # ajustes en claro; los secretos van en el panel
+RUST_LOG = "info"
+```
+
+## Lo que recibe una instancia
+
+- `PORT`: el puerto en el que escuchar (en `127.0.0.1`); el proxy trae el tráfico.
+- Las variables de `[env]`, y después los secretos de la aplicación.
+- `HOSTRIX_SERVICE_<NOMBRE>`: dónde está cada otra aplicación
+  (`127.0.0.1:<puerto>`, estable entre versiones), para llamarla sin pasar por
+  el proxy.
+
+## Dominios y certificados
+
+- Con `domains.base = "apps.example.com"`, cada aplicación está en
+  `<nombre>.apps.example.com` (el comodín `*.apps.example.com` apuntando al
+  servidor).
+- Un dominio propio: añádalo (`POST /v1/apps/:id/domains`,
+  `{"hostname": "tienda.example.com"}`), apúntelo al servidor, y verifíquelo
+  (`POST /v1/apps/:id/domains/:hostname/verify`): solo debe resolver hacia las
+  direcciones de `domains.server_addresses`.
+- Con `proxy.acme_email`, cada dominio recibe un certificado de Let's Encrypt
+  (HTTP-01) una vez verificado, renovado solo; HTTP redirige a HTTPS.
+
+## Secretos
+
+`PUT /v1/apps/:id/secrets/:name` con `{"value": "…"}`, o el panel. Se cifran
+(XChaCha20-Poly1305, bajo una clave maestra del servidor), se dan a las
+construcciones y a las instancias, se ocultan en los registros, y no se vuelven
+a mostrar nunca: la lista solo da sus nombres. Un cambio se aplica en el
+siguiente despliegue.
+
+## Registros y métricas
+
+- `GET /v1/apps/:id/logs` con `q` (búsqueda), `instance`, `since`, `until`,
+  `after`, `limit`; `GET /v1/apps/:id/logs/follow` los sigue en directo.
+- `GET /v1/apps/:id/metrics`: procesador y memoria, por instancia.
+- En el panel, lo mismo, también en el teléfono.
+
+## Volúmenes
+
+Lo que una aplicación en contenedor declara en `[run] volumes` se conserva
+entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
+`GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
+uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.

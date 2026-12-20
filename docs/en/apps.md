@@ -1,0 +1,117 @@
+# Applications
+
+[Documentation](README.md) · [Français](../fr/apps.md) · [Español](../es/apps.md)
+
+## From a push to a running application
+
+1. **Create** the application in the dashboard (or `POST /v1/apps` with
+   `{"name": "shop"}`): a name of lower-case letters, digits and dashes.
+2. **Link** its GitHub repository and branch (`PUT /v1/apps/:id/repository`).
+   This needs the GitHub App of `[github]`, installed on the repository.
+3. **Push**. GitHub calls `/v1/webhooks/github` (the delivery is checked with
+   the webhook secret, and played only once); HOSTRIX fetches the commit and:
+   - **detects** the stack (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
+     Rythme, a static site or a Dockerfile), or reads `hostrix.toml`;
+   - **builds** it, isolated, within the limits of `[builds]`, and runs the
+     tests if the manifest asks for it (a failure stops the deployment);
+   - **starts** the new release next to the old one, waits for it to be
+     healthy, **switches** the traffic, then stops the old one: no request is
+     lost;
+   - **routes** `<name>.<domains.base>` and the custom domains to it, with a
+     certificate when `proxy.acme_email` is given.
+4. Follow it live in the dashboard: each step, its logs, its outcome.
+
+A release that never becomes healthy is not switched to. A release crashing in
+a loop once live is replaced by the previous one (`deployments.auto_rollback`).
+Any release can be put back by hand: `POST /v1/apps/:id/rollback` with
+`{"version": 3}`.
+
+## Native or container
+
+Each application runs natively (a process of the server, as `hostrix`, with
+limits) or in a Docker container (`HOSTRIX_DOCKER=1` at installation). The
+detection chooses; `[app] mode` in the manifest or `POST /v1/apps/:id/mode`
+decides.
+
+## `hostrix.toml` of a repository
+
+Optional, at the root of the repository, to say what detection cannot guess.
+Every part is optional; an unknown key is an error, reported with where it is.
+
+```toml
+[app]
+stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+mode = "native"           # or "container"
+root = "services/api"     # where the project is, in a monorepo
+
+[build]
+command = "cargo build --release --locked"
+test = "cargo test --release --locked"   # a failure stops the deployment
+output = "target/release/api"
+memory_mib = 4096
+timeout_secs = 1800
+env = { RUSTFLAGS = "-C target-cpu=native" }
+
+[run]
+command = "./target/release/api --port $PORT"
+port = 8080
+instances = 2
+memory_mib = 512
+cpu_millis = 500
+volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
+
+[health]
+path = "/health"          # or command = "./healthcheck", or tcp = true
+interval_secs = 10
+timeout_secs = 3
+grace_secs = 30
+healthy_threshold = 1
+unhealthy_threshold = 3
+
+[deploy]
+branch = "main"
+auto = true
+
+[env]                     # plain settings; secrets go in the dashboard
+RUST_LOG = "info"
+```
+
+## What an instance receives
+
+- `PORT`: the port to listen on (on `127.0.0.1`); the proxy brings the traffic.
+- The variables of `[env]`, then the secrets of the application.
+- `HOSTRIX_SERVICE_<NAME>`: where each other application is
+  (`127.0.0.1:<port>`, stable across releases), to call it without the proxy.
+
+## Domains and certificates
+
+- With `domains.base = "apps.example.com"`, each application is at
+  `<name>.apps.example.com` (the wildcard `*.apps.example.com` pointing to the
+  server).
+- A custom domain: add it (`POST /v1/apps/:id/domains`, `{"hostname":
+  "shop.example.com"}`), point it to the server, then verify it
+  (`POST /v1/apps/:id/domains/:hostname/verify`): it must resolve only to the
+  addresses of `domains.server_addresses`.
+- With `proxy.acme_email`, each domain gets a Let's Encrypt certificate (HTTP-01)
+  once verified, renewed by itself; HTTP redirects to HTTPS.
+
+## Secrets
+
+`PUT /v1/apps/:id/secrets/:name` with `{"value": "…"}`, or the dashboard. They
+are encrypted (XChaCha20-Poly1305, under a master key of the server), given to
+the builds and the instances, hidden in the logs, and never shown again: the
+list gives their names only. A change applies at the next deployment.
+
+## Logs and metrics
+
+- `GET /v1/apps/:id/logs` with `q` (search), `instance`, `since`, `until`,
+  `after`, `limit`; `GET /v1/apps/:id/logs/follow` follows them live.
+- `GET /v1/apps/:id/metrics`: processor and memory, by instance.
+- In the dashboard, the same, on a phone too.
+
+## Volumes
+
+What an application in a container declares in `[run] volumes` is kept across its releases, in
+`data_dir`, within `storage.volume_quota_mib`. `GET /v1/apps/:id/volumes` lists
+them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
+is kept to the roles allowed to delete applications.

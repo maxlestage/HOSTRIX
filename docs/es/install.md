@@ -1,0 +1,105 @@
+# Instalación
+
+[Documentación](README.md) · [English](../en/install.md) · [Français](../fr/install.md)
+
+## El servidor
+
+- Debian 13 o Ubuntu 26.04 LTS, x86_64, recién instalado.
+- 2 GB de memoria como mínimo (4 GB para construir en contenedores), 20 GB de disco.
+- Puertos 22, 80 y 443 accesibles; un dominio cuyos registros apunten al
+  servidor si las aplicaciones han de tener certificados.
+
+## El instalador
+
+Como root:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | bash
+```
+
+Comprueba el sistema, instala `ca-certificates`, `curl`, `tar` y `nftables`,
+crea el usuario de sistema `hostrix` (sin inicio de sesión), descarga la última
+versión y la comprueba con sus `SHA256SUMS`, la instala, escribe la
+configuración si no hay ninguna, la comprueba, y arranca los servicios.
+
+Ajustes, dados como variables antes de `bash`:
+
+| Variable | Efecto |
+| --- | --- |
+| `HOSTRIX_EMAIL=usted@example.com` | Crea también la cuenta propietaria; se pide la contraseña |
+| `HOSTRIX_PASSWORD=…` | La contraseña, cuando nadie puede escribirla (12 caracteres o más) |
+| `HOSTRIX_NAME="Su nombre"` | El nombre del propietario (`Owner` por defecto) |
+| `HOSTRIX_DOCKER=1` | Instala también Docker, para aplicaciones en contenedores |
+| `HOSTRIX_FIREWALL=1` | Activa el cortafuegos en una configuración nueva, con los puertos en los que escucha el servidor SSH |
+| `HOSTRIX_ARCHIVE=/ruta.tar.gz` | Instala este archivo (hecho con `scripts/package.sh`) en lugar de descargar |
+| `HOSTRIX_URL=https://…` | Dónde están el archivo y sus `SHA256SUMS` |
+| `HOSTRIX_START=0` | Instala sin arrancar los servicios |
+| `HOSTRIX_ANY_OS=1` | Prueba otro sistema, bajo su responsabilidad |
+
+## Lo que se instala
+
+| Ruta | Qué |
+| --- | --- |
+| `/usr/local/bin/hostrixd`, `/usr/local/bin/hostrix-agent` | Los programas |
+| `/usr/share/hostrix/dashboard/` | El panel |
+| `/etc/hostrix/hostrix.toml` | La configuración (`root:hostrix`, `0640`), nunca sobrescrita |
+| `/var/lib/hostrix/` | Los datos de hostrixd (`hostrix`, `0750`) |
+| `/var/lib/hostrix-agent/` | El estado del agente: bloqueos, versión anterior (`root`, `0700`) |
+| `/etc/systemd/system/hostrixd.service` | hostrixd, como `hostrix`, sin ningún privilegio |
+| `/etc/systemd/system/hostrixd.socket` | Puertos 80 y 443, abiertos por systemd y mantenidos durante los reinicios |
+| `/etc/systemd/system/hostrix-agent.service` | El agente, como root, solo con la capacidad de red |
+
+## Los servicios
+
+```sh
+systemctl status hostrixd hostrix-agent
+journalctl -u hostrixd -f            # lo que hace hostrixd
+systemctl reload hostrixd            # aplica los límites del proxy, sin cerrar ninguna conexión
+systemctl reload hostrix-agent       # vuelve a aplicar el cortafuegos
+```
+
+## La cuenta propietaria
+
+Si no se dio `HOSTRIX_EMAIL`:
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --config /etc/hostrix/hostrix.toml --create-owner usted@example.com --name "Su nombre"
+systemctl start hostrixd
+```
+
+La contraseña se lee de la primera línea de la entrada (o de
+`HOSTRIX_OWNER_PASSWORD`), nunca de la línea de órdenes.
+
+## El panel
+
+hostrixd escucha en `127.0.0.1:7070`, fuera del alcance del exterior. Desde su
+ordenador:
+
+```sh
+ssh -L 7070:127.0.0.1:7070 root@su-servidor
+```
+
+y después <http://localhost:7070>. Para llegar a él en un dominio propio,
+colóquelo detrás de un proxy que reenvíe ese dominio a `127.0.0.1:7070`, y
+ajuste `api.public_url` y `api.trust_proxy = true`.
+
+## Actualizaciones de versión
+
+- Volver a ejecutar el instalador actualiza los programas, el panel y las
+  unidades; la configuración y los datos se conservan.
+- O `hostrix-agent --update`: vea [Operaciones](operations.md#actualizaciones).
+
+## Desinstalación
+
+```sh
+systemctl disable --now hostrixd hostrixd.socket hostrix-agent
+nft delete table inet hostrix
+rm /etc/systemd/system/hostrixd.service /etc/systemd/system/hostrixd.socket /etc/systemd/system/hostrix-agent.service
+rm /usr/local/bin/hostrixd /usr/local/bin/hostrix-agent
+rm -r /usr/share/hostrix
+```
+
+`/etc/hostrix`, `/var/lib/hostrix` y `/var/lib/hostrix-agent` contienen la
+configuración y los datos: bórrelos solo cuando tenga una copia de seguridad que
+ya no necesite.

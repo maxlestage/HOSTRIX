@@ -90,6 +90,12 @@ hostrix/
     └── test-install.sh       # install.sh in Debian and Ubuntu containers
 ```
 
+## Documentation
+
+In English, [docs/en](docs/en/README.md); en français, [docs/fr](docs/fr/README.md);
+en español, [docs/es](docs/es/README.md): installation, configuration,
+applications, operations, API.
+
 ## Installing on a server
 
 On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64), as root:

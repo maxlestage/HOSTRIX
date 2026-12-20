@@ -64,15 +64,22 @@ domain crates            domain crates                 domain crates
 
 ## Conventions
 
-* Every crate is `edition = "2021"` and inherits workspace lints
-  (`[lints] workspace = true`): `unsafe_code = "forbid"`, clippy `all = "warn"`.
-* Each crate exposes a `status() -> HostrixResult<&'static str>` entry point,
-  usable by `hostrix-health` for liveness checks.
-* `Cargo.lock` is committed to keep reproducible builds.
+* Rust stable (`rust-toolchain.toml`), `edition = "2024"` for every crate, set
+  once in `[workspace.package]`.
+* Every crate inherits the workspace lints (`[lints] workspace = true`):
+  `unsafe_code = "forbid"`, documentation required, clippy with
+  `-D warnings` in the CI.
+* `Cargo.lock` is committed and the CI builds with `--locked`; `cargo audit`
+  and `cargo deny` check every dependency (`deny.toml`, `.cargo/audit.toml`).
 * External dependencies are declared once in `[workspace.dependencies]` and
   referenced with `{ workspace = true }` to avoid version drift.
+* What touches the system (processes, Docker, cgroups, nftables, systemd, the
+  network) is behind a trait, tested with a simulated implementation, and
+  with the real one where the CI allows it (namespaces, containers).
 
-## Roadmap
+## State
 
-Each crate currently ships a compiling scaffold (`Cargo.toml` + `lib.rs`). The
-domain implementations are developed crate-by-crate on top of this skeleton.
+Every crate is implemented and tested, except `hostrix-sdk`, still a
+skeleton. The phases and what remains are in [ROADMAP.md](../ROADMAP.md); the
+user documentation is in [docs/en](en/README.md), [docs/fr](fr/README.md) and
+[docs/es](es/README.md).
