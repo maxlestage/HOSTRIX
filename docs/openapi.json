@@ -326,6 +326,8 @@
               "rollback_requested",
               "build_log",
               "instance_changed",
+              "instance_restarting",
+              "crash_loop",
               "certificate_issued",
               "backup_completed",
               "git_pushed",

@@ -120,6 +120,7 @@ async fn world() -> World {
         proxy: None,
         turns: Arc::default(),
         secrets: None,
+        supervisor: None,
         drain: std::time::Duration::from_millis(200),
     };
     deployer.clone().follow(&bus);
@@ -538,6 +539,7 @@ mod modes {
             proxy: None,
             turns: Arc::default(),
             secrets: None,
+            supervisor: None,
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -1277,6 +1279,98 @@ async fn secrets_reach_the_build_and_the_instances_never_the_logs() {
     assert!(error.to_string().contains("API_TOKEN"), "{error}");
     assert_eq!(live(&world).len(), 1, "v1 keeps serving");
 
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_live_instance_that_dies_is_started_again() {
+    let mut world = world().await;
+    let supervisor = hostrix_supervisor::Supervisor::new(
+        world.instances.clone(),
+        world.bus.clone(),
+        Arc::new(SystemClock),
+        Arc::new(hostrix_core::ports::NullLogs),
+        hostrix_supervisor::Policy {
+            initial_delay: Duration::from_millis(50),
+            check_every: Duration::from_millis(20),
+            ..hostrix_supervisor::Policy::default()
+        },
+    );
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let supervising = tokio::spawn(supervisor.clone().run(stopped));
+    let mut deployer = world.deployer.clone();
+    deployer.supervisor = Some(supervisor.clone());
+
+    let first = world.origin.commits.last().unwrap().clone();
+    let deployed = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let instance = world.instances.get(deployed.instance).unwrap();
+    assert!(supervisor.get(instance.id).is_some(), "watched once live");
+    let pid = instance.status.handle.clone().unwrap();
+
+    // Killed from outside: it comes back on its port, and answers.
+    let killed = std::process::Command::new("kill")
+        .args(["-9", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let mut back = false;
+    for _ in 0..300 {
+        let now = world.instances.get(instance.id).unwrap();
+        if now.status.restarts == 1 && now.status.handle.as_deref() != Some(pid.as_str()) {
+            back = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(back, "it was started again");
+    let mut answered = String::new();
+    for _ in 0..200 {
+        if let Ok(Ok(mut stream)) = tokio::time::timeout(
+            Duration::from_millis(200),
+            tokio::net::TcpStream::connect(("127.0.0.1", instance.port)),
+        )
+        .await
+        {
+            stream
+                .write_all(b"GET /built.txt HTTP/1.0\r\n\r\n")
+                .await
+                .unwrap();
+            let mut text = String::new();
+            let _ = stream.read_to_string(&mut text).await;
+            if text.contains("built from 1") {
+                answered = text;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(answered.contains("built from 1"));
+
+    // A new release: the old instance is stopped on purpose, not restarted.
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    let next = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert!(supervisor.get(instance.id).is_none());
+    assert!(supervisor.get(next.instance).is_some());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        world.instances.get(instance.id).unwrap().status.state,
+        InstanceState::Stopped
+    );
+
+    supervisor.unwatch_app(world.app);
+    stop.send_replace(true);
+    supervising.await.unwrap();
     world
         .instances
         .stop_app(world.app, Duration::from_secs(5))

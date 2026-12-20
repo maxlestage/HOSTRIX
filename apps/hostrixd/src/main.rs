@@ -353,6 +353,13 @@ fn deployer(
             paths.builds().join("incremental"),
         )),
     };
+    let supervisor = hostrix_supervisor::Supervisor::new(
+        instances.clone(),
+        events.clone(),
+        Arc::clone(&clock),
+        Arc::new(hostrix_core::ports::NullLogs),
+        hostrix_supervisor::Policy::default(),
+    );
     Ok(hostrix_deploy::Deployer {
         stores: stores.clone(),
         repositories,
@@ -373,6 +380,7 @@ fn deployer(
         turns: Arc::default(),
         drain: std::time::Duration::from_secs(5),
         secrets: Some(secrets),
+        supervisor: Some(supervisor),
     })
 }
 
@@ -465,7 +473,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     )?;
     let (stop, stopped) = watch::channel(false);
     let mut api_stopped = stopped.clone();
-    let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped));
+    let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped.clone()));
 
     let mut api_state = ApiState::new(stores.clone());
     api_state.public_url = config.api.public_url.clone();
@@ -503,6 +511,11 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         Arc::clone(&clock),
         secrets,
     )?;
+    // Crashed instances start again, crash loops are left alone.
+    let supervising = deployer
+        .supervisor
+        .clone()
+        .map(|supervisor| tokio::spawn(supervisor.run(stopped.clone())));
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;
     if config.github.is_configured() {
@@ -542,6 +555,9 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     }
     tasks.shutdown().await;
     let _ = scheduling.await;
+    if let Some(supervising) = supervising {
+        let _ = supervising.await;
+    }
     stores
         .audit()
         .record(

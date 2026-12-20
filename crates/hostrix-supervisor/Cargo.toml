@@ -6,10 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-supervisor: Process supervisor with restart policies"
+description = "HOSTRIX supervisor: restarts crashed instances with a growing delay, detects crash loops"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-runtime = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+hostrix-events = { workspace = true }
+hostrix-native = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
