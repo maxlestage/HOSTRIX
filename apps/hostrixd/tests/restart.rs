@@ -28,10 +28,15 @@ fn start(data: &Path, socket: &TcpListener, port: u16) -> Child {
         .env("HOSTRIX_PATHS__DATA_DIR", data)
         .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
         .env("HOSTRIX_PROXY__HTTP_PORT", port.to_string())
+        // Below the ports the system picks (the one of the test among them).
+        .env("HOSTRIX_PROXY__APP_PORT_START", "21000")
+        .env("HOSTRIX_PROXY__APP_PORT_END", "21999")
+        .env("HOSTRIX_NETWORK__SERVICE_PORT_START", "22000")
+        .env("HOSTRIX_NETWORK__SERVICE_PORT_END", "22999")
         .env("LISTEN_FDS", "1")
         .env_remove("LISTEN_PID")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     command
         .fd_mappings(vec![FdMapping {
             parent_fd: socket.as_fd().try_clone_to_owned().unwrap(),
@@ -46,8 +51,14 @@ fn start(data: &Path, socket: &TcpListener, port: u16) -> Child {
         .by_ref()
         .map_while(Result::ok)
         .any(|line| line.contains("hostrixd is ready"));
-    assert!(ready, "hostrixd stopped before it was ready");
+    if !ready {
+        let mut said = String::new();
+        let _ = child.stderr.take().unwrap().read_to_string(&mut said);
+        panic!("hostrixd stopped before it was ready: {said}");
+    }
     std::thread::spawn(move || lines.for_each(drop));
+    let errors = child.stderr.take().unwrap();
+    std::thread::spawn(move || BufReader::new(errors).lines().for_each(drop));
     child
 }
 

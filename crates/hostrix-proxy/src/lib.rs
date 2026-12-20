@@ -617,6 +617,15 @@ impl HttpProxy {
                 drop(slot);
             });
         }
+        // No more connection accepted. Those accepted just before may not
+        // have sent their request yet: closed now, as idle, their clients
+        // would get no answer (a restart, between two hostrixd). A moment
+        // for them, then the idle ones are closed and the requests under
+        // way finish.
+        drop(listener);
+        if graceful.count() > 0 {
+            tokio::time::sleep(LINGER.min(grace)).await;
+        }
         let _ = tokio::time::timeout(grace, graceful.shutdown()).await;
     }
 
@@ -642,6 +651,10 @@ impl HttpProxy {
         }
     }
 }
+
+/// How long the connections accepted last get to send their request when
+/// the proxy stops.
+const LINGER: Duration = Duration::from_millis(750);
 
 /// The connections allowed at once, resizable while serving.
 struct Slots {
