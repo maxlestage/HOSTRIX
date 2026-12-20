@@ -244,3 +244,194 @@ fn links_are_not_followed() {
         .unwrap();
     assert!(rust::detect(&dir).unwrap().is_none());
 }
+
+mod node {
+    use super::*;
+
+    fn node(dir: &Path) -> Finding {
+        crate::node::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_next_application_with_pnpm() {
+        let (_tmp, dir) = project(
+            "web",
+            &[
+                (
+                    "package.json",
+                    r#"{"name":"web","packageManager":"pnpm@9.12.0+sha512.abc","engines":{"node":">=22"},
+                       "scripts":{"build":"next build","start":"next start"},
+                       "dependencies":{"next":"16.0.0","react":"19.2.0"}}"#,
+                ),
+                ("pnpm-lock.yaml", ""),
+            ],
+        );
+        let found = node(&dir);
+        assert_eq!(found.detection.stack, Stack::Node);
+        assert_eq!(found.detection.framework.as_deref(), Some("next"));
+        assert_eq!(found.detection.confidence, 90);
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("pnpm install --frozen-lockfile && pnpm run build")
+        );
+        assert_eq!(found.hints.run.as_deref(), Some("pnpm run start"));
+        assert_eq!(found.hints.output.as_deref(), Some(".next"));
+        assert_eq!(found.hints.runtime_version.as_deref(), Some(">=22"));
+        let reasons = found.detection.reasons.join(" | ");
+        assert!(
+            reasons.contains("pnpm: packageManager pnpm@9.12.0"),
+            "{reasons}"
+        );
+    }
+
+    #[test]
+    fn the_lockfile_names_the_package_manager() {
+        for (lock, extra, install) in [
+            ("package-lock.json", None, "npm ci"),
+            ("yarn.lock", None, "yarn install --frozen-lockfile"),
+            ("yarn.lock", Some(".yarnrc.yml"), "yarn install --immutable"),
+            ("bun.lock", None, "bun install --frozen-lockfile"),
+            ("bun.lockb", None, "bun install --frozen-lockfile"),
+        ] {
+            let mut files = vec![
+                ("package.json", r#"{"dependencies":{"express":"5"}}"#),
+                (lock, ""),
+            ];
+            if let Some(extra) = extra {
+                files.push((extra, ""));
+            }
+            let (_tmp, dir) = project("api", &files);
+            assert_eq!(node(&dir).hints.build.as_deref(), Some(install), "{lock}");
+        }
+        let (_tmp, dir) = project("api", &[("package.json", "{}")]);
+        assert_eq!(node(&dir).hints.build.as_deref(), Some("npm install"));
+    }
+
+    #[test]
+    fn static_sites_have_nothing_to_start() {
+        let (_tmp, dir) = project(
+            "site",
+            &[
+                (
+                    "package.json",
+                    r#"{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7","react":"19"}}"#,
+                ),
+                ("package-lock.json", ""),
+                (".nvmrc", "v24.11.0\n"),
+            ],
+        );
+        let found = node(&dir);
+        assert_eq!(found.detection.framework.as_deref(), Some("vite"));
+        assert_eq!(found.hints.run, None);
+        assert_eq!(found.hints.output.as_deref(), Some("dist"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("npm ci && npm run build")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("24.11.0"));
+
+        // Astro with the Node adapter is a server.
+        let (_tmp, dir) = project(
+            "blog",
+            &[(
+                "package.json",
+                r#"{"scripts":{"build":"astro build"},"dependencies":{"astro":"5","@astrojs/node":"9"}}"#,
+            )],
+        );
+        assert_eq!(
+            node(&dir).hints.run.as_deref(),
+            Some("node ./dist/server/entry.mjs")
+        );
+    }
+
+    #[test]
+    fn frameworks_start_the_way_they_do_in_production() {
+        let cases = [
+            (
+                r#"{"dependencies":{"nuxt":"4","vue":"3"}}"#,
+                "nuxt",
+                Some("node .output/server/index.mjs"),
+            ),
+            (
+                r#"{"dependencies":{"@nestjs/core":"11"}}"#,
+                "nest",
+                Some("node dist/main.js"),
+            ),
+            (
+                r#"{"devDependencies":{"@sveltejs/kit":"2","@sveltejs/adapter-node":"5"}}"#,
+                "sveltekit",
+                Some("node build"),
+            ),
+            (r#"{"dependencies":{"gatsby":"5"}}"#, "gatsby", None),
+        ];
+        for (json, framework, run) in cases {
+            let (_tmp, dir) = project("app", &[("package.json", json)]);
+            let found = node(&dir);
+            assert_eq!(found.detection.framework.as_deref(), Some(framework));
+            assert_eq!(found.hints.run.as_deref(), run, "{framework}");
+        }
+    }
+
+    #[test]
+    fn a_plain_server_starts_from_main_or_an_entry_file() {
+        let (_tmp, dir) = project(
+            "api",
+            &[
+                (
+                    "package.json",
+                    r#"{"main":"src/server.js","dependencies":{"express":"5"}}"#,
+                ),
+                ("src/server.js", ""),
+            ],
+        );
+        let found = node(&dir);
+        assert_eq!(found.hints.run.as_deref(), Some("node src/server.js"));
+        assert_eq!(found.detection.framework.as_deref(), Some("express"));
+
+        let (_tmp, dir) = project("bot", &[("package.json", "{}"), ("index.js", "")]);
+        let found = node(&dir);
+        assert_eq!(found.hints.run.as_deref(), Some("node index.js"));
+        assert_eq!(found.detection.confidence, 80);
+
+        let (_tmp, dir) = project("empty", &[("package.json", r#"{"main":"missing.js"}"#)]);
+        let found = node(&dir);
+        assert_eq!(found.hints.run, None);
+        assert_eq!(found.detection.confidence, 55);
+        assert!(
+            found
+                .detection
+                .reasons
+                .iter()
+                .any(|r| r.contains("run.command"))
+        );
+    }
+
+    #[test]
+    fn other_projects_are_not_node() {
+        let (_tmp, dir) = project("crate", &[("Cargo.toml", "[package]\nname = \"x\"\n")]);
+        assert!(crate::node::detect(&dir).unwrap().is_none());
+        assert!(NodeDetector.detect(&dir).unwrap().is_none());
+        let (_tmp, dir) = project("broken", &[("package.json", "[1, 2")]);
+        assert_eq!(node(&dir).detection.confidence, 40);
+        let (_tmp, dir) = project("array", &[("package.json", "[]")]);
+        assert_eq!(node(&dir).detection.confidence, 40);
+    }
+
+    #[test]
+    fn workspaces_are_noticed() {
+        let (_tmp, dir) = project(
+            "mono",
+            &[(
+                "package.json",
+                r#"{"private":true,"workspaces":["apps/*"]}"#,
+            )],
+        );
+        assert!(
+            node(&dir)
+                .detection
+                .reasons
+                .iter()
+                .any(|r| r.contains("workspace"))
+        );
+    }
+}
