@@ -28,7 +28,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 1.6 `hostrix-events` : bus d'événements asynchrone typé (publication, abonnements, historique borné)
 - [x] 1.7 `hostrix-tasks` : file de tâches avec priorités, annulation, délai maximal, reprise après redémarrage
 - [x] 1.8 `hostrix-scheduler` : tâches périodiques (expressions cron), sans double exécution
-- [ ] 1.9 `hostrixd` : démarrage, journal structuré (`tracing`), arrêt propre sur SIGTERM, `--check-config`
+- [x] 1.9 `hostrixd` : démarrage, journal structuré (`tracing`), arrêt propre sur SIGTERM, `--check-config`
 - [ ] 1.10 `hostrix-testkit` : système de fichiers temporaire, horloge simulée, faux dépôts Git, faux runtime
 
 ### Phase 2 · HOSTRIX Core et intégration nuage

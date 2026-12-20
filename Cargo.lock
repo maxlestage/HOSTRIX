@@ -637,9 +637,12 @@ name = "hostrixd"
 version = "0.1.0"
 dependencies = [
  "clap",
- "hostrix-api",
+ "hostrix-config",
  "hostrix-core",
- "hostrix-runtime",
+ "hostrix-events",
+ "hostrix-scheduler",
+ "hostrix-tasks",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
