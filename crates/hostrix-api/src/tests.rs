@@ -2816,3 +2816,66 @@ async fn the_dashboard_is_served_beside_the_api() {
     let bare = TestClient::new(app(ApiState::new(stores.clone())));
     assert_eq!(bare.get("/").await.status(), 404);
 }
+
+#[tokio::test]
+async fn the_deployments_of_an_application_are_listed() {
+    use hostrix_database::models::{RunStatus, Trigger};
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock = Arc::new(ManualClock::default());
+    let stores = Stores::new(Arc::new(db), clock.clone());
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let environment = stores.environments().production(app_id).await.unwrap();
+    for n in 1..=3 {
+        clock.advance(std::time::Duration::from_secs(60));
+        let d = stores
+            .deployments()
+            .create(
+                environment.id,
+                &n.to_string().repeat(40),
+                Trigger::Push,
+                None,
+            )
+            .await
+            .unwrap();
+        stores.deployments().step(d.id, 7).await.unwrap();
+        if n < 3 {
+            stores
+                .deployments()
+                .finish(d.id, RunStatus::Failed, None, Some("the tests failed"))
+                .await
+                .unwrap();
+        }
+    }
+    let listed: Value = client
+        .get("/v1/apps/shop/deployments?limit=2")
+        .header("authorization", &token)
+        .await
+        .json();
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["commit"], "3".repeat(40));
+    assert_eq!(listed[0]["status"], "running");
+    assert_eq!(listed[0]["step"], 7);
+    assert_eq!(listed[1]["status"], "failed");
+    assert_eq!(listed[1]["error"], "the tests failed");
+    assert_eq!(listed[1]["trigger"], "push");
+}

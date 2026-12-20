@@ -415,6 +415,23 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Deployment",
+        object(
+            &["id", "commit", "trigger", "status", "step", "release", "error", "created_at", "finished_at"],
+            json!({
+                "id": { "type": "string" },
+                "commit": { "type": "string" },
+                "trigger": { "type": "string", "enum": ["push", "manual", "rollback", "recovery"] },
+                "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"] },
+                "step": { "type": "integer", "description": "The step reached, 1 to 19." },
+                "release": { "type": ["string", "null"] },
+                "error": { "type": ["string", "null"] },
+                "created_at": { "type": "string", "format": "date-time" },
+                "finished_at": { "type": ["string", "null"], "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
         "RollingBack",
         object(
             &["to_version", "release", "commit"],
@@ -808,6 +825,21 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The releases, the newest first",
             list_of("ReleaseSummary"),
+        )),
+        ("GET", "/v1/apps/:id/deployments") => missing(ok(
+            app_id(
+                op.summary("The last deployments of an application")
+                    .description(
+                        "The newest first (`limit`, 20 by default, 200 at most), each with the step it \
+                         reached and how it ended. Follow the ones running with the `deployment_*` \
+                         events.",
+                    )
+                    .tag("apps")
+                    .operation_id("listDeployments")
+                    .query("limit", "How many (1 to 200, 20 by default)", json!({ "type": "integer" })),
+            ),
+            "The deployments, the newest first",
+            list_of("Deployment"),
         )),
         ("POST", "/v1/apps/:id/rollback") => missing(invalid(
             app_id(
