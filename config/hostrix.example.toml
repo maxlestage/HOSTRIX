@@ -37,6 +37,14 @@ memory_mib = 4096
 # replaced by the last release that went live.
 auto_rollback = true
 
+[domains]
+# Each application gets <name>.<base> (its wildcard *.<base> pointing to the
+# server), routed and given a certificate once live.
+# base = "apps.example.com"
+# The public addresses of the server: a custom domain is verified when every
+# address it resolves to is one of these.
+# server_addresses = ["203.0.113.7", "2001:db8::7"]
+
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.
 # A repository no build has used for this many days is removed (every night).

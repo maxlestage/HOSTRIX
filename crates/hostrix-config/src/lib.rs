@@ -38,6 +38,8 @@ pub struct HostrixConfig {
     pub builds: Builds,
     /// The deployments.
     pub deployments: Deployments,
+    /// The domains of the applications.
+    pub domains: DomainSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The journal.
@@ -237,6 +239,19 @@ impl Default for Deployments {
     }
 }
 
+/// The domains of the applications.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DomainSettings {
+    /// The base of the automatic sub-domains (`apps.example.com`: each
+    /// application gets `<name>.apps.example.com`); its wildcard
+    /// `*.apps.example.com` must point to the server.
+    pub base: Option<String>,
+    /// The public addresses of the server, that a custom domain must
+    /// resolve to; without them, those of the base domain's wildcard.
+    pub server_addresses: Vec<String>,
+}
+
 /// The cache of fetched repositories (`paths.data_dir/repos`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -394,6 +409,25 @@ impl HostrixConfig {
             out.push(format!(
                 "proxy.acme_email is not an e-mail address (`{email}`)"
             ));
+        }
+        for address in &self.domains.server_addresses {
+            if address.parse::<std::net::IpAddr>().is_err() {
+                out.push(format!(
+                    "domains.server_addresses: `{address}` is not an IP address"
+                ));
+            }
+        }
+        if let Some(base) = &self.domains.base {
+            let labels: Vec<&str> = base.split('.').collect();
+            if labels.len() < 2
+                || labels.iter().any(|l| {
+                    l.is_empty() || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                })
+            {
+                out.push(format!(
+                    "domains.base is not a domain name (`{base}`), like `apps.example.com`"
+                ));
+            }
         }
         if self.repositories.keep_unused_days == 0 {
             out.push("repositories.keep_unused_days must be at least 1".into());
@@ -643,6 +677,27 @@ mod tests {
         ] {
             assert!(err.contains(part), "{part}: {err}");
         }
+    }
+
+    #[test]
+    fn the_domains_are_checked() {
+        let config = HostrixConfig::from_toml_str(
+            "[domains]\nbase = \"apps.example.com\"\nserver_addresses = [\"203.0.113.7\", \"2001:db8::7\"]",
+        )
+        .unwrap();
+        assert_eq!(config.domains.base.as_deref(), Some("apps.example.com"));
+        assert_eq!(config.domains.server_addresses.len(), 2);
+        let err = HostrixConfig::from_toml_str(
+            "[domains]\nbase = \"nodot\"\nserver_addresses = [\"203.0.113.300\"]",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("2 problem(s)"), "{err}");
+        assert!(
+            err.contains("`203.0.113.300` is not an IP address"),
+            "{err}"
+        );
+        assert!(err.contains("domains.base is not a domain name"), "{err}");
     }
 
     #[test]

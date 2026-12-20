@@ -2185,6 +2185,7 @@ dependencies = [
  "hostrix-auth",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-domains",
  "hostrix-events",
  "hostrix-github",
  "hostrix-permissions",
@@ -2412,7 +2413,13 @@ dependencies = [
 name = "hostrix-domains"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "hostrix-core",
+ "hostrix-database",
+ "serde",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2788,6 +2795,7 @@ dependencies = [
  "hostrix-database",
  "hostrix-dependency",
  "hostrix-deploy",
+ "hostrix-domains",
  "hostrix-events",
  "hostrix-github",
  "hostrix-native",

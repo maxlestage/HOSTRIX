@@ -515,6 +515,20 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
     );
     api_state.secrets = Some(secrets.clone());
+    // The domains: verified by the DNS of the system, sub-domains under
+    // the base domain.
+    let addresses = config
+        .domains
+        .server_addresses
+        .iter()
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    api_state.domains = Some(hostrix_domains::Domains::new(
+        stores.clone(),
+        Arc::new(hostrix_domains::SystemResolver),
+        addresses,
+        config.domains.base.as_deref(),
+    )?);
     // Certificates from Let's Encrypt, once an address is given for it.
     let certificates = config.proxy.acme_email.as_ref().map(|email| {
         let ssl = config.paths.data_dir.join("ssl");

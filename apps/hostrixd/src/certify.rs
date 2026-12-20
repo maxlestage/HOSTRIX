@@ -1,5 +1,6 @@
 //! The certificates of the domains, from the deployments: once an
-//! application is live, each of its domains gets a certificate, its state
+//! application is live (or a domain of it verified), each of its verified
+//! domains gets a certificate, its state
 //! is recorded (pending, active until…, failed), and its route switches to
 //! HTTPS; every day the certificates due are renewed.
 
@@ -38,10 +39,13 @@ impl Certifier {
             .publish(Event::new(self.clock.as_ref(), Some(app), kind));
     }
 
-    /// Whether `domain` needs a certificate (none, failed, or due).
+    /// Whether `domain` needs a certificate: verified (it points here, so
+    /// the authority can check it), and with none, a failed one, or one
+    /// due.
     fn needs(&self, domain: &Domain) -> bool {
         let soon = self.clock.now() + chrono::Duration::days(30);
-        !(domain.tls == TlsStatus::Active && domain.tls_expires_at.is_some_and(|t| t > soon))
+        domain.verified
+            && !(domain.tls == TlsStatus::Active && domain.tls_expires_at.is_some_and(|t| t > soon))
     }
 
     /// A certificate for each domain of `app` that needs one; answers how
@@ -163,7 +167,11 @@ impl Certifier {
         every: Duration,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
-        let mut live = bus.subscribe(Filter::all().kind("deployment_succeeded"));
+        let mut live = bus.subscribe(
+            Filter::all()
+                .kind("deployment_succeeded")
+                .kind("domain_changed"),
+        );
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(every);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -219,9 +227,20 @@ mod tests {
         let stores = Stores::new(Arc::new(db), Arc::clone(&clock));
         let app = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
         let environment = stores.environments().production(app).await.unwrap().id;
-        stores
+        let domain = stores
             .domains()
             .add(environment, "shop.example.com")
+            .await
+            .unwrap();
+        stores
+            .domains()
+            .set_status(domain.id, true, TlsStatus::None, None)
+            .await
+            .unwrap();
+        // Not verified: never asked a certificate.
+        stores
+            .domains()
+            .add(environment, "elsewhere.example.com")
             .await
             .unwrap();
         let bus = EventBus::new(64, 100);

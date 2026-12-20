@@ -781,11 +781,14 @@ impl hostrix_core::ports::Proxy for Routes {
         &self,
         route: hostrix_core::model::Route,
     ) -> hostrix_core::prelude::HostrixResult<()> {
-        self.0.lock().unwrap().push(route);
+        let mut routes = self.0.lock().unwrap();
+        routes.retain(|r| r.domain != route.domain);
+        routes.push(route);
         Ok(())
     }
 
-    async fn remove_route(&self, _domain: &str) -> hostrix_core::prelude::HostrixResult<()> {
+    async fn remove_route(&self, domain: &str) -> hostrix_core::prelude::HostrixResult<()> {
+        self.0.lock().unwrap().retain(|r| r.domain != domain);
         Ok(())
     }
 
@@ -1514,6 +1517,86 @@ async fn a_release_that_crashes_in_a_loop_gives_way_to_the_last_healthy_one() {
     supervisor.unwatch_app(world.app);
     stop.send_replace(true);
     supervising.await.unwrap();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_routes_follow_the_domains() {
+    let world = world().await;
+    let routes = Arc::new(Routes::default());
+    let mut deployer = world.deployer.clone();
+    deployer.proxy = Some(routes.clone());
+    // Nothing runs yet: nothing to route.
+    assert_eq!(deployer.reroute(world.app).await.unwrap(), 0);
+    let first = world.origin.commits.last().unwrap().clone();
+    let deployed = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let port = world.instances.get(deployed.instance).unwrap().port;
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+
+    // A domain added while it runs: routed, over HTTP while it has no
+    // certificate, then HTTPS once it has one.
+    let shop = world
+        .stores
+        .domains()
+        .add(environment.id, "shop.com")
+        .await
+        .unwrap();
+    assert_eq!(deployer.reroute(world.app).await.unwrap(), 1);
+    let routed = routes.0.lock().unwrap().clone();
+    assert_eq!(routed.len(), 1);
+    assert_eq!(routed[0].upstreams, [format!("127.0.0.1:{port}")]);
+    assert!(!routed[0].force_https);
+    world
+        .stores
+        .domains()
+        .set_status(
+            shop.id,
+            true,
+            hostrix_database::models::TlsStatus::Active,
+            None,
+        )
+        .await
+        .unwrap();
+    world
+        .stores
+        .domains()
+        .add(environment.id, "www.shop.com")
+        .await
+        .unwrap();
+    assert_eq!(deployer.reroute(world.app).await.unwrap(), 2);
+    let routed = routes.0.lock().unwrap().clone();
+    assert!(
+        routed
+            .iter()
+            .any(|r| r.domain == "shop.com" && r.force_https)
+    );
+
+    // Removed: no longer routed.
+    world.stores.domains().remove(shop.id).await.unwrap();
+    deployer.reroute(world.app).await.unwrap();
+    let routed: Vec<String> = routes
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.domain.clone())
+        .collect();
+    assert_eq!(routed, ["www.shop.com"]);
+
+    // Without a proxy: nothing.
+    assert_eq!(world.deployer.reroute(world.app).await.unwrap(), 0);
     world
         .instances
         .stop_app(world.app, Duration::from_secs(5))

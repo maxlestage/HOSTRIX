@@ -167,6 +167,14 @@ pub enum EventKind {
         /// Within how many seconds.
         window_secs: u64,
     },
+    /// A domain of an application was added, verified, or removed: its
+    /// routes change.
+    DomainChanged {
+        /// The domain.
+        domain: String,
+        /// Whether it is verified (false once removed).
+        verified: bool,
+    },
     /// A certificate was issued or renewed.
     CertificateIssued {
         /// Its domain.
@@ -232,7 +240,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 19] = [
+    pub const NAMES: [&'static str; 20] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -246,6 +254,7 @@ impl EventKind {
         "instance_changed",
         "instance_restarting",
         "crash_loop",
+        "domain_changed",
         "certificate_issued",
         "backup_completed",
         "git_pushed",
@@ -270,6 +279,7 @@ impl EventKind {
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::InstanceRestarting { .. } => "instance_restarting",
             EventKind::CrashLoop { .. } => "crash_loop",
+            EventKind::DomainChanged { .. } => "domain_changed",
             EventKind::CertificateIssued { .. } => "certificate_issued",
             EventKind::BackupCompleted { .. } => "backup_completed",
             EventKind::GitPushed { .. } => "git_pushed",
@@ -377,6 +387,10 @@ mod tests {
                 instance: InstanceId::new(),
                 crashes: 5,
                 window_secs: 300,
+            },
+            EventKind::DomainChanged {
+                domain: "shop.com".into(),
+                verified: true,
             },
             EventKind::CertificateIssued { domain: "d".into() },
             EventKind::BackupCompleted {
