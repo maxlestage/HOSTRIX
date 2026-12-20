@@ -10,14 +10,15 @@ description = "HOSTRIX buildpacks: one per language, from the final plan to the 
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-artifacts = { workspace = true }
 hostrix-build = { workspace = true }
 hostrix-dependency = { workspace = true }
 hostrix-manifest = { workspace = true }
 async-trait = { workspace = true }
-sha2 = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+sha2 = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 tempfile = { workspace = true }
