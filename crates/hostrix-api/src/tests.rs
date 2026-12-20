@@ -1338,16 +1338,22 @@ mod github_webhooks {
 
     const SECRET: &str = "s3cr3t";
 
-    async fn client(secret: Option<&str>) -> (tempfile::TempDir, TestClient) {
+    async fn setup(secret: Option<&str>) -> (tempfile::TempDir, TestClient, Stores, Arc<EventBus>) {
         let dir = tempfile::tempdir().unwrap();
         let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
         o.sync = false;
         let db = Database::open(o).unwrap();
         migrations::migrate(&db).await.unwrap();
         let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
-        let mut state = ApiState::new(stores);
+        let mut state = ApiState::new(stores.clone());
         state.webhook_secret = secret.map(|s| Secret::new(s.to_string()));
-        (dir, TestClient::new(app(state)))
+        let bus = Arc::clone(&state.events);
+        (dir, TestClient::new(app(state)), stores, bus)
+    }
+
+    async fn client(secret: Option<&str>) -> (tempfile::TempDir, TestClient) {
+        let (dir, client, _, _) = setup(secret).await;
+        (dir, client)
     }
 
     async fn deliver(
@@ -1375,6 +1381,22 @@ mod github_webhooks {
         )
     }
 
+    /// A push as GitHub sends it, with extra fields.
+    fn push_payload(reference: &str, extra: Value) -> Vec<u8> {
+        let mut body = serde_json::json!({
+            "ref": reference,
+            "before": "0".repeat(40),
+            "after": "0123456789abcdef0123456789abcdef01234567",
+            "repository": { "full_name": "max/shop" },
+            "pusher": { "name": "max" },
+            "head_commit": null
+        });
+        if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), extra) {
+            body.extend(extra);
+        }
+        serde_json::to_vec(&body).unwrap()
+    }
+
     fn signed(body: &[u8]) -> Option<String> {
         Some(hostrix_webhooks::sign(SECRET.as_bytes(), body))
     }
@@ -1390,8 +1412,7 @@ mod github_webhooks {
             "{body}"
         );
 
-        let push =
-            br#"{"ref":"refs/heads/main","after":"0123456789abcdef0123456789abcdef01234567"}"#;
+        let push = &push_payload("refs/heads/main", Value::Null);
         let (status, body) = deliver(&client, "aaaa-2", "push", push, signed(push)).await;
         assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
         assert_eq!(body["event"], "push");
@@ -1404,7 +1425,7 @@ mod github_webhooks {
     #[tokio::test]
     async fn an_unsigned_or_forged_delivery_is_refused() {
         let (_dir, client) = client(Some(SECRET)).await;
-        let push = br#"{"ref":"refs/heads/main"}"#;
+        let push = &push_payload("refs/heads/main", Value::Null);
         let (status, body) = deliver(&client, "bbbb-1", "push", push, None).await;
         assert_eq!(status, 401);
         assert_eq!(body["code"], "unauthenticated");
@@ -1414,7 +1435,7 @@ mod github_webhooks {
             401
         );
         // A changed body breaks the signature.
-        let other = br#"{"ref":"refs/heads/evil"}"#;
+        let other = &push_payload("refs/heads/evil", Value::Null);
         assert_eq!(
             deliver(&client, "bbbb-1", "push", other, signed(push))
                 .await
@@ -1447,9 +1468,7 @@ mod github_webhooks {
     async fn a_big_push_fits_but_not_elsewhere() {
         let (_dir, client) = client(Some(SECRET)).await;
         let filler = "x".repeat(3 * 1024 * 1024);
-        let big =
-            serde_json::to_vec(&serde_json::json!({ "ref": "refs/heads/main", "filler": filler }))
-                .unwrap();
+        let big = push_payload("refs/heads/main", serde_json::json!({ "filler": filler }));
         assert_eq!(
             deliver(&client, "dddd-1", "push", &big, signed(&big))
                 .await
@@ -1463,5 +1482,117 @@ mod github_webhooks {
             .body(big.clone())
             .await;
         assert_eq!(res.status(), 413);
+    }
+
+    fn drain(sub: &mut hostrix_events::Subscription) -> Vec<Value> {
+        std::iter::from_fn(|| sub.try_next())
+            .map(|e| serde_json::to_value(e.as_ref()).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn what_github_says_becomes_hostrix_events() {
+        use hostrix_database::stores::NewApp;
+        let (_dir, client, stores, bus) = setup(Some(SECRET)).await;
+        let shop = stores
+            .apps()
+            .create(NewApp::new("shop").repository("max/shop"))
+            .await
+            .unwrap();
+        let staging = stores
+            .apps()
+            .create(
+                NewApp::new("shop-staging")
+                    .repository("max/shop")
+                    .branch("staging"),
+            )
+            .await
+            .unwrap();
+        let mut sub = bus.subscribe(hostrix_events::Filter::all());
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let push = |repo: &str, reference: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "ref": reference, "before": "0".repeat(40), "after": commit,
+                "deleted": false, "forced": false,
+                "repository": { "full_name": repo },
+                "pusher": { "name": "max" },
+                "head_commit": { "message": "Add the basket\n\nDetails" },
+                "installation": { "id": 77 }
+            }))
+            .unwrap()
+        };
+
+        // A push to main deploys the application on main, not the other one.
+        let body = push("max/shop", "refs/heads/main");
+        let (status, answer) = deliver(&client, "e-1", "push", &body, signed(&body)).await;
+        assert_eq!((status, answer["published"].as_u64()), (202, Some(2)));
+        let events = drain(&mut sub);
+        assert_eq!(events.len(), 2);
+        for event in &events {
+            assert_eq!(event["type"], "git_pushed");
+            assert_eq!(event["commit"], commit);
+            assert_eq!(event["message"], "Add the basket");
+            let deploys = event["app"] == serde_json::json!(shop.id);
+            assert_eq!(event["deploy"], deploys, "{event}");
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| e["app"] == serde_json::json!(staging.id))
+        );
+
+        // A repository no application uses: one event, no application.
+        let body = push("max/blog", "refs/heads/main");
+        deliver(&client, "e-2", "push", &body, signed(&body)).await;
+        let events = drain(&mut sub);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["app"], Value::Null);
+        assert_eq!(events[0]["deploy"], false);
+
+        // A pull request from a fork, a release published, one edited.
+        let pr = serde_json::to_vec(&serde_json::json!({
+            "action": "opened",
+            "pull_request": {
+                "number": 3, "merged": false,
+                "head": { "ref": "feature", "sha": commit, "repo": { "full_name": "eve/shop" } },
+                "base": { "ref": "main", "sha": commit, "repo": { "full_name": "max/shop" } }
+            },
+            "repository": { "full_name": "max/shop" }
+        }))
+        .unwrap();
+        deliver(&client, "e-3", "pull_request", &pr, signed(&pr)).await;
+        let events = drain(&mut sub);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["type"], "pull_request_changed");
+        assert_eq!(events[0]["from_fork"], true);
+        let release = |action: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "action": action,
+                "release": { "tag_name": "v1.0.0", "prerelease": false, "draft": false },
+                "repository": { "full_name": "max/shop" }
+            }))
+            .unwrap()
+        };
+        let body = release("published");
+        deliver(&client, "e-4", "release", &body, signed(&body)).await;
+        assert_eq!(drain(&mut sub)[0]["type"], "release_published");
+        let body = release("edited");
+        let (_, answer) = deliver(&client, "e-5", "release", &body, signed(&body)).await;
+        assert_eq!(answer["published"], 0);
+        assert!(drain(&mut sub).is_empty());
+
+        // The App removed from an account is in the audit log.
+        let removed = br#"{"action":"deleted","installation":{"id":77,"account":{"login":"max"}}}"#;
+        deliver(&client, "e-6", "installation", removed, signed(removed)).await;
+        let log = stores.audit().list(&Default::default()).await.unwrap();
+        assert_eq!(log[0].action, "github.installation.deleted");
+        assert_eq!(log[0].target.as_deref(), Some("max"));
+
+        // A delivery GitHub would never send is refused, and not noted.
+        let odd = br#"{"ref":3}"#;
+        assert_eq!(
+            deliver(&client, "e-7", "push", odd, signed(odd)).await.0,
+            400
+        );
     }
 }

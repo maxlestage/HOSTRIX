@@ -253,6 +253,9 @@
               "instance_changed",
               "certificate_issued",
               "backup_completed",
+              "git_pushed",
+              "pull_request_changed",
+              "release_published",
               "alert",
               "missed"
             ],
@@ -394,6 +397,10 @@
           "event": {
             "type": "string"
           },
+          "published": {
+            "description": "How many HOSTRIX events it became.",
+            "type": "integer"
+          },
           "status": {
             "enum": [
               "accepted",
@@ -406,7 +413,8 @@
         "required": [
           "status",
           "delivery",
-          "event"
+          "event",
+          "published"
         ],
         "type": "object"
       },

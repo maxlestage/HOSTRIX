@@ -22,6 +22,10 @@
 //! assert!(Delivery::from_github(b"another secret", header, body).is_err());
 //! ```
 
+pub mod github;
+
+pub use github::{GitHubEvent, PullRequest, Push, Release};
+
 use hmac::{Hmac, KeyInit, Mac};
 use hostrix_core::prelude::*;
 use serde_json::Value;

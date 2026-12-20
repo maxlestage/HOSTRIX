@@ -5,16 +5,24 @@
 //!   checked before anything else; its identifier (`X-GitHub-Delivery`) is
 //!   noted, and the same delivery received again is not handled twice.
 //!
+//! What it is about becomes HOSTRIX events, one per application connected
+//! to the repository (or one without application when none is):
+//! `git_pushed` (with `deploy` when the push is on the branch of an
+//! application that deploys on push), `pull_request_changed`,
+//! `release_published`. An installation removed or suspended drops its token.
+//!
 //! Answers: `202` accepted, `200` for a `ping` or a delivery already
 //! received, `401` for a wrong signature, `503` when no GitHub App is
 //! configured.
 
 use hostrix_core::prelude::*;
-use hostrix_webhooks::{Delivery, MAX_BODY_BYTES};
+use hostrix_database::audit::{Actor, NewEntry};
+use hostrix_database::models::App as AppModel;
+use hostrix_webhooks::{Delivery, GitHubEvent, MAX_BODY_BYTES};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::Serialize;
 
-use crate::{ApiError, state};
+use crate::{ApiError, ApiState, state};
 
 /// The answer to a delivery.
 #[derive(Debug, Serialize)]
@@ -22,6 +30,103 @@ struct Received {
     status: &'static str,
     delivery: String,
     event: String,
+    /// How many HOSTRIX events it became.
+    published: usize,
+}
+
+/// Publishes `kind` for each application of `apps`, or once without one.
+fn publish_for(
+    state: &ApiState,
+    apps: &[AppModel],
+    kind: impl Fn(&AppModel) -> EventKind,
+    none: EventKind,
+) -> usize {
+    let clock = state.stores.clock().as_ref();
+    if apps.is_empty() {
+        state.events.publish(Event::new(clock, None, none));
+        return 1;
+    }
+    for app in apps {
+        state
+            .events
+            .publish(Event::new(clock, Some(app.id), kind(app)));
+    }
+    apps.len()
+}
+
+/// Turns what GitHub says into HOSTRIX events; how many.
+async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
+    let apps =
+        |repository: String| async move { state.stores.apps().by_repository(&repository).await };
+    Ok(match event {
+        GitHubEvent::Push(push) => {
+            let apps = apps(push.repository.clone()).await?;
+            let kind = |deploy: bool| EventKind::GitPushed {
+                repository: push.repository.clone(),
+                branch: push.branch.clone(),
+                tag: push.tag.clone(),
+                commit: push.after.clone(),
+                pusher: push.pusher.clone(),
+                message: push.message.clone(),
+                deploy,
+            };
+            let deploys = |app: &AppModel| {
+                app.auto_deploy
+                    && !push.deleted
+                    && push.branch.as_deref() == Some(app.branch.as_str())
+            };
+            publish_for(state, &apps, |app| kind(deploys(app)), kind(false))
+        }
+        GitHubEvent::PullRequest(pr) => {
+            let apps = apps(pr.repository.clone()).await?;
+            let kind = EventKind::PullRequestChanged {
+                repository: pr.repository,
+                number: pr.number,
+                action: pr.action,
+                head_branch: pr.head_branch,
+                head_commit: pr.head_commit,
+                merged: pr.merged,
+                from_fork: pr.from_fork,
+            };
+            publish_for(state, &apps, |_| kind.clone(), kind.clone())
+        }
+        GitHubEvent::Release(release)
+            if matches!(release.action.as_str(), "published" | "released") =>
+        {
+            let apps = apps(release.repository.clone()).await?;
+            let kind = EventKind::ReleasePublished {
+                repository: release.repository,
+                tag: release.tag,
+                prerelease: release.prerelease,
+            };
+            publish_for(state, &apps, |_| kind.clone(), kind.clone())
+        }
+        GitHubEvent::Installation {
+            action,
+            id,
+            account,
+        } => {
+            if matches!(action.as_str(), "deleted" | "suspend")
+                && let Some(github) = &state.github
+            {
+                github.forget(id);
+            }
+            if matches!(
+                action.as_str(),
+                "created" | "deleted" | "suspend" | "unsuspend"
+            ) {
+                let entry = NewEntry::new(
+                    Actor::Webhook("github".into()),
+                    format!("github.installation.{action}"),
+                )
+                .target(account)
+                .details(serde_json::json!({ "installation": id }));
+                state.stores.audit().record(entry).await?;
+            }
+            0
+        }
+        GitHubEvent::Release(_) | GitHubEvent::Ping | GitHubEvent::Other(_) => 0,
+    })
 }
 
 async fn github(mut req: Request) -> Result<Response, ApiError> {
@@ -41,30 +146,35 @@ async fn github(mut req: Request) -> Result<Response, ApiError> {
             .inspect_err(|e| {
                 tracing::warn!(error = %e, ip = ?crate::client_ip(&req), "GitHub delivery refused");
             })?;
+    let event = GitHubEvent::from_delivery(&delivery)?;
     let first = state
         .stores
         .deliveries()
         .record("github", &delivery.id, &delivery.event)
         .await?;
-    let answer = |code: u16, status| {
+    let answer = |code: u16, status, published| {
         (
             code,
             Json(Received {
                 status,
                 delivery: delivery.id.clone(),
                 event: delivery.event.clone(),
+                published,
             }),
         )
             .into_response()
     };
     if !first {
         tracing::info!(delivery = %delivery.id, event = %delivery.event, "GitHub delivery already received");
-        return Ok(answer(200, "duplicate"));
+        return Ok(answer(200, "duplicate", 0));
     }
-    tracing::info!(delivery = %delivery.id, event = %delivery.event, "GitHub delivery received");
-    Ok(match delivery.event.as_str() {
-        "ping" => answer(200, "pong"),
-        _ => answer(202, "accepted"),
+    let ping = event == GitHubEvent::Ping;
+    let published = act(state, event).await?;
+    tracing::info!(delivery = %delivery.id, event = %delivery.event, published, "GitHub delivery received");
+    Ok(if ping {
+        answer(200, "pong", 0)
+    } else {
+        answer(202, "accepted", published)
     })
 }
 

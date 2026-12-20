@@ -11,6 +11,7 @@ description = "HOSTRIX webhooks: GitHub deliveries, their HMAC signature and the
 [dependencies]
 hostrix-core = { workspace = true }
 hmac = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 

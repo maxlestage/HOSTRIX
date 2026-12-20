@@ -235,11 +235,12 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Received",
         object(
-            &["status", "delivery", "event"],
+            &["status", "delivery", "event", "published"],
             json!({
                 "status": { "type": "string", "enum": ["accepted", "pong", "duplicate"] },
                 "delivery": { "type": "string" },
-                "event": { "type": "string" }
+                "event": { "type": "string" },
+                "published": { "type": "integer", "description": "How many HOSTRIX events it became." }
             }),
         ),
     )
