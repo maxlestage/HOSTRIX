@@ -80,6 +80,20 @@ fn prints_the_configuration_without_secrets() {
     );
 }
 
+/// A GET over a plain socket: the answer, headers and body.
+fn http_get(addr: &str, path: &str) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nUser-Agent: hostrix-test\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    Ok(answer)
+}
+
 #[cfg(unix)]
 #[test]
 fn starts_then_stops_cleanly_on_sigterm() {
@@ -87,15 +101,18 @@ fn starts_then_stops_cleanly_on_sigterm() {
     let mut child = hostrixd()
         .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
         .env("HOSTRIX_LOG__FORMAT", "json")
+        .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut before = Vec::new();
+    let mut ready = String::new();
     for line in lines.by_ref() {
         let line = line.unwrap();
         if line.contains("hostrixd is ready") {
+            ready = line;
             break;
         }
         assert!(
@@ -117,6 +134,15 @@ fn starts_then_stops_cleanly_on_sigterm() {
         dir.path().join("secrets/database.key").is_file(),
         "the database key is made"
     );
+
+    // The API answers on the port it opened.
+    let ready: serde_json::Value = serde_json::from_str(&ready).unwrap();
+    let api = ready["fields"]["api"].as_str().unwrap().to_string();
+    let health = http_get(&api, "/health").unwrap();
+    assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+    assert!(health.contains(r#""status":"ok""#), "{health}");
+    let info = http_get(&api, "/v1/info").unwrap();
+    assert!(info.contains(r#""name":"HOSTRIX""#), "{info}");
 
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
@@ -182,6 +208,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
     let mut child = hostrixd()
         .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
         .env("HOSTRIX_LOG__FORMAT", "json")
+        .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

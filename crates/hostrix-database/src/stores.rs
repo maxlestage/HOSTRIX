@@ -42,8 +42,14 @@ impl Stores {
         Self { db, clock }
     }
 
-    pub(crate) fn now(&self) -> DateTime<Utc> {
+    /// The time of the clock of the stores.
+    pub fn now(&self) -> DateTime<Utc> {
         self.clock.now()
+    }
+
+    /// The database under the stores.
+    pub fn database(&self) -> &Arc<Database> {
+        &self.db
     }
 
     pub(crate) fn db(&self) -> &Embedded {
