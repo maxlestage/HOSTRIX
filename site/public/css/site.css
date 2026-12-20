@@ -139,6 +139,9 @@ button { font: inherit; color: inherit; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .08em; }
 .brand .logo { width: 34px; height: 34px; animation: logo-spin 12s linear infinite; }
 .brand-name { font-size: 1.05rem; }
+.logo .logo-a, .logo .logo-b { stroke-dasharray: 60; stroke-dashoffset: 60; animation: logo-draw .9s var(--ease) .15s forwards; }
+.logo .logo-b { animation-delay: .5s; }
+@keyframes logo-draw { to { stroke-dashoffset: 0; } }
 .nav-desktop, .site-header .header-cta { display: none; }
 .lang-switch { display: none; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
 .lang-switch a { padding: .25rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 700; color: var(--muted); transition: background .3s, color .3s; }
