@@ -277,6 +277,7 @@ impl CheckReporter {
                 step,
                 name,
                 status,
+                ..
             } => {
                 if *status != StepStatus::Running {
                     return Ok(());

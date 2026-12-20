@@ -86,6 +86,12 @@ pub enum EventKind {
         name: String,
         /// Its state.
         status: StepStatus,
+        /// How long it took, once it is over.
+        #[serde(default)]
+        duration_ms: Option<u64>,
+        /// Why it was skipped or failed.
+        #[serde(default)]
+        note: Option<String>,
     },
     /// A deployment is live.
     DeploymentSucceeded {
@@ -298,6 +304,8 @@ mod tests {
                 step: 1,
                 name: "clone".into(),
                 status: StepStatus::Running,
+                duration_ms: None,
+                note: None,
             },
             EventKind::DeploymentSucceeded {
                 deployment: DeploymentId::new(),

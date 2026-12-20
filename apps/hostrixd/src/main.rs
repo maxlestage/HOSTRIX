@@ -368,6 +368,8 @@ fn deployer(
         default_grace: std::time::Duration::from_secs(60),
         probe: Arc::new(hostrix_dependency::choice::SystemProbe),
         engine,
+        proxy: None,
+        turns: Arc::default(),
     })
 }
 

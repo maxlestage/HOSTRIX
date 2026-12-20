@@ -1,72 +1,99 @@
 //! # Hostrix hostrix-deploy
 //!
-//! From a push to a running application: the first complete path of
-//! HOSTRIX.
+//! From a push to a running application, in 19 observable steps:
 //!
-//! 1. **fetch the code** of the commit into the cache of the repository;
-//! 2. **analyze** it: `hostrix.toml` and the detection make the plan;
-//! 3. **build** it with the buildpack of its language;
-//! 4. **store the artifact**, numbered, its digest checked;
-//! 5. **release** it: the next version of the environment;
-//! 6. **start** an instance on a port of its own;
-//! 7. **check its health** until it answers;
-//! 8. **go live**: the release becomes the current one, the instances of
-//!    the previous one stop.
+//! | # | Step | What it does |
+//! |---|---|---|
+//! | 1 | wait for its turn | one deployment at a time per application |
+//! | 2 | fetch the code | the commit, into the cache of the repository |
+//! | 3 | read the manifest | `hostrix.toml`, checked |
+//! | 4 | analyze the project | detection and manifest make the plan |
+//! | 5 | choose the mode | native or container, and why ([`mode`]) |
+//! | 6 | install the runtimes | the versions the project asks for (native) |
+//! | 7 | build | the buildpack of the language, or the image |
+//! | 8 | run the tests | `build.test`, when the project has one |
+//! | 9 | store the artifact | numbered, in the artifact store |
+//! | 10 | verify the artifact | its SHA-256 again, or the image is there |
+//! | 11 | freeze the release | the next version, its configuration fixed |
+//! | 12 | reserve a port | a port of its own |
+//! | 13 | start the instance | with the variables of the release |
+//! | 14 | check the health | until it answers, within its grace period |
+//! | 15 | route the traffic | the domains to the new instance (proxy) |
+//! | 16 | stop the previous instances | gracefully, once the new one answers |
+//! | 17 | go live | the release becomes the current one |
+//! | 18 | clean up | the workspace, the oldest artifacts |
+//! | 19 | record the result | the deployment, and the event that says so |
 //!
-//! Each step is recorded in the deployment and published
-//! (`deployment_step`); a failure stops the deployment, says why, and
-//! leaves the previous release running. [`Deployer::follow`] deploys every
-//! push the webhook marks as to deploy.
-//!
-//! The mode, native or container, is chosen for each deployment
-//! ([`mode`]): an image is then built and run in place of a native build.
-//!
-//! The 19 steps of the full workflow (domains, certificates, proxy,
-//! rollback…) come with phase 12.
+//! Every step publishes a `deployment_step` event when it starts and when
+//! it ends (succeeded, skipped with the reason, or failed with the error),
+//! with its duration; the [`Deployed`] report lists them all. A failure
+//! stops the deployment, says why, and leaves the previous release running.
+//! [`Deployer::follow`] deploys every push the webhook marks as to deploy,
+//! and every switch of mode.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hostrix_artifacts::ArtifactStore;
-use hostrix_build::{BuildLog, BuildStatus, Cancel, StepContext};
+use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
 use hostrix_core::clock::Clock;
 use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
-use hostrix_core::id::{AppId, DeploymentId, InstanceId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, HealthCheck, InstanceSpec, ResourceLimits};
-use hostrix_core::ports::NullLogs;
+use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
+use hostrix_core::model::{
+    Artifact, ExecutionMode, HealthCheck, InstanceSpec, ResourceLimits, Route,
+};
+use hostrix_core::ports::{LogSink, NullLogs, Proxy};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{RunStatus, Trigger};
 use hostrix_database::stores::Stores;
 use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
-use hostrix_manifest::{Plan, plan_for};
+use hostrix_manifest::{Manifest, Plan};
 use hostrix_process::Ports;
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::{Instances, is_alive};
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 pub mod mode;
 
 pub use mode::{Decider, Selection};
 
-/// The steps of this path.
-pub const STEPS: [&str; 8] = [
+/// The 19 steps of a deployment.
+pub const STEPS: [&str; 19] = [
+    "wait for its turn",
     "fetch the code",
+    "read the manifest",
     "analyze the project",
+    "choose the mode",
+    "install the runtimes",
     "build",
+    "run the tests",
     "store the artifact",
-    "release",
-    "start",
+    "verify the artifact",
+    "freeze the release",
+    "reserve a port",
+    "start the instance",
     "check the health",
+    "route the traffic",
+    "stop the previous instances",
     "go live",
+    "clean up",
+    "record the result",
 ];
+
+/// How many artifacts of an application are kept (besides those in use).
+pub const ARTIFACTS_KEPT: usize = 5;
 
 /// Where a repository is fetched from.
 pub type UrlOf = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+type Turns = Mutex<HashMap<AppId, Arc<tokio::sync::Mutex<()>>>>;
 
 /// What a deployment needs.
 #[derive(Clone)]
@@ -97,6 +124,10 @@ pub struct Deployer {
     pub probe: Arc<dyn Probe>,
     /// The container engine, when the server has one.
     pub engine: Option<Arc<dyn ContainerEngine>>,
+    /// The reverse proxy, once there is one (phase 14).
+    pub proxy: Option<Arc<dyn Proxy>>,
+    /// One deployment at a time per application.
+    pub turns: Arc<Turns>,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -105,6 +136,21 @@ impl std::fmt::Debug for Deployer {
             .field("workspaces", &self.workspaces)
             .finish_non_exhaustive()
     }
+}
+
+/// What happened to a step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepRecord {
+    /// Its number, 1 to 19.
+    pub step: u8,
+    /// Its name.
+    pub name: String,
+    /// How it ended.
+    pub status: StepStatus,
+    /// How long it took.
+    pub duration_ms: u64,
+    /// Why it was skipped or failed.
+    pub note: Option<String>,
 }
 
 /// A deployment that went live.
@@ -118,6 +164,8 @@ pub struct Deployed {
     pub instance: InstanceId,
     /// Where it answers on the server.
     pub url: String,
+    /// Every step, in order.
+    pub steps: Vec<StepRecord>,
 }
 
 /// Whether the instance on `port` passes `check` once.
@@ -174,32 +222,99 @@ pub async fn wait_healthy(
     }
 }
 
+/// Follows the steps of one deployment: their events, their durations,
+/// their report.
+struct Tracker<'a> {
+    deployer: &'a Deployer,
+    deployment: DeploymentId,
+    app: AppId,
+    next: u8,
+    running: Option<(u8, Instant)>,
+    records: Vec<StepRecord>,
+}
+
+impl Tracker<'_> {
+    fn publish(
+        &self,
+        step: u8,
+        status: StepStatus,
+        duration_ms: Option<u64>,
+        note: Option<String>,
+    ) {
+        self.deployer.publish(
+            self.app,
+            EventKind::DeploymentStep {
+                deployment: self.deployment,
+                step,
+                name: STEPS[usize::from(step) - 1].to_owned(),
+                status,
+                duration_ms,
+                note,
+            },
+        );
+    }
+
+    /// Starts the next step.
+    async fn begin(&mut self) -> HostrixResult<()> {
+        self.next += 1;
+        let step = self.next;
+        self.deployer
+            .stores
+            .deployments()
+            .step(self.deployment, step)
+            .await?;
+        self.running = Some((step, Instant::now()));
+        self.publish(step, StepStatus::Running, None, None);
+        Ok(())
+    }
+
+    fn end(&mut self, status: StepStatus, note: Option<String>) {
+        let Some((step, started)) = self.running.take() else {
+            return;
+        };
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.publish(step, status, Some(duration_ms), note.clone());
+        self.records.push(StepRecord {
+            step,
+            name: STEPS[usize::from(step) - 1].to_owned(),
+            status,
+            duration_ms,
+            note,
+        });
+    }
+
+    /// The step went well.
+    fn done(&mut self) {
+        self.end(StepStatus::Succeeded, None);
+    }
+
+    /// The step had nothing to do, and says why.
+    fn skip(&mut self, why: impl Into<String>) {
+        self.end(StepStatus::Skipped, Some(why.into()));
+    }
+
+    /// The step failed (when one is running).
+    fn fail(&mut self, error: &HostrixError) {
+        self.end(StepStatus::Failed, Some(error.to_string()));
+    }
+}
+
+/// What the steps hand to each other.
+struct Built {
+    artifact: Artifact,
+    version: Option<u64>,
+}
+
 impl Deployer {
     fn publish(&self, app: AppId, kind: EventKind) {
         self.events
             .publish(Event::new(self.clock.as_ref(), Some(app), kind));
     }
 
-    async fn step(
-        &self,
-        deployment: DeploymentId,
-        app: AppId,
-        number: u8,
-        status: StepStatus,
-    ) -> HostrixResult<()> {
-        if status == StepStatus::Running {
-            self.stores.deployments().step(deployment, number).await?;
-        }
-        self.publish(
-            app,
-            EventKind::DeploymentStep {
-                deployment,
-                step: number,
-                name: STEPS[usize::from(number) - 1].to_owned(),
-                status,
-            },
-        );
-        Ok(())
+    fn turn_of(&self, app: AppId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+        Arc::clone(turns.entry(app).or_default())
     }
 
     /// Deploys `commit` of `app` to its production environment.
@@ -209,7 +324,6 @@ impl Deployer {
         commit: &str,
         trigger: Trigger,
     ) -> HostrixResult<Deployed> {
-        let record = self.stores.apps().get(app).await?;
         let environment = self.stores.environments().production(app).await?;
         let deployment = self
             .stores
@@ -223,44 +337,44 @@ impl Deployer {
                 commit: deployment.commit.clone(),
             },
         );
-        let mut current = 0u8;
+        let mut tracker = Tracker {
+            deployer: self,
+            deployment: deployment.id,
+            app,
+            next: 0,
+            running: None,
+            records: Vec::new(),
+        };
         let result = self
-            .run(
-                app,
-                &record,
-                environment.id,
-                deployment.id,
-                &deployment.commit,
-                &mut current,
-            )
+            .run(&mut tracker, environment.id, &deployment.commit)
             .await;
         match result {
-            Ok(deployed) => {
+            Ok((release, instance, url)) => {
+                // 19. Record the result.
+                tracker.begin().await?;
                 self.stores
                     .deployments()
-                    .finish(
-                        deployment.id,
-                        RunStatus::Succeeded,
-                        Some(deployed.release),
-                        None,
-                    )
+                    .finish(deployment.id, RunStatus::Succeeded, Some(release), None)
                     .await?;
+                tracker.done();
                 self.publish(
                     app,
                     EventKind::DeploymentSucceeded {
                         deployment: deployment.id,
-                        release: deployed.release,
+                        release,
                     },
                 );
-                tracing::info!(%app, url = %deployed.url, "deployed");
-                Ok(deployed)
+                tracing::info!(%app, %url, "deployed");
+                Ok(Deployed {
+                    deployment: deployment.id,
+                    release,
+                    instance,
+                    url,
+                    steps: tracker.records,
+                })
             }
             Err(error) => {
-                if current > 0 {
-                    self.step(deployment.id, app, current, StepStatus::Failed)
-                        .await
-                        .ok();
-                }
+                tracker.fail(&error);
                 let reason = error.to_string();
                 self.stores
                     .deployments()
@@ -281,35 +395,28 @@ impl Deployer {
 
     async fn run(
         &self,
-        app: AppId,
-        record: &hostrix_database::models::App,
-        environment: hostrix_core::id::EnvironmentId,
-        deployment: DeploymentId,
+        t: &mut Tracker<'_>,
+        environment: EnvironmentId,
         commit: &str,
-        current: &mut u8,
-    ) -> HostrixResult<Deployed> {
-        macro_rules! begin {
-            ($n:expr) => {{
-                *current = $n;
-                self.step(deployment, app, $n, StepStatus::Running).await?;
-            }};
-        }
-        macro_rules! done {
-            ($n:expr) => {
-                self.step(deployment, app, $n, StepStatus::Succeeded)
-                    .await?;
-            };
-        }
+    ) -> HostrixResult<(ReleaseId, InstanceId, String)> {
+        let app = t.app;
 
-        // 1. Fetch the code.
-        begin!(1);
+        // 1. Wait for its turn.
+        t.begin().await?;
+        let turn = self.turn_of(app);
+        let _turn = turn.lock().await;
+        let record = self.stores.apps().get(app).await?;
+        t.done();
+
+        // 2. Fetch the code.
+        t.begin().await?;
         let repository = record.repository.clone().ok_or_else(|| {
             HostrixError::invalid(format!("the application {} has no repository", record.name))
         })?;
         let build = self.stores.builds().create(app, commit).await?;
         self.stores
             .deployments()
-            .set_build(deployment, build.id)
+            .set_build(t.deployment, build.id)
             .await?;
         let workspace = self.workspaces.join(build.id.to_string());
         let request = FetchRequest::commit((self.url_of)(&repository), commit)
@@ -318,15 +425,33 @@ impl Deployer {
             .repositories
             .checkout(&repository, request, &workspace)
             .await?;
-        done!(1);
+        t.done();
 
-        // 2. Analyze the project.
-        begin!(2);
-        let plan: Plan = {
+        // 3. Read the manifest.
+        t.begin().await?;
+        let manifest = {
             let dir = checkout.path.clone();
-            tokio::task::spawn_blocking(move || plan_for(&dir))
+            tokio::task::spawn_blocking(move || Manifest::read(&dir))
                 .await
                 .map_err(|e| HostrixError::other(e.to_string()))??
+        };
+        match &manifest {
+            Some(_) => t.done(),
+            None => t.skip("no hostrix.toml: detection decides"),
+        }
+
+        // 4. Analyze the project.
+        t.begin().await?;
+        let plan: Plan = {
+            let dir = checkout.path.clone();
+            let manifest = manifest.clone();
+            tokio::task::spawn_blocking(move || {
+                let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
+                let analysis = hostrix_detector::analyze(&dir, root)?;
+                hostrix_manifest::plan::plan(manifest.as_ref(), &analysis)
+            })
+            .await
+            .map_err(|e| HostrixError::other(e.to_string()))??
         };
         let project = if plan.root == "." {
             checkout.path.clone()
@@ -334,6 +459,10 @@ impl Deployer {
             checkout.path.join(&plan.root)
         };
         let requests = hostrix_dependency::requests(&project, plan.stack)?;
+        t.done();
+
+        // 5. Choose the mode.
+        t.begin().await?;
         let dockerfile = image::own_dockerfile(&project).is_some();
         let capabilities = self.probe.capabilities().await?;
         let installer = self.toolbox.installer.clone();
@@ -345,7 +474,6 @@ impl Deployer {
             &capabilities,
             |runtime| installer.as_ref().is_some_and(|i| i.installs(runtime)),
         )?;
-        tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
         if selection.mode == ExecutionMode::Native && !plan.volumes.is_empty() {
             let names: Vec<&str> = plan.volumes.iter().map(|v| v.name.as_str()).collect();
             return Err(HostrixError::invalid(format!(
@@ -353,11 +481,9 @@ impl Deployer {
                 names.join(", ")
             )));
         }
-        done!(2);
+        tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
+        t.done();
 
-        // 3. Build.
-        begin!(3);
-        self.stores.builds().start(build.id).await?;
         let log = BuildLog::new(
             build.id,
             Some(app),
@@ -365,54 +491,50 @@ impl Deployer {
             Arc::clone(&self.events),
             Arc::clone(&self.clock),
         )?;
-        let artifact;
-        let version;
-        if selection.mode == ExecutionMode::Container {
-            let engine = self.engine.as_ref().ok_or_else(|| {
-                HostrixError::Unavailable("no container engine is configured on this server".into())
-            })?;
-            let tag = image::tag(app, build.id);
-            if let Err(error) =
-                image::build(engine.as_ref(), &project, &plan, &requests, &tag, &log).await
-            {
-                self.stores
-                    .builds()
-                    .finish(build.id, Err(&error.to_string()))
-                    .await?;
-                return Err(error);
-            }
-            done!(3);
+        let native = selection.mode == ExecutionMode::Native;
 
-            // 4. The image is the artifact.
-            begin!(4);
-            let digest = {
-                let dir = project.clone();
-                tokio::task::spawn_blocking(move || hostrix_artifacts::digest(&dir))
-                    .await
-                    .map_err(|e| HostrixError::other(e.to_string()))??
-            };
-            artifact = Artifact {
-                build: build.id,
-                location: tag,
-                sha256: digest,
-                mode: ExecutionMode::Container,
-                // The command of the image (its own, or the one HOSTRIX wrote).
-                start_command: None,
-            };
-            version = None;
-            self.stores.builds().finish(build.id, Ok(&artifact)).await?;
-            let _ = tokio::fs::remove_dir_all(&workspace).await;
-            done!(4);
-        } else {
-            let steps = pipeline(app, &plan, requests.clone(), &self.toolbox)?;
+        // 6. Install the runtimes.
+        t.begin().await?;
+        let mut env = build_env(&plan);
+        match (&self.toolbox.installer, native) {
+            (_, false) => t.skip("the image brings its runtime"),
+            (None, true) => t.skip("the runtimes of the server are used"),
+            (Some(_), true) if requests.is_empty() => t.skip("no runtime needed"),
+            (Some(installer), true) => {
+                let mut bins = Vec::new();
+                for request in &requests {
+                    let installed = installer.install(request).await?;
+                    log.line(&format!(
+                        "{} {} ready",
+                        installed.runtime, installed.version
+                    ));
+                    bins.push(installed.bin.display().to_string());
+                }
+                bins.push(
+                    env.get("PATH")
+                        .cloned()
+                        .unwrap_or_else(|| hostrix_build::command::DEFAULT_PATH.to_owned()),
+                );
+                env.insert("PATH".into(), bins.join(":"));
+                t.done();
+            }
+        }
+
+        // 7. Build.
+        t.begin().await?;
+        self.stores.builds().start(build.id).await?;
+        let mut packaged = None;
+        let tag = image::tag(app, build.id);
+        if native {
+            let steps = pipeline(app, &plan, Vec::new(), &self.toolbox)?;
             let report = steps
                 .run(
                     StepContext {
                         build: build.id,
                         dir: project.clone(),
-                        env: build_env(&plan),
+                        env: env.clone(),
                         values: Default::default(),
-                        log,
+                        log: log.clone(),
                         cancel: Cancel::default(),
                     },
                     Some(app),
@@ -427,16 +549,71 @@ impl Deployer {
                 self.stores.builds().finish(build.id, Err(&reason)).await?;
                 return Err(HostrixError::invalid(reason));
             }
-            done!(3);
+            packaged = report.values.get("artifact").map(PathBuf::from);
+        } else {
+            let engine = self.engine.as_ref().ok_or_else(|| {
+                HostrixError::Unavailable("no container engine is configured on this server".into())
+            })?;
+            if let Err(error) =
+                image::build(engine.as_ref(), &project, &plan, &requests, &tag, &log).await
+            {
+                self.stores
+                    .builds()
+                    .finish(build.id, Err(&error.to_string()))
+                    .await?;
+                return Err(error);
+            }
+        }
+        t.done();
 
-            // 4. Store the artifact.
-            begin!(4);
-            let packaged = PathBuf::from(
-                report
-                    .values
-                    .get("artifact")
-                    .ok_or_else(|| HostrixError::other("the build packaged nothing"))?,
-            );
+        // 8. Run the tests.
+        t.begin().await?;
+        match (&plan.test, native) {
+            (None, _) => t.skip("no build.test in hostrix.toml"),
+            (Some(_), false) => t.skip("the tests run in native builds"),
+            (Some(test), true) => {
+                let tests = Pipeline::new().then(CommandStep::new(
+                    "tests",
+                    test.clone(),
+                    self.toolbox.build_timeout,
+                ));
+                let report = tests
+                    .run(
+                        StepContext {
+                            build: build.id,
+                            dir: project.clone(),
+                            env: env.clone(),
+                            values: Default::default(),
+                            log: log.clone(),
+                            cancel: Cancel::default(),
+                        },
+                        Some(app),
+                        self.events.as_ref(),
+                        self.clock.as_ref(),
+                    )
+                    .await;
+                if report.status != BuildStatus::Succeeded {
+                    let reason = format!(
+                        "the tests failed: {}",
+                        report
+                            .error
+                            .unwrap_or_default()
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                    );
+                    self.stores.builds().finish(build.id, Err(&reason)).await?;
+                    return Err(HostrixError::invalid(reason));
+                }
+                t.done();
+            }
+        }
+
+        // 9. Store the artifact.
+        t.begin().await?;
+        let built = if native {
+            let packaged =
+                packaged.ok_or_else(|| HostrixError::other("the build packaged nothing"))?;
             let start_command = if plan.serve_static {
                 // Plain files: served by a minimal server until the proxy does.
                 Some("python3 -m http.server \"$PORT\" --bind 127.0.0.1".to_owned())
@@ -453,27 +630,69 @@ impl Deployer {
                     start_command.clone(),
                 )
                 .await?;
-            self.artifacts.verify(&stored).await?;
-            artifact = Artifact {
-                build: build.id,
-                location: self.artifacts.files(&stored).display().to_string(),
-                sha256: stored.sha256.clone(),
-                mode: ExecutionMode::Native,
-                start_command,
-            };
-            version = Some(stored.version);
-            self.stores.builds().finish(build.id, Ok(&artifact)).await?;
-            let _ = tokio::fs::remove_dir_all(&workspace).await;
-            done!(4);
-        }
+            Built {
+                artifact: Artifact {
+                    build: build.id,
+                    location: self.artifacts.files(&stored).display().to_string(),
+                    sha256: stored.sha256.clone(),
+                    mode: ExecutionMode::Native,
+                    start_command,
+                },
+                version: Some(stored.version),
+            }
+        } else {
+            let dir = project.clone();
+            let digest = tokio::task::spawn_blocking(move || hostrix_artifacts::digest(&dir))
+                .await
+                .map_err(|e| HostrixError::other(e.to_string()))??;
+            Built {
+                artifact: Artifact {
+                    build: build.id,
+                    location: tag.clone(),
+                    sha256: digest,
+                    mode: ExecutionMode::Container,
+                    // The command of the image (its own, or the one HOSTRIX wrote).
+                    start_command: None,
+                },
+                version: None,
+            }
+        };
+        t.done();
 
-        // 5. Release.
-        begin!(5);
+        // 10. Verify the artifact.
+        t.begin().await?;
+        if native {
+            let stored = self.artifacts.get(app, build.id).await?;
+            self.artifacts.verify(&stored).await?;
+        } else if let Some(engine) = &self.engine
+            && !engine.has_image(&tag).await?
+        {
+            return Err(HostrixError::not_found("image", &tag));
+        }
+        self.stores
+            .builds()
+            .finish(build.id, Ok(&built.artifact))
+            .await?;
+        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        t.done();
+
+        // 11. Freeze the release.
+        t.begin().await?;
+        let previous_release = self
+            .stores
+            .environments()
+            .get(environment)
+            .await?
+            .current_release;
         let config = serde_json::json!({
-            "start": artifact.start_command,
+            "start": built.artifact.start_command,
             "health": plan.health.as_ref().map(|h| format!("{:?}", h.check)),
             "stack": plan.stack,
-            "version": version,
+            "version": built.version,
+            "port": plan.port,
+            "instances": plan.instances,
+            "env": plan.env.keys().collect::<Vec<_>>(),
+            "volumes": plan.volumes,
             "mode": selection.mode,
             "mode_decided_by": selection.decided_by,
             "mode_reasons": selection.reasons,
@@ -483,21 +702,25 @@ impl Deployer {
             .releases()
             .create(environment, build.id, &config)
             .await?;
-        done!(5);
+        t.done();
 
-        // 6. Start.
-        begin!(6);
+        // 12. Reserve a port.
+        t.begin().await?;
         let instance = InstanceId::new();
         let port = self.ports.lease(app, instance)?;
-        let mut env = plan.env.clone();
-        env.insert("HOSTRIX_RELEASE".into(), format!("v{}", release.version));
+        t.done();
+
+        // 13. Start the instance.
+        t.begin().await?;
+        let mut instance_env = plan.env.clone();
+        instance_env.insert("HOSTRIX_RELEASE".into(), format!("v{}", release.version));
         let spec = InstanceSpec {
             instance,
             app,
             release: release.id,
-            artifact,
+            artifact: built.artifact,
             port,
-            env,
+            env: instance_env,
             limits: ResourceLimits {
                 cpu_millis: plan.run_limits.cpu_millis,
                 memory_mib: plan.run_limits.memory_mib,
@@ -509,10 +732,10 @@ impl Deployer {
             self.ports.release(instance);
             return Err(error);
         }
-        done!(6);
+        t.done();
 
-        // 7. Check the health.
-        begin!(7);
+        // 14. Check the health.
+        t.begin().await?;
         let (check, grace) = match &plan.health {
             Some(health) => (
                 health.check.clone(),
@@ -526,27 +749,77 @@ impl Deployer {
             return Err(error);
         }
         self.instances.health(instance, true)?;
-        done!(7);
+        t.done();
 
-        // 8. Go live: the new release is the current one, the old stop.
-        begin!(8);
+        // 15. Route the traffic.
+        t.begin().await?;
+        let domains: Vec<String> = self
+            .stores
+            .domains()
+            .of_app(app)
+            .await?
+            .into_iter()
+            .filter(|d| d.environment == environment)
+            .map(|d| d.hostname)
+            .collect();
+        match (&self.proxy, domains.is_empty()) {
+            (None, _) => t.skip("no proxy yet: the instance answers on its local port"),
+            (Some(_), true) => t.skip("no domain for this environment"),
+            (Some(proxy), false) => {
+                for domain in &domains {
+                    proxy
+                        .set_route(Route {
+                            domain: domain.clone(),
+                            app,
+                            upstreams: vec![format!("127.0.0.1:{port}")],
+                            force_https: true,
+                        })
+                        .await?;
+                }
+                t.done();
+            }
+        }
+
+        // 16. Stop the previous instances.
+        t.begin().await?;
+        let previous: Vec<_> = self
+            .instances
+            .of_app(app)
+            .into_iter()
+            .filter(|old| old.id != instance && is_alive(old.status.state))
+            .collect();
+        if previous.is_empty() {
+            t.skip("nothing ran before");
+        } else {
+            for old in previous {
+                let _ = self.instances.stop(old.id, Duration::from_secs(10)).await;
+                self.ports.release(old.id);
+            }
+            t.done();
+        }
+
+        // 17. Go live.
+        t.begin().await?;
         self.stores
             .environments()
             .set_current_release(environment, release.id)
             .await?;
-        for old in self.instances.of_app(app) {
-            if old.id != instance && is_alive(old.status.state) {
-                let _ = self.instances.stop(old.id, Duration::from_secs(10)).await;
-                self.ports.release(old.id);
-            }
+        t.done();
+
+        // 18. Clean up.
+        t.begin().await?;
+        let mut in_use = vec![build.id];
+        if let Some(previous) = previous_release {
+            in_use.push(self.stores.releases().get(previous).await?.build);
         }
-        done!(8);
-        Ok(Deployed {
-            deployment,
-            release: release.id,
-            instance,
-            url: format!("http://127.0.0.1:{port}"),
-        })
+        let cleaned = self.artifacts.cleanup(app, ARTIFACTS_KEPT, &in_use).await?;
+        if let Some(cache) = &self.toolbox.build_cache {
+            let _ = cache.forget(app, &cleaned.removed);
+        }
+        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        t.done();
+
+        Ok((release.id, instance, format!("http://127.0.0.1:{port}")))
     }
 
     /// Deploys again, in the mode now set for `app`, the commit running in
