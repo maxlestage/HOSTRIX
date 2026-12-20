@@ -1,0 +1,275 @@
+//! The routes of the applications.
+//!
+//! - `GET /v1/apps`: every application, by name (viewers and above).
+//! - `POST /v1/apps` `{name, repository?, branch?, auto_deploy?}`: a new
+//!   application, with its `production` environment (developers and above).
+//! - `GET /v1/apps/:id`: one application, by id or by name, with its
+//!   environments and domains.
+//! - `PATCH /v1/apps/:id` `{name?, repository?, branch?, auto_deploy?, mode?}`:
+//!   changes it; `null` clears the repository or the mode.
+//! - `DELETE /v1/apps/:id?confirm=<name>`: deletes it (admins and owners). The
+//!   name must be repeated, so that a wrong id deletes nothing.
+
+use hostrix_core::prelude::*;
+use hostrix_database::audit::{Actor, NewEntry};
+use hostrix_database::models::{App as AppModel, Domain, Environment, TlsStatus};
+use hostrix_database::stores::NewApp;
+use hostrix_permissions::Permission;
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::auth::{body, require};
+use crate::{ApiError, record, state};
+
+/// An application, as the API shows it.
+#[derive(Debug, Serialize)]
+pub struct AppView {
+    id: AppId,
+    name: String,
+    repository: Option<String>,
+    branch: String,
+    stack: Option<Stack>,
+    mode: Option<ExecutionMode>,
+    auto_deploy: bool,
+    created_by: Option<UserId>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+impl From<&AppModel> for AppView {
+    fn from(app: &AppModel) -> Self {
+        Self {
+            id: app.id,
+            name: app.name.clone(),
+            repository: app.repository.clone(),
+            branch: app.branch.clone(),
+            stack: app.stack,
+            mode: app.mode,
+            auto_deploy: app.auto_deploy,
+            created_by: app.created_by,
+            created_at: app.created_at,
+            updated_at: app.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct EnvironmentView {
+    id: EnvironmentId,
+    name: String,
+    current_release: Option<ReleaseId>,
+}
+
+impl From<&Environment> for EnvironmentView {
+    fn from(env: &Environment) -> Self {
+        Self {
+            id: env.id,
+            name: env.name.clone(),
+            current_release: env.current_release,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct DomainView {
+    id: DomainId,
+    hostname: String,
+    environment: EnvironmentId,
+    verified: bool,
+    tls: TlsStatus,
+    tls_expires_at: Option<Timestamp>,
+}
+
+impl From<&Domain> for DomainView {
+    fn from(domain: &Domain) -> Self {
+        Self {
+            id: domain.id,
+            hostname: domain.hostname.clone(),
+            environment: domain.environment,
+            verified: domain.verified,
+            tls: domain.tls,
+            tls_expires_at: domain.tls_expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct AppDetail {
+    #[serde(flatten)]
+    app: AppView,
+    environments: Vec<EnvironmentView>,
+    domains: Vec<DomainView>,
+}
+
+/// The application named by the `:id` of the path: its id or its name.
+async fn find(req: &Request) -> Result<AppModel, ApiError> {
+    let key = req.param("id").unwrap_or_default();
+    let apps = state(req).stores.apps();
+    let app = match key.parse::<AppId>() {
+        Ok(id) => apps.get(id).await?,
+        Err(_) => apps.by_name(key).await?,
+    };
+    Ok(app)
+}
+
+async fn audit(
+    req: &Request,
+    actor: UserId,
+    action: &str,
+    app: &AppModel,
+    details: serde_json::Value,
+) {
+    let entry = NewEntry::new(Actor::User(actor), action)
+        .target(app.name.clone())
+        .app(app.id)
+        .details(details);
+    record(req, entry).await;
+}
+
+async fn list_apps(req: Request) -> Result<Json<Vec<AppView>>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let apps = state(&req).stores.apps().list().await?;
+    Ok(Json(apps.iter().map(AppView::from).collect()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAppBody {
+    name: String,
+    repository: Option<String>,
+    branch: Option<String>,
+    auto_deploy: Option<bool>,
+}
+
+async fn create_app(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let input: NewAppBody = body(&req).await?;
+    let mut new = NewApp::new(input.name.trim());
+    new.repository = input.repository.map(|r| r.trim().to_string());
+    if let Some(branch) = input.branch {
+        new.branch = branch.trim().to_string();
+    }
+    if let Some(auto_deploy) = input.auto_deploy {
+        new.auto_deploy = auto_deploy;
+    }
+    new.created_by = Some(who.user.id);
+    let app = state(&req).stores.apps().create(new).await?;
+    audit(
+        &req,
+        who.user.id,
+        "app.create",
+        &app,
+        serde_json::json!({ "repository": app.repository, "branch": app.branch }),
+    )
+    .await;
+    let mut res = (201, Json(AppView::from(&app))).into_response();
+    if let Ok(location) = format!("/v1/apps/{}", app.id).parse() {
+        res.headers_mut().insert("location", location);
+    }
+    Ok(res)
+}
+
+async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let stores = &state(&req).stores;
+    let environments = stores.environments().of_app(app.id).await?;
+    let domains = stores.domains().of_app(app.id).await?;
+    Ok(Json(AppDetail {
+        app: AppView::from(&app),
+        environments: environments.iter().map(EnvironmentView::from).collect(),
+        domains: domains.iter().map(DomainView::from).collect(),
+    }))
+}
+
+/// A field that can be left out (`None`), cleared (`Some(None)`) or set.
+fn nullable<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeAppBody {
+    name: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    repository: Option<Option<String>>,
+    branch: Option<String>,
+    auto_deploy: Option<bool>,
+    #[serde(default, deserialize_with = "nullable")]
+    mode: Option<Option<ExecutionMode>>,
+}
+
+async fn change_app(req: Request) -> Result<Json<AppView>, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let mut app = find(&req).await?;
+    let input: ChangeAppBody = body(&req).await?;
+    let before = AppView::from(&app);
+    if let Some(name) = input.name {
+        app.name = name.trim().to_string();
+    }
+    if let Some(repository) = input.repository {
+        app.repository = repository.map(|r| r.trim().to_string());
+    }
+    if let Some(branch) = input.branch {
+        if branch.trim().is_empty() {
+            return Err(ApiError(HostrixError::invalid("the branch is empty")));
+        }
+        app.branch = branch.trim().to_string();
+    }
+    if let Some(auto_deploy) = input.auto_deploy {
+        app.auto_deploy = auto_deploy;
+    }
+    if let Some(mode) = input.mode {
+        app.mode = mode;
+    }
+    let app = state(&req).stores.apps().update(app).await?;
+    let after = AppView::from(&app);
+    let mut changes = serde_json::Map::new();
+    let (before, after) = (
+        serde_json::to_value(&before).unwrap_or_default(),
+        serde_json::to_value(&after).unwrap_or_default(),
+    );
+    for field in ["name", "repository", "branch", "auto_deploy", "mode"] {
+        if before[field] != after[field] {
+            changes.insert(
+                field.into(),
+                serde_json::json!({ "from": before[field], "to": after[field] }),
+            );
+        }
+    }
+    audit(&req, who.user.id, "app.update", &app, changes.into()).await;
+    Ok(Json(AppView::from(&app)))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct DeleteQuery {
+    confirm: Option<String>,
+}
+
+async fn delete_app(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::DeleteApps).await?;
+    let app = find(&req).await?;
+    let query: DeleteQuery = req.query_as().unwrap_or_default();
+    if query.confirm.as_deref() != Some(app.name.as_str()) {
+        return Err(ApiError(HostrixError::invalid(format!(
+            "repeat the name of the application to delete it: ?confirm={}",
+            app.name
+        ))));
+    }
+    state(&req).stores.apps().delete(app.id).await?;
+    audit(&req, who.user.id, "app.delete", &app, serde_json::json!({})).await;
+    Ok(Response::new().status(204))
+}
+
+/// Adds the routes of the applications.
+pub fn routes(app: &mut App) {
+    app.get("/v1/apps", list_apps);
+    app.post("/v1/apps", create_app);
+    app.get("/v1/apps/:id", get_app);
+    app.patch("/v1/apps/:id", change_app);
+    app.delete("/v1/apps/:id", delete_app);
+}

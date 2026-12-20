@@ -112,15 +112,10 @@ async fn audit(
     target: &str,
     details: serde_json::Value,
 ) {
-    let mut entry = NewEntry::new(Actor::User(actor), action)
+    let entry = NewEntry::new(Actor::User(actor), action)
         .target(target.to_string())
         .details(details);
-    if let Some(ip) = crate::client_ip(req) {
-        entry = entry.ip(ip);
-    }
-    if let Err(e) = state(req).stores.audit().record(entry).await {
-        tracing::error!(error = %e, "could not write the audit log");
-    }
+    crate::record(req, entry).await;
 }
 
 /// An entry of the audit log as the API shows it.
