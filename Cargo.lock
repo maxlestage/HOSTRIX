@@ -2708,8 +2708,12 @@ dependencies = [
 name = "hostrix-agent"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
+ "hostrix-config",
  "hostrix-core",
+ "hostrix-firewall",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3037,7 +3041,14 @@ dependencies = [
 name = "hostrix-firewall"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "chrono",
  "hostrix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

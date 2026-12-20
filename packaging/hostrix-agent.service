@@ -1,0 +1,39 @@
+# The agent of HOSTRIX, installed by scripts/install.sh into
+# /etc/systemd/system/hostrix-agent.service.
+#
+# It runs as root, kept small: it applies the firewall of the server
+# ([firewall] in /etc/hostrix/hostrix.toml) and bans the addresses failing
+# to come in by SSH; with nothing more than the privilege over the network.
+# `systemctl reload hostrix-agent` applies the configuration again. When it
+# stops, the rules stay.
+
+[Unit]
+Description=HOSTRIX agent: the firewall of the server
+Documentation=https://github.com/maxlestage/HOSTRIX
+After=local-fs.target nftables.service
+Before=network-pre.target hostrixd.service
+Wants=network-pre.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+StateDirectory=hostrix-agent
+StateDirectoryMode=0700
+
+# The network, and no other privilege.
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -54,7 +54,7 @@ hostrix/
 │   ├── hostrix-domains/      # domain management
 │   ├── hostrix-ssl/          # TLS / SSL
 │   ├── hostrix-network/      # networking & ports
-│   ├── hostrix-firewall/     # firewall rules
+│   ├── hostrix-firewall/     # nftables firewall, SSH protection
 │   │
 │   ├── hostrix-storage/      # storage abstraction
 │   ├── hostrix-database/     # database & migrations
@@ -74,14 +74,15 @@ hostrix/
 │
 ├── apps/
 │   ├── hostrixd/             # management daemon (binary)
-│   └── hostrix-agent/        # per-node agent (binary)
+│   └── hostrix-agent/        # the root agent: the firewall (binary)
 │
 ├── migrations/               # database migrations
 ├── templates/                # deployable templates
 ├── tests/                    # workspace / integration tests
 ├── docs/                     # documentation (see docs/ARCHITECTURE.md)
 ├── packaging/
-│   └── hostrixd.service      # systemd service
+│   ├── hostrixd.service      # systemd service (user hostrix)
+│   └── hostrix-agent.service # systemd service (root: the firewall)
 └── scripts/
     ├── install.sh            # one-command installer (Debian 13, Ubuntu 26.04)
     ├── package.sh            # the archive install.sh installs
@@ -94,13 +95,18 @@ On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64), as root:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \
-  | HOSTRIX_EMAIL=you@example.com HOSTRIX_DOCKER=1 bash
+  | HOSTRIX_EMAIL=you@example.com HOSTRIX_DOCKER=1 HOSTRIX_FIREWALL=1 bash
 ```
 
 It downloads the latest release and checks it against its SHA256SUMS, creates
 the system user `hostrix`, writes `/etc/hostrix/hostrix.toml` (kept on later
 runs, which upgrade), creates the owner account (the password is asked) and
-starts the `hostrixd` systemd service. The dashboard is then reached through an
+starts the `hostrixd` systemd service, and `hostrix-agent`, the small part
+running as root: with `HOSTRIX_FIREWALL=1`, it applies the firewall (nftables:
+SSH, 80 and 443 only; SSH connections limited per address; addresses failing
+to log in banned, for longer each time). Its rules: `hostrix-agent
+--print-firewall`; its settings: `[firewall]` in the configuration.
+The dashboard is then reached through an
 SSH tunnel: `ssh -L 7070:127.0.0.1:7070 root@server`, then
 http://127.0.0.1:7070/. The settings are listed at the top of
 [`scripts/install.sh`](scripts/install.sh).
