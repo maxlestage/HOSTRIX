@@ -2721,7 +2721,20 @@ dependencies = [
 name = "hostrix-snapshot"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "chrono",
+ "flate2",
+ "hostrix-container",
  "hostrix-core",
+ "hostrix-database",
+ "hostrix-storage",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -136,6 +136,10 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn stop(&self, id: &str, grace_secs: u32) -> HostrixResult<()>;
     /// Removes a container (stopped or not); answers whether it was there.
     async fn remove(&self, id: &str) -> HostrixResult<bool>;
+    /// Freezes the processes of a running container (its cgroup).
+    async fn pause(&self, id: &str) -> HostrixResult<()>;
+    /// Lets a frozen container run again.
+    async fn unpause(&self, id: &str) -> HostrixResult<()>;
     /// What the engine says about a container.
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo>;
     /// The containers carrying the label `key=value`.
@@ -367,6 +371,20 @@ impl ContainerEngine for DockerEngine {
             .map_err(|e| docker_error(id, e))
     }
 
+    async fn pause(&self, id: &str) -> HostrixResult<()> {
+        self.docker
+            .pause_container(id)
+            .await
+            .map_err(|e| docker_error(id, e))
+    }
+
+    async fn unpause(&self, id: &str) -> HostrixResult<()> {
+        self.docker
+            .unpause_container(id)
+            .await
+            .map_err(|e| docker_error(id, e))
+    }
+
     async fn remove(&self, id: &str) -> HostrixResult<bool> {
         let options = RemoveContainerOptionsBuilder::default()
             .force(true)
@@ -482,6 +500,7 @@ struct MemoryState {
     next: u32,
     pulls: Vec<String>,
     builds: Vec<(String, String, Vec<String>)>,
+    paused: std::collections::BTreeSet<String>,
 }
 
 impl MemoryEngine {
@@ -521,6 +540,11 @@ impl MemoryEngine {
             info.running = false;
             info.exit_code = Some(code);
         }
+    }
+
+    /// Whether the container is frozen.
+    pub fn is_paused(&self, id: &str) -> bool {
+        self.lock().paused.contains(id)
     }
 
     /// How many containers exist.
@@ -594,6 +618,33 @@ impl ContainerEngine for MemoryEngine {
             .ok_or_else(|| HostrixError::not_found("container", id))?;
         info.running = true;
         info.exit_code = None;
+        Ok(())
+    }
+
+    async fn pause(&self, id: &str) -> HostrixResult<()> {
+        let mut state = self.lock();
+        let running = state
+            .containers
+            .get(id)
+            .ok_or_else(|| HostrixError::not_found("container", id))?
+            .1
+            .running;
+        if !running {
+            return Err(HostrixError::Conflict(format!(
+                "the container {id} is not running"
+            )));
+        }
+        state.paused.insert(id.to_owned());
+        Ok(())
+    }
+
+    async fn unpause(&self, id: &str) -> HostrixResult<()> {
+        let mut state = self.lock();
+        if !state.paused.remove(id) {
+            return Err(HostrixError::Conflict(format!(
+                "the container {id} is not paused"
+            )));
+        }
         Ok(())
     }
 
