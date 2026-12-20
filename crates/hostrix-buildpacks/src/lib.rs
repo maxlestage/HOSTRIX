@@ -1,17 +1,588 @@
 //! # Hostrix hostrix-buildpacks
 //!
-//! Buildpack discovery, matching and execution
+//! One buildpack per detected language: from the final [`Plan`] of an
+//! application, the steps of its native build.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! 1. **install the runtimes** the project asks for, their `bin/` first in
+//!    `PATH`;
+//! 2. **restore the dependencies** saved under the fingerprint of the
+//!    lockfiles, and point the package managers at their shared caches;
+//! 3. **build**, with the command of the plan and the variables of the
+//!    language (no telemetry, no colors, unbuffered output…);
+//! 4. **save the dependencies** for the next build;
+//! 5. **package** the artifact: for compiled languages, what the build
+//!    produced and the folders read at run time (`static/`, `templates/`,
+//!    `migrations/`…); for interpreted ones, the project without `.git`;
+//!    for static sites, the output folder. Its SHA-256 covers every path
+//!    and every byte, so the same build gives the same digest.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-buildpacks";
+use async_trait::async_trait;
+use hostrix_build::{CommandStep, Pipeline, Step, StepContext, StepOutcome};
+use hostrix_core::model::Stack;
+use hostrix_core::ports::LogSink;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_dependency::{DependencyCache, Ecosystem, Installer, RuntimeRequest};
+use hostrix_manifest::Plan;
+use sha2::{Digest, Sha256};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// What goes into the artifact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Package {
+    /// What the build produced (a file, a folder, or `dir/*.jar`), and the
+    /// folders read at run time when they exist.
+    Output {
+        /// The output, relative to the project.
+        output: String,
+        /// Folders kept beside it.
+        alongside: &'static [&'static str],
+    },
+    /// The whole project, but for these folders.
+    Project {
+        /// Folders left out (`.git` always is).
+        without: &'static [&'static str],
+    },
 }
+
+/// Folders a compiled application commonly reads at run time.
+const RUNTIME_FOLDERS: &[&str] = &[
+    "static",
+    "public",
+    "assets",
+    "templates",
+    "views",
+    "migrations",
+    "config",
+    "locales",
+    "i18n",
+];
+
+/// How a language is built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Buildpack {
+    /// Its name.
+    pub name: &'static str,
+    /// The variables of its build.
+    pub env: &'static [(&'static str, &'static str)],
+    /// What its artifact holds.
+    pub package: Package,
+}
+
+/// The buildpack of `plan`.
+pub fn buildpack(plan: &Plan) -> Buildpack {
+    let output = |default: &str| plan.output.clone().unwrap_or_else(|| default.to_owned());
+    let compiled = |name, env, default: &str| Buildpack {
+        name,
+        env,
+        package: Package::Output {
+            output: output(default),
+            alongside: RUNTIME_FOLDERS,
+        },
+    };
+    let interpreted = |name, env, without| Buildpack {
+        name,
+        env,
+        package: Package::Project { without },
+    };
+    match plan.stack {
+        Stack::Rust => compiled(
+            "rust",
+            &[("CARGO_TERM_COLOR", "never"), ("CARGO_INCREMENTAL", "0")],
+            "target/release",
+        ),
+        Stack::Go => compiled(
+            "go",
+            &[("GOFLAGS", "-mod=readonly"), ("CGO_ENABLED", "0")],
+            "bin",
+        ),
+        Stack::Dotnet => compiled(
+            "dotnet",
+            &[
+                ("DOTNET_CLI_TELEMETRY_OPTOUT", "1"),
+                ("DOTNET_NOLOGO", "1"),
+                ("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1"),
+            ],
+            "out",
+        ),
+        Stack::Java => compiled(
+            "java",
+            &[
+                ("MAVEN_ARGS", "-B --no-transfer-progress"),
+                ("GRADLE_OPTS", "-Dorg.gradle.daemon=false"),
+            ],
+            "target",
+        ),
+        Stack::Node => interpreted(
+            "node",
+            &[
+                ("NEXT_TELEMETRY_DISABLED", "1"),
+                ("NUXT_TELEMETRY_DISABLED", "1"),
+                ("ASTRO_TELEMETRY_DISABLED", "1"),
+                ("NO_COLOR", "1"),
+                ("CI", "1"),
+            ],
+            &["node_modules/.cache", ".cache"],
+        ),
+        Stack::Python => interpreted(
+            "python",
+            &[
+                ("PYTHONUNBUFFERED", "1"),
+                ("PYTHONDONTWRITEBYTECODE", "1"),
+                ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
+                ("UV_NO_PROGRESS", "1"),
+            ],
+            &["__pycache__", ".pytest_cache", ".mypy_cache"],
+        ),
+        Stack::Ruby => interpreted(
+            "ruby",
+            &[
+                ("RAILS_ENV", "production"),
+                ("RACK_ENV", "production"),
+                ("BUNDLE_FROZEN", "true"),
+            ],
+            &["tmp", "log"],
+        ),
+        Stack::Php => interpreted(
+            "php",
+            &[("COMPOSER_NO_INTERACTION", "1"), ("COMPOSER_NO_AUDIT", "1")],
+            &["storage/logs"],
+        ),
+        Stack::Rythme => interpreted("rythme", &[("NO_COLOR", "1")], &[".cache"]),
+        Stack::Static => Buildpack {
+            name: "static",
+            env: &[("NO_COLOR", "1")],
+            package: Package::Output {
+                output: output("."),
+                alongside: &[],
+            },
+        },
+        Stack::Docker => Buildpack {
+            name: "docker",
+            env: &[],
+            package: Package::Project { without: &[] },
+        },
+    }
+}
+
+/// What the build steps use.
+#[derive(Debug, Clone)]
+pub struct Toolbox {
+    /// Installs the runtimes; without it, those of the server are used.
+    pub installer: Option<Installer>,
+    /// Keeps the dependencies between builds.
+    pub cache: Option<DependencyCache>,
+    /// Where artifacts are written, one folder per build.
+    pub artifacts: PathBuf,
+    /// How long the build command may take.
+    pub build_timeout: Duration,
+}
+
+/// Installs the runtimes and puts them first in `PATH`.
+struct RuntimesStep {
+    installer: Option<Installer>,
+    requests: Vec<RuntimeRequest>,
+}
+
+#[async_trait]
+impl Step for RuntimesStep {
+    fn name(&self) -> &str {
+        "install the runtimes"
+    }
+
+    async fn run(&self, ctx: &mut StepContext) -> HostrixResult<StepOutcome> {
+        let Some(installer) = &self.installer else {
+            return Ok(StepOutcome::Skipped(
+                "the runtimes of the server are used".into(),
+            ));
+        };
+        if self.requests.is_empty() {
+            return Ok(StepOutcome::Skipped("no runtime needed".into()));
+        }
+        let mut bins = Vec::new();
+        for request in &self.requests {
+            let installed = installer.install(request).await?;
+            ctx.log.line(&format!(
+                "   {} {} ({} asks {})",
+                installed.runtime, installed.version, request.source, request.requirement
+            ));
+            ctx.values.insert(
+                format!("runtime.{}", installed.runtime),
+                installed.version.to_string(),
+            );
+            bins.push(installed.bin.display().to_string());
+        }
+        let path = ctx
+            .env
+            .get("PATH")
+            .cloned()
+            .unwrap_or_else(|| hostrix_build::command::DEFAULT_PATH.to_owned());
+        bins.push(path);
+        ctx.env.insert("PATH".into(), bins.join(":"));
+        Ok(StepOutcome::Done)
+    }
+}
+
+/// The runtime version an ecosystem depends on, for its cache key.
+fn runtime_of(ctx: &StepContext, ecosystem: Ecosystem) -> String {
+    let runtime = match ecosystem {
+        Ecosystem::Npm | Ecosystem::Pnpm | Ecosystem::Yarn => "node",
+        Ecosystem::Bun => "bun",
+        Ecosystem::Cargo => "rust",
+        Ecosystem::Pip | Ecosystem::Uv | Ecosystem::Poetry | Ecosystem::Pipenv => "python",
+        Ecosystem::Go => "go",
+        Ecosystem::Composer => "php",
+        Ecosystem::Bundler => "ruby",
+        Ecosystem::Maven | Ecosystem::Gradle => "java",
+        Ecosystem::Nuget => "dotnet",
+    };
+    ctx.values
+        .get(&format!("runtime.{runtime}"))
+        .cloned()
+        .unwrap_or_else(|| "server".to_owned())
+}
+
+/// Restores the dependencies and points the tools at their caches.
+struct RestoreStep {
+    cache: Option<DependencyCache>,
+}
+
+#[async_trait]
+impl Step for RestoreStep {
+    fn name(&self) -> &str {
+        "restore the dependencies"
+    }
+
+    async fn run(&self, ctx: &mut StepContext) -> HostrixResult<StepOutcome> {
+        let Some(cache) = &self.cache else {
+            return Ok(StepOutcome::Skipped("no dependency cache".into()));
+        };
+        let ecosystems = Ecosystem::detect(&ctx.dir);
+        if ecosystems.is_empty() {
+            return Ok(StepOutcome::Skipped("no package manager".into()));
+        }
+        for (name, value) in cache.env(&ecosystems)? {
+            ctx.env.entry(name).or_insert(value);
+        }
+        for ecosystem in ecosystems {
+            let runtime = runtime_of(ctx, ecosystem);
+            let Some(key) = cache.key(&ctx.dir, ecosystem, &runtime)? else {
+                ctx.log.line(&format!(
+                    "   {}: no lockfile, nothing to restore",
+                    ecosystem.name()
+                ));
+                continue;
+            };
+            ctx.values
+                .insert(format!("cache.{}", ecosystem.name()), key.clone());
+            let restored = cache.restore(ecosystem, &key, &ctx.dir).await?;
+            ctx.log.line(&format!(
+                "   {}: {}",
+                ecosystem.name(),
+                if restored {
+                    "restored from the cache"
+                } else {
+                    "not in the cache yet"
+                }
+            ));
+        }
+        Ok(StepOutcome::Done)
+    }
+}
+
+/// Saves the dependencies installed by the build.
+struct SaveStep {
+    cache: Option<DependencyCache>,
+}
+
+#[async_trait]
+impl Step for SaveStep {
+    fn name(&self) -> &str {
+        "save the dependencies"
+    }
+
+    async fn run(&self, ctx: &mut StepContext) -> HostrixResult<StepOutcome> {
+        let Some(cache) = &self.cache else {
+            return Ok(StepOutcome::Skipped("no dependency cache".into()));
+        };
+        let mut saved = 0;
+        for ecosystem in Ecosystem::detect(&ctx.dir) {
+            if let Some(key) = ctx
+                .values
+                .get(&format!("cache.{}", ecosystem.name()))
+                .cloned()
+                && cache.save(ecosystem, &key, &ctx.dir).await?
+            {
+                saved += 1;
+                ctx.log.line(&format!("   {}: saved", ecosystem.name()));
+            }
+        }
+        Ok(if saved == 0 {
+            StepOutcome::Skipped("nothing new to save".into())
+        } else {
+            StepOutcome::Done
+        })
+    }
+}
+
+/// Copies the artifact into its folder and computes its digest.
+struct PackageStep {
+    package: Package,
+    artifacts: PathBuf,
+}
+
+/// The paths of `dir` matching `pattern` (a path whose last part may hold
+/// one `*`).
+fn matching(dir: &Path, pattern: &str) -> Vec<String> {
+    let (parent, last) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+    if !last.contains('*') {
+        return dir
+            .join(pattern)
+            .exists()
+            .then(|| pattern.to_owned())
+            .into_iter()
+            .collect();
+    }
+    let (prefix, suffix) = last.split_once('*').unwrap_or((last, ""));
+    let base = if parent.is_empty() {
+        dir.to_path_buf()
+    } else {
+        dir.join(parent)
+    };
+    let mut found: Vec<String> = std::fs::read_dir(base)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.starts_with(prefix)
+                && name.ends_with(suffix)
+                && name.len() >= prefix.len() + suffix.len()
+        })
+        .map(|name| {
+            if parent.is_empty() {
+                name
+            } else {
+                format!("{parent}/{name}")
+            }
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Copies `from` to `to`, a file or a folder, links kept, `skip` (relative
+/// paths) left out.
+fn copy(from: &Path, to: &Path, skip: &[PathBuf], root: &Path) -> HostrixResult<()> {
+    let relative = from.strip_prefix(root).unwrap_or(from);
+    if skip.iter().any(|s| relative == s) {
+        return Ok(());
+    }
+    let meta = std::fs::symlink_metadata(from)?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(from)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, to)?;
+        #[cfg(not(unix))]
+        {
+            let _ = target;
+        }
+    } else if meta.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy(&entry.path(), &to.join(entry.file_name()), skip, root)?;
+        }
+    } else {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// The SHA-256 of a folder: every relative path, kind and content, in
+/// order.
+pub fn digest(dir: &Path) -> HostrixResult<String> {
+    fn walk(dir: &Path, root: &Path, hasher: &mut Sha256) -> HostrixResult<()> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                hasher.update(b"L");
+                hasher.update(relative.as_bytes());
+                hasher.update([0]);
+                hasher.update(std::fs::read_link(&path)?.to_string_lossy().as_bytes());
+            } else if kind.is_dir() {
+                hasher.update(b"D");
+                hasher.update(relative.as_bytes());
+                walk(&path, root, hasher)?;
+            } else {
+                hasher.update(b"F");
+                hasher.update(relative.as_bytes());
+                hasher.update([0]);
+                hasher.update(std::fs::read(&path)?);
+            }
+            hasher.update([0]);
+        }
+        Ok(())
+    }
+    let mut hasher = Sha256::new();
+    walk(dir, dir, &mut hasher)?;
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+#[async_trait]
+impl Step for PackageStep {
+    fn name(&self) -> &str {
+        "package the artifact"
+    }
+
+    async fn run(&self, ctx: &mut StepContext) -> HostrixResult<StepOutcome> {
+        let target = self.artifacts.join(ctx.build.to_string());
+        let project = ctx.dir.clone();
+        let package = self.package.clone();
+        let (summary, sha256) = tokio::task::spawn_blocking({
+            let target = target.clone();
+            move || -> HostrixResult<(String, String)> {
+                if target.exists() {
+                    std::fs::remove_dir_all(&target)?;
+                }
+                std::fs::create_dir_all(&target)?;
+                let summary = match &package {
+                    Package::Output { output, alongside } => {
+                        let found = matching(&project, output);
+                        if found.is_empty() {
+                            return Err(HostrixError::invalid(format!(
+                                "the build did not produce {output}: set build.output in hostrix.toml"
+                            )));
+                        }
+                        let mut kept = found.clone();
+                        for folder in *alongside {
+                            if project.join(folder).is_dir() {
+                                kept.push((*folder).to_owned());
+                            }
+                        }
+                        for path in &kept {
+                            if path == "." {
+                                copy(&project, &target, &[PathBuf::from(".git")], &project)?;
+                            } else {
+                                copy(&project.join(path), &target.join(path), &[], &project)?;
+                            }
+                        }
+                        kept.join(", ")
+                    }
+                    Package::Project { without } => {
+                        let mut skip: Vec<PathBuf> = without.iter().map(PathBuf::from).collect();
+                        skip.push(PathBuf::from(".git"));
+                        copy(&project, &target, &skip, &project)?;
+                        "the project".to_owned()
+                    }
+                };
+                Ok((summary, digest(&target)?))
+            }
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("the packaging failed: {e}")))??;
+        ctx.log.line(&format!("   {summary}"));
+        ctx.log.line(&format!("   sha256 {sha256}"));
+        ctx.values
+            .insert("artifact".into(), target.display().to_string());
+        ctx.values.insert("artifact.sha256".into(), sha256);
+        Ok(StepOutcome::Done)
+    }
+}
+
+/// Says that there is nothing to build.
+struct NothingToBuild;
+
+#[async_trait]
+impl Step for NothingToBuild {
+    fn name(&self) -> &str {
+        "build"
+    }
+
+    async fn run(&self, _ctx: &mut StepContext) -> HostrixResult<StepOutcome> {
+        Ok(StepOutcome::Skipped("no build command".into()))
+    }
+}
+
+/// The variables of the build of `plan`: those of its language, then those
+/// of `hostrix.toml` (`env`, then `build.env`), which win.
+pub fn build_env(plan: &Plan) -> BTreeMap<String, String> {
+    let mut env: BTreeMap<String, String> = buildpack(plan)
+        .env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    env.extend(plan.env.clone());
+    env.extend(plan.build_env.clone());
+    env
+}
+
+/// The pipeline of the native build of `plan`.
+pub fn pipeline(
+    plan: &Plan,
+    requests: Vec<RuntimeRequest>,
+    toolbox: &Toolbox,
+) -> HostrixResult<Pipeline> {
+    if plan.stack == Stack::Docker {
+        return Err(HostrixError::invalid(
+            "an image is built from its Dockerfile, not by a buildpack",
+        ));
+    }
+    let pack = buildpack(plan);
+    let mut pipeline = Pipeline::new()
+        .then(RuntimesStep {
+            installer: toolbox.installer.clone(),
+            requests,
+        })
+        .then(RestoreStep {
+            cache: toolbox.cache.clone(),
+        });
+    pipeline = match &plan.build {
+        Some(command) => pipeline.then(CommandStep::new(
+            "build",
+            command.clone(),
+            toolbox.build_timeout,
+        )),
+        None => pipeline.then(NothingToBuild),
+    };
+    Ok(pipeline
+        .then(SaveStep {
+            cache: toolbox.cache.clone(),
+        })
+        .then(PackageStep {
+            package: pack.package,
+            artifacts: toolbox.artifacts.clone(),
+        }))
+}
+
+impl Toolbox {
+    /// A toolbox without runtimes nor cache: the server's tools are used.
+    pub fn bare(artifacts: impl Into<PathBuf>) -> Self {
+        Toolbox {
+            installer: None,
+            cache: None,
+            artifacts: artifacts.into(),
+            build_timeout: Duration::from_secs(1800),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
