@@ -1,0 +1,196 @@
+//! The routes of the users and of the audit log (admins and owners).
+//!
+//! - `GET /v1/users`: every user.
+//! - `POST /v1/users` `{email, name, role, password}`: a new user.
+//! - `PATCH /v1/users/:id` `{name?, role?, disabled?}`: changes a user.
+//! - `GET /v1/audit?limit=&before=&app=&action=`: the audit log, newest first.
+
+use hostrix_core::prelude::*;
+use hostrix_database::audit::{Actor, AuditEntry, AuditQuery, NewEntry};
+use hostrix_database::models::Role;
+use hostrix_permissions::{Permission, check_user_change};
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
+use serde::{Deserialize, Serialize};
+
+use crate::auth::{UserView, body, require};
+use crate::{ApiError, state};
+
+async fn list_users(req: Request) -> Result<Json<Vec<UserView>>, ApiError> {
+    require(&req, Permission::ViewUsers).await?;
+    let users = state(&req).stores.users().list().await?;
+    Ok(Json(users.iter().map(UserView::from).collect()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewUserBody {
+    email: String,
+    name: String,
+    role: Role,
+    password: String,
+}
+
+async fn create_user(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageUsers).await?;
+    let input: NewUserBody = body(&req).await?;
+    check_user_change(who.user.role, input.role, input.role)?;
+    let state = state(&req);
+    let user = state
+        .auth
+        .create_user(&input.email, &input.name, input.role, &input.password)
+        .await?;
+    audit(
+        &req,
+        who.user.id,
+        "user.create",
+        &user.email,
+        serde_json::json!({ "role": user.role }),
+    )
+    .await;
+    Ok((201, Json(UserView::from(&user))).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeUserBody {
+    name: Option<String>,
+    role: Option<Role>,
+    disabled: Option<bool>,
+}
+
+async fn change_user(req: Request) -> Result<Json<UserView>, ApiError> {
+    let who = require(&req, Permission::ManageUsers).await?;
+    let id: UserId = req.param("id").unwrap_or_default().parse().map_err(|_| {
+        ApiError(HostrixError::not_found(
+            "user",
+            req.param("id").unwrap_or_default(),
+        ))
+    })?;
+    let input: ChangeUserBody = body(&req).await?;
+    let stores = &state(&req).stores;
+    let mut user = stores.users().get(id).await?;
+    let to = input.role.unwrap_or(user.role);
+    check_user_change(who.user.role, user.role, to)?;
+    if id == who.user.id && input.disabled == Some(true) {
+        return Err(ApiError(HostrixError::invalid(
+            "you cannot disable your own account",
+        )));
+    }
+    let before = (user.role, user.disabled);
+    if let Some(name) = input.name {
+        if name.trim().is_empty() {
+            return Err(ApiError(HostrixError::invalid("the name is empty")));
+        }
+        user.name = name.trim().to_string();
+    }
+    user.role = to;
+    if let Some(disabled) = input.disabled {
+        user.disabled = disabled;
+    }
+    let user = stores.users().update(user).await?;
+    if user.disabled && !before.1 {
+        stores.sessions().revoke_all(user.id, None).await?;
+    }
+    audit(
+        &req,
+        who.user.id,
+        "user.update",
+        &user.email,
+        serde_json::json!({
+            "role": { "from": before.0, "to": user.role },
+            "disabled": { "from": before.1, "to": user.disabled },
+        }),
+    )
+    .await;
+    Ok(Json(UserView::from(&user)))
+}
+
+async fn audit(
+    req: &Request,
+    actor: UserId,
+    action: &str,
+    target: &str,
+    details: serde_json::Value,
+) {
+    let mut entry = NewEntry::new(Actor::User(actor), action)
+        .target(target.to_string())
+        .details(details);
+    if let Some(ip) = req.ip() {
+        entry = entry.ip(ip.to_string());
+    }
+    if let Err(e) = state(req).stores.audit().record(entry).await {
+        tracing::error!(error = %e, "could not write the audit log");
+    }
+}
+
+/// An entry of the audit log as the API shows it.
+#[derive(Debug, Serialize)]
+struct AuditView {
+    seq: i64,
+    at: Timestamp,
+    actor: serde_json::Value,
+    action: String,
+    target: Option<String>,
+    app: Option<AppId>,
+    details: serde_json::Value,
+    ip: Option<String>,
+    hash: String,
+}
+
+impl From<AuditEntry> for AuditView {
+    fn from(e: AuditEntry) -> Self {
+        let actor = match e.actor() {
+            Actor::User(user) => serde_json::json!({ "user": user }),
+            Actor::System(name) => serde_json::json!({ "system": name }),
+            Actor::Webhook(name) => serde_json::json!({ "webhook": name }),
+        };
+        Self {
+            seq: e.seq,
+            at: e.at,
+            actor,
+            details: serde_json::from_str(&e.details).unwrap_or(serde_json::Value::Null),
+            action: e.action,
+            target: e.target,
+            app: e.app,
+            ip: e.ip,
+            hash: e.hash,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuditParams {
+    limit: Option<u64>,
+    before: Option<i64>,
+    app: Option<AppId>,
+    action: Option<String>,
+    user: Option<UserId>,
+}
+
+async fn list_audit(req: Request) -> Result<Json<Vec<AuditView>>, ApiError> {
+    require(&req, Permission::ViewAudit).await?;
+    let params: AuditParams = req.query_as().map_err(|e| {
+        ApiError(HostrixError::invalid(format!(
+            "the query is not understood: {}",
+            e.message()
+        )))
+    })?;
+    let query = AuditQuery {
+        user: params.user,
+        app: params.app,
+        action: params.action,
+        before: params.before,
+        limit: params.limit.unwrap_or(100).clamp(1, 500),
+    };
+    let entries = state(&req).stores.audit().list(&query).await?;
+    Ok(Json(entries.into_iter().map(AuditView::from).collect()))
+}
+
+/// Adds the routes.
+pub fn routes(app: &mut App) {
+    app.get("/v1/users", list_users);
+    app.post("/v1/users", create_user);
+    app.patch("/v1/users/:id", change_user);
+    app.get("/v1/audit", list_audit);
+}

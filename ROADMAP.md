@@ -43,7 +43,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 3.1 `hostrix-api` : serveur paquets, `/health`, `/v1/info`, erreurs JSON uniformes, versionnage
 - [x] 3.2 `hostrix-auth` : comptes, mots de passe Argon2id, sessions, jetons d'API révocables
 - [x] 3.3 Double authentification TOTP et codes de secours
-- [ ] 3.4 `hostrix-permissions` : rôles (Owner, Admin, Developer, Viewer) et contrôle sur chaque route
+- [x] 3.4 `hostrix-permissions` : rôles (Owner, Admin, Developer, Viewer) et contrôle sur chaque route
 - [ ] 3.5 Limitation de débit, protection contre la force brute, en-têtes de sécurité
 - [ ] 3.6 API applications : créer, lister, modifier, supprimer
 - [ ] 3.7 WebSocket d'événements en direct (déploiements, logs)

@@ -7,6 +7,11 @@
 //! - `GET /health`: whether `hostrixd` and its database answer (no version, for probes).
 //! - `GET /v1/info`: the version of HOSTRIX and of the API, and the uptime.
 //! - Accounts, sessions and API tokens: see [`auth`].
+//! - Users and the audit log: see [`users`].
+//!
+//! [`ROUTES`] lists every route with what it takes: nothing, a signed-in
+//! user, or a [`Permission`] of `hostrix-permissions`. The tests go through
+//! the whole table, so a route cannot be added without saying who may use it.
 //!
 //! The routes are versioned (`/v1/…`); a version this HOSTRIX does not serve
 //! gets a `404` that lists the versions it serves. Every error is a Problem
@@ -39,6 +44,7 @@ use hostrix_auth::Auth;
 
 use hostrix_core::prelude::*;
 use hostrix_database::stores::Stores;
+use paquets::securite::prelude::{Quota, RateLimit};
 use paquets::securite::{ClientIpSource, ShieldBuilder};
 use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response, Server};
@@ -54,6 +60,75 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1"];
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
 pub mod auth;
+pub mod users;
+
+pub use hostrix_permissions::Permission;
+
+/// What a route takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Nothing: anyone may call it.
+    Public,
+    /// A signed-in user, whatever the role.
+    Signed,
+    /// A signed-in user whose role has this permission.
+    Needs(Permission),
+}
+
+/// A route of the API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteSpec {
+    /// `GET`, `POST`…
+    pub method: &'static str,
+    /// The path, `:name` for a parameter.
+    pub path: &'static str,
+    /// What it takes.
+    pub access: Access,
+}
+
+const fn route(method: &'static str, path: &'static str, access: Access) -> RouteSpec {
+    RouteSpec {
+        method,
+        path,
+        access,
+    }
+}
+
+/// Every route of the API and what it takes.
+pub const ROUTES: &[RouteSpec] = &[
+    route("GET", "/health", Access::Public),
+    route("GET", "/v1/info", Access::Public),
+    route("POST", "/v1/auth/sign-in", Access::Public),
+    route("POST", "/v1/auth/sign-out", Access::Signed),
+    route("GET", "/v1/me", Access::Signed),
+    route("POST", "/v1/me/totp/setup", Access::Signed),
+    route("POST", "/v1/me/totp/enable", Access::Signed),
+    route("POST", "/v1/me/totp/disable", Access::Signed),
+    route("POST", "/v1/me/recovery-codes", Access::Signed),
+    route(
+        "GET",
+        "/v1/tokens",
+        Access::Needs(Permission::ManageOwnTokens),
+    ),
+    route(
+        "POST",
+        "/v1/tokens",
+        Access::Needs(Permission::ManageOwnTokens),
+    ),
+    route(
+        "DELETE",
+        "/v1/tokens/:id",
+        Access::Needs(Permission::ManageOwnTokens),
+    ),
+    route("GET", "/v1/users", Access::Needs(Permission::ViewUsers)),
+    route("POST", "/v1/users", Access::Needs(Permission::ManageUsers)),
+    route(
+        "PATCH",
+        "/v1/users/:id",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
+];
 
 /// What the handlers share.
 #[derive(Debug, Clone)]
@@ -66,6 +141,8 @@ pub struct ApiState {
     pub started_at: Timestamp,
     /// The address the API is reached at from outside, if known.
     pub public_url: Option<String>,
+    /// Requests allowed per second and per address, and the burst above it.
+    pub rate_limit: (u32, u32),
 }
 
 impl ApiState {
@@ -77,6 +154,7 @@ impl ApiState {
             stores,
             started_at,
             public_url: None,
+            rate_limit: (20, 50),
         }
     }
 }
@@ -243,10 +321,16 @@ async fn not_found(req: Request) -> Response {
 /// The application: the routes, the shield and the error format.
 pub fn app(state: ApiState) -> App {
     let mut app = App::new();
+    let (per_second, burst) = state.rate_limit;
     app.state(state);
     // Behind the proxy of HOSTRIX the peer is the proxy itself; the client
     // address will come from it (phase 7).
-    app.middleware(ShieldBuilder::api().client_ip(ClientIpSource::Peer).build());
+    app.middleware(
+        ShieldBuilder::api()
+            .client_ip(ClientIpSource::Peer)
+            .guard(RateLimit::new(Quota::per_second(per_second).burst(burst)))
+            .build(),
+    );
     app.problem_details_with(|err, problem| {
         problem.extension("code", code_for_status(err.status().as_u16()))
     });
@@ -258,6 +342,7 @@ pub fn app(state: ApiState) -> App {
     app.get("/health", health);
     app.get("/v1/info", info);
     auth::routes(&mut app);
+    users::routes(&mut app);
     app.fallback(not_found);
     app
 }
