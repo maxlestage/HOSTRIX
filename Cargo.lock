@@ -2086,6 +2086,7 @@ dependencies = [
  "hostrix-permissions",
  "hostrix-release",
  "hostrix-rollback",
+ "hostrix-secrets",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -2281,6 +2282,7 @@ dependencies = [
  "hostrix-repository",
  "hostrix-rollback",
  "hostrix-runtime",
+ "hostrix-secrets",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -2539,7 +2541,17 @@ dependencies = [
 name = "hostrix-secrets"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "chacha20poly1305",
+ "getrandom 0.4.4",
  "hostrix-core",
+ "hostrix-database",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2627,6 +2639,7 @@ dependencies = [
  "hostrix-repository",
  "hostrix-runtime",
  "hostrix-scheduler",
+ "hostrix-secrets",
  "hostrix-tasks",
  "serde_json",
  "tempfile",

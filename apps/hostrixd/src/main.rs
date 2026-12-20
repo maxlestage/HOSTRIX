@@ -321,6 +321,7 @@ fn deployer(
     repositories: RepositoryCache,
     events: &Arc<EventBus>,
     clock: SharedClock,
+    secrets: hostrix_secrets::Vault,
 ) -> HostrixResult<hostrix_deploy::Deployer> {
     let paths = &config.paths;
     let native =
@@ -371,6 +372,7 @@ fn deployer(
         proxy: None,
         turns: Arc::default(),
         drain: std::time::Duration::from_secs(5),
+        secrets: Some(secrets),
     })
 }
 
@@ -485,6 +487,13 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         ));
         tokio::spawn(reporter.follow(&events));
     }
+    // The secrets, sealed by a master key kept beside the data, in its own
+    // file, out of the database and its backups.
+    let secrets = hostrix_secrets::Vault::new(
+        stores.clone(),
+        hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
+    );
+    api_state.secrets = Some(secrets.clone());
     // Pushes marked to deploy become running applications.
     let deployer = deployer(
         &config,
@@ -492,6 +501,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         repositories.clone(),
         &events,
         Arc::clone(&clock),
+        secrets,
     )?;
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;

@@ -32,6 +32,7 @@ hostrix-native = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-scheduler = { workspace = true }
+hostrix-secrets = { workspace = true }
 hostrix-tasks = { workspace = true }
 
 clap = { workspace = true }

@@ -248,6 +248,29 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "SecretInfo",
+        object(
+            &["name", "version", "updated_at", "updated_by", "versions"],
+            json!({
+                "name": { "type": "string", "description": "Given to the application as an environment variable of this name." },
+                "version": { "type": "integer", "description": "The newest version." },
+                "updated_at": { "type": "string", "format": "date-time" },
+                "updated_by": { "type": ["string", "null"] },
+                "versions": { "type": "integer", "description": "How many versions are kept (5 at most)." }
+            }),
+        ),
+    )
+    .schema(
+        "SecretSet",
+        object(
+            &["name", "version"],
+            json!({
+                "name": { "type": "string" },
+                "version": { "type": "integer" }
+            }),
+        ),
+    )
+    .schema(
         "RollingBack",
         object(
             &["to_version", "release", "commit"],
@@ -350,6 +373,7 @@ pub fn spec() -> OpenApi {
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
             .tag("apps", "Applications")
+            .tag("secrets", "Encrypted secrets of the applications")
             .tag("events", "Live events")
             .tag("webhooks", "Deliveries of GitHub")
             .tag("github", "Repositories of the GitHub App")
@@ -413,6 +437,13 @@ fn describe(method: &str, path: &str) -> Operation {
         op.response_json(400, "The body or the query is not valid", schema("Problem"))
     };
     let missing = |op: Operation| op.response_json(404, "Not found", schema("Problem"));
+    let secret_name = |op: Operation| {
+        op.path_param(
+            "name",
+            "The name of the secret",
+            json!({ "type": "string" }),
+        )
+    };
     let app_id = |op: Operation| {
         op.path_param(
             "id",
@@ -637,6 +668,55 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(409, "Nothing to go back to, or the release cannot run again", schema("Problem")),
             ),
         )),
+        ("GET", "/v1/apps/:id/secrets") => missing(ok(
+            app_id(
+                op.summary("The secrets of an application")
+                    .description(
+                        "Their names and versions, never their values: a value goes in, sealed by \
+                         envelope encryption, and comes out only into the deployments (build and \
+                         instances, as environment variables), hidden in the build logs. Answers 503 \
+                         when the server keeps no secrets.",
+                    )
+                    .tag("secrets")
+                    .operation_id("listSecrets"),
+            ),
+            "The secrets, by name",
+            list_of("SecretInfo"),
+        ))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
+        ("PUT", "/v1/apps/:id/secrets/:name") => missing(invalid(
+            secret_name(app_id(
+                op.summary("Sets a secret")
+                    .description(
+                        "A new version of the secret (201 for the first one, 200 after); the 5 newest \
+                         are kept. The next deployment gives it to the application; a rollback gives \
+                         the newest value too. The name is that of an environment variable (letters, \
+                         digits, `_`, not starting with a digit); the value is at most 64 KiB. Audited \
+                         without the value.",
+                    )
+                    .tag("secrets")
+                    .operation_id("setSecret")
+                    .body(body(&["value"], json!({
+                        "value": { "type": "string", "writeOnly": true, "description": "Never answered by any route." }
+                    })))
+                    .response_json(201, "The first version", schema("SecretSet"))
+                    .response_json(200, "A new version", schema("SecretSet"))
+                    .response_json(503, "The server keeps no secrets", schema("Problem")),
+            )),
+        )),
+        ("DELETE", "/v1/apps/:id/secrets/:name") => missing(
+            secret_name(app_id(
+                op.summary("Forgets a secret")
+                    .description(
+                        "Every version. A release that asks for it can no longer start: deploy again \
+                         first.",
+                    )
+                    .tag("secrets")
+                    .operation_id("deleteSecret")
+                    .response_json(503, "The server keeps no secrets", schema("Problem")),
+            ))
+            .response(204, "Forgotten"),
+        ),
         ("POST", "/v1/apps/:id/mode") => missing(invalid(
             app_id(
                 op.summary("Switches an application to another mode")

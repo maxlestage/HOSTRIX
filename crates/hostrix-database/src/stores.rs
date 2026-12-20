@@ -116,6 +116,11 @@ impl Stores {
         DeliveryStore(self)
     }
 
+    /// The sealed secrets.
+    pub fn secrets(&self) -> SecretRecordStore<'_> {
+        SecretRecordStore(self)
+    }
+
     /// The audit log.
     pub fn audit(&self) -> crate::audit::AuditLog<'_> {
         crate::audit::AuditLog(self)
@@ -1219,6 +1224,141 @@ impl DeliveryStore<'_> {
     pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
         WebhookDelivery::delete_many()
             .filter(WebhookDelivery::RECEIVED_AT.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- secrets -------------------------------------------------------------------
+
+/// A secret sealed by `hostrix-secrets`, ready to be stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedSecret {
+    /// The master key that wraps the data key.
+    pub key_id: String,
+    /// The data key, wrapped.
+    pub wrapped_key: String,
+    /// The value, encrypted.
+    pub ciphertext: String,
+}
+
+/// The sealed secrets of the applications.
+#[derive(Debug, Clone, Copy)]
+pub struct SecretRecordStore<'a>(&'a Stores);
+
+/// Checks the name of a secret: a variable name.
+pub fn check_secret_name(name: &str) -> HostrixResult<()> {
+    let valid = name.len() <= 128
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if valid {
+        Ok(())
+    } else {
+        Err(HostrixError::invalid(format!(
+            "{name:?} is not a secret name (letters, digits and _, like DATABASE_URL)"
+        )))
+    }
+}
+
+impl SecretRecordStore<'_> {
+    /// Adds the next version of `name` for `app`; `seal` encrypts the value
+    /// for the version it is given (the version is part of what it signs).
+    pub async fn add(
+        &self,
+        app: AppId,
+        name: &str,
+        created_by: Option<UserId>,
+        seal: impl Fn(i64) -> HostrixResult<SealedSecret>,
+    ) -> HostrixResult<SecretRecord> {
+        check_secret_name(name)?;
+        self.0.apps().get(app).await?;
+        for _ in 0..8 {
+            let version = self.latest(app, name).await?.map_or(1, |r| r.version + 1);
+            let sealed = seal(version)?;
+            let mut record = SecretRecord {
+                id: SecretId::new(),
+                app,
+                name: name.to_string(),
+                version,
+                key_id: sealed.key_id,
+                wrapped_key: sealed.wrapped_key,
+                ciphertext: sealed.ciphertext,
+                created_at: self.0.now(),
+                created_by,
+            };
+            match record.insert(self.0.db()).await {
+                Ok(()) => return Ok(record),
+                // Two values set at once: the second takes the next version.
+                Err(e) if e.is_unique_violation() => continue,
+                Err(e) => return Err(db_error(e)),
+            }
+        }
+        Err(HostrixError::Conflict(format!(
+            "the secret {name} changes too often"
+        )))
+    }
+
+    /// The newest version of `name`.
+    pub async fn latest(&self, app: AppId, name: &str) -> HostrixResult<Option<SecretRecord>> {
+        SecretRecord::query()
+            .filter(SecretRecord::APP.eq(app))
+            .filter(SecretRecord::NAME.eq(name.to_string()))
+            .order_by(SecretRecord::VERSION.desc())
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Every version of every secret of `app`, by name then newest first.
+    pub async fn of_app(&self, app: AppId) -> HostrixResult<Vec<SecretRecord>> {
+        let mut found = SecretRecord::query()
+            .filter(SecretRecord::APP.eq(app))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        found.sort_by(|a, b| a.name.cmp(&b.name).then(b.version.cmp(&a.version)));
+        Ok(found)
+    }
+
+    /// Every record (for a rotation of the master key).
+    pub async fn all(&self) -> HostrixResult<Vec<SecretRecord>> {
+        SecretRecord::query()
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Writes a record back (a data key wrapped again).
+    pub async fn update(&self, record: SecretRecord) -> HostrixResult<SecretRecord> {
+        record.update(self.0.db()).await.map_err(db_error)?;
+        Ok(record)
+    }
+
+    /// Forgets the versions of `name` older than the `keep` newest; how many.
+    pub async fn prune(&self, app: AppId, name: &str, keep: usize) -> HostrixResult<u64> {
+        let versions: Vec<SecretRecord> = self
+            .of_app(app)
+            .await?
+            .into_iter()
+            .filter(|r| r.name == name)
+            .collect();
+        let mut removed = 0;
+        for old in versions.into_iter().skip(keep) {
+            old.delete(self.0.db()).await.map_err(db_error)?;
+            removed += 1;
+        }
+        Ok(removed)
+    }
+
+    /// Forgets every version of `name`; how many there were.
+    pub async fn delete(&self, app: AppId, name: &str) -> HostrixResult<u64> {
+        SecretRecord::delete_many()
+            .filter(SecretRecord::APP.eq(app))
+            .filter(SecretRecord::NAME.eq(name.to_string()))
             .execute(self.0.db())
             .await
             .map_err(db_error)

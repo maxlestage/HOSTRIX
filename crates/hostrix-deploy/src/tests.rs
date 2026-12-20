@@ -119,6 +119,7 @@ async fn world() -> World {
         engine: None,
         proxy: None,
         turns: Arc::default(),
+        secrets: None,
         drain: std::time::Duration::from_millis(200),
     };
     deployer.clone().follow(&bus);
@@ -536,6 +537,7 @@ mod modes {
             engine: Some(engine.clone()),
             proxy: None,
             turns: Arc::default(),
+            secrets: None,
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -1168,6 +1170,112 @@ async fn a_rollback_brings_the_earlier_release_back_in_one_action() {
             .await
             .contains("built from 2")
     );
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn secrets_reach_the_build_and_the_instances_never_the_logs() {
+    let mut world = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let vault = hostrix_secrets::Vault::new(
+        world.stores.clone(),
+        hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap(),
+    );
+    let mut deployer = world.deployer.clone();
+    deployer.secrets = Some(vault.clone());
+    vault
+        .set(
+            world.app,
+            "API_TOKEN",
+            &Secret::new("tok-first-0001".into()),
+            None,
+        )
+        .await
+        .unwrap();
+
+    // The build prints it and writes it; the instance writes what it got.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST
+            .replace(
+                "command = \"echo \\\"built from $(cat VERSION)\\\" > built.txt\"",
+                "command = \"echo \\\"built from $(cat VERSION) with $API_TOKEN\\\" | tee built.txt\"",
+            )
+            .replace(
+                "command = \"exec python3",
+                // A copy: the artifact itself must not change.
+                "command = \"d=$(mktemp -d) && cp built.txt \\\"$d\\\" && printf %s \\\"$API_TOKEN\\\" > \\\"$d/runtime.txt\\\" && cd \\\"$d\\\" && exec python3",
+            ),
+    );
+    let commit = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let port = live(&world)[0].port;
+    assert!(
+        get(port, "/built.txt")
+            .await
+            .contains("with tok-first-0001")
+    );
+    assert!(get(port, "/runtime.txt").await.contains("tok-first-0001"));
+
+    // The release names the secret, without its value.
+    let release = world.stores.releases().get(v1.release).await.unwrap();
+    let frozen = serde_json::to_string(&release.config).unwrap();
+    assert!(frozen.contains("API_TOKEN") && !frozen.contains("tok-first"));
+
+    // The build log hides it.
+    let mut logs = String::new();
+    for entry in std::fs::read_dir(&deployer.workspaces).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "log") {
+            logs.push_str(&std::fs::read_to_string(path).unwrap());
+        }
+    }
+    assert!(logs.contains("with ***"), "{logs}");
+    assert!(!logs.contains("tok-first"));
+
+    // Rotated: the next release gets the new value, and so does a rollback
+    // to the first one.
+    vault
+        .set(
+            world.app,
+            "API_TOKEN",
+            &Secret::new("tok-second-0002".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert!(
+        get(live(&world)[0].port, "/runtime.txt")
+            .await
+            .contains("tok-second-0002")
+    );
+    let back = deployer.rollback(world.app, Some(1)).await.unwrap();
+    assert_eq!(back.release, v1.release);
+    assert!(
+        get(live(&world)[0].port, "/runtime.txt")
+            .await
+            .contains("tok-second-0002")
+    );
+
+    // Forgotten: a release that asks for it no longer starts.
+    vault.delete(world.app, "API_TOKEN").await.unwrap();
+    let error = deployer.rollback(world.app, Some(2)).await.unwrap_err();
+    assert!(error.to_string().contains("API_TOKEN"), "{error}");
+    assert_eq!(live(&world).len(), 1, "v1 keeps serving");
 
     world
         .instances

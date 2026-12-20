@@ -2123,3 +2123,119 @@ async fn a_rollback_is_asked_for_in_one_action() {
         .await;
     assert_eq!(res.status(), 404);
 }
+
+#[tokio::test]
+async fn secrets_go_in_and_never_come_out() {
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let without = ApiState::new(stores.clone());
+    let mut state = ApiState::new(stores.clone());
+    state.secrets = Some(hostrix_secrets::Vault::new(
+        stores.clone(),
+        hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap(),
+    ));
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    stores.apps().create(NewApp::new("shop")).await.unwrap();
+
+    let res = client.get("/v1/apps/shop/secrets").await;
+    assert_eq!(res.status(), 401);
+    let res = client
+        .put("/v1/apps/shop/secrets/API_TOKEN")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "value": "tok-0123456789" }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    assert_eq!(res.json::<Value>()["version"], 1);
+    let res = client
+        .put("/v1/apps/shop/secrets/API_TOKEN")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "value": "tok-9876543210" }))
+        .await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>()["version"], 2);
+
+    let res = client
+        .get("/v1/apps/shop/secrets")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200);
+    let text = res.text();
+    assert!(!text.contains("tok-"), "{text}");
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(listed[0]["name"], "API_TOKEN");
+    assert_eq!(listed[0]["versions"], 2);
+
+    // A bad name, a value that is not text, an unknown field.
+    for (path, body) in [
+        (
+            "/v1/apps/shop/secrets/1BAD",
+            serde_json::json!({ "value": "v" }),
+        ),
+        (
+            "/v1/apps/shop/secrets/OK",
+            serde_json::json!({ "value": 3 }),
+        ),
+        (
+            "/v1/apps/shop/secrets/OK",
+            serde_json::json!({ "value": "v", "other": 1 }),
+        ),
+    ] {
+        let res = client
+            .put(path)
+            .header("authorization", &token)
+            .json(&body)
+            .await;
+        assert_eq!(res.status(), 400, "{path} {body}: {}", res.text());
+    }
+
+    // The audit names the secret, never its value.
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    let noted: Vec<_> = log.iter().filter(|e| e.action == "secret.set").collect();
+    assert_eq!(noted.len(), 2);
+    assert!(log.iter().all(|e| !e.details.contains("tok-")));
+
+    let res = client
+        .delete("/v1/apps/shop/secrets/API_TOKEN")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 204);
+    let res = client
+        .delete("/v1/apps/shop/secrets/API_TOKEN")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 404);
+    let res = client
+        .get("/v1/apps/nope/secrets")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 404);
+
+    // A server without a keyring says so.
+    without
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let res = TestClient::new(app(without))
+        .get("/v1/apps/shop/secrets")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 503);
+}
