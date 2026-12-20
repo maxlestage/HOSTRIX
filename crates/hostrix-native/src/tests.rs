@@ -180,3 +180,189 @@ async fn it_works_behind_the_common_layer() {
         .unwrap();
     assert_eq!(stopped.status.state, InstanceState::Stopped);
 }
+
+mod systemd {
+    use super::*;
+    use crate::systemd::*;
+
+    fn settings(root: &Path) -> UnitSettings {
+        UnitSettings {
+            user: "hostrix-app".into(),
+            logs: root.join("logs"),
+            env_dir: root.join("run"),
+            stop_timeout_secs: 30,
+        }
+    }
+
+    fn limited(world: &World, command: &str) -> InstanceSpec {
+        let mut spec = spec(world, command, 41050);
+        spec.limits = ResourceLimits {
+            cpu_millis: Some(1500),
+            memory_mib: Some(512),
+            timeout_secs: None,
+        };
+        spec.env
+            .insert("DATABASE_URL".into(), "postgres://u:p@db/shop".into());
+        spec.env
+            .insert("QUOTED".into(), "say \"hi\" $HOME\nnext".into());
+        spec
+    }
+
+    #[test]
+    fn the_unit_carries_the_command_the_limits_and_the_hardening() {
+        let world = world();
+        let spec = limited(&world, "./server --port $PORT --pct 50%");
+        let unit = unit(&spec, &settings(Path::new("/var/lib/hostrix"))).unwrap();
+        for expected in [
+            "[Service]",
+            "User=hostrix-app",
+            &format!("WorkingDirectory={}", world.artifact.display()),
+            &format!("EnvironmentFile=/var/lib/hostrix/run/{}.env", spec.instance),
+            "ExecStart=/bin/sh -c \"./server --port $$PORT --pct 50%%\"",
+            "Restart=on-failure",
+            "KillMode=control-group",
+            "TimeoutStopSec=30",
+            &format!(
+                "StandardOutput=append:/var/lib/hostrix/logs/{}.log",
+                spec.instance
+            ),
+            "CPUQuota=150%",
+            "MemoryMax=512M",
+            "MemorySwapMax=0",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+            &format!("ReadWritePaths={}", world.artifact.display()),
+            "WantedBy=hostrix-apps.target",
+        ] {
+            assert!(
+                unit.lines().any(|l| l == expected),
+                "{expected:?} missing in:\n{unit}"
+            );
+        }
+        assert!(
+            !unit.contains("postgres://"),
+            "no secret in the unit, anyone can read it"
+        );
+        assert_eq!(
+            unit_name(spec.instance),
+            format!("hostrix-{}.service", spec.instance)
+        );
+    }
+
+    #[test]
+    fn variables_go_to_their_own_file_escaped() {
+        let world = world();
+        let spec = limited(&world, "./server");
+        let env = env_file(&spec).unwrap();
+        assert!(
+            env.contains("PORT=\"41050\"\n"),
+            "the port given wins: {env}"
+        );
+        assert!(env.contains("HOST=\"127.0.0.1\"\n"));
+        assert!(env.contains("DATABASE_URL=\"postgres://u:p@db/shop\"\n"));
+        assert!(
+            env.contains("QUOTED=\"say \\\"hi\\\" \\$HOME\\nnext\"\n"),
+            "{env}"
+        );
+        let mut bad = spec.clone();
+        bad.env.insert("BAD NAME".into(), "x".into());
+        assert!(env_file(&bad).is_err());
+    }
+
+    #[test]
+    fn line_breaks_cannot_inject_directives() {
+        let world = world();
+        let spec = spec(&world, "./server\nExecStartPre=/bin/rm -rf /", 41051);
+        assert!(unit(&spec, &settings(Path::new("/x"))).is_err());
+    }
+
+    #[test]
+    fn states_are_read_from_systemctl_show() {
+        assert_eq!(
+            state_of("ActiveState=active\nSubState=running\nMainPID=812\nNRestarts=2\n"),
+            (InstanceState::Starting, Some(812), 2)
+        );
+        assert_eq!(
+            state_of("ActiveState=failed\nMainPID=0\n").0,
+            InstanceState::Crashed
+        );
+        assert_eq!(
+            state_of("ActiveState=deactivating\n").0,
+            InstanceState::Stopping
+        );
+        assert_eq!(state_of("ActiveState=inactive\nMainPID=0").1, None);
+    }
+
+    #[tokio::test]
+    async fn instances_run_as_services() {
+        use hostrix_core::events::NoEvents;
+        use hostrix_runtime::Instances;
+
+        let world = world();
+        let root = tempfile::tempdir().unwrap();
+        let systemctl = Arc::new(FakeSystemctl::default());
+        let runtime = SystemdRuntime::new(
+            root.path().join("units"),
+            settings(root.path()),
+            systemctl.clone(),
+            Arc::new(ManualClock::default()),
+        );
+        let instances = Instances::new(
+            Arc::new(runtime),
+            Arc::new(NoEvents),
+            Arc::new(ManualClock::default()),
+        );
+        let spec = limited(&world, "./server");
+        let name = unit_name(spec.instance);
+
+        let started = instances.start(&spec, &NullLogs).await.unwrap();
+        assert_eq!(started.status.state, InstanceState::Starting);
+        assert_eq!(started.status.handle.as_deref(), Some("4242"));
+        let unit_path = root.path().join("units").join(&name);
+        assert!(
+            std::fs::read_to_string(&unit_path)
+                .unwrap()
+                .contains("ExecStart=/bin/sh -c \"./server\"")
+        );
+        let env_path = root
+            .path()
+            .join("run")
+            .join(format!("{}.env", spec.instance));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&env_path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "the variables are private");
+        }
+        assert_eq!(
+            systemctl.calls()[..3],
+            [
+                "daemon-reload".to_owned(),
+                format!("enable {name}"),
+                format!("start {name}")
+            ]
+        );
+
+        instances.health(spec.instance, true).unwrap();
+        assert_eq!(
+            instances.refresh(spec.instance).await.unwrap().status.state,
+            InstanceState::Running
+        );
+        systemctl.crash(&name);
+        let crashed = instances.refresh(spec.instance).await.unwrap();
+        assert_eq!(crashed.status.state, InstanceState::Crashed);
+        assert_eq!(crashed.status.restarts, 1);
+
+        let restarted = instances.start(&spec, &NullLogs).await.unwrap();
+        let stopped = instances
+            .stop(restarted.id, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(stopped.status.state, InstanceState::Stopped);
+        assert!(
+            !unit_path.exists() && !env_path.exists(),
+            "nothing left behind"
+        );
+        assert!(systemctl.calls().contains(&format!("disable {name}")));
+    }
+}

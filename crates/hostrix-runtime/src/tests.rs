@@ -225,3 +225,24 @@ async fn an_application_is_stopped_whole_and_states_can_be_awaited() {
     assert_eq!(runtime.alive(), 1, "the other application keeps running");
     assert!(instances.forget(a.instance).is_ok());
 }
+
+#[tokio::test]
+async fn a_refresh_keeps_the_verdict_of_the_health_checks() {
+    let (instances, runtime, _) = world();
+    let spec = spec(AppId::new(), 41030, ExecutionMode::Native);
+    instances.start(&spec, &NullLogs).await.unwrap();
+    instances.health(spec.instance, true).unwrap();
+    // The runtime only says "the process lives" (Starting).
+    let refreshed = instances.refresh(spec.instance).await.unwrap();
+    assert_eq!(refreshed.status.state, InstanceState::Running);
+    instances.health(spec.instance, false).unwrap();
+    assert_eq!(
+        instances.refresh(spec.instance).await.unwrap().status.state,
+        InstanceState::Unhealthy
+    );
+    runtime.crash(spec.instance);
+    assert_eq!(
+        instances.refresh(spec.instance).await.unwrap().status.state,
+        InstanceState::Crashed
+    );
+}
