@@ -15,11 +15,16 @@
 //! | 9 | store the artifact | numbered, in the artifact store |
 //! | 10 | verify the artifact | its SHA-256 again, or the image is there |
 //! | 11 | freeze the release | the next version, its configuration fixed |
-//! | 12 | reserve a port | a port of its own |
-//! | 13 | start the instance | with the variables of the release |
-//! | 14 | check the health | until it answers, within its grace period |
-//! | 15 | route the traffic | the domains to the new instance (proxy) |
-//! | 16 | stop the previous instances | gracefully, once the new one answers |
+//! | 12 | reserve a port | a port of its own for each instance |
+//! | 13 | start the instance | as many as `run.instances`, with the variables of the release |
+//! | 14 | check the health | until each answers, within its grace period |
+//! | 15 | route the traffic | the domains to the new instances (proxy) |
+//! | 16 | stop the previous instances | after the drain period, once the new ones answer |
+//!
+//! No interruption: the previous instances serve until every new one is
+//! healthy and receives the traffic, then get the drain period to finish
+//! what they were answering. A failure at any of these steps stops the new
+//! instances and leaves the previous ones as they were.
 //! | 17 | go live | the release becomes the current one |
 //! | 18 | clean up | the workspace, the oldest artifacts |
 //! | 19 | record the result | the deployment, and the event that says so |
@@ -77,7 +82,7 @@ pub const STEPS: [&str; 19] = [
     "verify the artifact",
     "freeze the release",
     "reserve a port",
-    "start the instance",
+    "start the instances",
     "check the health",
     "route the traffic",
     "stop the previous instances",
@@ -119,6 +124,9 @@ pub struct Deployer {
     pub clock: Arc<dyn Clock>,
     /// How long an instance has to become healthy, unless its plan says.
     pub default_grace: Duration,
+    /// How long the previous instances keep answering once the traffic
+    /// goes to the new ones, before they are stopped.
+    pub drain: Duration,
     /// What the server has (container engine, runtimes).
     pub probe: Arc<dyn Probe>,
     /// The container engine, when the server has one.
@@ -159,9 +167,11 @@ pub struct Deployed {
     pub deployment: DeploymentId,
     /// The release now running.
     pub release: ReleaseId,
-    /// Its instance.
+    /// Its first instance.
     pub instance: InstanceId,
-    /// Where it answers on the server.
+    /// All its instances.
+    pub instances: Vec<InstanceId>,
+    /// Where its first instance answers on the server.
     pub url: String,
     /// Every step, in order.
     pub steps: Vec<StepRecord>,
@@ -347,7 +357,7 @@ impl Deployer {
             .run(&mut tracker, environment.id, &deployment.commit)
             .await;
         match result {
-            Ok((release, instance, url)) => {
+            Ok((release, instances, url)) => {
                 // 19. Record the result.
                 tracker.begin().await?;
                 self.stores
@@ -366,7 +376,8 @@ impl Deployer {
                 Ok(Deployed {
                     deployment: deployment.id,
                     release,
-                    instance,
+                    instance: instances[0],
+                    instances,
                     url,
                     steps: tracker.records,
                 })
@@ -396,7 +407,7 @@ impl Deployer {
         t: &mut Tracker<'_>,
         environment: EnvironmentId,
         commit: &str,
-    ) -> HostrixResult<(ReleaseId, InstanceId, String)> {
+    ) -> HostrixResult<(ReleaseId, Vec<InstanceId>, String)> {
         let app = t.app;
 
         // 1. Wait for its turn.
@@ -707,29 +718,52 @@ impl Deployer {
         ));
         t.done();
 
-        // 12. Reserve a port.
+        // 12. Reserve a port for each instance.
         t.begin().await?;
-        let instance = InstanceId::new();
-        let port = self.ports.lease(app, instance)?;
-        t.done();
-
-        // 13. Start the instance, exactly as the release describes it.
-        t.begin().await?;
-        let spec = frozen.spec(
-            app,
-            release.id,
-            release.version,
-            instance,
-            port,
-            &Default::default(),
-        )?;
-        if let Err(error) = self.instances.start(&spec, &NullLogs).await {
-            self.ports.release(instance);
-            return Err(error);
+        let count = usize::from(plan.instances.max(1));
+        let mut started: Vec<(InstanceId, u16)> = Vec::with_capacity(count);
+        for _ in 0..count {
+            let instance = InstanceId::new();
+            match self.ports.lease(app, instance) {
+                Ok(port) => started.push((instance, port)),
+                Err(error) => {
+                    for (instance, _) in &started {
+                        self.ports.release(*instance);
+                    }
+                    return Err(error);
+                }
+            }
         }
         t.done();
 
-        // 14. Check the health.
+        // Whatever fails from here stops the new instances: the old ones
+        // keep serving.
+        let abandon = |started: Vec<(InstanceId, u16)>| async move {
+            for (instance, _) in started {
+                let _ = self.instances.stop(instance, Duration::from_secs(5)).await;
+                self.ports.release(instance);
+            }
+        };
+
+        // 13. Start the instances, exactly as the release describes them.
+        t.begin().await?;
+        for (instance, port) in &started {
+            let spec = frozen.spec(
+                app,
+                release.id,
+                release.version,
+                *instance,
+                *port,
+                &Default::default(),
+            )?;
+            if let Err(error) = self.instances.start(&spec, &NullLogs).await {
+                abandon(started).await;
+                return Err(error);
+            }
+        }
+        t.done();
+
+        // 14. Check the health of every new instance.
         t.begin().await?;
         let (check, grace) = match &plan.health {
             Some(health) => (
@@ -738,15 +772,16 @@ impl Deployer {
             ),
             None => (HealthCheck::Http { path: "/".into() }, self.default_grace),
         };
-        if let Err(error) = wait_healthy(&check, port, grace).await {
-            let _ = self.instances.stop(instance, Duration::from_secs(5)).await;
-            self.ports.release(instance);
-            return Err(error);
+        for (instance, port) in &started {
+            if let Err(error) = wait_healthy(&check, *port, grace).await {
+                abandon(started).await;
+                return Err(error);
+            }
+            self.instances.health(*instance, true)?;
         }
-        self.instances.health(instance, true)?;
         t.done();
 
-        // 15. Route the traffic.
+        // 15. Route the traffic to the new instances.
         t.begin().await?;
         let domains: Vec<String> = self
             .stores
@@ -757,35 +792,44 @@ impl Deployer {
             .filter(|d| d.environment == environment)
             .map(|d| d.hostname)
             .collect();
+        let upstreams: Vec<String> = started
+            .iter()
+            .map(|(_, port)| format!("127.0.0.1:{port}"))
+            .collect();
         match (&self.proxy, domains.is_empty()) {
-            (None, _) => t.skip("no proxy yet: the instance answers on its local port"),
+            (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
             (Some(proxy), false) => {
                 for domain in &domains {
-                    proxy
-                        .set_route(Route {
-                            domain: domain.clone(),
-                            app,
-                            upstreams: vec![format!("127.0.0.1:{port}")],
-                            force_https: true,
-                        })
-                        .await?;
+                    let route = Route {
+                        domain: domain.clone(),
+                        app,
+                        upstreams: upstreams.clone(),
+                        force_https: true,
+                    };
+                    if let Err(error) = proxy.set_route(route).await {
+                        abandon(started).await;
+                        return Err(error);
+                    }
                 }
                 t.done();
             }
         }
 
-        // 16. Stop the previous instances.
+        // 16. Stop the previous instances, once what they were answering is
+        // answered (the drain period).
         t.begin().await?;
+        let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
         let previous: Vec<_> = self
             .instances
             .of_app(app)
             .into_iter()
-            .filter(|old| old.id != instance && is_alive(old.status.state))
+            .filter(|old| !new.contains(&old.id) && is_alive(old.status.state))
             .collect();
         if previous.is_empty() {
             t.skip("nothing ran before");
         } else {
+            tokio::time::sleep(self.drain).await;
             for old in previous {
                 let _ = self.instances.stop(old.id, Duration::from_secs(10)).await;
                 self.ports.release(old.id);
@@ -814,7 +858,8 @@ impl Deployer {
         let _ = tokio::fs::remove_dir_all(&workspace).await;
         t.done();
 
-        Ok((release.id, instance, format!("http://127.0.0.1:{port}")))
+        let url = format!("http://127.0.0.1:{}", started[0].1);
+        Ok((release.id, new, url))
     }
 
     /// Deploys again, in the mode now set for `app`, the commit running in

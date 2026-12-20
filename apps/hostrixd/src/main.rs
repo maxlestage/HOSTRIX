@@ -370,6 +370,7 @@ fn deployer(
         engine,
         proxy: None,
         turns: Arc::default(),
+        drain: std::time::Duration::from_secs(5),
     })
 }
 
