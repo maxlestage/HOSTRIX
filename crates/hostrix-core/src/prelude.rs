@@ -7,3 +7,10 @@ pub use crate::id::{
     AppId, BuildId, DeploymentId, DomainId, EnvironmentId, EventId, InstanceId, ReleaseId,
     SecretId, SnapshotId, TaskId, UserId,
 };
+pub use crate::model::{
+    Artifact, BuildRequest, Checkout, Detection, ExecutionMode, HealthCheck, HealthReport,
+    InstanceSpec, InstanceState, InstanceStatus, ResourceLimits, Route, Stack,
+};
+pub use crate::ports::{
+    Builder, Detector, HealthChecker, LogSink, NullLogs, Proxy, Runtime, SourceFetcher,
+};

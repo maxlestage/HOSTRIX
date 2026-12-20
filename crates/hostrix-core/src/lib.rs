@@ -2,13 +2,16 @@
 //!
 //! What every HOSTRIX crate shares: the error type ([`HostrixError`], with
 //! [`ErrorKind`] and context), typed identifiers ([`id`]), the injected clock
-//! ([`clock`]) and configuration primitives. Import it all with
+//! ([`clock`]), configuration primitives, the data exchanged between the
+//! layers ([`model`]) and the interfaces between them ([`ports`]). Import it all with
 //! `use hostrix_core::prelude::*;`.
 
 pub mod clock;
 pub mod config;
 pub mod error;
 pub mod id;
+pub mod model;
+pub mod ports;
 pub mod prelude;
 
 pub use error::{ErrorKind, HostrixError, HostrixResult, ResultExt};
