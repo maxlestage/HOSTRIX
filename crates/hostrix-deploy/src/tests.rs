@@ -118,6 +118,7 @@ async fn world() -> World {
         engine: None,
         proxy: None,
         turns: Arc::default(),
+        drain: std::time::Duration::from_millis(200),
     };
     deployer.clone().follow(&bus);
     World {
@@ -560,6 +561,7 @@ mod modes {
             engine: Some(engine.clone()),
             proxy: None,
             turns: Arc::default(),
+            drain: std::time::Duration::from_millis(200),
         };
         (
             origin, dir, engine, stores, created.id, deployer, listener, commit,
@@ -905,6 +907,207 @@ async fn the_report_the_tests_the_routes_and_the_turns() {
     );
     let running: Vec<_> = live(&world);
     assert_eq!(running.len(), 1, "the second replaced the first");
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+/// A proxy that really forwards: every connection to its port goes to one
+/// of the current upstreams, in turn.
+#[derive(Debug, Default)]
+struct Forwarder {
+    upstreams: std::sync::RwLock<Vec<String>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl hostrix_core::ports::Proxy for Forwarder {
+    async fn set_route(
+        &self,
+        route: hostrix_core::model::Route,
+    ) -> hostrix_core::prelude::HostrixResult<()> {
+        *self.upstreams.write().unwrap() = route.upstreams;
+        Ok(())
+    }
+
+    async fn remove_route(&self, _domain: &str) -> hostrix_core::prelude::HostrixResult<()> {
+        Ok(())
+    }
+
+    async fn routes(
+        &self,
+    ) -> hostrix_core::prelude::HostrixResult<Vec<hostrix_core::model::Route>> {
+        Ok(Vec::new())
+    }
+}
+
+async fn forward(listener: tokio::net::TcpListener, forwarder: Arc<Forwarder>) {
+    while let Ok((mut client, _)) = listener.accept().await {
+        let upstream = {
+            let upstreams = forwarder.upstreams.read().unwrap();
+            let n = forwarder
+                .next
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            upstreams.get(n % upstreams.len().max(1)).cloned()
+        };
+        tokio::spawn(async move {
+            let Some(upstream) = upstream else { return };
+            if let Ok(mut server) = tokio::net::TcpStream::connect(upstream).await {
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+            }
+        });
+    }
+}
+
+#[tokio::test]
+async fn a_redeployment_drops_no_request() {
+    let mut world = world().await;
+    let forwarder = Arc::new(Forwarder::default());
+    let mut deployer = world.deployer.clone();
+    deployer.proxy = Some(forwarder.clone());
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    world
+        .stores
+        .domains()
+        .add(environment.id, "shop.example.com")
+        .await
+        .unwrap();
+    let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let front_port = front.local_addr().unwrap().port();
+    tokio::spawn(forward(front, forwarder.clone()));
+
+    // Two instances per release.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace("[run]", "[run]\ninstances = 2"),
+    );
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(v1.instances.len(), 2);
+    assert_eq!(
+        forwarder.upstreams.read().unwrap().len(),
+        2,
+        "both instances receive the traffic"
+    );
+
+    // Requests, one after another, for as long as the redeployment lasts.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let load = {
+        let stop = Arc::clone(&stop);
+        tokio::spawn(async move {
+            let (mut answers, mut failures) = (Vec::new(), Vec::new());
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let response =
+                    tokio::time::timeout(Duration::from_secs(5), get(front_port, "/built.txt"))
+                        .await;
+                match response {
+                    Ok(text)
+                        if text.starts_with("HTTP/1.0 200") || text.starts_with("HTTP/1.1 200") =>
+                    {
+                        answers.push(text.lines().last().unwrap_or_default().to_owned());
+                    }
+                    Ok(text) => {
+                        failures.push(text.lines().next().unwrap_or("empty answer").to_owned())
+                    }
+                    Err(_) => failures.push("no answer within 5 s".to_owned()),
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            (answers, failures)
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    let v2 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (answers, failures) = load.await.unwrap();
+
+    assert!(
+        failures.is_empty(),
+        "requests failed during the redeployment: {failures:?}"
+    );
+    assert!(answers.len() > 10, "{} answers", answers.len());
+    assert_eq!(answers.first().map(String::as_str), Some("built from 1"));
+    assert_eq!(answers.last().map(String::as_str), Some("built from 2"));
+    let switch = answers.iter().position(|a| a == "built from 2").unwrap();
+    assert!(
+        answers[switch..].iter().all(|a| a == "built from 2"),
+        "never back to v1 once switched"
+    );
+    assert_eq!(v2.instances.len(), 2);
+    assert_eq!(
+        live(&world).len(),
+        2,
+        "the two v1 instances stopped after the drain"
+    );
+    let drained = v2.steps.iter().find(|s| s.step == 16).unwrap();
+    assert!(
+        drained.duration_ms >= 200,
+        "the drain period was waited: {} ms",
+        drained.duration_ms
+    );
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn new_instances_that_fail_leave_the_old_ones_serving() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let old_port = world.instances.get(v1.instance).unwrap().port;
+
+    // The new release never answers on its health path.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST
+            .replace("path = \"/built.txt\"", "path = \"/missing\"")
+            .replace("grace_secs = 30", "grace_secs = 2"),
+    );
+    let broken = world.origin.commits.last().unwrap().clone();
+    let error = deployer
+        .deploy(world.app, &broken, Trigger::Manual)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("did not become healthy"),
+        "{error}"
+    );
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v1.instance, "the old instance never stopped");
+    assert!(get(old_port, "/built.txt").await.contains("built from 1"));
+    let new_alive = world
+        .instances
+        .of_app(world.app)
+        .into_iter()
+        .filter(|i| i.id != v1.instance && hostrix_runtime::is_alive(i.status.state))
+        .count();
+    assert_eq!(new_alive, 0, "the failed instance was stopped");
 
     world
         .instances
