@@ -22,7 +22,6 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use hostrix_core::prelude::*;
-use memoire_orm::Database as _;
 use memoire_orm::prelude::*;
 use nuage::Embedded;
 
@@ -294,7 +293,7 @@ impl AppStore<'_> {
         };
         let result = self
             .0
-            .db()
+            .database()
             .transaction(|tx| {
                 let (mut app, mut env) = (app.clone(), env.clone());
                 Box::pin(async move {
@@ -373,7 +372,7 @@ impl AppStore<'_> {
     pub async fn delete(&self, id: AppId) -> HostrixResult<()> {
         self.get(id).await?;
         self.0
-            .db()
+            .database()
             .transaction(|tx| {
                 Box::pin(async move {
                     Domain::delete_many()
@@ -610,7 +609,7 @@ impl ReleaseStore<'_> {
             attempt += 1;
             let result = self
                 .0
-                .db()
+                .database()
                 .transaction(|tx| {
                     let config = config.clone();
                     Box::pin(async move {
@@ -1146,7 +1145,7 @@ impl RecoveryCodeStore<'_> {
         let now = self.0.now();
         let hashes = hashes.to_vec();
         self.0
-            .db()
+            .database()
             .transaction(|tx| {
                 let hashes = hashes.clone();
                 Box::pin(async move {

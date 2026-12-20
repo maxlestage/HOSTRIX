@@ -30,7 +30,6 @@
 
 use chrono::{DateTime, SubsecRound, Utc};
 use hostrix_core::prelude::*;
-use memoire_orm::Database as _;
 use memoire_orm::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -260,7 +259,7 @@ impl AuditLog<'_> {
             attempt += 1;
             let result = self
                 .0
-                .db()
+                .database()
                 .transaction(|tx| {
                     let mut entry = draft.clone();
                     Box::pin(async move {
