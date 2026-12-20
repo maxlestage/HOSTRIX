@@ -7,7 +7,7 @@
 //!   come), and HTTP/1.1 to the instances, through a pool of connections;
 //! - it routes **by domain**: the `Host` header (or the authority of
 //!   HTTP/2), port and case ignored, matched exactly, then by a wildcard
-//!   route (`*.example.com`) for sub-domains;
+//!   route (`*.example.com`) for sub-domains ([`Routes`]);
 //! - the requests of a domain are shared **in turn** among the healthy
 //!   instances of its application; an instance that refuses the
 //!   connection is skipped for a request without a body, which goes to the
@@ -16,42 +16,61 @@
 //!   replaced whole, requests already under way finish where they were
 //!   sent ([`HttpProxy`] implements the [`Proxy`] port of the core, which
 //!   the deployer calls when a release goes live);
+//! - **WebSockets** (and any HTTP/1.1 upgrade) go through: once the
+//!   instance accepts the upgrade, bytes flow both ways until one side
+//!   closes;
+//! - the instances learn who asked: `X-Forwarded-For` (the address of the
+//!   client, replacing what a client could have written there),
+//!   `X-Forwarded-Proto` and `X-Forwarded-Host`, and `X-Request-Id` (kept
+//!   when given, made otherwise, and answered);
+//! - text answers (HTML, CSS, JavaScript, JSON, SVG…) are **compressed**
+//!   with gzip, as they stream, for clients that accept it, unless the
+//!   instance compressed them already or forbade it (`no-transform`);
+//! - **limits** ([`Limits`]): the size of a request body (413), the number
+//!   of connections at once, the time to send the headers (against slow
+//!   clients holding connections);
 //! - a domain whose route asks for it is redirected to HTTPS (308), except
 //!   the challenges of Let's Encrypt (`/.well-known/acme-challenge/`).
 //!
 //! An unknown domain is answered 404, an instance that cannot be reached
 //! 502, one that does not answer in time 504, with a short page.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
+use std::error::Error as StdError;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures_util::TryStreamExt as _;
 use hostrix_core::model::Route;
 use hostrix_core::ports::Proxy;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_core::prelude::HostrixResult;
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
-use http::{Request, Response, StatusCode, Uri};
+use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full};
-use hyper::body::{Body as _, Incoming};
+use http_body_util::{BodyExt, Full, Limited, StreamBody};
+use hyper::body::{Body as _, Frame, Incoming};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+mod routes;
+
+pub use routes::{Routes, normalize_host};
+
+/// An error of a body.
+pub type BoxError = Box<dyn StdError + Send + Sync>;
 
 /// The body of what the proxy answers.
-pub type Body = BoxBody<Bytes, hyper::Error>;
+pub type Body = BoxBody<Bytes, BoxError>;
 
 /// Where the challenges of Let's Encrypt are answered, never redirected.
 pub const ACME_CHALLENGE: &str = "/.well-known/acme-challenge/";
-
-/// How long an instance has to answer, headers included.
-pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The headers of one hop, never forwarded (RFC 9110, 7.6.1).
 const HOP_BY_HOP: [HeaderName; 8] = [
@@ -65,145 +84,35 @@ const HOP_BY_HOP: [HeaderName; 8] = [
     header::UPGRADE,
 ];
 
-/// The host of a `Host` header or an authority: lower case, without port
-/// or final dot.
-pub fn normalize_host(host: &str) -> String {
-    let host = host.trim();
-    let without_port = if host.starts_with('[') {
-        // An IPv6 address: `[::1]:8080`.
-        host.split_once(']')
-            .map_or(host, |(h, _)| h)
-            .trim_start_matches('[')
-    } else {
-        host.rsplit_once(':')
-            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
-            .map_or(host, |(h, _)| h)
-    };
-    without_port.trim_end_matches('.').to_ascii_lowercase()
+const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
+const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
+const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
+const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
+/// What the proxy allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest request body, in bytes.
+    pub max_body: u64,
+    /// How many client connections at once; the next ones wait.
+    pub max_connections: usize,
+    /// How long a client has to send the headers of a request.
+    pub header_timeout: Duration,
+    /// How long an instance has to answer, headers included.
+    pub upstream_timeout: Duration,
+    /// Answers smaller than this are not compressed, in bytes.
+    pub compress_from: u64,
 }
 
-struct Entry {
-    route: Route,
-    next: AtomicUsize,
-}
-
-impl Entry {
-    /// The upstreams in the order to try them: the next in turn first.
-    fn order(&self) -> Vec<String> {
-        let count = self.route.upstreams.len();
-        if count == 0 {
-            return Vec::new();
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_body: 100 * 1024 * 1024,
+            max_connections: 10_000,
+            header_timeout: Duration::from_secs(10),
+            upstream_timeout: Duration::from_secs(60),
+            compress_from: 1024,
         }
-        let first = self.next.fetch_add(1, Ordering::Relaxed) % count;
-        (0..count)
-            .map(|i| self.route.upstreams[(first + i) % count].clone())
-            .collect()
-    }
-}
-
-type Table = HashMap<String, Arc<Entry>>;
-
-/// The routes, replaced whole at each change.
-#[derive(Default, Clone)]
-pub struct Routes {
-    table: Arc<RwLock<Arc<Table>>>,
-}
-
-impl std::fmt::Debug for Routes {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Routes")
-            .field("domains", &self.snapshot().len())
-            .finish()
-    }
-}
-
-fn check_domain(domain: &str) -> HostrixResult<String> {
-    let domain = normalize_host(domain);
-    let label_ok = |label: &str| {
-        !label.is_empty()
-            && label.len() <= 63
-            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-    };
-    let rest = domain.strip_prefix("*.").unwrap_or(&domain);
-    if domain.len() > 253 || rest.is_empty() || !rest.split('.').all(label_ok) {
-        return Err(HostrixError::invalid(format!(
-            "`{domain}` is not a domain name"
-        )));
-    }
-    Ok(domain)
-}
-
-impl Routes {
-    fn snapshot(&self) -> Arc<Table> {
-        Arc::clone(
-            &self
-                .table
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-
-    fn replace(&self, change: impl FnOnce(&mut Table)) {
-        let mut guard = self
-            .table
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut table = Table::clone(&guard);
-        change(&mut table);
-        *guard = Arc::new(table);
-    }
-
-    /// Adds or replaces the route of its domain.
-    pub fn set(&self, mut route: Route) -> HostrixResult<()> {
-        route.domain = check_domain(&route.domain)?;
-        for upstream in &route.upstreams {
-            upstream.parse::<SocketAddr>().map_err(|_| {
-                HostrixError::invalid(format!("`{upstream}` is not an address and a port"))
-            })?;
-        }
-        self.replace(|table| {
-            // The turn goes on where it was when the instances are the same.
-            let next = table
-                .get(&route.domain)
-                .filter(|e| e.route.upstreams == route.upstreams)
-                .map_or(0, |e| e.next.load(Ordering::Relaxed));
-            table.insert(
-                route.domain.clone(),
-                Arc::new(Entry {
-                    route,
-                    next: AtomicUsize::new(next),
-                }),
-            );
-        });
-        Ok(())
-    }
-
-    /// Removes the route of `domain`; whether there was one.
-    pub fn remove(&self, domain: &str) -> bool {
-        let domain = normalize_host(domain);
-        let mut removed = false;
-        self.replace(|table| removed = table.remove(&domain).is_some());
-        removed
-    }
-
-    /// Every route, by domain.
-    pub fn all(&self) -> Vec<Route> {
-        let mut all: Vec<Route> = self.snapshot().values().map(|e| e.route.clone()).collect();
-        all.sort_by(|a, b| a.domain.cmp(&b.domain));
-        all
-    }
-
-    /// The route serving `host`: its own, or the wildcard of its parent.
-    fn find(&self, host: &str) -> Option<Arc<Entry>> {
-        let table = self.snapshot();
-        let host = normalize_host(host);
-        if let Some(entry) = table.get(&host) {
-            return Some(Arc::clone(entry));
-        }
-        let (_, parent) = host.split_once('.')?;
-        table.get(&format!("*.{parent}")).cloned()
     }
 }
 
@@ -212,14 +121,16 @@ impl Routes {
 pub struct HttpProxy {
     routes: Routes,
     client: Client<HttpConnector, Body>,
-    timeout: Duration,
+    limits: Limits,
     https: bool,
+    requests: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for HttpProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpProxy")
             .field("routes", &self.routes)
+            .field("limits", &self.limits)
             .field("https", &self.https)
             .finish_non_exhaustive()
     }
@@ -231,12 +142,14 @@ impl Default for HttpProxy {
     }
 }
 
+fn full(bytes: impl Into<Bytes>) -> Body {
+    Full::new(bytes.into())
+        .map_err(|never| match never {})
+        .boxed()
+}
+
 fn page(status: StatusCode, text: &str) -> Response<Body> {
-    let mut response = Response::new(
-        Full::new(Bytes::from(format!("{text}\n")))
-            .map_err(|never| match never {})
-            .boxed(),
-    );
+    let mut response = Response::new(full(format!("{text}\n")));
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -246,6 +159,19 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
         .headers_mut()
         .insert(header::SERVER, HeaderValue::from_static("hostrix"));
     response
+}
+
+/// Whether the headers ask to switch protocols (a WebSocket), and to
+/// which.
+fn upgrade_of(headers: &HeaderMap) -> Option<HeaderValue> {
+    let asks = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
+    asks.then(|| headers.get(header::UPGRADE).cloned())
+        .flatten()
 }
 
 fn strip_hop_by_hop(headers: &mut HeaderMap) {
@@ -262,9 +188,63 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
+/// Whether `accept` (an `Accept-Encoding`) takes gzip.
+fn accepts_gzip(accept: &str) -> bool {
+    accept.split(',').any(|item| {
+        let mut parts = item.split(';');
+        let coding = parts.next().unwrap_or("").trim();
+        let refused = parts.any(|p| {
+            p.trim()
+                .strip_prefix("q=")
+                .and_then(|q| q.trim().parse::<f32>().ok())
+                .is_some_and(|q| q <= 0.0)
+        });
+        (coding.eq_ignore_ascii_case("gzip") || coding == "*") && !refused
+    })
+}
+
+fn compressible(content_type: &str) -> bool {
+    let essence = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    essence.starts_with("text/")
+        || matches!(
+            essence.as_str(),
+            "application/json"
+                | "application/javascript"
+                | "application/xml"
+                | "application/manifest+json"
+                | "application/ld+json"
+                | "application/wasm"
+                | "image/svg+xml"
+        )
+        || essence.ends_with("+json")
+        || essence.ends_with("+xml")
+}
+
+/// Whether the error of a request comes from a body over the limit.
+fn too_large(error: &(dyn StdError + 'static)) -> bool {
+    let mut cause: Option<&(dyn StdError + 'static)> = Some(error);
+    while let Some(e) = cause {
+        if e.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
+}
+
 impl HttpProxy {
-    /// A proxy with no route, serving plain HTTP.
+    /// A proxy with no route, serving plain HTTP, with the default limits.
     pub fn new() -> Self {
+        Self::with_limits(Limits::default())
+    }
+
+    /// The same, with `limits`.
+    pub fn with_limits(limits: Limits) -> Self {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(Duration::from_secs(5)));
         connector.set_nodelay(true);
@@ -274,15 +254,15 @@ impl HttpProxy {
         HttpProxy {
             routes: Routes::default(),
             client,
-            timeout: UPSTREAM_TIMEOUT,
+            limits,
             https: false,
+            requests: Arc::default(),
         }
     }
 
-    /// The same, with `timeout` for the instances to answer.
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
+    /// Its limits.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
     }
 
     /// The routes.
@@ -290,12 +270,21 @@ impl HttpProxy {
         &self.routes
     }
 
-    /// Answers one request.
-    pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
-        self.forward(request.map(|b| b.boxed())).await
+    fn request_id(&self) -> String {
+        let n = self.requests.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        format!("{nanos:x}-{n:x}")
     }
 
-    async fn forward(&self, mut request: Request<Body>) -> Response<Body> {
+    /// Answers one request of the client at `peer`.
+    pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+        let request = request.map(|body| body.map_err(BoxError::from).boxed());
+        self.forward(request, peer).await
+    }
+
+    async fn forward(&self, mut request: Request<Body>, peer: SocketAddr) -> Response<Body> {
         let host = request
             .uri()
             .authority()
@@ -333,13 +322,59 @@ impl HttpProxy {
             return response;
         }
 
-        // To the instance: HTTP/1.1, the host the client asked for.
-        strip_hop_by_hop(request.headers_mut());
+        // The body: within the limit, said or streamed.
+        let declared = request
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if declared.is_some_and(|n| n > self.limits.max_body) {
+            return page(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the request body is too large",
+            );
+        }
+
+        let upgrade = upgrade_of(request.headers());
+        let client_upgrade = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
+        let gzip = request.method() != Method::HEAD
+            && upgrade.is_none()
+            && request
+                .headers()
+                .get(header::ACCEPT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(accepts_gzip);
+        let request_id = request
+            .headers()
+            .get(&X_REQUEST_ID)
+            .filter(|v| !v.is_empty() && v.len() <= 200)
+            .cloned()
+            .or_else(|| HeaderValue::from_str(&self.request_id()).ok());
+
+        // To the instance: HTTP/1.1, the host the client asked for, who
+        // asked.
+        let headers = request.headers_mut();
+        strip_hop_by_hop(headers);
         if let Ok(value) = HeaderValue::from_str(&host) {
-            request.headers_mut().insert(header::HOST, value);
+            headers.insert(header::HOST, value.clone());
+            headers.insert(X_FORWARDED_HOST, value);
+        }
+        if let Ok(value) = HeaderValue::from_str(&peer.ip().to_string()) {
+            headers.insert(X_FORWARDED_FOR, value);
+        }
+        headers.insert(
+            X_FORWARDED_PROTO,
+            HeaderValue::from_static(if self.https { "https" } else { "http" }),
+        );
+        if let Some(id) = &request_id {
+            headers.insert(X_REQUEST_ID, id.clone());
+        }
+        if let Some(protocol) = &upgrade {
+            headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+            headers.insert(header::UPGRADE, protocol.clone());
         }
         *request.version_mut() = http::Version::HTTP_11;
-        let retryable = request.body().is_end_stream();
+
         let upstreams = entry.order();
         if upstreams.is_empty() {
             return page(
@@ -347,46 +382,110 @@ impl HttpProxy {
                 "the application has no instance running",
             );
         }
+        let retryable = request.body().is_end_stream();
         let (parts, body) = request.into_parts();
-        let mut body = Some(body);
+        let max_body = usize::try_from(self.limits.max_body).unwrap_or(usize::MAX);
+        let mut body = Some(Limited::new(body, max_body).boxed());
         let mut last = page(StatusCode::BAD_GATEWAY, "the application cannot be reached");
         for upstream in upstreams {
             let Ok(uri) = format!("http://{upstream}{path_and_query}").parse::<Uri>() else {
                 continue;
             };
-            let mut attempt = Request::from_parts(
-                parts.clone(),
-                Full::new(Bytes::new())
-                    .map_err(|never| match never {})
-                    .boxed(),
-            );
+            let mut attempt = Request::new(body.take().unwrap_or_else(|| full(Bytes::new())));
+            *attempt.method_mut() = parts.method.clone();
             *attempt.uri_mut() = uri;
-            if let Some(body) = body.take() {
-                *attempt.body_mut() = body;
-            }
-            match tokio::time::timeout(self.timeout, self.client.request(attempt)).await {
+            *attempt.version_mut() = parts.version;
+            *attempt.headers_mut() = parts.headers.clone();
+            match tokio::time::timeout(self.limits.upstream_timeout, self.client.request(attempt))
+                .await
+            {
                 Ok(Ok(response)) => {
-                    let (mut parts, body) = response.into_parts();
-                    strip_hop_by_hop(&mut parts.headers);
-                    return Response::from_parts(parts, body.boxed());
+                    let response = match (client_upgrade, upgrade.as_ref()) {
+                        (Some(client), Some(protocol))
+                            if response.status() == StatusCode::SWITCHING_PROTOCOLS =>
+                        {
+                            tunnel(response, client, protocol.clone())
+                        }
+                        _ => self.answer(response, gzip),
+                    };
+                    return with_request_id(response, request_id);
                 }
                 Ok(Err(error)) => {
                     tracing::debug!(%upstream, %error, "instance not reached");
+                    if too_large(&error) {
+                        return page(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "the request body is too large",
+                        );
+                    }
                     last = page(StatusCode::BAD_GATEWAY, "the application cannot be reached");
                     // Only a request without a body can go to another one.
                     if !(retryable && error.is_connect()) {
-                        return last;
+                        return with_request_id(last, request_id);
                     }
                 }
                 Err(_) => {
-                    return page(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "the application did not answer in time",
+                    return with_request_id(
+                        page(
+                            StatusCode::GATEWAY_TIMEOUT,
+                            "the application did not answer in time",
+                        ),
+                        request_id,
                     );
                 }
             }
         }
-        last
+        with_request_id(last, request_id)
+    }
+
+    /// The answer of an instance, for the client: compressed when it can
+    /// be.
+    fn answer(&self, response: Response<Incoming>, gzip: bool) -> Response<Body> {
+        let (mut parts, body) = response.into_parts();
+        strip_hop_by_hop(&mut parts.headers);
+        let headers = &parts.headers;
+        let size = headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        let compress = gzip
+            && parts.status == StatusCode::OK
+            && !headers.contains_key(header::CONTENT_ENCODING)
+            && !headers.contains_key(header::CONTENT_RANGE)
+            && headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(compressible)
+            && !headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.to_ascii_lowercase().contains("no-transform"))
+            && size.is_none_or(|n| n >= self.limits.compress_from);
+        if !compress {
+            return Response::from_parts(parts, body.map_err(BoxError::from).boxed());
+        }
+        parts.headers.remove(header::CONTENT_LENGTH);
+        parts
+            .headers
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        parts
+            .headers
+            .append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        // Strong validators describe the bytes before compression.
+        if let Some(etag) = parts.headers.get(header::ETAG).cloned()
+            && let Ok(text) = etag.to_str()
+            && !text.starts_with("W/")
+            && let Ok(weak) = HeaderValue::from_str(&format!("W/{text}"))
+        {
+            parts.headers.insert(header::ETAG, weak);
+        }
+        let data = body.into_data_stream().map_err(std::io::Error::other);
+        let reader = tokio_util::io::StreamReader::new(data);
+        let encoder = async_compression::tokio::bufread::GzipEncoder::new(reader);
+        let stream = tokio_util::io::ReaderStream::new(encoder)
+            .map_ok(Frame::data)
+            .map_err(BoxError::from);
+        Response::from_parts(parts, StreamBody::new(stream).boxed())
     }
 
     /// Serves the clients connecting to `listener` until `stop` turns true;
@@ -397,14 +496,28 @@ impl HttpProxy {
         mut stop: tokio::sync::watch::Receiver<bool>,
         grace: Duration,
     ) {
-        let builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+        let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+        builder
+            .http1()
+            .timer(TokioTimer::new())
+            .header_read_timeout(self.limits.header_timeout);
+        builder.http2().timer(TokioTimer::new());
         let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+        let slots = Arc::new(Semaphore::new(self.limits.max_connections));
         loop {
+            // A free slot first: past the limit, clients wait to connect.
+            let slot = tokio::select! {
+                slot = Arc::clone(&slots).acquire_owned() => slot,
+                _ = stop.wait_for(|s| *s) => break,
+            };
+            let Ok(slot) = slot else {
+                break;
+            };
             let accepted = tokio::select! {
                 accepted = listener.accept() => accepted,
                 _ = stop.wait_for(|s| *s) => break,
             };
-            let (stream, _) = match accepted {
+            let (stream, peer) = match accepted {
                 Ok(accepted) => accepted,
                 Err(error) => {
                     tracing::warn!(%error, "connection not accepted");
@@ -416,7 +529,7 @@ impl HttpProxy {
             let proxy = self.clone();
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
                 let proxy = proxy.clone();
-                async move { Ok::<_, Infallible>(proxy.handle(request).await) }
+                async move { Ok::<_, Infallible>(proxy.handle(request, peer).await) }
             });
             let connection = builder
                 .serve_connection_with_upgrades(TokioIo::new(stream), service)
@@ -426,10 +539,48 @@ impl HttpProxy {
                 if let Err(error) = connection.await {
                     tracing::debug!(%error, "connection ended");
                 }
+                drop(slot);
             });
         }
         let _ = tokio::time::timeout(grace, graceful.shutdown()).await;
     }
+}
+
+fn with_request_id(mut response: Response<Body>, id: Option<HeaderValue>) -> Response<Body> {
+    if let Some(id) = id {
+        response.headers_mut().insert(X_REQUEST_ID, id);
+    }
+    response
+}
+
+/// The instance switched protocols: the client is told so, and the two
+/// connections are joined once both are upgraded.
+fn tunnel(
+    mut response: Response<Incoming>,
+    client: hyper::upgrade::OnUpgrade,
+    protocol: HeaderValue,
+) -> Response<Body> {
+    let upstream = hyper::upgrade::on(&mut response);
+    tokio::spawn(async move {
+        match tokio::try_join!(client, upstream) {
+            Ok((client, upstream)) => {
+                let mut client = TokioIo::new(client);
+                let mut upstream = TokioIo::new(upstream);
+                if let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await
+                {
+                    tracing::debug!(%error, "upgraded connection ended");
+                }
+            }
+            Err(error) => tracing::debug!(%error, "the upgrade did not happen"),
+        }
+    });
+    let (mut parts, _) = response.into_parts();
+    strip_hop_by_hop(&mut parts.headers);
+    parts
+        .headers
+        .insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+    parts.headers.insert(header::UPGRADE, protocol);
+    Response::from_parts(parts, full(Bytes::new()))
 }
 
 #[async_trait]

@@ -130,7 +130,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 14 · Reverse Proxy, domaines et SSL
 - [x] 14.1 `hostrix-proxy` : reverse proxy HTTP/1.1 et HTTP/2 (hyper), routage par domaine
-- [ ] 14.2 WebSockets, en-têtes `X-Forwarded-*`, compression, limites
+- [x] 14.2 WebSockets, en-têtes `X-Forwarded-*`, compression, limites
 - [ ] 14.3 `hostrix-ssl` : certificats Let's Encrypt (ACME, rustls), renouvellement automatique
 - [ ] 14.4 `hostrix-domains` : domaines personnalisés, vérification DNS, sous-domaines automatiques
 - [ ] 14.5 `hostrix-network` : ports, réseau interne des applications
