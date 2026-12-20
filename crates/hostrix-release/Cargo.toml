@@ -6,10 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-release: Release creation and promotion"
+description = "HOSTRIX releases: numbered per environment, their configuration frozen, fingerprinted and compared"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-manifest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+hostrix-detector = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

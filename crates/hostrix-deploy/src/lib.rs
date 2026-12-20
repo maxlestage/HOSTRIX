@@ -43,9 +43,7 @@ use hostrix_container::{ContainerEngine, image};
 use hostrix_core::clock::Clock;
 use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
-use hostrix_core::model::{
-    Artifact, ExecutionMode, HealthCheck, InstanceSpec, ResourceLimits, Route,
-};
+use hostrix_core::model::{Artifact, ExecutionMode, HealthCheck, Route};
 use hostrix_core::ports::{LogSink, NullLogs, Proxy};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{RunStatus, Trigger};
@@ -55,6 +53,7 @@ use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
 use hostrix_manifest::{Manifest, Plan};
 use hostrix_process::Ports;
+use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::{Instances, is_alive};
 use serde::{Deserialize, Serialize};
@@ -302,7 +301,6 @@ impl Tracker<'_> {
 /// What the steps hand to each other.
 struct Built {
     artifact: Artifact,
-    version: Option<u64>,
 }
 
 impl Deployer {
@@ -638,7 +636,6 @@ impl Deployer {
                     mode: ExecutionMode::Native,
                     start_command,
                 },
-                version: Some(stored.version),
             }
         } else {
             let dir = project.clone();
@@ -654,7 +651,6 @@ impl Deployer {
                     // The command of the image (its own, or the one HOSTRIX wrote).
                     start_command: None,
                 },
-                version: None,
             }
         };
         t.done();
@@ -684,24 +680,31 @@ impl Deployer {
             .get(environment)
             .await?
             .current_release;
-        let config = serde_json::json!({
-            "start": built.artifact.start_command,
-            "health": plan.health.as_ref().map(|h| format!("{:?}", h.check)),
-            "stack": plan.stack,
-            "version": built.version,
-            "port": plan.port,
-            "instances": plan.instances,
-            "env": plan.env.keys().collect::<Vec<_>>(),
-            "volumes": plan.volumes,
-            "mode": selection.mode,
-            "mode_decided_by": selection.decided_by,
-            "mode_reasons": selection.reasons,
-        });
+        let decided_by = serde_json::to_value(selection.decided_by)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let frozen = ReleaseConfig::freeze(
+            &plan,
+            built.artifact,
+            ReleaseOrigin {
+                commit: commit.to_owned(),
+                branch: Some(record.branch.clone()),
+                mode_decided_by: decided_by,
+                mode_reasons: selection.reasons.clone(),
+            },
+            Vec::new(),
+        );
         let release = self
             .stores
             .releases()
-            .create(environment, build.id, &config)
+            .create(environment, build.id, &frozen.to_value())
             .await?;
+        log.line(&format!(
+            "release v{} frozen (sha256 {})",
+            release.version,
+            frozen.digest()
+        ));
         t.done();
 
         // 12. Reserve a port.
@@ -710,24 +713,16 @@ impl Deployer {
         let port = self.ports.lease(app, instance)?;
         t.done();
 
-        // 13. Start the instance.
+        // 13. Start the instance, exactly as the release describes it.
         t.begin().await?;
-        let mut instance_env = plan.env.clone();
-        instance_env.insert("HOSTRIX_RELEASE".into(), format!("v{}", release.version));
-        let spec = InstanceSpec {
-            instance,
+        let spec = frozen.spec(
             app,
-            release: release.id,
-            artifact: built.artifact,
+            release.id,
+            release.version,
+            instance,
             port,
-            env: instance_env,
-            limits: ResourceLimits {
-                cpu_millis: plan.run_limits.cpu_millis,
-                memory_mib: plan.run_limits.memory_mib,
-                timeout_secs: None,
-            },
-            volumes: plan.volumes.clone(),
-        };
+            &Default::default(),
+        )?;
         if let Err(error) = self.instances.start(&spec, &NullLogs).await {
             self.ports.release(instance);
             return Err(error);
