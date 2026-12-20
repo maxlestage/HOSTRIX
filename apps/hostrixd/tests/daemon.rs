@@ -92,9 +92,27 @@ fn starts_then_stops_cleanly_on_sigterm() {
         .spawn()
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let ready = lines.next().unwrap().unwrap();
-    assert!(ready.contains("hostrixd is ready"), "{ready}");
+    let mut before = Vec::new();
+    for line in lines.by_ref() {
+        let line = line.unwrap();
+        if line.contains("hostrixd is ready") {
+            break;
+        }
+        assert!(
+            before.len() < 20,
+            "hostrixd never said it was ready: {before:?}"
+        );
+        before.push(line);
+    }
+    assert!(
+        before.iter().any(|l| l.contains("database open")),
+        "{before:?}"
+    );
     assert!(dir.path().join("db").is_dir() && dir.path().join("backups").is_dir());
+    assert!(
+        dir.path().join("secrets/database.key").is_file(),
+        "the database key is made"
+    );
 
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])

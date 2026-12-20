@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 hostrix-core = { workspace = true }
 hostrix-config = { workspace = true }
+hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-scheduler = { workspace = true }
 hostrix-tasks = { workspace = true }

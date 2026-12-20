@@ -77,6 +77,11 @@ anyhow = "1.0.105"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock", "serde"] }
 
+# Database: nuage embedded (encrypted pages, write-ahead log, snapshots), used
+# through Memoire, pinned to the commit of Memoire that this Nuage uses.
+nuage = { git = "https://github.com/maxlestage/Nuage", rev = "2d6ec35b506f77bc50c12eed745e0932a1a4f726", default-features = false, features = ["chrono", "uuid", "json"] }
+memoire-orm = { git = "https://github.com/maxlestage/Memoire", rev = "d084b91", default-features = false, features = ["memory", "nuage-wire", "chrono", "uuid", "json"] }
+
 # Schedules
 croner = "5.1.0"
 

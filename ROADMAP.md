@@ -32,7 +32,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 1.10 `hostrix-testkit` : système de fichiers temporaire, horloge simulée, faux dépôts Git, faux runtime
 
 ### Phase 2 · HOSTRIX Core et intégration nuage
-- [ ] 2.1 `hostrix-database` : nuage embarqué (Memoire), ouverture, chiffrement au repos, chemins de données
+- [x] 2.1 `hostrix-database` : nuage embarqué (Memoire), ouverture, chiffrement au repos, chemins de données
 - [ ] 2.2 Modèles : applications, environnements, déploiements, builds, releases, domaines, utilisateurs
 - [ ] 2.3 Migrations versionnées et testées (montée sur base vide et sur base existante)
 - [ ] 2.4 Dépôts de données (`AppStore`, `DeploymentStore`…) derrière les traits du Core
