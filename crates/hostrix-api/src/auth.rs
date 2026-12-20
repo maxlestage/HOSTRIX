@@ -4,6 +4,13 @@
 //! - `POST /v1/auth/sign-out` → `204`: ends the session that signs the request.
 //! - `GET /v1/me` → who signs the request, and with what.
 //! - `GET /v1/tokens`, `POST /v1/tokens` `{name, valid_for_days?}`, `DELETE /v1/tokens/:id`.
+//! - Two-factor authentication, from a session: `POST /v1/me/totp/setup`,
+//!   `POST /v1/me/totp/enable` `{secret, code}`, `POST /v1/me/totp/disable`
+//!   `{password}`, `POST /v1/me/recovery-codes` `{password}`.
+//!
+//! A sign-in of an account with two-factor authentication and no `code`
+//! gets a `401` whose `code` is `totp_required`: ask for the code and send
+//! the sign-in again with it.
 //!
 //! Requests are signed with `Authorization: Bearer <token>` (a session or an
 //! API token).
@@ -11,9 +18,10 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use hostrix_auth::{Credential, Principal, SignIn};
+use hostrix_auth::{Credential, Principal, SignIn, TOTP_REQUIRED};
 use hostrix_core::prelude::*;
 use hostrix_database::models::{ApiToken, Role, User};
+use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +121,7 @@ async fn body<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, ApiErr
 struct SignInBody {
     email: String,
     password: String,
+    code: Option<String>,
 }
 
 /// The answer to a sign-in.
@@ -134,8 +143,21 @@ async fn sign_in(req: Request) -> Result<Response, ApiError> {
     let mut attempt = SignIn::new(input.email, input.password);
     attempt.ip = req.ip().map(|ip| ip.to_string());
     attempt.user_agent = req.header("user-agent").map(str::to_string);
+    if let Some(code) = input.code {
+        attempt = attempt.code(code);
+    }
     let auth = &state(&req).auth;
-    let opened = auth.sign_in(attempt).await?;
+    let opened = match auth.sign_in(attempt).await {
+        Ok(opened) => opened,
+        Err(HostrixError::Unauthenticated(why)) if why == TOTP_REQUIRED => {
+            return Ok(Problem::new(401)
+                .detail(TOTP_REQUIRED)
+                .extension("code", "totp_required")
+                .extension("retryable", false)
+                .into_response());
+        }
+        Err(e) => return Err(e.into()),
+    };
     let user = auth.stores().users().get(opened.session.user).await?;
     Ok((
         201,
@@ -238,6 +260,70 @@ async fn revoke_token(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+/// Who signs the request, with a session (not an API token).
+async fn session_principal(req: &Request) -> Result<Principal, ApiError> {
+    let who = principal(req).await?;
+    match who.via {
+        Credential::Session(_) => Ok(who),
+        Credential::Token(_) => Err(ApiError(HostrixError::Permission(
+            "two-factor authentication is managed from a signed-in session, not with an API token"
+                .into(),
+        ))),
+    }
+}
+
+async fn totp_setup(req: Request) -> Result<Json<serde_json::Value>, ApiError> {
+    let who = session_principal(&req).await?;
+    let setup = state(&req).auth.begin_totp(who.user.id).await?;
+    Ok(Json(serde_json::json!({
+        "secret": setup.secret.expose(),
+        "uri": setup.uri.expose(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnableTotpBody {
+    secret: String,
+    code: String,
+}
+
+async fn totp_enable(req: Request) -> Result<Json<serde_json::Value>, ApiError> {
+    let who = session_principal(&req).await?;
+    let input: EnableTotpBody = body(&req).await?;
+    let codes = state(&req)
+        .auth
+        .enable_totp(who.user.id, &input.secret, &input.code)
+        .await?;
+    Ok(Json(serde_json::json!({ "recovery_codes": codes })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasswordBody {
+    password: String,
+}
+
+async fn totp_disable(req: Request) -> Result<Response, ApiError> {
+    let who = session_principal(&req).await?;
+    let input: PasswordBody = body(&req).await?;
+    state(&req)
+        .auth
+        .disable_totp(who.user.id, &input.password)
+        .await?;
+    Ok(Response::new().status(204))
+}
+
+async fn recovery_codes(req: Request) -> Result<Json<serde_json::Value>, ApiError> {
+    let who = session_principal(&req).await?;
+    let input: PasswordBody = body(&req).await?;
+    let codes = state(&req)
+        .auth
+        .regenerate_recovery_codes(who.user.id, &input.password)
+        .await?;
+    Ok(Json(serde_json::json!({ "recovery_codes": codes })))
+}
+
 /// Adds the routes.
 pub fn routes(app: &mut App) {
     app.post("/v1/auth/sign-in", sign_in);
@@ -246,4 +332,8 @@ pub fn routes(app: &mut App) {
     app.get("/v1/tokens", list_tokens);
     app.post("/v1/tokens", create_token);
     app.delete("/v1/tokens/:id", revoke_token);
+    app.post("/v1/me/totp/setup", totp_setup);
+    app.post("/v1/me/totp/enable", totp_enable);
+    app.post("/v1/me/totp/disable", totp_disable);
+    app.post("/v1/me/recovery-codes", recovery_codes);
 }

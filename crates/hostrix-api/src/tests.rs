@@ -263,3 +263,77 @@ async fn api_tokens_through_the_api() {
         .await;
     assert_eq!(junk.status(), 404);
 }
+
+#[tokio::test]
+async fn two_factor_authentication_through_the_api() {
+    let (_dir, client) = client_with_owner().await;
+    let session = format!("Bearer {}", sign_in(&client).await);
+    let setup: Value = client
+        .post("/v1/me/totp/setup")
+        .header("authorization", &session)
+        .await
+        .json();
+    let secret = setup["secret"].as_str().unwrap().to_string();
+    assert!(
+        setup["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/")
+    );
+
+    let key = hostrix_auth::totp::base32_decode(&secret).unwrap();
+    // The clock of the stores is stopped on 2026-01-01.
+    let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+        .unwrap()
+        .timestamp();
+    let code = format!(
+        "{:06}",
+        hostrix_auth::totp::code_at(&key, hostrix_auth::totp::step_of(now))
+    );
+    let enabled = client
+        .post("/v1/me/totp/enable")
+        .header("authorization", &session)
+        .json(&serde_json::json!({ "secret": secret, "code": code }))
+        .await;
+    assert_eq!(enabled.status(), 200, "{}", enabled.text());
+    let codes = enabled.json::<Value>()["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(codes.len(), 10);
+
+    let needs = client
+        .post("/v1/auth/sign-in")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": PASSWORD }))
+        .await;
+    assert_eq!(needs.status(), 401);
+    assert_eq!(needs.json::<Value>()["code"], "totp_required");
+    let with_code = client
+        .post("/v1/auth/sign-in")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": PASSWORD, "code": codes[0] }))
+        .await;
+    assert_eq!(with_code.status(), 201, "{}", with_code.text());
+
+    // An API token cannot turn it off.
+    let token: Value = client
+        .post("/v1/tokens")
+        .header("authorization", &session)
+        .json(&serde_json::json!({ "name": "ci" }))
+        .await
+        .json();
+    let off = client
+        .post("/v1/me/totp/disable")
+        .header(
+            "authorization",
+            &format!("Bearer {}", token["token"].as_str().unwrap()),
+        )
+        .json(&serde_json::json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(off.status(), 403);
+    let off = client
+        .post("/v1/me/totp/disable")
+        .header("authorization", &session)
+        .json(&serde_json::json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(off.status(), 204);
+}

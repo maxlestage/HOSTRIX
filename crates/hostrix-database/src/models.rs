@@ -319,6 +319,26 @@ pub struct ApiToken {
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
+/// A recovery code of two-factor authentication: used once, when the phone
+/// is lost. Only its SHA-256 is kept.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "recovery_codes")]
+pub struct RecoveryCode {
+    /// The row.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Whose it is.
+    #[memoire(index)]
+    pub user: UserId,
+    /// The SHA-256 of the code, in hexadecimal.
+    #[memoire(unique)]
+    pub code_hash: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// When it was used.
+    pub used_at: Option<DateTime<Utc>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

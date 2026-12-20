@@ -9,6 +9,10 @@
 //! - **API tokens** (`hxt_…`) are for the CLI and CI jobs: named, shown once,
 //!   optionally dated, revocable one by one.
 //!
+//! - **Two-factor authentication** (TOTP, RFC 6238) is turned on by
+//!   scanning a QR code and typing the first code; ten recovery codes, each
+//!   usable once, stand in for a lost phone. A code is not accepted twice.
+//!
 //! Only the SHA-256 of a session or a token is stored: a copy of the database
 //! signs nobody in. Sign-ins, sign-outs, password changes and tokens are
 //! written in the audit log.
@@ -35,7 +39,8 @@
 //! # Ok(()) }
 //! ```
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use argon2::Argon2;
@@ -46,6 +51,8 @@ use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::{ApiToken, Role, Session, User};
 use hostrix_database::stores::Stores;
 use sha2::{Digest, Sha256};
+
+pub mod totp;
 
 /// The start of a session token.
 pub const SESSION_PREFIX: &str = "hxs_";
@@ -59,6 +66,17 @@ pub const MAX_PASSWORD_BYTES: usize = 1024;
 
 /// The answer to every failed sign-in: it does not say which part was wrong.
 const WRONG_CREDENTIALS: &str = "wrong e-mail address or password";
+
+/// The answer to a right password without the code of an account with
+/// two-factor authentication: ask for the code and send both again.
+pub const TOTP_REQUIRED: &str =
+    "a code from the authenticator app, or a recovery code, is required";
+
+/// The answer to a wrong or reused two-factor code.
+pub const WRONG_CODE: &str = "wrong code";
+
+/// Recovery codes given at once.
+pub const RECOVERY_CODES: usize = 10;
 
 /// How long sessions last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +143,8 @@ pub struct SignIn {
     pub ip: Option<String>,
     /// The browser.
     pub user_agent: Option<String>,
+    /// The two-factor code (6 digits) or a recovery code, when the account has two-factor authentication.
+    pub code: Option<Secret<String>>,
 }
 
 impl SignIn {
@@ -135,8 +155,25 @@ impl SignIn {
             password: Secret::new(password.into()),
             ip: None,
             user_agent: None,
+            code: None,
         }
     }
+
+    /// With a two-factor or recovery code.
+    pub fn code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(Secret::new(code.into()));
+        self
+    }
+}
+
+/// The start of two-factor authentication: the secret to put in the
+/// authenticator app, as text and as an `otpauth://` link (QR code).
+#[derive(Debug, Clone)]
+pub struct TotpSetup {
+    /// The secret, in base32.
+    pub secret: Secret<String>,
+    /// The `otpauth://` link.
+    pub uri: Secret<String>,
 }
 
 // ----- passwords ---------------------------------------------------------------
@@ -260,11 +297,36 @@ fn unauthenticated(why: &str) -> HostrixError {
 
 // ----- the service ---------------------------------------------------------------
 
+/// A recovery code: 10 base32 characters (50 bits), as `abcde-fghij`.
+fn new_recovery_code() -> HostrixResult<String> {
+    let mut buf = [0u8; 7];
+    getrandom::fill(&mut buf)
+        .map_err(|e| HostrixError::Unavailable(format!("no randomness from the system: {e}")))?;
+    let text: String = totp::base32_encode(&buf)
+        .to_lowercase()
+        .chars()
+        .take(10)
+        .collect();
+    Ok(format!("{}-{}", &text[..5], &text[5..]))
+}
+
+/// The hash of a recovery code, whatever its case, spaces and dash.
+fn recovery_hash(code: &str) -> String {
+    let normal: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    token_hash(&normal)
+}
+
 /// Accounts, sessions and tokens.
 #[derive(Debug, Clone)]
 pub struct Auth {
     stores: Stores,
     settings: AuthSettings,
+    /// The last two-factor step accepted per user: a code is not used twice.
+    last_steps: Arc<Mutex<HashMap<UserId, i64>>>,
 }
 
 impl Auth {
@@ -275,7 +337,11 @@ impl Auth {
 
     /// Over `stores`, with these durations.
     pub fn with_settings(stores: Stores, settings: AuthSettings) -> Self {
-        Self { stores, settings }
+        Self {
+            stores,
+            settings,
+            last_steps: Arc::default(),
+        }
     }
 
     /// The stores.
@@ -354,6 +420,21 @@ impl Auth {
                 return Err(unauthenticated(WRONG_CREDENTIALS));
             }
         };
+        if let Some(secret) = &user.totp_secret {
+            let Some(code) = &attempt.code else {
+                return Err(unauthenticated(TOTP_REQUIRED));
+            };
+            if !self.second_factor(&user, secret, code.expose()).await? {
+                let mut entry = NewEntry::new(Actor::User(user.id), "user.sign_in_failed")
+                    .target(user.email.clone())
+                    .details(serde_json::json!({ "reason": "second factor" }));
+                if let Some(ip) = &attempt.ip {
+                    entry = entry.ip(ip.clone());
+                }
+                self.audit(entry).await;
+                return Err(unauthenticated(WRONG_CODE));
+            }
+        }
         let token = new_token(SESSION_PREFIX)?;
         let now = self.now();
         let session = Session {
@@ -379,6 +460,145 @@ impl Auth {
             token: Secret::new(token),
             session,
         })
+    }
+
+    /// Checks a two-factor code (once per time step) or uses a recovery code.
+    async fn second_factor(&self, user: &User, secret: &str, code: &str) -> HostrixResult<bool> {
+        let digits: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        if digits.len() == totp::DIGITS as usize && digits.bytes().all(|b| b.is_ascii_digit()) {
+            let Some(key) = totp::base32_decode(secret) else {
+                return Err(HostrixError::other("the two-factor secret cannot be read"));
+            };
+            let Some(step) = totp::matching_step(&key, &digits, self.now().timestamp()) else {
+                return Ok(false);
+            };
+            let mut last = self
+                .last_steps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if last.get(&user.id).is_some_and(|&used| step <= used) {
+                return Ok(false);
+            }
+            last.insert(user.id, step);
+            return Ok(true);
+        }
+        let used = self
+            .stores
+            .recovery_codes()
+            .consume(user.id, &recovery_hash(code))
+            .await?;
+        if used {
+            let left = self.stores.recovery_codes().remaining(user.id).await?;
+            self.audit(
+                NewEntry::new(Actor::User(user.id), "user.recovery_code_used")
+                    .details(serde_json::json!({ "remaining": left })),
+            )
+            .await;
+        }
+        Ok(used)
+    }
+
+    /// Starts two-factor authentication: a new secret, not saved until
+    /// [`enable_totp`](Self::enable_totp) receives a code made from it.
+    pub async fn begin_totp(&self, user: UserId) -> HostrixResult<TotpSetup> {
+        let account = self.active_user(user).await?;
+        let mut key = [0u8; 20];
+        getrandom::fill(&mut key).map_err(|e| {
+            HostrixError::Unavailable(format!("no randomness from the system: {e}"))
+        })?;
+        let secret = totp::base32_encode(&key);
+        let uri = totp::otpauth_uri(&secret, &account.email);
+        Ok(TotpSetup {
+            secret: Secret::new(secret),
+            uri: Secret::new(uri),
+        })
+    }
+
+    /// Turns two-factor authentication on, once a code from the app matches
+    /// the secret; returns the recovery codes, shown only now.
+    pub async fn enable_totp(
+        &self,
+        user: UserId,
+        secret: &str,
+        code: &str,
+    ) -> HostrixResult<Vec<String>> {
+        let mut account = self.active_user(user).await?;
+        if account.totp_secret.is_some() {
+            return Err(HostrixError::Conflict(
+                "two-factor authentication is already on".into(),
+            ));
+        }
+        let key = totp::base32_decode(secret)
+            .filter(|k| k.len() >= 10)
+            .ok_or_else(|| HostrixError::invalid("the secret is not the one HOSTRIX gave"))?;
+        let step = totp::matching_step(&key, code, self.now().timestamp()).ok_or_else(|| {
+            HostrixError::invalid("the code does not match: check the time of the phone")
+        })?;
+        account.totp_secret = Some(totp::base32_encode(&key));
+        self.stores.users().update(account).await?;
+        self.last_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(user, step);
+        let codes = self.replace_recovery_codes(user).await?;
+        self.audit(NewEntry::new(Actor::User(user), "user.totp_enable"))
+            .await;
+        Ok(codes)
+    }
+
+    async fn replace_recovery_codes(&self, user: UserId) -> HostrixResult<Vec<String>> {
+        let codes = (0..RECOVERY_CODES)
+            .map(|_| new_recovery_code())
+            .collect::<HostrixResult<Vec<_>>>()?;
+        let hashes: Vec<String> = codes.iter().map(|c| recovery_hash(c)).collect();
+        self.stores.recovery_codes().replace(user, &hashes).await?;
+        Ok(codes)
+    }
+
+    async fn check_current_password(&self, user: &User, password: &str) -> HostrixResult<()> {
+        if verify_password(password, &user.password_hash).await {
+            Ok(())
+        } else {
+            Err(unauthenticated("the current password is wrong"))
+        }
+    }
+
+    /// Turns two-factor authentication off, after checking the password.
+    pub async fn disable_totp(&self, user: UserId, password: &str) -> HostrixResult<()> {
+        let mut account = self.active_user(user).await?;
+        self.check_current_password(&account, password).await?;
+        if account.totp_secret.take().is_none() {
+            return Err(HostrixError::Conflict(
+                "two-factor authentication is off".into(),
+            ));
+        }
+        self.stores.users().update(account).await?;
+        self.stores.recovery_codes().replace(user, &[]).await?;
+        self.audit(NewEntry::new(Actor::User(user), "user.totp_disable"))
+            .await;
+        Ok(())
+    }
+
+    /// New recovery codes (the old ones stop working), after checking the password.
+    pub async fn regenerate_recovery_codes(
+        &self,
+        user: UserId,
+        password: &str,
+    ) -> HostrixResult<Vec<String>> {
+        let account = self.active_user(user).await?;
+        self.check_current_password(&account, password).await?;
+        if account.totp_secret.is_none() {
+            return Err(HostrixError::Conflict(
+                "turn two-factor authentication on first".into(),
+            ));
+        }
+        let codes = self.replace_recovery_codes(user).await?;
+        self.audit(NewEntry::new(
+            Actor::User(user),
+            "user.recovery_codes_regenerate",
+        ))
+        .await;
+        Ok(codes)
     }
 
     /// Who a session or API token belongs to. Refused when it is unknown,

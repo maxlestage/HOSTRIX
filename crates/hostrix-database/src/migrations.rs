@@ -12,7 +12,7 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, Build, Deployment, Domain, Environment, Release, Session, User,
+    ApiToken, App, Build, Deployment, Domain, Environment, RecoveryCode, Release, Session, User,
 };
 use crate::{Database, db_error};
 
@@ -31,6 +31,7 @@ pub fn migrations() -> Vec<Migration> {
         Migration::new(3, "create_sessions_and_api_tokens")
             .create_table::<Session>()
             .create_table::<ApiToken>(),
+        Migration::new(4, "create_recovery_codes").create_table::<RecoveryCode>(),
     ]
 }
 
@@ -131,6 +132,7 @@ mod tests {
             "deployments",
             "domains",
             "environments",
+            "recovery_codes",
             "releases",
             "sessions",
             "users",
