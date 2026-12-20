@@ -125,3 +125,59 @@ async fn what_cannot_be_gone_back_to() {
     let error = target(&stores, environment, None).await.unwrap_err();
     assert!(error.to_string().contains("nothing runs yet"), "{error}");
 }
+
+/// Records that `release` went live (or failed to).
+async fn deployed(stores: &Stores, environment: EnvironmentId, release: &Release, ok: bool) {
+    let config = ReleaseConfig::parse(&release.config).ok();
+    let commit = config.map_or("1".repeat(40), |c| c.commit);
+    let d = stores
+        .deployments()
+        .create(
+            environment,
+            &commit,
+            hostrix_database::models::Trigger::Push,
+            None,
+        )
+        .await
+        .unwrap();
+    let (status, error) = if ok {
+        (RunStatus::Succeeded, None)
+    } else {
+        (RunStatus::Failed, Some("unhealthy"))
+    };
+    stores
+        .deployments()
+        .finish(d.id, status, Some(release.id), error)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_last_healthy_release_went_live_and_is_older() {
+    let (_dir, stores, environment, made) = releases(4).await;
+    // v1 is too old to start again; v2 went live; v3 failed its checks.
+    deployed(&stores, environment, &made[0], true).await;
+    deployed(&stores, environment, &made[1], true).await;
+    deployed(&stores, environment, &made[2], false).await;
+    deployed(&stores, environment, &made[3], true).await;
+    let (release, config) = last_healthy(&stores, environment).await.unwrap();
+    assert_eq!(release.id, made[1].id, "v3 never went live");
+    assert_eq!(config.commit, "2".repeat(40));
+
+    // From v2, nothing healthy is older (v1 cannot start again exactly).
+    stores
+        .environments()
+        .set_current_release(environment, made[1].id)
+        .await
+        .unwrap();
+    let error = last_healthy(&stores, environment).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert!(error.to_string().contains("nothing healthy"), "{error}");
+
+    // Nothing runs: nothing to go back from.
+    let (_dir, stores, environment, _) = releases(0).await;
+    assert_eq!(
+        last_healthy(&stores, environment).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+}

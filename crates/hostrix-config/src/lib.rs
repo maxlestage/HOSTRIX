@@ -36,6 +36,8 @@ pub struct HostrixConfig {
     pub proxy: ProxySettings,
     /// The builds.
     pub builds: Builds,
+    /// The deployments.
+    pub deployments: Deployments,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The journal.
@@ -214,6 +216,23 @@ impl Default for Builds {
             max_parallel: 2,
             timeout_secs: 1800,
             memory_mib: 4096,
+        }
+    }
+}
+
+/// The deployments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Deployments {
+    /// A release that crashes in a loop once live is replaced by the last
+    /// release that went live.
+    pub auto_rollback: bool,
+}
+
+impl Default for Deployments {
+    fn default() -> Self {
+        Self {
+            auto_rollback: true,
         }
     }
 }
@@ -555,12 +574,14 @@ mod tests {
             Some(&file),
             &vars(&[
                 ("HOSTRIX_BUILDS__MAX_PARALLEL", "8"),
+                ("HOSTRIX_DEPLOYMENTS__AUTO_ROLLBACK", "false"),
                 ("HOSTRIX_LOG__FORMAT", "json"),
                 ("HOSTRIX_API__LISTEN", "0.0.0.0:9000"),
             ]),
         )
         .unwrap();
         assert_eq!(config.builds.max_parallel, 8);
+        assert!(!config.deployments.auto_rollback);
         assert_eq!(config.log.level, "debug");
         assert_eq!(config.log.format, LogFormat::Json);
         assert_eq!(config.api.listen.port(), 9000);

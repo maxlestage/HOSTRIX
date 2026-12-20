@@ -100,6 +100,7 @@ impl Server {
             turns: Arc::default(),
             secrets: None,
             supervisor: None,
+            auto_rollback: true,
         };
         (deployer, bus)
     }

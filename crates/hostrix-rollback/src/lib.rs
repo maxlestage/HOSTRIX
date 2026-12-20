@@ -9,10 +9,18 @@
 //! configuration, with no build, and switches the traffic as for any
 //! deployment: no interruption, and the current release stays if the
 //! earlier one does not become healthy.
+//!
+//! [`last_healthy`] chooses where the automatic rollback goes when the
+//! current release crashes in a loop: the newest earlier release that
+//! went live (one of its deployments succeeded), so never a release that
+//! failed its health checks, and never forward: a release that crashes in
+//! a loop too sends further back, never back and forth.
+
+use std::collections::HashSet;
 
 use hostrix_core::id::EnvironmentId;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
-use hostrix_database::models::Release;
+use hostrix_database::models::{Release, RunStatus};
 use hostrix_database::stores::Stores;
 use hostrix_release::ReleaseConfig;
 
@@ -69,6 +77,44 @@ pub async fn target(
         ))
     })?;
     Ok((candidate, config))
+}
+
+/// How many deployments are looked at to know which releases went live.
+pub const DEPLOYMENTS_LOOKED_AT: u64 = 500;
+
+/// The release the automatic rollback goes to in `environment`: the newest
+/// one older than the current release that went live and can be started
+/// again exactly.
+pub async fn last_healthy(
+    stores: &Stores,
+    environment: EnvironmentId,
+) -> HostrixResult<(Release, ReleaseConfig)> {
+    let environment = stores.environments().get(environment).await?;
+    let current = environment.current_release.ok_or_else(|| {
+        HostrixError::Conflict("nothing runs yet: there is nothing to go back from".into())
+    })?;
+    let current = stores.releases().get(current).await?;
+    let live: HashSet<_> = stores
+        .deployments()
+        .recent(environment.app, DEPLOYMENTS_LOOKED_AT)
+        .await?
+        .into_iter()
+        .filter(|d| d.status == RunStatus::Succeeded && d.environment == environment.id)
+        .filter_map(|d| d.release)
+        .collect();
+    stores
+        .releases()
+        .of_environment(environment.id, LOOKBACK)
+        .await?
+        .into_iter()
+        .filter(|r| r.version < current.version && live.contains(&r.id))
+        .find_map(|r| ReleaseConfig::parse(&r.config).ok().map(|c| (r, c)))
+        .ok_or_else(|| {
+            HostrixError::Conflict(format!(
+                "no earlier release went live before v{}: nothing healthy to go back to",
+                current.version
+            ))
+        })
 }
 
 #[cfg(test)]
