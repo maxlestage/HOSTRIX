@@ -25,6 +25,7 @@ hostrix-process = { workspace = true }
 hostrix-release = { workspace = true }
 hostrix-repository = { workspace = true }
 hostrix-rollback = { workspace = true }
+hostrix-secrets = { workspace = true }
 hostrix-runtime = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

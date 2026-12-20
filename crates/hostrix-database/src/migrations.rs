@@ -12,8 +12,8 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, Build, Deployment, Domain, Environment, RecoveryCode, Release, Session, User,
-    WebhookDelivery,
+    ApiToken, App, Build, Deployment, Domain, Environment, RecoveryCode, Release, SecretRecord,
+    Session, User, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -34,6 +34,7 @@ pub fn migrations() -> Vec<Migration> {
             .create_table::<ApiToken>(),
         Migration::new(4, "create_recovery_codes").create_table::<RecoveryCode>(),
         Migration::new(5, "create_webhook_deliveries").create_table::<WebhookDelivery>(),
+        Migration::new(6, "create_secrets").create_table::<SecretRecord>(),
     ]
 }
 

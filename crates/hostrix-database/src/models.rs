@@ -356,6 +356,34 @@ pub struct WebhookDelivery {
     pub received_at: DateTime<Utc>,
 }
 
+/// One version of a secret of an application, sealed: its value encrypted
+/// with its own data key, that key wrapped by a master key
+/// (`hostrix-secrets`). Nothing here reads without the master key.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "secrets", unique(app, name, version))]
+pub struct SecretRecord {
+    /// The record.
+    #[memoire(primary_key)]
+    pub id: SecretId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Its name, as a variable (`DATABASE_URL`).
+    pub name: String,
+    /// Its version, from 1: a new value is a new version.
+    pub version: i64,
+    /// The master key that wraps the data key.
+    pub key_id: String,
+    /// The data key, wrapped (base64 of nonce and ciphertext).
+    pub wrapped_key: String,
+    /// The value, encrypted (base64 of nonce and ciphertext).
+    pub ciphertext: String,
+    /// When it was set.
+    pub created_at: DateTime<Utc>,
+    /// Who set it.
+    pub created_by: Option<UserId>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

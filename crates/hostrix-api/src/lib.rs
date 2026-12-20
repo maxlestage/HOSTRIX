@@ -66,6 +66,7 @@ pub mod auth;
 pub mod events;
 pub mod github;
 pub mod openapi;
+pub mod secrets;
 pub mod users;
 pub mod webhooks;
 
@@ -155,6 +156,21 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::Deploy),
     ),
     route(
+        "GET",
+        "/v1/apps/:id/secrets",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
         "POST",
         "/v1/apps/:id/mode",
         Access::Needs(Permission::ManageApps),
@@ -219,6 +235,8 @@ pub struct ApiState {
     pub github: Option<hostrix_github::GitHubApp>,
     /// The secret that signs the webhooks of the App.
     pub webhook_secret: Option<Secret<String>>,
+    /// The secrets of the applications, when the server keeps them.
+    pub secrets: Option<hostrix_secrets::Vault>,
 }
 
 impl ApiState {
@@ -237,6 +255,7 @@ impl ApiState {
             recheck_every: events::RECHECK_EVERY,
             github: None,
             webhook_secret: None,
+            secrets: None,
         }
     }
 }
@@ -459,6 +478,7 @@ pub fn app(state: ApiState) -> App {
     auth::routes(&mut app);
     users::routes(&mut app);
     apps::routes(&mut app);
+    secrets::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);

@@ -37,7 +37,7 @@
 //! [`Deployer::follow`] deploys every push the webhook marks as to deploy,
 //! every switch of mode and every rollback asked for.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -63,6 +63,7 @@ use hostrix_process::Ports;
 use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::{Instances, is_alive};
+use hostrix_secrets::Vault;
 use serde::{Deserialize, Serialize};
 
 pub mod mode;
@@ -136,6 +137,8 @@ pub struct Deployer {
     pub proxy: Option<Arc<dyn Proxy>>,
     /// One deployment at a time per application.
     pub turns: Arc<Turns>,
+    /// The secrets of the applications, when the server keeps them.
+    pub secrets: Option<Vault>,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -450,18 +453,23 @@ impl Deployer {
         tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
         t.done();
 
+        let secrets = self.secret_values(app).await?;
         let log = BuildLog::new(
             build.id,
             Some(app),
             Some(&self.workspaces.join(format!("{}.log", build.id))),
             Arc::clone(&self.events),
             Arc::clone(&self.clock),
-        )?;
+        )?
+        .redacting(secrets.values().cloned());
         let native = selection.mode == ExecutionMode::Native;
 
         // 6. Install the runtimes.
         t.begin().await?;
         let mut env = build_env(&plan);
+        // The build sees the secrets (a private registry token…); the log
+        // hides them.
+        env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
         match (&self.toolbox.installer, native) {
             (_, false) => t.skip("the image brings its runtime"),
             (None, true) => t.skip("the runtimes of the server are used"),
@@ -661,7 +669,7 @@ impl Deployer {
                 mode_decided_by: decided_by,
                 mode_reasons: selection.reasons.clone(),
             },
-            Vec::new(),
+            secrets.keys().cloned().collect(),
         );
         let release = self
             .stores
@@ -697,6 +705,14 @@ impl Deployer {
         Ok((release.id, new, url))
     }
 
+    /// The secrets of `app`, none when the server keeps none.
+    async fn secret_values(&self, app: AppId) -> HostrixResult<BTreeMap<String, String>> {
+        match &self.secrets {
+            Some(vault) => vault.values(app).await,
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
     /// Steps 12 to 17: the instances of `release` started from its frozen
     /// configuration, checked, given the traffic, the previous ones drained
     /// and stopped, and the release made current. A failure stops the new
@@ -709,6 +725,13 @@ impl Deployer {
         frozen: &ReleaseConfig,
     ) -> HostrixResult<Vec<(InstanceId, u16)>> {
         let app = t.app;
+        // The values of now: a secret changed since the release was frozen
+        // is given its new value (a rollback keeps the new credentials).
+        let secrets = if frozen.secrets.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.secret_values(app).await?
+        };
         // 12. Reserve a port for each instance.
         t.begin().await?;
         let count = usize::from(frozen.instances.max(1));
@@ -739,14 +762,7 @@ impl Deployer {
         // 13. Start the instances, exactly as the release describes them.
         t.begin().await?;
         for (instance, port) in &started {
-            let spec = frozen.spec(
-                app,
-                release.id,
-                release.version,
-                *instance,
-                *port,
-                &Default::default(),
-            )?;
+            let spec = frozen.spec(app, release.id, release.version, *instance, *port, &secrets)?;
             if let Err(error) = self.instances.start(&spec, &NullLogs).await {
                 abandon(started).await;
                 return Err(error);
@@ -763,7 +779,11 @@ impl Deployer {
         let context = CommandContext {
             dir: (frozen.mode == ExecutionMode::Native)
                 .then(|| PathBuf::from(&frozen.artifact.location)),
-            env: frozen.env.clone(),
+            env: {
+                let mut env = frozen.env.clone();
+                env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
+                env
+            },
         };
         for (instance, port) in &started {
             if let Err(error) = wait_until_healthy(&policy, *port, &context).await {
