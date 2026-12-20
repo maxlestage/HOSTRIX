@@ -516,6 +516,20 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         .supervisor
         .clone()
         .map(|supervisor| tokio::spawn(supervisor.run(stopped.clone())));
+    // What ran before the restart runs again; the API answers meanwhile.
+    let recovering = deployer.clone();
+    tokio::spawn(async move {
+        match hostrix_recovery::recover(&recovering).await {
+            Ok(report) => tracing::info!(
+                restored = report.restored.len(),
+                failed = report.failed.len(),
+                interrupted = report.interrupted_deployments + report.interrupted_builds,
+                orphans = report.orphans_removed,
+                "recovery done"
+            ),
+            Err(error) => tracing::error!(%error, "the recovery failed"),
+        }
+    });
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;
     if config.github.is_configured() {
