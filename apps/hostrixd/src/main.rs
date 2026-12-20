@@ -1,36 +1,173 @@
-//! hostrixd — the Hostrix management daemon.
+//! `hostrixd`, the HOSTRIX daemon: it reads its configuration, starts the event
+//! bus, the task queue and the scheduler, then runs until SIGTERM or Ctrl-C and
+//! stops cleanly, letting the running tasks finish.
 //!
-//! Wires together the API surface and the runtime lifecycle. This is a
-//! scaffolded entry point; subsystem wiring is work in progress.
+//! ```text
+//! hostrixd                        # /etc/hostrix/hostrix.toml, if it exists
+//! hostrixd --config hostrix.toml
+//! hostrixd --check-config         # says what is wrong, exits with 2 if anything is
+//! hostrixd --print-config         # the configuration in effect, secrets hidden
+//! ```
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::Parser;
-use hostrix_api::status as api_status;
-use hostrix_core::HostrixResult;
-use hostrix_runtime::status as runtime_status;
+use hostrix_config::{HostrixConfig, LogFormat};
+use hostrix_core::prelude::*;
+use hostrix_events::EventBus;
+use hostrix_scheduler::Scheduler;
+use hostrix_tasks::{MemoryTaskStore, TaskQueue};
+use tokio::sync::watch;
+
+/// The default place of the configuration.
+const DEFAULT_CONFIG: &str = "/etc/hostrix/hostrix.toml";
 
 #[derive(Parser, Debug)]
-#[command(name = "hostrixd", about = "Hostrix management daemon", version)]
+#[command(name = "hostrixd", about = "The HOSTRIX daemon", version)]
 struct Cli {
-    /// Address the daemon binds to.
-    #[arg(short, long, default_value = "0.0.0.0:8080")]
-    bind: String,
-    /// RUST_LOG-style log filter.
-    #[arg(short, long, default_value = "info")]
-    log: String,
+    /// The configuration file (default: /etc/hostrix/hostrix.toml, if it exists).
+    #[arg(short, long, env = "HOSTRIX_CONFIG")]
+    config: Option<PathBuf>,
+    /// Checks the configuration and exits: 0 when it is valid, 2 otherwise.
+    #[arg(long)]
+    check_config: bool,
+    /// Prints the configuration in effect (secrets hidden) and exits.
+    #[arg(long)]
+    print_config: bool,
 }
 
-#[tokio::main]
-async fn main() -> HostrixResult<()> {
+fn main() -> ExitCode {
     let cli = Cli::parse();
-    let filter = tracing_subscriber::EnvFilter::try_new(&cli.log)
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    let path = cli.config.clone().or_else(|| {
+        let default = PathBuf::from(DEFAULT_CONFIG);
+        default.exists().then_some(default)
+    });
+    let config = match HostrixConfig::load(path.as_deref()) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("hostrixd: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if cli.check_config {
+        println!(
+            "hostrixd: the configuration{} is valid",
+            path.map(|p| format!(" {}", p.display()))
+                .unwrap_or_default()
+        );
+        return ExitCode::SUCCESS;
+    }
+    if cli.print_config {
+        return match config.to_toml() {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("hostrixd: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
+    init_logs(&config);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(config)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "hostrixd stopped on an error");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn init_logs(config: &HostrixConfig) {
+    let filter = tracing_subscriber::EnvFilter::try_new(&config.log.level)
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    match config.log.format {
+        LogFormat::Json => builder.json().init(),
+        LogFormat::Text => builder.init(),
+    }
+}
+
+async fn run(config: HostrixConfig) -> HostrixResult<()> {
+    let paths = &config.paths;
+    for dir in [
+        paths.data_dir.clone(),
+        paths.database(),
+        paths.repositories(),
+        paths.builds(),
+        paths.artifacts(),
+        paths.logs(),
+        paths.backups(),
+    ] {
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+
+    let clock: SharedClock = Arc::new(SystemClock);
+    let events = EventBus::new(1024, 10_000);
+    // The tasks are kept in memory until the nuage store (phase 2).
+    let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
+        .concurrency(usize::from(config.builds.max_parallel))
+        .build();
+    let resumed = tasks.start()?;
+    let scheduler = Arc::new(Scheduler::new(Arc::clone(&clock)));
+    let (stop, stopped) = watch::channel(false);
+    let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped));
+
+    events.publish(Event::new(
+        clock.as_ref(),
+        None,
+        EventKind::Alert {
+            severity: Severity::Info,
+            message: format!("hostrixd {} started", hostrix_core::version()),
+        },
+    ));
     tracing::info!(
-        hostrixd = "starting",
-        bind = %cli.bind,
-        api = %api_status().unwrap_or("unknown"),
-        runtime = %runtime_status().unwrap_or("unknown"),
+        version = hostrix_core::version(),
+        data_dir = %paths.data_dir.display(),
+        api = %config.api.listen,
+        resumed_tasks = resumed,
+        "hostrixd is ready"
     );
+
+    let signal = shutdown_signal().await?;
+    tracing::info!(signal, "stopping: the running tasks finish first");
+    stop.send_replace(true);
+    tasks.shutdown().await;
+    let _ = scheduling.await;
+    tracing::info!("hostrixd stopped");
     Ok(())
+}
+
+/// Waits for SIGTERM (systemd) or Ctrl-C, and says which.
+async fn shutdown_signal() -> HostrixResult<&'static str> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).context("listening for SIGTERM")?;
+        tokio::select! {
+            _ = term.recv() => Ok("SIGTERM"),
+            r = tokio::signal::ctrl_c() => r.map(|()| "SIGINT").context("listening for Ctrl-C"),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c()
+            .await
+            .map(|()| "Ctrl-C")
+            .context("listening for Ctrl-C")
+    }
 }

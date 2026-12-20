@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix management daemon"
+description = "The HOSTRIX daemon: deploys, runs and manages the applications of a VPS"
 
 [[bin]]
 name = "hostrixd"
@@ -14,13 +14,18 @@ path = "src/main.rs"
 
 [dependencies]
 hostrix-core = { workspace = true }
-hostrix-api = { workspace = true }
-hostrix-runtime = { workspace = true }
+hostrix-config = { workspace = true }
+hostrix-events = { workspace = true }
+hostrix-scheduler = { workspace = true }
+hostrix-tasks = { workspace = true }
 
 clap = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

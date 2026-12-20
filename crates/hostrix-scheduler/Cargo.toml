@@ -6,10 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-scheduler: Cron/interval task scheduling"
+description = "HOSTRIX scheduler: Cron/interval task scheduling"
 
 [dependencies]
 hostrix-core = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+croner = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
 
 [lints]
 workspace = true
