@@ -540,3 +540,28 @@ async fn a_webhook_delivery_is_received_once() {
     assert!(s.deliveries().get(id).await.unwrap().is_none());
     assert!(s.deliveries().get("second").await.unwrap().is_some());
 }
+
+/// Many creating at once: each transaction collides with the others on the
+/// same tables; none fails for it (tried again, after a pause).
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn many_writing_at_once_all_succeed() {
+    let (_dir, _clock, s) = stores().await;
+    let writers: Vec<_> = (0..16)
+        .map(|writer| {
+            let s = s.clone();
+            tokio::spawn(async move {
+                for n in 0..15 {
+                    let name = format!("w{writer}-{n}");
+                    s.apps()
+                        .create(NewApp::new(&name))
+                        .await
+                        .unwrap_or_else(|e| panic!("{name}: {e} ({})", e.kind()));
+                }
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.await.unwrap();
+    }
+    assert_eq!(s.apps().list().await.unwrap().len(), 16 * 15);
+}

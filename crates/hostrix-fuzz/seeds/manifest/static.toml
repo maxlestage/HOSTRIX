@@ -1,0 +1,9 @@
+[app]
+stack = "static"
+
+[build]
+command = "npm run build"
+output = "dist"
+
+[health]
+path = "/up"

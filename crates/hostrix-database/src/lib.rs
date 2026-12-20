@@ -212,6 +212,33 @@ impl Database {
         &self.db
     }
 
+    /// Runs `f` in a transaction. Memoire runs it again at once when
+    /// another transaction changed the same table meanwhile, five times;
+    /// with many writing at once, that is not always enough: it is tried
+    /// again after a pause, longer each time and not the same for any two
+    /// callers, so that they stop colliding.
+    pub async fn transaction<T, F>(&self, mut f: F) -> memoire_orm::Result<T>
+    where
+        T: Send,
+        F: for<'t> FnMut(
+                &'t nuage::EmbeddedTransaction,
+            ) -> memoire_orm::BoxFuture<'t, memoire_orm::Result<T>>
+            + Send,
+    {
+        use memoire_orm::Database as _;
+        let mut pause = Duration::from_millis(2);
+        for _ in 0..CONFLICT_RETRIES {
+            match self.db.transaction(&mut f).await {
+                Err(e) if e.is_conflict() => {
+                    tokio::time::sleep(pause + jitter(pause)).await;
+                    pause = (pause * 2).min(Duration::from_millis(250));
+                }
+                outcome => return outcome,
+            }
+        }
+        self.db.transaction(&mut f).await
+    }
+
     /// Where the database is.
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -308,21 +335,54 @@ impl Database {
     }
 }
 
+/// How many times a transaction in conflict is tried again, after a pause
+/// (each try being itself up to five of Memoire's).
+const CONFLICT_RETRIES: u32 = 8;
+
+/// Up to `pause` more, different for each caller and each time.
+fn jitter(pause: Duration) -> Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    let fraction = hasher.finish() % 1000;
+    pause.mul_f64(fraction as f64 / 1000.0)
+}
+
 /// A Memoire error as a HOSTRIX error.
 pub fn db_error(e: memoire_orm::Error) -> HostrixError {
     use memoire_orm::Error as E;
     match e {
         E::NotFound => HostrixError::not_found("row", "the requested row"),
         E::UniqueViolation { .. } | E::TableExists(_) => HostrixError::Conflict(e.to_string()),
-        E::Conflict(_) | E::StaleRow { .. } => HostrixError::Conflict(e.to_string()),
+        // Other transactions kept changing the same table: busy, not wrong.
+        E::Conflict(_) => HostrixError::Unavailable(format!(
+            "the database is busy with other changes: try again ({e})"
+        )),
+        E::StaleRow { .. } => HostrixError::Conflict(e.to_string()),
         E::Validation(_) | E::Constraint(_) | E::UnexpectedNull { .. } => {
             HostrixError::invalid(e.to_string())
         }
         E::NoSuchTable(table) => HostrixError::not_found("table", table),
         E::Pool(_) => HostrixError::Unavailable(e.to_string()),
         E::Unsupported(_) => HostrixError::NotImplemented(e.to_string()),
+        other if is_disk_full(&other.to_string()) => HostrixError::StorageFull(format!(
+            "nothing can be written until room is made ({other})"
+        )),
         other => HostrixError::other(format!("database: {other}")),
     }
+}
+
+/// Whether the database says the disk is full (its errors carry the one of
+/// the system as text: ENOSPC, EDQUOT).
+fn is_disk_full(message: &str) -> bool {
+    message.contains("os error 28")
+        || message.contains("No space left on device")
+        || message.contains("os error 122")
+        || message.contains("Disk quota exceeded")
 }
 
 /// Reads the key file, or makes it with a new random key (readable by its owner only).
@@ -374,6 +434,17 @@ mod tests {
 
     use super::Database;
     use super::*;
+
+    #[test]
+    fn a_full_disk_is_said_so() {
+        for message in [
+            "Nuage DB storage: write-ahead log: No space left on device (os error 28)",
+            "pages: Disk quota exceeded (os error 122)",
+        ] {
+            assert!(is_disk_full(message), "{message}");
+        }
+        assert!(!is_disk_full("Nuage DB storage: checksum mismatch"));
+    }
 
     #[derive(Model, Debug, Clone, PartialEq)]
     #[memoire(table = "notes")]
@@ -470,7 +541,7 @@ mod tests {
         );
         assert_eq!(
             db_error(memoire_orm::Error::Conflict("x".into())).kind(),
-            ErrorKind::Conflict
+            ErrorKind::Unavailable
         );
         assert_eq!(
             db_error(memoire_orm::Error::Storage("disk".into())).kind(),

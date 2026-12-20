@@ -62,7 +62,20 @@ fn start(data: &Path, socket: &TcpListener, port: u16) -> Child {
     child
 }
 
-fn stop(mut child: Child) {
+/// Kills hostrixd when the test ends on a failure: nothing left running.
+struct Guard(Option<Child>);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn stop(mut guard: Guard) {
+    let mut child = guard.0.take().unwrap();
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
@@ -92,7 +105,7 @@ fn a_restart_refuses_no_client() {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = socket.local_addr().unwrap().port();
 
-    let first = start(dir.path(), &socket, port);
+    let first = Guard(Some(start(dir.path(), &socket, port)));
     // The proxy answers on the socket it was handed (it could not listen
     // on the port itself: the test holds it without sharing it).
     assert_eq!(get(port).unwrap(), "HTTP/1.1 404 Not Found");
@@ -121,7 +134,7 @@ fn a_restart_refuses_no_client() {
     std::thread::sleep(Duration::from_millis(300));
     stop(first);
     let between = answered.load(Ordering::SeqCst);
-    let second = start(dir.path(), &socket, port);
+    let second = Guard(Some(start(dir.path(), &socket, port)));
     // Answers from the second one.
     let since = Instant::now();
     while answered.load(Ordering::SeqCst) < between + 50 {

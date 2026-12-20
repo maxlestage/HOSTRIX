@@ -40,8 +40,11 @@ pub enum ErrorKind {
     LimitExceeded,
     /// The operation took longer than allowed.
     Timeout,
-    /// A dependency (GitHub, Docker, the disk…) is unavailable for now.
+    /// A dependency (GitHub, Docker…) is unavailable for now.
     Unavailable,
+    /// The disk of the server is full: nothing more can be written until
+    /// room is made.
+    StorageFull,
     /// The operation was cancelled.
     Cancelled,
     /// The feature is not implemented yet.
@@ -64,6 +67,7 @@ impl ErrorKind {
             ErrorKind::NotImplemented => 501,
             ErrorKind::Unavailable => 503,
             ErrorKind::Timeout => 504,
+            ErrorKind::StorageFull => 507,
             ErrorKind::Io | ErrorKind::Internal => 500,
         }
     }
@@ -72,7 +76,11 @@ impl ErrorKind {
     pub const fn is_retryable(self) -> bool {
         matches!(
             self,
-            ErrorKind::Unavailable | ErrorKind::Timeout | ErrorKind::LimitExceeded | ErrorKind::Io
+            ErrorKind::Unavailable
+                | ErrorKind::Timeout
+                | ErrorKind::LimitExceeded
+                | ErrorKind::Io
+                | ErrorKind::StorageFull
         )
     }
 
@@ -89,6 +97,7 @@ impl ErrorKind {
             ErrorKind::LimitExceeded => "limit_exceeded",
             ErrorKind::Timeout => "timeout",
             ErrorKind::Unavailable => "unavailable",
+            ErrorKind::StorageFull => "storage_full",
             ErrorKind::Cancelled => "cancelled",
             ErrorKind::NotImplemented => "not_implemented",
             ErrorKind::Internal => "internal",
@@ -140,6 +149,9 @@ pub enum HostrixError {
     /// A dependency is unavailable for now.
     #[error("unavailable: {0}")]
     Unavailable(String),
+    /// The disk of the server is full.
+    #[error("the disk of the server is full: {0}")]
+    StorageFull(String),
     /// The operation was cancelled.
     #[error("cancelled: {0}")]
     Cancelled(String),
@@ -187,6 +199,9 @@ impl HostrixError {
                 std::io::ErrorKind::PermissionDenied => ErrorKind::PermissionDenied,
                 std::io::ErrorKind::AlreadyExists => ErrorKind::Conflict,
                 std::io::ErrorKind::TimedOut => ErrorKind::Timeout,
+                std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => {
+                    ErrorKind::StorageFull
+                }
                 std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
                     ErrorKind::InvalidInput
                 }
@@ -201,6 +216,7 @@ impl HostrixError {
             HostrixError::LimitExceeded(_) => ErrorKind::LimitExceeded,
             HostrixError::Timeout(_) => ErrorKind::Timeout,
             HostrixError::Unavailable(_) => ErrorKind::Unavailable,
+            HostrixError::StorageFull(_) => ErrorKind::StorageFull,
             HostrixError::Cancelled(_) => ErrorKind::Cancelled,
             HostrixError::NotImplemented(_) => ErrorKind::NotImplemented,
             HostrixError::Other(_) => ErrorKind::Internal,
@@ -279,6 +295,13 @@ mod tests {
         assert_eq!(ErrorKind::Unavailable.http_status(), 503);
         assert_eq!(ErrorKind::PermissionDenied.code(), "permission_denied");
         assert!(!ErrorKind::InvalidInput.is_retryable());
+        assert_eq!(ErrorKind::StorageFull.http_status(), 507);
+        assert_eq!(ErrorKind::StorageFull.code(), "storage_full");
+        assert!(ErrorKind::StorageFull.is_retryable());
+        let full: HostrixError = std::io::Error::from(std::io::ErrorKind::StorageFull).into();
+        assert_eq!(full.kind(), ErrorKind::StorageFull);
+        let quota: HostrixError = std::io::Error::from(std::io::ErrorKind::QuotaExceeded).into();
+        assert_eq!(quota.kind(), ErrorKind::StorageFull);
     }
 
     #[test]

@@ -1,0 +1,32 @@
+
+[app]
+stack = "rust"
+mode = "native"
+root = "services/api"
+
+[build]
+command = "cargo build --release --locked"
+output = "target/release/api"
+memory_mib = 4096
+timeout_secs = 1800
+env = { RUSTFLAGS = "-C target-cpu=native" }
+
+[run]
+command = "./target/release/api --port $PORT"
+port = 8080
+instances = 2
+memory_mib = 512
+cpu_millis = 500
+
+[health]
+path = "/health"
+interval_secs = 10
+timeout_secs = 3
+grace_secs = 30
+
+[deploy]
+branch = "release/2.0"
+auto = true
+
+[env]
+RUST_LOG = "info"

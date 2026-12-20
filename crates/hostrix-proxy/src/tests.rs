@@ -856,3 +856,75 @@ mod https {
         running.served.await.unwrap();
     }
 }
+
+/// A load: clients many at once, each sending request after request; and
+/// more of them than the proxy takes at once. Every request answered, by
+/// both instances in turn, none slow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn under_load_every_request_is_answered() {
+    let one = instance("one").await;
+    let two = instance("two").await;
+    let running = proxy(HttpProxy::with_limits(Limits {
+        // Fewer than the clients: the others wait their turn, none refused.
+        max_connections: 48,
+        ..Limits::default()
+    }))
+    .await;
+    running
+        .proxy
+        .set_route(route("shop.example.com", &[one, two]))
+        .await
+        .unwrap();
+
+    const CLIENTS: usize = 64;
+    const EACH: usize = 60;
+    let started = std::time::Instant::now();
+    let clients: Vec<_> = (0..CLIENTS)
+        .map(|client| {
+            let addr = running.addr;
+            tokio::spawn(async move {
+                let mut latencies = Vec::with_capacity(EACH);
+                let mut by = [0usize; 2];
+                for n in 0..EACH {
+                    let sent = std::time::Instant::now();
+                    let (status, headers, body) =
+                        get(addr, "shop.example.com", &format!("/item/{client}/{n}")).await;
+                    latencies.push(sent.elapsed());
+                    assert_eq!(status, 200, "{body}");
+                    assert!(
+                        body.ends_with(&format!("/item/{client}/{n} hop=false")),
+                        "{body}"
+                    );
+                    match headers["x-instance"].to_str().unwrap() {
+                        "one" => by[0] += 1,
+                        _ => by[1] += 1,
+                    }
+                }
+                (latencies, by)
+            })
+        })
+        .collect();
+    let mut latencies = Vec::new();
+    let mut by = [0usize; 2];
+    for client in clients {
+        let (some, counts) = client.await.unwrap();
+        latencies.extend(some);
+        by[0] += counts[0];
+        by[1] += counts[1];
+    }
+    let elapsed = started.elapsed();
+    latencies.sort();
+    let p99 = latencies[latencies.len() * 99 / 100];
+    let total = CLIENTS * EACH;
+    assert_eq!(latencies.len(), total);
+    // Both instances took their share.
+    assert!(by[0] > total / 3 && by[1] > total / 3, "{by:?}");
+    // Bounds loose enough for a busy machine, tight enough to catch a stall.
+    assert!(p99 < Duration::from_secs(2), "p99 {p99:?}");
+    let rate = total as f64 / elapsed.as_secs_f64();
+    assert!(rate > 200.0, "{rate:.0} requests a second");
+    eprintln!("{total} requests in {elapsed:?}: {rate:.0}/s, p99 {p99:?}");
+
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}

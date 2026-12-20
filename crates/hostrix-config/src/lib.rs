@@ -24,6 +24,17 @@ use serde::{Deserialize, Serialize};
 /// The prefix of the environment variables read.
 pub const ENV_PREFIX: &str = "HOSTRIX_";
 
+/// The variables of `hostrixd` that are not settings: the file to read
+/// (`HOSTRIX_CONFIG`), the password given to `--create-owner`.
+pub const NOT_SETTINGS: [&str; 2] = ["HOSTRIX_CONFIG", "HOSTRIX_OWNER_PASSWORD"];
+
+/// The settings among `vars`: `HOSTRIX_*`, but [`NOT_SETTINGS`].
+pub fn settings_vars(vars: impl IntoIterator<Item = (String, String)>) -> BTreeMap<String, String> {
+    vars.into_iter()
+        .filter(|(k, _)| k.starts_with(ENV_PREFIX) && !NOT_SETTINGS.contains(&k.as_str()))
+        .collect()
+}
+
 /// Every setting of HOSTRIX.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -637,10 +648,7 @@ impl HostrixConfig {
     /// Reads `path` (when it exists), then the `HOSTRIX_*` variables of the process,
     /// then validates.
     pub fn load(path: Option<&Path>) -> HostrixResult<Self> {
-        let vars: BTreeMap<String, String> = std::env::vars()
-            .filter(|(k, _)| k.starts_with(ENV_PREFIX))
-            .collect();
-        Self::load_with(path, &vars)
+        Self::load_with(path, &settings_vars(std::env::vars()))
     }
 
     /// Like [`HostrixConfig::load`], with the variables given.
@@ -1194,6 +1202,25 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("5 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn the_file_and_the_owner_password_are_not_settings() {
+        let vars = settings_vars([
+            (
+                "HOSTRIX_CONFIG".to_owned(),
+                "/etc/hostrix/hostrix.toml".to_owned(),
+            ),
+            ("HOSTRIX_OWNER_PASSWORD".to_owned(), "secret".to_owned()),
+            (
+                "HOSTRIX_API__LISTEN".to_owned(),
+                "127.0.0.1:9000".to_owned(),
+            ),
+            ("PATH".to_owned(), "/usr/bin".to_owned()),
+        ]);
+        assert_eq!(vars.keys().collect::<Vec<_>>(), ["HOSTRIX_API__LISTEN"]);
+        let config = HostrixConfig::load_with(None, &vars).unwrap();
+        assert_eq!(config.api.listen.port(), 9000);
     }
 
     #[test]

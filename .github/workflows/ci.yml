@@ -9,6 +9,9 @@
 #   Debian 13 and Ubuntu 26.04 containers (scripts/test-install.sh);
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
+# - fuzz: the manifests, the webhooks and the API given anything, a minute
+#   each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the seeds of
+#   crates/hostrix-fuzz; an input that breaks one is kept as an artifact;
 # - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
 #   site in Chromium at phone and desktop widths (no horizontal scrolling, no
 #   console error); then the static export for GitHub Pages, through Chromium too;
@@ -78,9 +81,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: nftables (the firewall's rules are tried in a network namespace)
         run: sudo apt-get install -y -qq nftables || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables; }
+      - name: User namespaces (the failure tests give hostrixd a small disk of its own)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo test --workspace --locked
         env:
           NFT_REQUIRED: "1"
+          FAILURES_REQUIRED: "1"
       - run: cargo build --release --locked -p hostrixd -p hostrix-agent
       - name: Dashboard (Egui, WebAssembly)
         run: |
@@ -113,6 +119,36 @@ jobs:
         run: cargo audit
       - name: Advisories, licenses, sources, bans
         run: cargo deny --locked check --hide-inclusion-graph
+
+  fuzz:
+    name: Fuzzing (manifests, webhooks, API)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Nightly Rust (libFuzzer needs it)
+        run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: fuzz
+      - name: A minute each, from the seeds
+        working-directory: fuzz
+        run: |
+          for target in manifest webhook api; do
+            mkdir -p "corpus/$target"
+            cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
+            # The target said: a cargo-fuzz built for musl would take musl.
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \
+              -- -max_total_time=60 -rss_limit_mb=4096
+          done
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          retention-days: 30
 
   test:
     name: Site (check, format, tests, browser)
@@ -179,10 +215,11 @@ jobs:
 
   merge:
     name: Merge into master
-    needs: [rust, dependencies, test]
+    needs: [rust, dependencies, fuzz, test]
     if: >-
       always() && github.event_name == 'push' && github.ref_name != 'master' &&
       needs.rust.result == 'success' && needs.dependencies.result == 'success' &&
+      needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,19 @@
+[app]
+root = "../outside"
+[build]
+command = "   "
+output = "/abs"
+memory_mib = 1
+[run]
+port = 80
+instances = 0
+[health]
+path = "health"
+interval_secs = 2
+timeout_secs = 5
+[deploy]
+branch = "bad..name"
+[env]
+PORT = "1"
+HOSTRIX_TOKEN = "x"
+"1BAD" = "x"

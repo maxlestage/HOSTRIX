@@ -166,8 +166,8 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 19 · Sécurité avancée et tests de production
 - [x] 19.1 Audit des dépendances (`cargo audit`, `cargo deny`) dans la CI
-- [ ] 19.2 Tests de charge, tests de pannes (coupure, disque plein, crash)
-- [ ] 19.3 Fuzzing des entrées (webhooks, manifeste, API)
+- [x] 19.2 Tests de charge, tests de pannes (coupure, disque plein, crash)
+- [x] 19.3 Fuzzing des entrées (webhooks, manifeste, API)
 
 ### Phase 20 · HOSTRIX 1.0
 - [ ] 20.1 Documentation complète (FR, EN, ES)
