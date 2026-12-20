@@ -29,6 +29,7 @@ use hostrix_core::prelude::*;
 pub use memoire_orm;
 pub mod migrations;
 pub mod models;
+pub mod stores;
 use nuage::{Embedded, Encryption, EngineOptions};
 
 /// How to open the database.

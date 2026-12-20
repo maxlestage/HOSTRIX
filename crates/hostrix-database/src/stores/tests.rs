@@ -1,0 +1,511 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::DatabaseOptions;
+use hostrix_core::clock::ManualClock;
+
+const COMMIT: &str = "0123456789abcdef0123456789ABCDEF01234567";
+
+async fn stores() -> (tempfile::TempDir, ManualClock, Stores) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    crate::migrations::migrate(&db).await.unwrap();
+    let clock = ManualClock::default();
+    let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+    (dir, clock, stores)
+}
+
+fn artifact(build: BuildId) -> Artifact {
+    Artifact {
+        build,
+        location: "/var/lib/hostrix/artifacts/x".into(),
+        sha256: "ab".repeat(32),
+        mode: ExecutionMode::Native,
+        start_command: Some("./server".into()),
+    }
+}
+
+#[test]
+fn names_hosts_commits_and_emails_are_checked() {
+    for good in ["shop", "a", "my-app-2", &"a".repeat(40)] {
+        assert!(check_app_name(good).is_ok(), "{good}");
+    }
+    for bad in [
+        "",
+        "Shop",
+        "-shop",
+        "shop-",
+        "sh op",
+        "shop_1",
+        &"a".repeat(41),
+    ] {
+        assert!(check_app_name(bad).is_err(), "{bad}");
+    }
+    assert!(check_repository("acme/shop.rs").is_ok());
+    for bad in ["acme", "/shop", "acme/", "acme/..", "a/b/c", "acme/sh op"] {
+        assert!(check_repository(bad).is_err(), "{bad}");
+    }
+    assert_eq!(
+        normalize_hostname("Shop.Example.COM.").unwrap(),
+        "shop.example.com"
+    );
+    for bad in [
+        "localhost",
+        "-a.com",
+        "a..com",
+        "a_b.com",
+        "shop.example.com/x",
+    ] {
+        assert!(normalize_hostname(bad).is_err(), "{bad}");
+    }
+    assert_eq!(normalize_commit(COMMIT).unwrap(), COMMIT.to_lowercase());
+    assert!(normalize_commit("abc123").is_err());
+    assert_eq!(
+        normalize_email(" Max@Example.com ").unwrap(),
+        "max@example.com"
+    );
+    for bad in ["max", "max@local", "@example.com", "m ax@example.com"] {
+        assert!(normalize_email(bad).is_err(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_comes_with_its_production_environment() {
+    let (_dir, _clock, s) = stores().await;
+    let app = s
+        .apps()
+        .create(NewApp::new("shop").repository("acme/shop"))
+        .await
+        .unwrap();
+    assert_eq!(s.apps().by_name("shop").await.unwrap(), app);
+    assert_eq!(s.apps().get(app.id).await.unwrap().branch, "main");
+    let envs = s.environments().of_app(app.id).await.unwrap();
+    assert_eq!(envs.len(), 1);
+    assert_eq!(envs[0].name, "production");
+    assert_eq!(
+        s.apps().by_repository("acme/shop").await.unwrap(),
+        std::slice::from_ref(&app)
+    );
+
+    let dup = s.apps().create(NewApp::new("shop")).await.unwrap_err();
+    assert_eq!(dup.kind(), ErrorKind::Conflict);
+    // The failed creation left no environment behind.
+    assert_eq!(s.apps().list().await.unwrap().len(), 1);
+    let bad = s.apps().create(NewApp::new("Shop")).await.unwrap_err();
+    assert_eq!(bad.kind(), ErrorKind::InvalidInput);
+    let bad = s
+        .apps()
+        .create(NewApp::new("blog").repository("nope"))
+        .await
+        .unwrap_err();
+    assert_eq!(bad.kind(), ErrorKind::InvalidInput);
+    let missing = s.apps().by_name("blog").await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn apps_are_listed_updated_and_deleted() {
+    let (_dir, clock, s) = stores().await;
+    let blog = s.apps().create(NewApp::new("blog")).await.unwrap();
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let names: Vec<_> = s
+        .apps()
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(names, ["blog", "shop"]);
+
+    clock.advance(std::time::Duration::from_secs(300));
+    let mut renamed = shop.clone();
+    renamed.name = "store".into();
+    renamed.stack = Some(Stack::Rust);
+    let renamed = s.apps().update(renamed).await.unwrap();
+    assert!(renamed.updated_at > shop.updated_at);
+    assert_eq!(
+        s.apps().by_name("store").await.unwrap().stack,
+        Some(Stack::Rust)
+    );
+    let mut taken = renamed.clone();
+    taken.name = "blog".into();
+    assert_eq!(
+        s.apps().update(taken).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+
+    let env = s.environments().production(blog.id).await.unwrap();
+    s.domains().add(env.id, "blog.example.com").await.unwrap();
+    s.apps().delete(blog.id).await.unwrap();
+    assert_eq!(
+        s.apps().get(blog.id).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert!(s.environments().of_app(blog.id).await.unwrap().is_empty());
+    assert!(s.domains().of_app(blog.id).await.unwrap().is_empty());
+    assert_eq!(
+        s.apps().delete(blog.id).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+async fn environments_are_named_once_per_app() {
+    let (_dir, _clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let staging = s.environments().create(app.id, "staging").await.unwrap();
+    assert_eq!(
+        s.environments().named(app.id, "staging").await.unwrap(),
+        staging
+    );
+    let dup = s
+        .environments()
+        .create(app.id, "staging")
+        .await
+        .unwrap_err();
+    assert_eq!(dup.kind(), ErrorKind::Conflict);
+    let bad = s
+        .environments()
+        .create(app.id, "Pre prod")
+        .await
+        .unwrap_err();
+    assert_eq!(bad.kind(), ErrorKind::InvalidInput);
+    let orphan = s
+        .environments()
+        .create(AppId::new(), "staging")
+        .await
+        .unwrap_err();
+    assert_eq!(orphan.kind(), ErrorKind::NotFound);
+    let names: Vec<_> = s
+        .environments()
+        .of_app(app.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["production", "staging"]);
+}
+
+#[tokio::test]
+async fn a_deployment_goes_from_build_to_release() {
+    let (_dir, clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let env = s.environments().production(app.id).await.unwrap();
+
+    let d = s
+        .deployments()
+        .create(env.id, COMMIT, Trigger::Push, None)
+        .await
+        .unwrap();
+    assert_eq!((d.status, d.step, d.app), (RunStatus::Queued, 0, app.id));
+    assert_eq!(d.commit, COMMIT.to_lowercase());
+    assert_eq!(
+        s.deployments().unfinished().await.unwrap(),
+        std::slice::from_ref(&d)
+    );
+
+    let build = s.builds().create(app.id, COMMIT).await.unwrap();
+    s.deployments().set_build(d.id, build.id).await.unwrap();
+    let running = s.deployments().step(d.id, 7).await.unwrap();
+    assert_eq!((running.status, running.step), (RunStatus::Running, 7));
+    assert_eq!(
+        s.deployments().step(d.id, 20).await.unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+
+    // No release from a build that did not succeed.
+    let config = serde_json::json!({ "port": 8080 });
+    let early = s
+        .releases()
+        .create(env.id, build.id, &config)
+        .await
+        .unwrap_err();
+    assert_eq!(early.kind(), ErrorKind::Conflict);
+
+    let started = s.builds().start(build.id).await.unwrap();
+    assert_eq!(started.status, RunStatus::Running);
+    assert_eq!(
+        s.builds().start(build.id).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    clock.advance(std::time::Duration::from_secs(90));
+    let built = s
+        .builds()
+        .finish(build.id, Ok(&artifact(build.id)))
+        .await
+        .unwrap();
+    assert_eq!(built.status, RunStatus::Succeeded);
+    assert_eq!(
+        built.artifact_sha256.as_deref(),
+        Some("ab".repeat(32).as_str())
+    );
+    assert!(built.finished_at > built.started_at);
+    assert_eq!(
+        s.builds()
+            .succeeded_for(app.id, COMMIT)
+            .await
+            .unwrap()
+            .map(|b| b.id),
+        Some(build.id)
+    );
+
+    let v1 = s
+        .releases()
+        .create(env.id, build.id, &config)
+        .await
+        .unwrap();
+    let v2 = s
+        .releases()
+        .create(env.id, build.id, &config)
+        .await
+        .unwrap();
+    assert_eq!((v1.version, v2.version), (1, 2));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&v1.config).unwrap(),
+        config
+    );
+    let staging = s.environments().create(app.id, "staging").await.unwrap();
+    let other = s
+        .releases()
+        .create(staging.id, build.id, &config)
+        .await
+        .unwrap();
+    assert_eq!(other.version, 1, "numbered per environment");
+    let versions: Vec<_> = s
+        .releases()
+        .of_environment(env.id, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.version)
+        .collect();
+    assert_eq!(versions, [2, 1]);
+
+    s.environments()
+        .set_current_release(env.id, v2.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        s.environments().get(env.id).await.unwrap().current_release,
+        Some(v2.id)
+    );
+    let done = s
+        .deployments()
+        .finish(d.id, RunStatus::Succeeded, Some(v2.id), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (done.status, done.release, done.build),
+        (RunStatus::Succeeded, Some(v2.id), Some(build.id))
+    );
+    assert!(done.finished_at.is_some());
+    let again = s
+        .deployments()
+        .finish(d.id, RunStatus::Failed, None, Some("x"))
+        .await;
+    assert_eq!(again.unwrap_err().kind(), ErrorKind::Conflict);
+    assert!(s.deployments().unfinished().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn failed_builds_and_recent_deployments() {
+    let (_dir, clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let env = s.environments().production(app.id).await.unwrap();
+    let build = s.builds().create(app.id, COMMIT).await.unwrap();
+    let failed = s
+        .builds()
+        .finish(build.id, Err("cargo: error[E0308]"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (failed.status, failed.error.as_deref()),
+        (RunStatus::Failed, Some("cargo: error[E0308]"))
+    );
+    assert!(
+        s.builds()
+            .succeeded_for(app.id, COMMIT)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        s.builds().create(app.id, "main").await.unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        clock.advance(std::time::Duration::from_secs(1));
+        let d = s
+            .deployments()
+            .create(env.id, COMMIT, Trigger::Manual, None)
+            .await
+            .unwrap();
+        ids.push(d.id);
+    }
+    let recent: Vec<_> = s
+        .deployments()
+        .recent(app.id, 3)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(recent, [ids[3], ids[2], ids[1]]);
+    let cancelled = s
+        .deployments()
+        .finish(ids[0], RunStatus::Cancelled, None, None)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    let not_an_end = s
+        .deployments()
+        .finish(ids[1], RunStatus::Running, None, None)
+        .await;
+    assert_eq!(not_an_end.unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert_eq!(s.deployments().unfinished().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn domains_are_unique_and_case_insensitive() {
+    let (_dir, clock, s) = stores().await;
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let blog = s.apps().create(NewApp::new("blog")).await.unwrap();
+    let shop_env = s.environments().production(shop.id).await.unwrap();
+    let blog_env = s.environments().production(blog.id).await.unwrap();
+
+    let d = s
+        .domains()
+        .add(shop_env.id, "Shop.Example.com")
+        .await
+        .unwrap();
+    assert_eq!(
+        (d.hostname.as_str(), d.verified, d.tls),
+        ("shop.example.com", false, TlsStatus::None)
+    );
+    let taken = s
+        .domains()
+        .add(blog_env.id, "SHOP.example.com")
+        .await
+        .unwrap_err();
+    assert_eq!(taken.kind(), ErrorKind::Conflict);
+    assert_eq!(
+        s.domains()
+            .by_hostname("shop.EXAMPLE.com")
+            .await
+            .unwrap()
+            .id,
+        d.id
+    );
+
+    let expires = clock.now() + chrono::Duration::days(90);
+    let active = s
+        .domains()
+        .set_status(d.id, true, TlsStatus::Active, Some(expires))
+        .await
+        .unwrap();
+    assert_eq!(
+        (active.verified, active.tls, active.tls_expires_at),
+        (true, TlsStatus::Active, Some(expires))
+    );
+    assert_eq!(s.domains().of_app(shop.id).await.unwrap(), [active]);
+
+    s.domains().remove(d.id).await.unwrap();
+    assert_eq!(
+        s.domains().remove(d.id).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    s.domains()
+        .add(blog_env.id, "shop.example.com")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn users_by_email_and_the_last_owner_is_kept() {
+    let (_dir, _clock, s) = stores().await;
+    let hash = || "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string();
+    let max = s
+        .users()
+        .create("Max@Example.com", " Max ", Role::Owner, hash())
+        .await
+        .unwrap();
+    assert_eq!(
+        (max.email.as_str(), max.name.as_str()),
+        ("max@example.com", "Max")
+    );
+    assert_eq!(
+        s.users().by_email("MAX@example.COM").await.unwrap().id,
+        max.id
+    );
+    let dup = s
+        .users()
+        .create("max@example.com", "Other", Role::Viewer, hash())
+        .await
+        .unwrap_err();
+    assert_eq!(dup.kind(), ErrorKind::Conflict);
+    let plain = s
+        .users()
+        .create("eve@example.com", "Eve", Role::Viewer, "hunter2".into())
+        .await;
+    assert_eq!(plain.unwrap_err().kind(), ErrorKind::InvalidInput);
+
+    let mut demoted = max.clone();
+    demoted.role = Role::Admin;
+    assert_eq!(
+        s.users().update(demoted.clone()).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    let mut disabled = max.clone();
+    disabled.disabled = true;
+    assert_eq!(
+        s.users().update(disabled).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+
+    s.users()
+        .create("ana@example.com", "Ana", Role::Owner, hash())
+        .await
+        .unwrap();
+    assert_eq!(s.users().active_owners().await.unwrap(), 2);
+    assert_eq!(s.users().update(demoted).await.unwrap().role, Role::Admin);
+    assert_eq!(s.users().active_owners().await.unwrap(), 1);
+    let emails: Vec<_> = s
+        .users()
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|u| u.email)
+        .collect();
+    assert_eq!(emails, ["ana@example.com", "max@example.com"]);
+}
+
+#[tokio::test]
+async fn concurrent_releases_get_distinct_versions() {
+    let (_dir, _clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let env = s.environments().production(app.id).await.unwrap();
+    let build = s.builds().create(app.id, COMMIT).await.unwrap();
+    s.builds()
+        .finish(build.id, Ok(&artifact(build.id)))
+        .await
+        .unwrap();
+    let config = serde_json::json!({});
+    let runs = (0..6).map(|_| {
+        let s = s.clone();
+        let config = config.clone();
+        tokio::spawn(async move { s.releases().create(env.id, build.id, &config).await })
+    });
+    let mut versions = Vec::new();
+    for run in runs.collect::<Vec<_>>() {
+        versions.push(run.await.unwrap().unwrap().version);
+    }
+    versions.sort_unstable();
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6]);
+}
