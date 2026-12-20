@@ -363,3 +363,207 @@ fn durations_read_well() {
     assert_eq!(human(2_345), "2.3 s");
     assert_eq!(human(65_000), "1 min 05 s");
 }
+
+mod queue {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use hostrix_core::id::{AppId, BuildId};
+    use tokio::sync::Semaphore;
+
+    use crate::queue::finished;
+    use crate::*;
+
+    fn report(status: BuildStatus) -> BuildReport {
+        BuildReport {
+            status,
+            steps: Vec::new(),
+            duration_ms: 0,
+            error: (status != BuildStatus::Succeeded).then(|| "stopped".to_owned()),
+            values: BTreeMap::new(),
+        }
+    }
+
+    /// A build that waits for a permit of `gate`, or for its cancellation.
+    fn gated(
+        gate: Arc<Semaphore>,
+    ) -> impl FnOnce(Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = BuildReport> + Send>>
+    {
+        move |cancel: Cancel| {
+            Box::pin(async move {
+                tokio::select! {
+                    permit = gate.acquire_owned() => {
+                        permit.unwrap().forget();
+                        report(BuildStatus::Succeeded)
+                    }
+                    () = cancel.cancelled() => report(BuildStatus::Cancelled),
+                }
+            })
+        }
+    }
+
+    /// Waits (2 s at most) until `condition` holds.
+    async fn until(condition: impl Fn() -> bool) {
+        for _ in 0..400 {
+            if condition() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the queue never reached the expected state");
+    }
+
+    #[tokio::test]
+    async fn at_most_max_parallel_builds_run_in_order() {
+        let queue = BuildQueue::new(2);
+        let gate = Arc::new(Semaphore::new(0));
+        let builds: Vec<BuildId> = (0..4).map(|_| BuildId::new()).collect();
+        let mut watchers = Vec::new();
+        for build in &builds {
+            watchers.push(
+                queue
+                    .submit(*build, AppId::new(), gated(gate.clone()))
+                    .unwrap(),
+            );
+        }
+        until(|| queue.running().len() == 2).await;
+        assert_eq!(queue.queued(), &builds[2..]);
+        assert_eq!(queue.state(builds[0]), Some(BuildState::Running));
+        assert_eq!(
+            queue.state(builds[2]),
+            Some(BuildState::Queued { position: 1 })
+        );
+        assert_eq!(
+            queue.state(builds[3]),
+            Some(BuildState::Queued { position: 2 })
+        );
+
+        gate.add_permits(1);
+        until(|| queue.state(builds[3]) == Some(BuildState::Queued { position: 1 })).await;
+        assert_eq!(queue.running().len(), 2, "the next one started");
+
+        gate.add_permits(3);
+        for rx in watchers {
+            assert_eq!(
+                finished(rx).await,
+                BuildState::Finished {
+                    status: BuildStatus::Succeeded,
+                    note: None
+                }
+            );
+        }
+        assert!(queue.running().is_empty() && queue.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_waiting_or_running_build_can_be_cancelled() {
+        let queue = BuildQueue::new(1);
+        let gate = Arc::new(Semaphore::new(0));
+        let (running, waiting) = (BuildId::new(), BuildId::new());
+        let first = queue
+            .submit(running, AppId::new(), gated(gate.clone()))
+            .unwrap();
+        let second = queue
+            .submit(waiting, AppId::new(), gated(gate.clone()))
+            .unwrap();
+        until(|| queue.state(running) == Some(BuildState::Running)).await;
+
+        assert!(queue.cancel(waiting));
+        assert_eq!(
+            finished(second).await,
+            BuildState::Finished {
+                status: BuildStatus::Cancelled,
+                note: Some("cancelled while waiting".into())
+            }
+        );
+        assert!(queue.cancel(running));
+        let BuildState::Finished { status, .. } = finished(first).await else {
+            unreachable!()
+        };
+        assert_eq!(status, BuildStatus::Cancelled);
+        assert!(!queue.cancel(BuildId::new()), "unknown");
+        assert!(!queue.cancel(waiting), "already over");
+    }
+
+    #[tokio::test]
+    async fn a_newer_build_supersedes_the_waiting_one_of_the_same_app() {
+        let queue = BuildQueue::new(1);
+        let gate = Arc::new(Semaphore::new(0));
+        let app = AppId::new();
+        let (a, b, c) = (BuildId::new(), BuildId::new(), BuildId::new());
+        let first = queue.submit(a, app, gated(gate.clone())).unwrap();
+        until(|| queue.state(a) == Some(BuildState::Running)).await;
+        let second = queue.submit(b, app, gated(gate.clone())).unwrap();
+        let third = queue.submit(c, app, gated(gate.clone())).unwrap();
+        assert_eq!(
+            finished(second).await,
+            BuildState::Finished {
+                status: BuildStatus::Cancelled,
+                note: Some(format!("superseded by the build {c}"))
+            }
+        );
+        assert_eq!(
+            queue.state(a),
+            Some(BuildState::Running),
+            "the running build goes on"
+        );
+        assert_eq!(queue.queued(), [c]);
+        gate.add_permits(2);
+        assert!(matches!(
+            finished(first).await,
+            BuildState::Finished {
+                status: BuildStatus::Succeeded,
+                ..
+            }
+        ));
+        assert!(matches!(
+            finished(third).await,
+            BuildState::Finished {
+                status: BuildStatus::Succeeded,
+                ..
+            }
+        ));
+        assert!(
+            queue.submit(a, app, gated(gate.clone())).is_err(),
+            "a build is asked for once"
+        );
+    }
+
+    #[tokio::test]
+    async fn more_room_starts_more_builds_and_a_crash_frees_its_slot() {
+        let queue = BuildQueue::new(1);
+        let gate = Arc::new(Semaphore::new(0));
+        for _ in 0..3 {
+            queue
+                .submit(BuildId::new(), AppId::new(), gated(gate.clone()))
+                .unwrap();
+        }
+        until(|| queue.running().len() == 1).await;
+        queue.set_max_parallel(3);
+        until(|| queue.running().len() == 3).await;
+        gate.add_permits(3);
+
+        let crash = BuildId::new();
+        let rx = queue
+            .submit(crash, AppId::new(), |_cancel| async move { panic!("boom") })
+            .unwrap();
+        let BuildState::Finished { status, note } = finished(rx).await else {
+            unreachable!()
+        };
+        assert_eq!(status, BuildStatus::Failed);
+        assert!(note.unwrap().contains("crashed"));
+        let after = queue
+            .submit(BuildId::new(), AppId::new(), |_cancel| async {
+                report(BuildStatus::Succeeded)
+            })
+            .unwrap();
+        assert!(matches!(
+            finished(after).await,
+            BuildState::Finished {
+                status: BuildStatus::Succeeded,
+                ..
+            }
+        ));
+    }
+}
