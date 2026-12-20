@@ -159,7 +159,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 ## Version 1.0 — Production autonome et sécurisée
 
 ### Phase 18 · Installation VPS et Firewall
-- [ ] 18.1 Script d'installation en une commande (Debian 13, Ubuntu 26.04 LTS)
+- [x] 18.1 Script d'installation en une commande (Debian 13, Ubuntu 26.04 LTS)
 - [ ] 18.2 `hostrix-firewall` : nftables, ports 22/80/443, protection SSH
 - [ ] 18.3 `hostrix-agent` : mise à jour de HOSTRIX lui-même, sans interruption
 - [ ] 18.4 ⏸ Test sur un vrai VPS OVHcloud (quand le VPS sera pris)
