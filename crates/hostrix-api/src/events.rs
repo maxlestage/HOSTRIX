@@ -245,6 +245,8 @@ async fn stream(
 
 /// Adds the routes of the events.
 pub fn routes(app: &mut App) {
-    app.post("/v1/events/ticket", ticket);
-    app.get("/v1/events", events);
+    app.post("/v1/events/ticket", ticket)
+        .doc(crate::openapi::operation("POST", "/v1/events/ticket"));
+    app.get("/v1/events", events)
+        .doc(crate::openapi::operation("GET", "/v1/events"));
 }

@@ -279,9 +279,14 @@ async fn delete_app(req: Request) -> Result<Response, ApiError> {
 
 /// Adds the routes of the applications.
 pub fn routes(app: &mut App) {
-    app.get("/v1/apps", list_apps);
-    app.post("/v1/apps", create_app);
-    app.get("/v1/apps/:id", get_app);
-    app.patch("/v1/apps/:id", change_app);
-    app.delete("/v1/apps/:id", delete_app);
+    app.get("/v1/apps", list_apps)
+        .doc(crate::openapi::operation("GET", "/v1/apps"));
+    app.post("/v1/apps", create_app)
+        .doc(crate::openapi::operation("POST", "/v1/apps"));
+    app.get("/v1/apps/:id", get_app)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id"));
+    app.patch("/v1/apps/:id", change_app)
+        .doc(crate::openapi::operation("PATCH", "/v1/apps/:id"));
+    app.delete("/v1/apps/:id", delete_app)
+        .doc(crate::openapi::operation("DELETE", "/v1/apps/:id"));
 }

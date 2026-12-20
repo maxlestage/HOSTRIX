@@ -977,3 +977,358 @@ mod live {
         }
     }
 }
+
+mod documented {
+    use super::*;
+
+    fn template(path: &str) -> String {
+        path.split('/')
+            .map(|part| match part.strip_prefix(':') {
+                Some(name) => format!("{{{name}}}"),
+                None => part.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    async fn document() -> (tempfile::TempDir, Value) {
+        let (dir, _clock, client) = client().await;
+        let res = client.get(openapi::PATH).await;
+        assert_eq!(res.status(), 200);
+        (dir, res.json())
+    }
+
+    /// Checks `value` against a JSON Schema of the document (the parts the
+    /// API uses: `$ref`, `allOf`, `type`, `enum`, `const`, `required`,
+    /// `properties`, `items`).
+    fn validate(doc: &Value, schema: &Value, value: &Value, at: &str) -> Result<(), String> {
+        if let Some(reference) = schema["$ref"].as_str() {
+            let name = reference.trim_start_matches("#/components/schemas/");
+            let target = &doc["components"]["schemas"][name];
+            if target.is_null() {
+                return Err(format!("{at}: {reference} does not exist"));
+            }
+            return validate(doc, target, value, at);
+        }
+        for part in schema["allOf"].as_array().into_iter().flatten() {
+            validate(doc, part, value, at)?;
+        }
+        if let Some(expected) = schema.get("const")
+            && expected != value
+        {
+            return Err(format!("{at}: {value} is not {expected}"));
+        }
+        if let Some(options) = schema["enum"].as_array()
+            && !options.contains(value)
+        {
+            return Err(format!("{at}: {value} is not one of {options:?}"));
+        }
+        let types: Vec<&str> = match &schema["type"] {
+            Value::String(t) => vec![t.as_str()],
+            Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let fits = |t: &str| match t {
+            "null" => value.is_null(),
+            "string" => value.is_string(),
+            "integer" => value.is_i64() || value.is_u64(),
+            "number" => value.is_number(),
+            "boolean" => value.is_boolean(),
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            _ => false,
+        };
+        if !types.is_empty() && !types.iter().any(|t| fits(t)) {
+            return Err(format!("{at}: {value} is not {types:?}"));
+        }
+        if let Some(object) = value.as_object() {
+            for key in schema["required"].as_array().into_iter().flatten() {
+                let key = key.as_str().unwrap_or_default();
+                if !object.contains_key(key) {
+                    return Err(format!("{at}: `{key}` is missing"));
+                }
+            }
+            if let Some(properties) = schema["properties"].as_object() {
+                for (key, property) in properties {
+                    if let Some(v) = object.get(key) {
+                        validate(doc, property, v, &format!("{at}.{key}"))?;
+                    }
+                }
+            }
+        }
+        if let (Some(items), Some(list)) = (schema.get("items"), value.as_array()) {
+            for (i, item) in list.iter().enumerate() {
+                validate(doc, items, item, &format!("{at}[{i}]"))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn every_route_is_documented_with_who_may_call_it() {
+        let (_dir, doc) = document().await;
+        assert!(doc["openapi"].as_str().unwrap().starts_with("3.1"));
+        assert_eq!(doc["info"]["version"], API_VERSION);
+        let mut ids = std::collections::BTreeSet::new();
+        for spec in ROUTES.iter().filter(|r| r.path != openapi::PATH) {
+            let name = format!("{} {}", spec.method, spec.path);
+            let op = &doc["paths"][template(spec.path)][spec.method.to_lowercase()];
+            assert!(op.is_object(), "{name} is not documented");
+            assert!(op["summary"].is_string(), "{name} has no summary");
+            assert!(op["tags"][0].is_string(), "{name} has no tag");
+            assert!(
+                ids.insert(op["operationId"].as_str().unwrap().to_string()),
+                "{name}: operationId taken"
+            );
+            let responses = op["responses"].as_object().unwrap();
+            assert!(
+                responses.keys().any(|s| s.starts_with('2') || s == "101"),
+                "{name} has no success"
+            );
+            assert!(
+                responses.contains_key("429") && responses.contains_key("default"),
+                "{name}"
+            );
+            match spec.access {
+                Access::Public => assert_eq!(op["security"], serde_json::json!([]), "{name}"),
+                Access::Signed => {
+                    assert!(op.get("security").is_none(), "{name}");
+                    assert!(responses.contains_key("401"), "{name}");
+                }
+                Access::Needs(permission) => {
+                    assert!(op.get("security").is_none(), "{name}");
+                    assert_eq!(op["x-hostrix-permission"], permission.name(), "{name}");
+                    assert!(responses.contains_key("403"), "{name}");
+                }
+            }
+        }
+        // And nothing is documented that is not served.
+        for (path, item) in doc["paths"].as_object().unwrap() {
+            for method in item.as_object().unwrap().keys() {
+                assert!(
+                    ROUTES
+                        .iter()
+                        .any(|r| template(r.path) == *path && r.method.to_lowercase() == *method),
+                    "{method} {path} is documented but not in ROUTES"
+                );
+            }
+        }
+        assert_eq!(doc["security"], serde_json::json!([{ "bearer": [] }]));
+    }
+
+    #[tokio::test]
+    async fn every_reference_resolves() {
+        fn walk(doc: &Value, value: &Value, found: &mut usize) {
+            match value {
+                Value::Object(map) => {
+                    if let Some(Value::String(reference)) = map.get("$ref") {
+                        let name = reference.trim_start_matches("#/components/schemas/");
+                        assert!(
+                            doc["components"]["schemas"][name].is_object(),
+                            "{reference}"
+                        );
+                        *found += 1;
+                    }
+                    map.values().for_each(|v| walk(doc, v, found));
+                }
+                Value::Array(list) => list.iter().for_each(|v| walk(doc, v, found)),
+                _ => {}
+            }
+        }
+        let (_dir, doc) = document().await;
+        let mut found = 0;
+        walk(&doc, &doc, &mut found);
+        assert!(found > 50, "{found}");
+    }
+
+    #[tokio::test]
+    async fn real_answers_match_the_document() {
+        let (_dir, client, sessions) = client_with_every_role().await;
+        let doc: Value = client.get(openapi::PATH).await.json();
+        let (viewer, owner) = (sessions[0].1.clone(), sessions[3].1.clone());
+        let check = |method: &'static str, route: &'static str, status: u16, body: Value| {
+            let op = &doc["paths"][template(route)][method.to_lowercase()];
+            let answer = &op["responses"][status.to_string()];
+            assert!(
+                answer.is_object(),
+                "{method} {route}: {status} is not documented"
+            );
+            let content = &answer["content"];
+            let media = if status >= 400 {
+                "application/problem+json"
+            } else {
+                "application/json"
+            };
+            if let Some(schema) = content[media]["schema"].as_object() {
+                let schema = Value::Object(schema.clone());
+                if let Err(e) = validate(&doc, &schema, &body, "body") {
+                    panic!("{method} {route} {status}: {e}\n{body:#}");
+                }
+            } else {
+                assert!(content.is_null() || status == 204, "{method} {route}");
+            }
+            body
+        };
+        macro_rules! call {
+            ($method:literal, $route:literal, $uri:expr, $auth:expr, $body:expr) => {{
+                let m: paquets::vitesse::http::Method = $method.parse().unwrap();
+                let mut req = client.request(m, &$uri);
+                if let Some(auth) = $auth {
+                    req = req.header("authorization", auth);
+                }
+                if let Some(body) = $body {
+                    req = req.json(&body);
+                }
+                let res = req.await;
+                let status = res.status().as_u16();
+                let body = if status == 204 {
+                    Value::Null
+                } else {
+                    res.json::<Value>()
+                };
+                check($method, $route, status, body)
+            }};
+        }
+        let none: Option<Value> = None;
+        let me = Some(owner.as_str());
+        call!("GET", "/health", "/health", None::<&str>, none.clone());
+        call!("GET", "/v1/info", "/v1/info", None::<&str>, none.clone());
+        call!("GET", "/v1/me", "/v1/me", None::<&str>, none.clone());
+        call!("GET", "/v1/me", "/v1/me", me, none.clone());
+        call!("GET", "/v1/users", "/v1/users", me, none.clone());
+        call!(
+            "GET",
+            "/v1/users",
+            "/v1/users",
+            Some(viewer.as_str()),
+            none.clone()
+        );
+        call!(
+            "POST",
+            "/v1/tokens",
+            "/v1/tokens",
+            me,
+            Some(serde_json::json!({ "name": "ci" }))
+        );
+        call!("GET", "/v1/tokens", "/v1/tokens", me, none.clone());
+        call!(
+            "POST",
+            "/v1/me/totp/setup",
+            "/v1/me/totp/setup",
+            me,
+            Some(serde_json::json!({}))
+        );
+        let app = call!(
+            "POST",
+            "/v1/apps",
+            "/v1/apps",
+            me,
+            Some(serde_json::json!({ "name": "shop", "repository": "max/shop" }))
+        );
+        call!(
+            "POST",
+            "/v1/apps",
+            "/v1/apps",
+            me,
+            Some(serde_json::json!({ "name": "shop" }))
+        );
+        call!(
+            "POST",
+            "/v1/apps",
+            "/v1/apps",
+            me,
+            Some(serde_json::json!({}))
+        );
+        call!("GET", "/v1/apps", "/v1/apps", me, none.clone());
+        let id = app["id"].as_str().unwrap().to_string();
+        call!(
+            "GET",
+            "/v1/apps/:id",
+            format!("/v1/apps/{id}"),
+            me,
+            none.clone()
+        );
+        call!("GET", "/v1/apps/:id", "/v1/apps/nothing", me, none.clone());
+        call!(
+            "PATCH",
+            "/v1/apps/:id",
+            "/v1/apps/shop",
+            me,
+            Some(serde_json::json!({ "mode": "native" }))
+        );
+        call!(
+            "POST",
+            "/v1/events/ticket",
+            "/v1/events/ticket",
+            me,
+            Some(serde_json::json!({}))
+        );
+        call!("GET", "/v1/audit", "/v1/audit?limit=5", me, none.clone());
+        call!(
+            "DELETE",
+            "/v1/apps/:id",
+            "/v1/apps/shop?confirm=shop",
+            me,
+            none.clone()
+        );
+        call!(
+            "POST",
+            "/v1/auth/sign-in",
+            "/v1/auth/sign-in",
+            None::<&str>,
+            Some(serde_json::json!({ "email": "owner@example.com", "password": PASSWORD }))
+        );
+        call!(
+            "POST",
+            "/v1/auth/sign-in",
+            "/v1/auth/sign-in",
+            None::<&str>,
+            Some(
+                serde_json::json!({ "email": "owner@example.com", "password": "not the password" })
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn the_check_of_answers_catches_mistakes() {
+        let (_dir, doc) = document().await;
+        let user = serde_json::json!({ "$ref": "#/components/schemas/User" });
+        let good = serde_json::json!({
+            "id": "usr_1", "email": "a@b.c", "name": "A", "role": "admin",
+            "created_at": "2026-01-01T00:00:00Z"
+        });
+        assert!(validate(&doc, &user, &good, "body").is_ok());
+        let mut missing = good.clone();
+        missing.as_object_mut().unwrap().remove("email");
+        assert!(
+            validate(&doc, &user, &missing, "body")
+                .unwrap_err()
+                .contains("`email` is missing")
+        );
+        let mut role = good.clone();
+        role["role"] = "king".into();
+        assert!(
+            validate(&doc, &user, &role, "body")
+                .unwrap_err()
+                .contains("body.role")
+        );
+        let mut kind = good;
+        kind["name"] = 3.into();
+        assert!(validate(&doc, &user, &kind, "body").is_err());
+    }
+
+    #[tokio::test]
+    async fn the_document_in_the_repository_is_up_to_date() {
+        let (_dir, doc) = document().await;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/openapi.json");
+        let fresh = format!("{}\n", serde_json::to_string_pretty(&doc).unwrap());
+        if std::env::var_os("HOSTRIX_UPDATE_OPENAPI").is_some() {
+            std::fs::write(&path, &fresh).unwrap();
+        }
+        let kept = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            kept == fresh,
+            "docs/openapi.json is not up to date: run `HOSTRIX_UPDATE_OPENAPI=1 cargo test -p hostrix-api`"
+        );
+    }
+}

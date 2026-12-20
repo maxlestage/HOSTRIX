@@ -64,6 +64,7 @@ pub const VERSION_HEADER: &str = "hostrix-api-version";
 pub mod apps;
 pub mod auth;
 pub mod events;
+pub mod openapi;
 pub mod users;
 
 pub use hostrix_permissions::Permission;
@@ -102,6 +103,7 @@ const fn route(method: &'static str, path: &'static str, access: Access) -> Rout
 pub const ROUTES: &[RouteSpec] = &[
     route("GET", "/health", Access::Public),
     route("GET", "/v1/info", Access::Public),
+    route("GET", "/v1/openapi.json", Access::Public),
     route("POST", "/v1/auth/sign-in", Access::Public),
     route("POST", "/v1/auth/sign-out", Access::Signed),
     route("GET", "/v1/me", Access::Signed),
@@ -145,6 +147,12 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id",
         Access::Needs(Permission::DeleteApps),
     ),
+    route(
+        "POST",
+        "/v1/events/ticket",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route("GET", "/v1/events", Access::Needs(Permission::ViewApps)),
 ];
 
 /// What the handlers share.
@@ -395,12 +403,15 @@ pub fn app(state: ApiState) -> App {
             res.headers_mut().insert(VERSION_HEADER, value);
         }
     });
-    app.get("/health", health);
-    app.get("/v1/info", info);
+    app.get("/health", health)
+        .doc(crate::openapi::operation("GET", "/health"));
+    app.get("/v1/info", info)
+        .doc(crate::openapi::operation("GET", "/v1/info"));
     auth::routes(&mut app);
     users::routes(&mut app);
     apps::routes(&mut app);
     events::routes(&mut app);
+    openapi::serve(&mut app);
     app.fallback(not_found);
     app
 }

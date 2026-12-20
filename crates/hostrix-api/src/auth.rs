@@ -347,14 +347,24 @@ async fn recovery_codes(req: Request) -> Result<Json<serde_json::Value>, ApiErro
 
 /// Adds the routes.
 pub fn routes(app: &mut App) {
-    app.post("/v1/auth/sign-in", sign_in);
-    app.post("/v1/auth/sign-out", sign_out);
-    app.get("/v1/me", me);
-    app.get("/v1/tokens", list_tokens);
-    app.post("/v1/tokens", create_token);
-    app.delete("/v1/tokens/:id", revoke_token);
-    app.post("/v1/me/totp/setup", totp_setup);
-    app.post("/v1/me/totp/enable", totp_enable);
-    app.post("/v1/me/totp/disable", totp_disable);
-    app.post("/v1/me/recovery-codes", recovery_codes);
+    app.post("/v1/auth/sign-in", sign_in)
+        .doc(crate::openapi::operation("POST", "/v1/auth/sign-in"));
+    app.post("/v1/auth/sign-out", sign_out)
+        .doc(crate::openapi::operation("POST", "/v1/auth/sign-out"));
+    app.get("/v1/me", me)
+        .doc(crate::openapi::operation("GET", "/v1/me"));
+    app.get("/v1/tokens", list_tokens)
+        .doc(crate::openapi::operation("GET", "/v1/tokens"));
+    app.post("/v1/tokens", create_token)
+        .doc(crate::openapi::operation("POST", "/v1/tokens"));
+    app.delete("/v1/tokens/:id", revoke_token)
+        .doc(crate::openapi::operation("DELETE", "/v1/tokens/:id"));
+    app.post("/v1/me/totp/setup", totp_setup)
+        .doc(crate::openapi::operation("POST", "/v1/me/totp/setup"));
+    app.post("/v1/me/totp/enable", totp_enable)
+        .doc(crate::openapi::operation("POST", "/v1/me/totp/enable"));
+    app.post("/v1/me/totp/disable", totp_disable)
+        .doc(crate::openapi::operation("POST", "/v1/me/totp/disable"));
+    app.post("/v1/me/recovery-codes", recovery_codes)
+        .doc(crate::openapi::operation("POST", "/v1/me/recovery-codes"));
 }

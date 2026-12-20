@@ -1,0 +1,606 @@
+//! The OpenAPI 3.1 document of the API, served at `GET /v1/openapi.json`.
+//!
+//! Every route of [`ROUTES`](crate::ROUTES) is described here, in one place:
+//! who may call it comes from that table (public, signed, or a permission,
+//! written as `x-hostrix-permission` and `x-hostrix-minimum-role`), so the
+//! document cannot say otherwise than the code. The tests check that every
+//! route is documented, that real answers match their schemas, and that
+//! `docs/openapi.json` in the repository is up to date.
+
+use hostrix_permissions::Permission;
+use paquets::vitesse::openapi::{OpenApi, Operation};
+use paquets::vitesse::{App, Json, Request};
+use serde_json::{Value, json};
+
+use crate::{API_VERSION, Access, ROUTES};
+
+/// Where the document is served.
+pub const PATH: &str = "/v1/openapi.json";
+
+fn schema(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/schemas/{name}") })
+}
+
+fn list_of(name: &str) -> Value {
+    json!({ "type": "array", "items": schema(name) })
+}
+
+fn id(prefix: &str) -> Value {
+    json!({ "type": "string", "description": format!("An identifier starting with `{prefix}_`.") })
+}
+
+fn nullable(kind: &str) -> Value {
+    json!({ "type": [kind, "null"] })
+}
+
+const DATE: &str = "date-time";
+
+fn date() -> Value {
+    json!({ "type": "string", "format": DATE })
+}
+
+fn nullable_date() -> Value {
+    json!({ "type": ["string", "null"], "format": DATE })
+}
+
+fn object(required: &[&str], properties: Value) -> Value {
+    json!({ "type": "object", "required": required, "properties": properties })
+}
+
+/// The shared schemas.
+fn schemas(spec: OpenApi) -> OpenApi {
+    let roles = json!({ "type": "string", "enum": ["viewer", "developer", "admin", "owner"] });
+    spec.schema(
+        "Problem",
+        json!({
+            "type": "object",
+            "description": "An error, as Problem Details (RFC 9457).",
+            "required": ["title", "status", "code"],
+            "properties": {
+                "type": { "type": "string" },
+                "title": { "type": "string" },
+                "status": { "type": "integer" },
+                "detail": { "type": "string" },
+                "instance": { "type": "string" },
+                "code": { "type": "string", "description": "A stable name of the error (`not_found`, `totp_required`…)." },
+                "retryable": { "type": "boolean", "description": "Whether the same request may succeed later." }
+            }
+        }),
+    )
+    .schema(
+        "Health",
+        object(
+            &["status", "database"],
+            json!({
+                "status": { "type": "string", "enum": ["ok", "degraded"] },
+                "database": { "type": "string" }
+            }),
+        ),
+    )
+    .schema(
+        "Info",
+        object(
+            &["name", "version", "api", "started_at", "uptime_secs", "public_url"],
+            json!({
+                "name": { "const": "HOSTRIX" },
+                "version": { "type": "string" },
+                "api": object(&["version", "supported"], json!({
+                    "version": { "type": "string" },
+                    "supported": { "type": "array", "items": { "type": "string" } }
+                })),
+                "started_at": date(),
+                "uptime_secs": { "type": "integer" },
+                "public_url": nullable("string")
+            }),
+        ),
+    )
+    .schema(
+        "User",
+        object(
+            &["id", "email", "name", "role", "created_at"],
+            json!({
+                "id": id("usr"),
+                "email": { "type": "string" },
+                "name": { "type": "string" },
+                "role": roles,
+                "created_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "SignedIn",
+        object(
+            &["token", "session", "user"],
+            json!({
+                "token": { "type": "string", "description": "The session token, shown only now." },
+                "session": object(&["id", "expires_at"], json!({ "id": id("ses"), "expires_at": date() })),
+                "user": schema("User")
+            }),
+        ),
+    )
+    .schema(
+        "Me",
+        object(
+            &["user", "via"],
+            json!({
+                "user": schema("User"),
+                "via": { "type": "string", "enum": ["session", "token"] }
+            }),
+        ),
+    )
+    .schema(
+        "Token",
+        object(
+            &["id", "name", "prefix", "created_at", "last_used_at", "expires_at"],
+            json!({
+                "id": id("tok"),
+                "name": { "type": "string" },
+                "prefix": { "type": "string" },
+                "created_at": date(),
+                "last_used_at": nullable_date(),
+                "expires_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "CreatedToken",
+        json!({ "allOf": [
+            schema("Token"),
+            object(&["token"], json!({ "token": { "type": "string", "description": "The token, shown only now." } }))
+        ]}),
+    )
+    .schema(
+        "TotpSetup",
+        object(
+            &["secret", "uri"],
+            json!({
+                "secret": { "type": "string", "description": "In base32." },
+                "uri": { "type": "string", "description": "An `otpauth://` address, for a QR code." }
+            }),
+        ),
+    )
+    .schema(
+        "RecoveryCodes",
+        object(
+            &["recovery_codes"],
+            json!({ "recovery_codes": { "type": "array", "items": { "type": "string" } } }),
+        ),
+    )
+    .schema(
+        "AuditEntry",
+        object(
+            &["seq", "at", "actor", "action", "target", "app", "details", "ip", "hash"],
+            json!({
+                "seq": { "type": "integer" },
+                "at": date(),
+                "actor": { "type": "object", "description": "`{\"user\": id}`, `{\"system\": name}` or `{\"webhook\": name}`." },
+                "action": { "type": "string" },
+                "target": nullable("string"),
+                "app": nullable("string"),
+                "details": {},
+                "ip": nullable("string"),
+                "hash": { "type": "string", "description": "SHA-256 chained to the previous entry." }
+            }),
+        ),
+    )
+    .schema(
+        "App",
+        object(
+            &["id", "name", "repository", "branch", "stack", "mode", "auto_deploy", "created_by", "created_at", "updated_at"],
+            json!({
+                "id": id("app"),
+                "name": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$" },
+                "repository": nullable("string"),
+                "branch": { "type": "string" },
+                "stack": nullable("string"),
+                "mode": { "enum": ["native", "container", null] },
+                "auto_deploy": { "type": "boolean" },
+                "created_by": nullable("string"),
+                "created_at": date(),
+                "updated_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "Environment",
+        object(
+            &["id", "name", "current_release"],
+            json!({ "id": id("env"), "name": { "type": "string" }, "current_release": nullable("string") }),
+        ),
+    )
+    .schema(
+        "Domain",
+        object(
+            &["id", "hostname", "environment", "verified", "tls", "tls_expires_at"],
+            json!({
+                "id": id("dom"),
+                "hostname": { "type": "string" },
+                "environment": { "type": "string" },
+                "verified": { "type": "boolean" },
+                "tls": { "type": "string" },
+                "tls_expires_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "AppDetail",
+        json!({ "allOf": [
+            schema("App"),
+            object(&["environments", "domains"], json!({
+                "environments": list_of("Environment"),
+                "domains": list_of("Domain")
+            }))
+        ]}),
+    )
+    .schema(
+        "Ticket",
+        object(
+            &["ticket", "expires_in"],
+            json!({ "ticket": { "type": "string" }, "expires_in": { "type": "integer" } }),
+        ),
+    )
+    .schema(
+        "Event",
+        json!({
+            "type": "object",
+            "description": "A message of the WebSocket. The other fields depend on `type`.",
+            "required": ["type"],
+            "properties": {
+                "id": id("evt"),
+                "at": date(),
+                "app": nullable("string"),
+                "type": { "type": "string", "enum": hostrix_core::prelude::EventKind::NAMES.iter().copied().chain(["missed"]).collect::<Vec<_>>() }
+            }
+        }),
+    )
+}
+
+/// The description of the API.
+pub fn spec() -> OpenApi {
+    schemas(
+        OpenApi::new("HOSTRIX API", API_VERSION)
+            .description(
+                "The API of HOSTRIX, the self-hosted deployment platform. Requests are signed \
+                 with `Authorization: Bearer <token>`: a session (`hxs_…`) or an API token \
+                 (`hxt_…`). Errors are Problem Details (RFC 9457) with a stable `code`.",
+            )
+            .tag("system", "The state of the installation")
+            .tag("auth", "Sessions, two-factor authentication and API tokens")
+            .tag("users", "Users and the audit log")
+            .tag("apps", "Applications")
+            .tag("events", "Live events")
+            .security_scheme(
+                "bearer",
+                json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
+            )
+            .security("bearer"),
+    )
+}
+
+fn body(required: &[&str], properties: Value) -> Value {
+    let mut value = object(required, properties);
+    value["additionalProperties"] = Value::Bool(false);
+    value
+}
+
+/// The description of one route, with who may call it from [`ROUTES`].
+///
+/// # Panics
+///
+/// When the route is not in [`ROUTES`]: every route says who may call it.
+pub fn operation(method: &str, path: &str) -> Operation {
+    let Some(spec) = ROUTES.iter().find(|r| r.method == method && r.path == path) else {
+        panic!("{method} {path} is not in ROUTES");
+    };
+    let op = describe(method, path).response_json(
+        429,
+        "Too many requests: wait for `Retry-After`",
+        schema("Problem"),
+    );
+    match spec.access {
+        Access::Public => op.public(),
+        Access::Signed => op.response_json(
+            401,
+            "Not signed, or the credential is no longer valid",
+            schema("Problem"),
+        ),
+        Access::Needs(permission) => with_permission(op, permission),
+    }
+}
+
+fn with_permission(op: Operation, permission: Permission) -> Operation {
+    op.response_json(
+        401,
+        "Not signed, or the credential is no longer valid",
+        schema("Problem"),
+    )
+    .response_json(403, "The role does not allow it", schema("Problem"))
+    .extend(json!({
+        "x-hostrix-permission": permission.name(),
+        "x-hostrix-minimum-role": permission.minimum_role(),
+    }))
+}
+
+fn describe(method: &str, path: &str) -> Operation {
+    let op = Operation::new();
+    let created = |op: Operation, what: &str, name: &str| op.response_json(201, what, schema(name));
+    let ok = |op: Operation, what: &str, value: Value| op.response_json(200, what, value);
+    let invalid = |op: Operation| {
+        op.response_json(400, "The body or the query is not valid", schema("Problem"))
+    };
+    let missing = |op: Operation| op.response_json(404, "Not found", schema("Problem"));
+    let app_id = |op: Operation| {
+        op.path_param(
+            "id",
+            "The application: its id or its name",
+            json!({ "type": "string" }),
+        )
+    };
+    match (method, path) {
+        ("GET", "/health") => ok(
+            op.summary("Whether HOSTRIX answers").tag("system").operation_id("health"),
+            "It answers",
+            schema("Health"),
+        )
+        .response_json(503, "The database does not answer", schema("Health")),
+        ("GET", "/v1/info") => ok(
+            op.summary("The version and the uptime").tag("system").operation_id("info"),
+            "The installation",
+            schema("Info"),
+        ),
+        ("POST", "/v1/auth/sign-in") => invalid(created(
+            op.summary("Opens a session")
+                .description(
+                    "With two-factor authentication and no `code`, the answer is a `401` whose \
+                     `code` is `totp_required`. Repeated failures lock the account or the \
+                     address for a while (`429` with `Retry-After`).",
+                )
+                .tag("auth")
+                .operation_id("signIn")
+                .body(body(&["email", "password"], json!({
+                    "email": { "type": "string" },
+                    "password": { "type": "string" },
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." }
+                }))),
+            "The session",
+            "SignedIn",
+        ))
+        .response_json(401, "Wrong credentials, or a code is needed", schema("Problem")),
+        ("POST", "/v1/auth/sign-out") => op
+            .summary("Ends the session that signs the request")
+            .tag("auth")
+            .operation_id("signOut")
+            .response(204, "Ended")
+            .response_json(400, "Signed with an API token: revoke it instead", schema("Problem")),
+        ("GET", "/v1/me") => ok(
+            op.summary("Who signs the request").tag("auth").operation_id("me"),
+            "The user and the credential",
+            schema("Me"),
+        ),
+        ("POST", "/v1/me/totp/setup") => ok(
+            op.summary("Starts two-factor authentication: a new secret")
+                .tag("auth")
+                .operation_id("totpSetup"),
+            "The secret, to enter in an authenticator app",
+            schema("TotpSetup"),
+        ),
+        ("POST", "/v1/me/totp/enable") => invalid(ok(
+            op.summary("Turns two-factor authentication on")
+                .tag("auth")
+                .operation_id("totpEnable")
+                .body(body(&["secret", "code"], json!({
+                    "secret": { "type": "string" },
+                    "code": { "type": "string" }
+                }))),
+            "On: the recovery codes, shown only now",
+            schema("RecoveryCodes"),
+        )),
+        ("POST", "/v1/me/totp/disable") => invalid(
+            op.summary("Turns two-factor authentication off")
+                .tag("auth")
+                .operation_id("totpDisable")
+                .body(body(&["password"], json!({ "password": { "type": "string" } })))
+                .response(204, "Off"),
+        ),
+        ("POST", "/v1/me/recovery-codes") => invalid(ok(
+            op.summary("New recovery codes; the old ones stop working")
+                .tag("auth")
+                .operation_id("recoveryCodes")
+                .body(body(&["password"], json!({ "password": { "type": "string" } }))),
+            "The codes, shown only now",
+            schema("RecoveryCodes"),
+        )),
+        ("GET", "/v1/tokens") => ok(
+            op.summary("One's API tokens").tag("auth").operation_id("listTokens"),
+            "The tokens still valid, newest first",
+            list_of("Token"),
+        ),
+        ("POST", "/v1/tokens") => invalid(created(
+            op.summary("Makes an API token")
+                .tag("auth")
+                .operation_id("createToken")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "maxLength": 80 },
+                    "valid_for_days": { "type": "integer", "minimum": 1 }
+                }))),
+            "The token, shown only now",
+            "CreatedToken",
+        ))
+        .response_json(409, "A token of this name already exists", schema("Problem")),
+        ("DELETE", "/v1/tokens/:id") => missing(
+            op.summary("Revokes an API token")
+                .tag("auth")
+                .operation_id("revokeToken")
+                .path_param("id", "The token", id("tok"))
+                .response(204, "Revoked"),
+        ),
+        ("GET", "/v1/users") => ok(
+            op.summary("Every user").tag("users").operation_id("listUsers"),
+            "The users",
+            list_of("User"),
+        ),
+        ("POST", "/v1/users") => invalid(created(
+            op.summary("Makes a user")
+                .description("Nobody makes a user above their own role.")
+                .tag("users")
+                .operation_id("createUser")
+                .body(body(&["email", "name", "role", "password"], json!({
+                    "email": { "type": "string" },
+                    "name": { "type": "string" },
+                    "role": { "type": "string", "enum": ["viewer", "developer", "admin", "owner"] },
+                    "password": { "type": "string", "minLength": 12 }
+                }))),
+            "The user",
+            "User",
+        ))
+        .response_json(409, "This e-mail address is taken", schema("Problem")),
+        ("PATCH", "/v1/users/:id") => missing(invalid(ok(
+            op.summary("Changes a user")
+                .description("Disabling a user ends their sessions at once.")
+                .tag("users")
+                .operation_id("changeUser")
+                .path_param("id", "The user", id("usr"))
+                .body(body(&[], json!({
+                    "name": { "type": "string" },
+                    "role": { "type": "string", "enum": ["viewer", "developer", "admin", "owner"] },
+                    "disabled": { "type": "boolean" }
+                }))),
+            "The user",
+            schema("User"),
+        ))),
+        ("GET", "/v1/audit") => invalid(ok(
+            op.summary("The audit log, newest first")
+                .tag("users")
+                .operation_id("listAudit")
+                .query("limit", "At most this many entries (1 to 500, 100 by default)", json!({ "type": "integer" }))
+                .query("before", "Entries before this sequence number", json!({ "type": "integer" }))
+                .query("app", "One application", id("app"))
+                .query("action", "Actions starting with this (`app.`)", json!({ "type": "string" }))
+                .query("user", "One user", id("usr")),
+            "The entries",
+            list_of("AuditEntry"),
+        )),
+        ("GET", "/v1/apps") => ok(
+            op.summary("Every application, by name").tag("apps").operation_id("listApps"),
+            "The applications",
+            list_of("App"),
+        ),
+        ("POST", "/v1/apps") => invalid(created(
+            op.summary("Makes an application and its production environment")
+                .tag("apps")
+                .operation_id("createApp")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string" },
+                    "repository": { "type": "string", "description": "`owner/name` on GitHub." },
+                    "branch": { "type": "string", "default": "main" },
+                    "auto_deploy": { "type": "boolean", "default": true }
+                }))),
+            "The application (its address is in `Location`)",
+            "App",
+        ))
+        .response_json(409, "An application of this name exists", schema("Problem")),
+        ("GET", "/v1/apps/:id") => missing(ok(
+            app_id(op.summary("One application").tag("apps").operation_id("getApp")),
+            "The application, its environments and domains",
+            schema("AppDetail"),
+        )),
+        ("PATCH", "/v1/apps/:id") => missing(invalid(ok(
+            app_id(
+                op.summary("Changes an application")
+                    .description("`null` clears the repository or the mode.")
+                    .tag("apps")
+                    .operation_id("changeApp")
+                    .body(body(&[], json!({
+                        "name": { "type": "string" },
+                        "repository": nullable("string"),
+                        "branch": { "type": "string" },
+                        "auto_deploy": { "type": "boolean" },
+                        "mode": { "enum": ["native", "container", null] }
+                    }))),
+            ),
+            "The application",
+            schema("App"),
+        )))
+        .response_json(409, "An application of this name exists", schema("Problem")),
+        ("DELETE", "/v1/apps/:id") => missing(invalid(
+            app_id(
+                op.summary("Deletes an application")
+                    .description(
+                        "Its environments and domains go with it; its builds, releases and \
+                         deployments stay, for the audit.",
+                    )
+                    .tag("apps")
+                    .operation_id("deleteApp")
+                    .query_required("confirm", "The name of the application, repeated", json!({ "type": "string" })),
+            )
+            .response(204, "Deleted"),
+        )),
+        ("POST", "/v1/events/ticket") => created(
+            op.summary("A ticket to open the WebSocket from a browser")
+                .description("It works once, within `expires_in` seconds.")
+                .tag("events")
+                .operation_id("eventsTicket"),
+            "The ticket",
+            "Ticket",
+        ),
+        ("GET", "/v1/events") => missing(invalid(
+            op.summary("The live events (WebSocket)")
+                .description(
+                    "Each message is an `Event` in JSON. A page of another site is refused \
+                     (`Origin`). The credential is checked again every minute; the socket \
+                     closes with `4401` when it no longer gives access.",
+                )
+                .tag("events")
+                .operation_id("events")
+                .query("app", "One application: its id or its name", json!({ "type": "string" }))
+                .query("kinds", "Event types, comma-separated", json!({ "type": "string" }))
+                .query("replay", "Send the last events kept first", json!({ "type": "boolean" }))
+                .query("ticket", "A ticket, instead of the `Authorization` header", json!({ "type": "string" }))
+                .response(101, "Switching to the WebSocket protocol")
+                .response_json(426, "Not a WebSocket handshake", schema("Problem"))
+                .extend(json!({ "x-hostrix-messages": schema("Event") })),
+        )),
+        _ => op,
+    }
+}
+
+/// The document of the routes of `app`, as served: errors are
+/// `application/problem+json`, and any other error is the `default` answer.
+pub fn document(app: &App) -> Value {
+    let mut doc = app.openapi_document(&spec());
+    let problem = json!({
+        "description": "An error",
+        "content": { "application/problem+json": { "schema": schema("Problem") } }
+    });
+    let operations = doc["paths"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|paths| paths.values_mut())
+        .filter_map(Value::as_object_mut)
+        .flat_map(|item| item.values_mut());
+    for op in operations {
+        let Some(responses) = op["responses"].as_object_mut() else {
+            continue;
+        };
+        for (status, answer) in responses.iter_mut() {
+            if status.as_str() >= "400"
+                && let Some(content) = answer["content"].as_object_mut()
+                && let Some(json) = content.remove("application/json")
+            {
+                content.insert("application/problem+json".into(), json);
+            }
+        }
+        responses.insert("default".into(), problem.clone());
+    }
+    doc
+}
+
+/// Serves the document of the routes added so far, built once.
+pub fn serve(app: &mut App) {
+    let doc = document(app);
+    app.get(PATH, move |_req: Request| {
+        let doc = doc.clone();
+        async move { Json(doc) }
+    })
+    .doc(Operation::new().hidden());
+}
