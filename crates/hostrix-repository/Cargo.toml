@@ -12,6 +12,7 @@ description = "HOSTRIX repositories: the cache of fetched repositories, its clea
 hostrix-core = { workspace = true }
 hostrix-git = { workspace = true }
 hostrix-github = { workspace = true }
+hostrix-manifest = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 tokio = { workspace = true }

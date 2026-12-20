@@ -312,3 +312,34 @@ async fn the_github_app_hands_out_the_tokens() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn the_manifest_is_read_from_the_cached_repository() {
+    let mut origin = origin();
+    let plain = origin.commits[2].clone();
+    let with = origin.commit(
+        "hostrix.toml",
+        "[run]\nport = 3000\n[deploy]\nbranch = \"main\"\n",
+    );
+    let broken = origin.commit("hostrix.toml", "[run]\nprot = 3000\n");
+    let dir = tempfile::tempdir().unwrap();
+    let (cache, _) = cache(dir.path());
+    assert_eq!(
+        cache.manifest("acme/shop", &with).await.unwrap_err().kind(),
+        ErrorKind::NotFound,
+        "nothing fetched yet"
+    );
+
+    let request = FetchRequest::branch(&origin.url, "main").with_depth(0);
+    cache
+        .checkout("acme/shop", request, dir.path().join("b1"))
+        .await
+        .unwrap();
+    let manifest = cache.manifest("acme/shop", &with).await.unwrap().unwrap();
+    assert_eq!(manifest.run.port, Some(3000));
+    assert_eq!(manifest.deploy.branch.as_deref(), Some("main"));
+    assert_eq!(cache.manifest("acme/shop", &plain).await.unwrap(), None);
+    let error = cache.manifest("acme/shop", &broken).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("prot"), "{error}");
+}
