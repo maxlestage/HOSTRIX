@@ -597,3 +597,86 @@ async fn a_destination_that_fails_is_said() {
         ErrorKind::Config
     );
 }
+
+#[tokio::test]
+async fn a_server_that_lost_everything_comes_back_from_a_backup() {
+    let w = world().await;
+    let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));
+    let all = backups(&w, vec![folder.clone()], 3);
+    let report = all.run(&w.database).await.unwrap();
+
+    // The disk is lost: database, volumes, snapshots.
+    w.database.close().unwrap();
+    for gone in ["db", "volumes", "snapshots"] {
+        std::fs::remove_dir_all(w.dir.path().join(gone)).unwrap();
+    }
+    let fresh = backups(&w, vec![folder], 3);
+    let mut options = DatabaseOptions::new(w.dir.path().join("db"), w.dir.path().join("key"));
+    options.sync = false;
+    let restored = fresh.restore_full(&report.name, options).await.unwrap();
+    assert_eq!(restored.volumes, 1);
+    assert_eq!(
+        std::fs::read_to_string(w.storage.path(w.app, "data").unwrap().join("orders")).unwrap(),
+        "order 1"
+    );
+    let mut o = DatabaseOptions::new(w.dir.path().join("db"), w.dir.path().join("key"));
+    o.sync = false;
+    let stores = Stores::new(
+        Arc::new(Database::open(o).unwrap()),
+        Arc::new(ManualClock::default()),
+    );
+    assert_eq!(stores.apps().get(w.app).await.unwrap().name, "shop");
+
+    // Into a database that is not empty: refused.
+    let mut o = DatabaseOptions::new(w.dir.path().join("db"), w.dir.path().join("key"));
+    o.sync = false;
+    assert_eq!(
+        fresh
+            .restore_full(&report.name, o)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Conflict
+    );
+}
+
+#[tokio::test]
+async fn each_backup_is_proved_to_restore() {
+    let w = world().await;
+    let second = w.storage.ensure(w.app, "uploads").unwrap();
+    std::fs::write(second.join("a"), "1").unwrap();
+    std::fs::write(second.join("b"), "2").unwrap();
+    let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));
+    let key_file = w.dir.path().join("key");
+    let options: DrillOptions = Arc::new(move |dir: &Path| DatabaseOptions::new(dir, &key_file));
+    let all = backups(&w, vec![folder], 3).with_drill(Arc::clone(&options));
+    let report = all.run(&w.database).await.unwrap();
+    let drill = all.drill(&report.name, options.as_ref()).await.unwrap();
+    assert_eq!(drill.apps, 1);
+    assert!(drill.tables >= 5, "{drill:?}");
+    assert_eq!(drill.volumes, 2);
+    assert_eq!(drill.files, 3);
+    // Nothing left behind, nothing of the server touched.
+    assert!(
+        std::fs::read_dir(w.dir.path().join("work"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert_eq!(std::fs::read_to_string(second.join("a")).unwrap(), "1");
+
+    // A backup damaged at its destination fails its drill.
+    let stored = w.dir.path().join("disk2").join(&report.name);
+    let mut bytes = std::fs::read(&stored).unwrap();
+    let at = bytes.len() / 2;
+    bytes[at] ^= 1;
+    std::fs::write(&stored, bytes).unwrap();
+    let error = all.drill(&report.name, options.as_ref()).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict, "{error}");
+    // With the wrong database key: the database does not open.
+    let wrong: DrillOptions =
+        Arc::new(|dir: &Path| DatabaseOptions::new(dir, dir.with_extension("other-key")));
+    let fine = all.run(&w.database).await.unwrap();
+    assert!(all.drill(&fine.name, wrong.as_ref()).await.is_err());
+    assert!(all.drill(&fine.name, options.as_ref()).await.is_ok());
+}

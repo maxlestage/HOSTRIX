@@ -32,8 +32,10 @@ use hostrix_core::clock::Clock;
 use hostrix_core::events::{Event, EventKind, EventSink, Severity};
 use hostrix_core::id::SnapshotId;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
-use hostrix_database::Database;
+use hostrix_database::stores::Stores;
+use hostrix_database::{Database, DatabaseOptions};
 use hostrix_snapshot::Snapshots;
+use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
 pub use crypt::BackupKey;
@@ -61,6 +63,35 @@ pub struct Report {
     pub pruned: usize,
 }
 
+/// The options of a database restored in a folder (its key above all).
+pub type DrillOptions = Arc<dyn Fn(&Path) -> DatabaseOptions + Send + Sync>;
+
+/// What a full restore did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FullRestore {
+    /// The backup.
+    pub name: String,
+    /// Its snapshot.
+    pub snapshot: SnapshotId,
+    /// The volumes put back.
+    pub volumes: usize,
+}
+
+/// What a restore drill found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drill {
+    /// The backup.
+    pub name: String,
+    /// The applications in its database.
+    pub apps: usize,
+    /// The tables of its database.
+    pub tables: usize,
+    /// The volumes unpacked.
+    pub volumes: usize,
+    /// The files in them.
+    pub files: u64,
+}
+
 /// The snapshot a backup name holds.
 pub fn snapshot_of(name: &str) -> HostrixResult<SnapshotId> {
     name.strip_prefix(PREFIX)
@@ -79,6 +110,7 @@ pub struct Backups {
     work: PathBuf,
     keep: usize,
     keep_snapshots: usize,
+    drill_options: Option<DrillOptions>,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
 }
@@ -119,9 +151,17 @@ impl Backups {
             work: work.into(),
             keep: keep.max(1),
             keep_snapshots: 2,
+            drill_options: None,
             events,
             clock,
         }
+    }
+
+    /// The same, proving each scheduled backup restores ([`Backups::drill`]),
+    /// with the options of the database for a folder.
+    pub fn with_drill(mut self, options: DrillOptions) -> Self {
+        self.drill_options = Some(options);
+        self
     }
 
     /// The destinations.
@@ -291,6 +331,10 @@ impl Backups {
     /// first destination holding it): downloaded, decrypted (refused when
     /// damaged), unpacked, its archives checked. Answers its snapshot.
     pub async fn fetch(&self, name: &str) -> HostrixResult<SnapshotId> {
+        self.fetch_into(name, &self.snapshots).await
+    }
+
+    async fn fetch_into(&self, name: &str, snapshots: &Snapshots) -> HostrixResult<SnapshotId> {
         let id = snapshot_of(name)?;
         tokio::fs::create_dir_all(&self.work).await?;
         let downloaded = self.work.join(format!("{name}.download"));
@@ -305,7 +349,7 @@ impl Backups {
             let _ = tokio::fs::remove_file(&downloaded).await;
             return Err(error);
         }
-        let folder = self.snapshots.path(id);
+        let folder = snapshots.path(id);
         let unpacked = {
             let (key, name, downloaded, folder) = (
                 self.key.clone(),
@@ -337,9 +381,100 @@ impl Backups {
             let _ = std::fs::remove_dir_all(&folder);
             return Err(error);
         }
-        self.snapshots.verify(id)?;
+        snapshots.verify(id)?;
         tracing::info!(%name, snapshot = %id, "backup fetched");
         Ok(id)
+    }
+
+    /// Restores the whole server from the backup `name`: its database into
+    /// the empty folder of `database` (with its key), then every volume.
+    /// For a server that lost its disk, `hostrixd` stopped.
+    pub async fn restore_full(
+        &self,
+        name: &str,
+        database: DatabaseOptions,
+    ) -> HostrixResult<FullRestore> {
+        let id = self.fetch(name).await?;
+        let copy = self.snapshots.path(id).join("database");
+        tokio::task::spawn_blocking(move || Database::restore(&copy, database))
+            .await
+            .map_err(|e| HostrixError::other(format!("the restore stopped: {e}")))??;
+        let volumes = self.snapshots.restore_volumes(id, None).await?;
+        tracing::info!(%name, volumes, "server restored from a backup");
+        Ok(FullRestore {
+            name: name.to_owned(),
+            snapshot: id,
+            volumes,
+        })
+    }
+
+    /// Proves the backup `name` restores, away from the server: fetched
+    /// again from its destination into a scratch folder, decrypted and
+    /// checked, its database restored and opened (with the options
+    /// `options` gives for a folder), its volumes unpacked. Nothing of the
+    /// server is touched; the scratch folder goes.
+    pub async fn drill(
+        &self,
+        name: &str,
+        options: &(dyn Fn(&Path) -> DatabaseOptions + Send + Sync),
+    ) -> HostrixResult<Drill> {
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce)
+            .map_err(|e| HostrixError::other(format!("no randomness: {e}")))?;
+        let scratch = self.work.join(format!(
+            "drill-{}",
+            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        ));
+        let outcome = self.drill_in(name, &scratch, options).await;
+        let _ = tokio::fs::remove_dir_all(&scratch).await;
+        outcome
+    }
+
+    async fn drill_in(
+        &self,
+        name: &str,
+        scratch: &Path,
+        options: &(dyn Fn(&Path) -> DatabaseOptions + Send + Sync),
+    ) -> HostrixResult<Drill> {
+        let storage = Storage::new(scratch.join("volumes"), u64::MAX);
+        let snapshots = Snapshots::new(
+            scratch.join("snapshots"),
+            storage.clone(),
+            Arc::new(hostrix_snapshot::NoFreezer),
+        );
+        let id = self.fetch_into(name, &snapshots).await?;
+        let copy = snapshots.path(id).join("database");
+        let restore_options = options(&scratch.join("db"));
+        let mut open_options = options(&scratch.join("db"));
+        open_options.backup = None;
+        open_options.sync = false;
+        let apps = tokio::task::spawn_blocking(move || -> HostrixResult<Database> {
+            Database::restore(&copy, restore_options)?;
+            Database::open(open_options)
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("the drill stopped: {e}")))??;
+        let database = Arc::new(apps);
+        let stores = Stores::new(Arc::clone(&database), Arc::clone(&self.clock));
+        let apps = stores.apps().list().await?.len();
+        let tables = database.tables().await?.len();
+        database.close()?;
+        let volumes = snapshots.restore_volumes(id, None).await?;
+        let manifest = snapshots.get(id)?;
+        let owners: std::collections::BTreeSet<_> =
+            manifest.volumes.iter().map(|v| v.app).collect();
+        let mut files = 0;
+        for app in owners {
+            files += storage.usage(app)?.iter().map(|v| v.files).sum::<u64>();
+        }
+        tracing::info!(%name, apps, tables, volumes, "restore drill passed");
+        Ok(Drill {
+            name: name.to_owned(),
+            apps,
+            tables,
+            volumes,
+            files,
+        })
     }
 
     /// Backs up every `every` until `stop` turns true (the first one after
@@ -361,8 +496,22 @@ impl Backups {
             if stopping {
                 break;
             }
-            if let Err(error) = self.run(&database).await {
-                tracing::error!(%error, "the backup failed");
+            let report = match self.run(&database).await {
+                Ok(report) => report,
+                Err(error) => {
+                    tracing::error!(%error, "the backup failed");
+                    continue;
+                }
+            };
+            // A backup counts once it is known to restore.
+            if let Some(options) = &self.drill_options
+                && let Err(error) = self.drill(&report.name, options.as_ref()).await
+            {
+                tracing::error!(name = %report.name, %error, "the backup does not restore");
+                self.publish(EventKind::Alert {
+                    severity: Severity::Critical,
+                    message: format!("the backup {} cannot be restored: {error}", report.name),
+                });
             }
         }
     }

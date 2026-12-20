@@ -364,3 +364,85 @@ fn sighup_reloads_the_proxy_without_stopping() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_lost_server_comes_back_from_its_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let file = dir.path().join("hostrix.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "[paths]\ndata_dir = \"{}\"\n[api]\nlisten = \"127.0.0.1:0\"\n[log]\nformat = \"json\"\n[proxy]\nhttp_port = 43213\n[backups]\ndir = \"{}\"\n",
+            data.display(),
+            dir.path().join("disk2").display()
+        ),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        use std::io::Write as _;
+        let mut child = hostrixd()
+            .arg("--config")
+            .arg(&file)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"correct horse battery staple\n")
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    // A server with an owner, and a volume.
+    let made = run(&["--create-owner", "max@example.com", "--name", "Max"]);
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let volume = data.join("volumes/app_0123456789abcdef0123456789abcdef/data");
+    std::fs::create_dir_all(&volume).unwrap();
+    std::fs::write(volume.join("orders"), "order 1").unwrap();
+
+    let backup = run(&["--backup-now"]);
+    assert!(
+        backup.status.success(),
+        "{}",
+        String::from_utf8_lossy(&backup.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&backup.stdout);
+    let name = stdout
+        .lines()
+        .find(|l| l.starts_with("hostrix-") && l.ends_with(".hxb"))
+        .unwrap()
+        .to_owned();
+    assert!(stdout.contains("proved to restore"), "{stdout}");
+    let listed = run(&["--list-backups"]);
+    assert!(String::from_utf8_lossy(&listed.stdout).contains(&name));
+
+    // The disk is lost, but for the keys (kept elsewhere by the owner).
+    for gone in ["db", "volumes", "snapshots"] {
+        let _ = std::fs::remove_dir_all(data.join(gone));
+    }
+    let restored = run(&["--restore-backup", &name]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored.stdout)
+    );
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
+    // The owner is back: creating it again is refused.
+    let again = run(&["--create-owner", "max@example.com", "--name", "Max"]);
+    assert!(!again.status.success());
+    // A second restore into the database now there is refused.
+    assert!(!run(&["--restore-backup", &name]).status.success());
+}
