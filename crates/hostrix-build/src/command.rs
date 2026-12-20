@@ -19,12 +19,27 @@ use crate::pipeline::{Step, StepContext, StepOutcome};
 /// The `PATH` of commands that do not bring theirs.
 pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// What confines a command: a user, a cgroup… (`hostrix-build-isolation`).
+pub trait Isolation: Send + Sync + std::fmt::Debug {
+    /// Prepares the command before it starts (its user, its group…).
+    fn configure(&self, command: &mut tokio::process::Command) -> HostrixResult<()>;
+    /// Confines the started process (`pid`), and every one it starts.
+    fn attach(&self, pid: u32) -> HostrixResult<()>;
+    /// Stops every process of the command, its children included.
+    fn kill_all(&self);
+    /// What the command used, in words, once it is over.
+    fn usage(&self) -> Option<String> {
+        None
+    }
+}
+
 /// Runs `command` with `sh -c`.
 #[derive(Debug, Clone)]
 pub struct CommandStep {
     name: String,
     command: String,
     timeout: Duration,
+    isolation: Option<std::sync::Arc<dyn Isolation>>,
 }
 
 impl CommandStep {
@@ -34,7 +49,14 @@ impl CommandStep {
             name: name.into(),
             command: command.into(),
             timeout,
+            isolation: None,
         }
+    }
+
+    /// The same step, confined by `isolation`.
+    pub fn isolated(mut self, isolation: std::sync::Arc<dyn Isolation>) -> Self {
+        self.isolation = Some(isolation);
+        self
     }
 }
 
@@ -70,9 +92,24 @@ impl Step for CommandStep {
         if !ctx.env.contains_key("HOME") {
             command.env("HOME", &ctx.dir);
         }
+        if let Some(isolation) = &self.isolation {
+            isolation.configure(&mut command)?;
+        }
         let mut child = command
             .spawn()
             .map_err(|e| HostrixError::other(format!("cannot start the command: {e}")))?;
+        if let (Some(isolation), Some(pid)) = (&self.isolation, child.id())
+            && let Err(error) = isolation.attach(pid)
+        {
+            let _ = child.kill().await;
+            return Err(error);
+        }
+        let kill_all = |child: &mut tokio::process::Child| {
+            if let Some(isolation) = &self.isolation {
+                isolation.kill_all();
+            }
+            child.start_kill()
+        };
         let stdout = child
             .stdout
             .take()
@@ -86,12 +123,14 @@ impl Step for CommandStep {
             status = child.wait() => Some(status),
             () = tokio::time::sleep(self.timeout) => None,
             () = cancel.cancelled() => {
-                let _ = child.kill().await;
+                let _ = kill_all(&mut child);
+                let _ = child.wait().await;
                 return Err(HostrixError::Cancelled("the build was cancelled".into()));
             }
         };
         let Some(status) = ended else {
-            let _ = child.kill().await;
+            let _ = kill_all(&mut child);
+            let _ = child.wait().await;
             return Err(HostrixError::Timeout(format!(
                 "the command took longer than {} s",
                 self.timeout.as_secs()
@@ -102,6 +141,9 @@ impl Step for CommandStep {
         // Everything it wrote is logged before the step ends.
         for pump in [stdout, stderr].into_iter().flatten() {
             let _ = pump.await;
+        }
+        if let Some(usage) = self.isolation.as_ref().and_then(|i| i.usage()) {
+            ctx.log.line(&format!("   used {usage}"));
         }
         if status.success() {
             Ok(StepOutcome::Done)
