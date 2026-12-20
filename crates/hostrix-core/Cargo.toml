@@ -11,6 +11,11 @@ description = "Hostrix core: shared error, result, config and domain primitives"
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

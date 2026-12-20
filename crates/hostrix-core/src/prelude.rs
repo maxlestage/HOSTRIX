@@ -1,4 +1,9 @@
-//! Convenience re-exports imported by most Hostrix crates.
+//! What most HOSTRIX crates import: `use hostrix_core::prelude::*;`.
 
+pub use crate::clock::{Clock, SharedClock, SystemClock, Timestamp};
 pub use crate::config::Config;
-pub use crate::error::{HostrixError, HostrixResult};
+pub use crate::error::{ErrorKind, HostrixError, HostrixResult, ResultExt};
+pub use crate::id::{
+    AppId, BuildId, DeploymentId, DomainId, EnvironmentId, EventId, InstanceId, ReleaseId,
+    SecretId, SnapshotId, TaskId, UserId,
+};

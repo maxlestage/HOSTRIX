@@ -75,6 +75,7 @@ anyhow = "1.0.105"
 
 # Identifiers and time
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock", "serde"] }
 
 # Observability
 tracing = "0.1.45"
