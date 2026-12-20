@@ -6,6 +6,8 @@ use hostrix_database::{Database, DatabaseOptions, migrations};
 use paquets::test::TestClient;
 use serde_json::Value;
 
+use hostrix_database::models::Role;
+
 use super::*;
 
 async fn client() -> (tempfile::TempDir, ManualClock, TestClient) {
@@ -336,4 +338,212 @@ async fn two_factor_authentication_through_the_api() {
         .json(&serde_json::json!({ "password": PASSWORD }))
         .await;
     assert_eq!(off.status(), 204);
+}
+
+/// An API with one signed-in user of each role; their session headers, lowest role first.
+async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, String)>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores);
+    // A few hundred requests from one address: above the default limit.
+    state.rate_limit = (10_000, 10_000);
+    state
+        .auth
+        .bootstrap_owner("owner@example.com", "Owner", PASSWORD)
+        .await
+        .unwrap();
+    for (email, role) in [
+        ("viewer@example.com", Role::Viewer),
+        ("dev@example.com", Role::Developer),
+        ("admin@example.com", Role::Admin),
+    ] {
+        state
+            .auth
+            .create_user(email, "Someone", role, PASSWORD)
+            .await
+            .unwrap();
+    }
+    let mut sessions = Vec::new();
+    for (email, role) in [
+        ("viewer@example.com", Role::Viewer),
+        ("dev@example.com", Role::Developer),
+        ("admin@example.com", Role::Admin),
+        ("owner@example.com", Role::Owner),
+    ] {
+        let opened = state
+            .auth
+            .sign_in(hostrix_auth::SignIn::new(email, PASSWORD))
+            .await
+            .unwrap();
+        sessions.push((role, format!("Bearer {}", opened.token.expose())));
+    }
+    (dir, TestClient::new(app(state)), sessions)
+}
+
+fn concrete(path: &str) -> String {
+    if path.starts_with("/v1/tokens/") {
+        path.replace(":id", &ApiTokenId::new().to_string())
+    } else {
+        path.replace(":id", &UserId::new().to_string())
+    }
+}
+
+async fn call(client: &TestClient, spec: &RouteSpec, auth: Option<&str>) -> u16 {
+    let method: paquets::vitesse::http::Method = spec.method.parse().unwrap();
+    let mut req = client.request(method, &concrete(spec.path));
+    if let Some(auth) = auth {
+        req = req.header("authorization", auth);
+    }
+    if spec.method != "GET" {
+        req = req.json(&serde_json::json!({}));
+    }
+    req.await.status().as_u16()
+}
+
+#[tokio::test]
+async fn every_route_says_who_may_use_it() {
+    let (_dir, client, sessions) = client_with_every_role().await;
+    for spec in ROUTES {
+        let anonymous = call(&client, spec, None).await;
+        match spec.access {
+            Access::Public => assert_ne!(anonymous, 401, "{spec:?}"),
+            Access::Signed | Access::Needs(_) => assert_eq!(anonymous, 401, "{spec:?}"),
+        }
+        if let Access::Needs(permission) = spec.access {
+            for (role, auth) in &sessions {
+                let status = call(&client, spec, Some(auth)).await;
+                if hostrix_permissions::allows(*role, permission) {
+                    assert!(
+                        ![401, 403, 405].contains(&status),
+                        "{role:?} {spec:?}: {status}"
+                    );
+                } else {
+                    assert_eq!(status, 403, "{role:?} {spec:?}");
+                }
+            }
+        }
+        // The route exists: the owner never gets "no such route" (signing
+        // out would end the session the rest of the test uses).
+        if spec.path == "/v1/auth/sign-out" {
+            continue;
+        }
+        let (_, owner) = sessions.last().unwrap();
+        let status = call(&client, spec, Some(owner)).await;
+        assert_ne!(status, 405, "{spec:?}");
+        if !spec.path.contains(":id") {
+            assert_ne!(status, 404, "{spec:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn admins_manage_users_within_their_reach() {
+    let (_dir, client, sessions) = client_with_every_role().await;
+    let admin = &sessions[2].1;
+    let dev = &sessions[1].1;
+
+    let made = client
+        .post("/v1/users")
+        .header("authorization", admin)
+        .json(&serde_json::json!({
+            "email": "new@example.com", "name": "New", "role": "developer", "password": PASSWORD
+        }))
+        .await;
+    assert_eq!(made.status(), 201, "{}", made.text());
+    let made: Value = made.json();
+    assert_eq!(made["role"], "developer");
+
+    let owner = client
+        .post("/v1/users")
+        .header("authorization", admin)
+        .json(&serde_json::json!({
+            "email": "boss@example.com", "name": "Boss", "role": "owner", "password": PASSWORD
+        }))
+        .await;
+    assert_eq!(owner.status(), 403);
+
+    let id = made["id"].as_str().unwrap();
+    let promoted = client
+        .patch(&format!("/v1/users/{id}"))
+        .header("authorization", admin)
+        .json(&serde_json::json!({ "role": "admin" }))
+        .await;
+    assert_eq!(promoted.json::<Value>()["role"], "admin");
+
+    // Disabling a user ends their sessions at once.
+    let users: Value = client
+        .get("/v1/users")
+        .header("authorization", admin)
+        .await
+        .json();
+    let dev_id = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["email"] == "dev@example.com")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let disabled = client
+        .patch(&format!("/v1/users/{dev_id}"))
+        .header("authorization", admin)
+        .json(&serde_json::json!({ "disabled": true }))
+        .await;
+    assert_eq!(disabled.status(), 200, "{}", disabled.text());
+    assert_eq!(
+        client
+            .get("/v1/me")
+            .header("authorization", dev)
+            .await
+            .status(),
+        401
+    );
+
+    let me: Value = client
+        .get("/v1/me")
+        .header("authorization", admin)
+        .await
+        .json();
+    let own = client
+        .patch(&format!("/v1/users/{}", me["user"]["id"].as_str().unwrap()))
+        .header("authorization", admin)
+        .json(&serde_json::json!({ "disabled": true }))
+        .await;
+    assert_eq!(own.status(), 400);
+
+    let audit: Value = client
+        .get("/v1/audit?limit=5&action=user.")
+        .header("authorization", admin)
+        .await
+        .json();
+    let actions: Vec<&str> = audit
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions[..3], ["user.update", "user.update", "user.create"]);
+    assert!(audit[0]["actor"]["user"].is_string());
+    assert_eq!(audit[0]["details"]["disabled"]["to"], true);
+    let bad = client
+        .get("/v1/audit?limit=oops")
+        .header("authorization", admin)
+        .await;
+    assert_eq!(bad.status(), 400);
+}
+
+#[tokio::test]
+async fn too_many_requests_are_slowed_down() {
+    let (_dir, _clock, client) = client().await;
+    let mut statuses = Vec::new();
+    for _ in 0..60 {
+        statuses.push(client.get("/v1/info").await.status().as_u16());
+    }
+    assert_eq!(statuses[0], 200);
+    assert_eq!(*statuses.last().unwrap(), 429, "past the burst of 50");
 }

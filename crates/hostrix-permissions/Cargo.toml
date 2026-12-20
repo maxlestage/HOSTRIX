@@ -6,10 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-permissions: Authorization, roles and capability checks"
+description = "HOSTRIX permissions: what each role may do, checked on every route"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+serde = { workspace = true }
 
 [lints]
 workspace = true

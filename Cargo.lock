@@ -697,6 +697,7 @@ dependencies = [
  "hostrix-auth",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-permissions",
  "paquets",
  "serde",
  "serde_json",
@@ -923,6 +924,8 @@ name = "hostrix-permissions"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "hostrix-database",
+ "serde",
 ]
 
 [[package]]

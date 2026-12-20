@@ -25,6 +25,8 @@ use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
+use hostrix_permissions::{Permission, check};
+
 use crate::{ApiError, state};
 
 /// A user as the API shows it (never the password hash).
@@ -107,7 +109,14 @@ pub async fn principal(req: &Request) -> Result<Principal, ApiError> {
     Ok(state(req).auth.authenticate(token).await?)
 }
 
-async fn body<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, ApiError> {
+/// Who signs the request, if their role has `permission`.
+pub async fn require(req: &Request, permission: Permission) -> Result<Principal, ApiError> {
+    let who = principal(req).await?;
+    check(who.user.role, permission)?;
+    Ok(who)
+}
+
+pub(crate) async fn body<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, ApiError> {
     req.json::<T>().await.map_err(|e| {
         ApiError(HostrixError::invalid(format!(
             "the body is not the JSON expected: {}",
@@ -203,7 +212,7 @@ async fn me(req: Request) -> Result<Json<Me>, ApiError> {
 }
 
 async fn list_tokens(req: Request) -> Result<Json<Vec<TokenView>>, ApiError> {
-    let who = principal(&req).await?;
+    let who = require(&req, Permission::ManageOwnTokens).await?;
     let tokens = state(&req).auth.tokens(who.user.id).await?;
     Ok(Json(tokens.iter().map(TokenView::from).collect()))
 }
@@ -223,7 +232,7 @@ struct CreatedToken {
 }
 
 async fn create_token(req: Request) -> Result<Response, ApiError> {
-    let who = principal(&req).await?;
+    let who = require(&req, Permission::ManageOwnTokens).await?;
     let input: NewTokenBody = body(&req).await?;
     let valid_for = match input.valid_for_days {
         Some(0) => {
@@ -249,7 +258,7 @@ async fn create_token(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn revoke_token(req: Request) -> Result<Response, ApiError> {
-    let who = principal(&req).await?;
+    let who = require(&req, Permission::ManageOwnTokens).await?;
     let id: ApiTokenId = req.param("id").unwrap_or_default().parse().map_err(|_| {
         ApiError(HostrixError::not_found(
             "API token",
