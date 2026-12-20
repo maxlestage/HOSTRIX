@@ -38,6 +38,7 @@ tracing = { workspace = true }
 async-trait = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-git = { workspace = true, features = ["testing"] }
+hostrix-logs = { workspace = true }
 hostrix-native = { workspace = true }
 hostrix-webhooks = { workspace = true }
 paquets = { workspace = true }

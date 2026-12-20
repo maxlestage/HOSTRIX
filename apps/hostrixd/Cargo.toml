@@ -30,6 +30,7 @@ hostrix-container = { workspace = true }
 hostrix-dependency = { workspace = true }
 hostrix-deploy = { workspace = true }
 hostrix-domains = { workspace = true }
+hostrix-logs = { workspace = true }
 hostrix-native = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-process = { workspace = true }

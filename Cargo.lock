@@ -2188,6 +2188,7 @@ dependencies = [
  "hostrix-domains",
  "hostrix-events",
  "hostrix-github",
+ "hostrix-logs",
  "hostrix-permissions",
  "hostrix-release",
  "hostrix-rollback",
@@ -2405,6 +2406,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-git",
  "hostrix-health",
+ "hostrix-logs",
  "hostrix-manifest",
  "hostrix-native",
  "hostrix-network",
@@ -2515,7 +2517,16 @@ dependencies = [
 name = "hostrix-logs"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "flate2",
  "hostrix-core",
+ "hostrix-events",
+ "hostrix-runtime",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2857,6 +2868,7 @@ dependencies = [
  "hostrix-domains",
  "hostrix-events",
  "hostrix-github",
+ "hostrix-logs",
  "hostrix-native",
  "hostrix-network",
  "hostrix-process",

@@ -2460,3 +2460,84 @@ async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn logs_are_searched_and_followed() {
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let logs = hostrix_logs::LogStore::new(dir.path().join("logs"));
+    let mut state = ApiState::new(stores.clone());
+    state.logs = Some(logs.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let instance = hostrix_core::id::InstanceId::new();
+    let lines: Vec<String> = ["GET / 200", "GET /pay 500 timeout", "ready"]
+        .iter()
+        .map(|l| (*l).to_owned())
+        .collect();
+    logs.append(app_id, Some(instance), &lines).unwrap();
+
+    let get = |path: String| client.get(&path).header("authorization", &token);
+    let found: Value = get("/v1/apps/shop/logs?q=TIMEOUT".into()).await.json();
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["seq"], 2);
+    assert_eq!(found[0]["instance"], instance.to_string());
+    let last: Value = get("/v1/apps/shop/logs?limit=1".into()).await.json();
+    assert_eq!(last[0]["line"], "ready");
+    let by_instance: Value = get(format!("/v1/apps/shop/logs?instance={instance}"))
+        .await
+        .json();
+    assert_eq!(by_instance.as_array().unwrap().len(), 3);
+    for bad in ["since=yesterday", "limit=many", "instance=x"] {
+        assert_eq!(
+            get(format!("/v1/apps/shop/logs?{bad}")).await.status(),
+            400,
+            "{bad}"
+        );
+    }
+
+    // Followed: what is there, then what comes.
+    let now: Value = get("/v1/apps/shop/logs/follow?after=1&wait=1".into())
+        .await
+        .json();
+    assert_eq!(now.as_array().unwrap().len(), 2);
+    let writer = logs.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        writer
+            .append(app_id, None, &["deployed v2".to_owned()])
+            .unwrap();
+    });
+    let next: Value = get("/v1/apps/shop/logs/follow?after=3&wait=5".into())
+        .await
+        .json();
+    assert_eq!(next[0]["line"], "deployed v2");
+    assert_eq!(next[0]["instance"], Value::Null);
+    let none: Value = get("/v1/apps/shop/logs/follow?after=4&wait=0".into())
+        .await
+        .json();
+    assert!(none.as_array().unwrap().is_empty());
+
+    let res = TestClient::new(app(ApiState::new(stores.clone())))
+        .get("/v1/apps/shop/logs")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 503);
+}
