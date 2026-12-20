@@ -10,6 +10,11 @@
 //! - it runs in its own process group: stopping sends `SIGTERM` to the
 //!   whole group, waits the grace period, then sends `SIGKILL`;
 //! - an exit nobody asked for is a crash, with its exit code.
+//!
+//! [`systemd`] runs instances as systemd services instead, so they outlive
+//! `hostrixd`.
+
+pub mod systemd;
 
 use std::collections::HashMap;
 use std::io::Write as _;

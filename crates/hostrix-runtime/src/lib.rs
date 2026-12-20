@@ -257,10 +257,25 @@ impl Instances {
         self.record(id, status)
     }
 
-    /// Asks the runtime again how the instance is (a crash is noticed here).
+    /// Asks the runtime again how the instance is (a crash is noticed
+    /// here). A runtime only knows whether the process lives: while it
+    /// does, the verdict of the health checks (running or unhealthy) stays.
     pub async fn refresh(&self, id: InstanceId) -> HostrixResult<Instance> {
-        let mode = self.get(id)?.mode;
-        let status = self.runtime(mode)?.status(id).await?;
+        let current = self.get(id)?;
+        let status = self.runtime(current.mode)?.status(id).await?;
+        let kept = matches!(
+            current.status.state,
+            InstanceState::Running | InstanceState::Unhealthy | InstanceState::Stopping
+        );
+        let status = if is_alive(status.state) && kept {
+            InstanceStatus {
+                state: current.status.state,
+                since: current.status.since,
+                ..status
+            }
+        } else {
+            status
+        };
         self.record(id, status)
     }
 
