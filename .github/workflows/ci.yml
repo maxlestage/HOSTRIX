@@ -95,7 +95,7 @@ jobs:
             --setenv=PATH="$PATH" --setenv=HOME="$HOME" \
             --setenv=CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" --setenv=RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
             --setenv=CGROUP_DELEGATED=1 \
-            cargo test --locked -p hostrix-build-isolation delegated_limits_hold_for_real -- --nocapture
+            "$(command -v cargo)" test --locked -p hostrix-build-isolation delegated_limits_hold_for_real -- --nocapture
       - run: cargo build --release --locked -p hostrixd -p hostrix-agent
       - name: Dashboard (Egui, WebAssembly)
         run: |
