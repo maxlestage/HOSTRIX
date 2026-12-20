@@ -48,7 +48,7 @@ use hostrix_container::{ContainerEngine, image};
 use hostrix_core::clock::Clock;
 use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, HealthCheck, Route};
+use hostrix_core::model::{Artifact, ExecutionMode, Route};
 use hostrix_core::ports::{LogSink, NullLogs, Proxy};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{RunStatus, Trigger};
@@ -56,13 +56,13 @@ use hostrix_database::stores::Stores;
 use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
+use hostrix_health::{CommandContext, Policy, wait_until_healthy};
 use hostrix_manifest::{Manifest, Plan};
 use hostrix_process::Ports;
 use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::{Instances, is_alive};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 pub mod mode;
 
@@ -175,60 +175,6 @@ pub struct Deployed {
     pub url: String,
     /// Every step, in order.
     pub steps: Vec<StepRecord>,
-}
-
-/// Whether the instance on `port` passes `check` once.
-pub async fn healthy(check: &HealthCheck, port: u16) -> bool {
-    let address = ("127.0.0.1", port);
-    match check {
-        HealthCheck::Tcp => tokio::net::TcpStream::connect(address).await.is_ok(),
-        HealthCheck::Http { path } => {
-            let Ok(mut stream) = tokio::net::TcpStream::connect(address).await else {
-                return false;
-            };
-            let request = format!(
-                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: HOSTRIX-health\r\nConnection: close\r\n\r\n"
-            );
-            if stream.write_all(request.as_bytes()).await.is_err() {
-                return false;
-            }
-            let mut head = [0u8; 64];
-            let Ok(read) = stream.read(&mut head).await else {
-                return false;
-            };
-            let line = String::from_utf8_lossy(&head[..read]);
-            let status: u16 = line
-                .split_whitespace()
-                .nth(1)
-                .and_then(|code| code.parse().ok())
-                .unwrap_or(0);
-            (200..400).contains(&status)
-        }
-        HealthCheck::Command { .. } => false,
-    }
-}
-
-/// Waits until the instance on `port` passes `check`, every 200 ms, for
-/// at most `grace`.
-pub async fn wait_healthy(
-    check: &HealthCheck,
-    port: u16,
-    grace: Duration,
-) -> HostrixResult<Duration> {
-    let started = Instant::now();
-    loop {
-        let attempt = tokio::time::timeout(Duration::from_secs(5), healthy(check, port)).await;
-        if attempt.unwrap_or(false) {
-            return Ok(started.elapsed());
-        }
-        if started.elapsed() >= grace {
-            return Err(HostrixError::Timeout(format!(
-                "the instance did not become healthy within {} s",
-                grace.as_secs()
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
 }
 
 /// Follows the steps of one deployment: their events, their durations,
@@ -765,15 +711,17 @@ impl Deployer {
 
         // 14. Check the health of every new instance.
         t.begin().await?;
-        let (check, grace) = match &plan.health {
-            Some(health) => (
-                health.check.clone(),
-                Duration::from_secs(u64::from(health.grace_secs)),
-            ),
-            None => (HealthCheck::Http { path: "/".into() }, self.default_grace),
+        let policy = match &plan.health {
+            Some(health) => Policy::from(health),
+            None => Policy::http_root(self.default_grace),
+        };
+        let context = CommandContext {
+            dir: (frozen.mode == ExecutionMode::Native)
+                .then(|| PathBuf::from(&frozen.artifact.location)),
+            env: frozen.env.clone(),
         };
         for (instance, port) in &started {
-            if let Err(error) = wait_healthy(&check, *port, grace).await {
+            if let Err(error) = wait_until_healthy(&policy, *port, &context).await {
                 abandon(started).await;
                 return Err(error);
             }
@@ -837,8 +785,17 @@ impl Deployer {
             t.done();
         }
 
-        // 17. Go live.
+        // 17. Go live, the new instances watched from now on.
         t.begin().await?;
+        for (instance, port) in &started {
+            hostrix_health::watch(
+                self.instances.clone(),
+                *instance,
+                *port,
+                policy.clone(),
+                context.clone(),
+            );
+        }
         self.stores
             .environments()
             .set_current_release(environment, release.id)

@@ -28,6 +28,10 @@ use crate::Manifest;
 pub const DEFAULT_INTERVAL_SECS: u32 = 10;
 /// Seconds a health check may take, by default.
 pub const DEFAULT_TIMEOUT_SECS: u32 = 3;
+/// Consecutive successes before an instance counts as healthy, by default.
+pub const DEFAULT_HEALTHY_THRESHOLD: u32 = 1;
+/// Consecutive failures before an instance counts as unhealthy, by default.
+pub const DEFAULT_UNHEALTHY_THRESHOLD: u32 = 3;
 /// Seconds a new instance has to become healthy, by default.
 pub const DEFAULT_GRACE_SECS: u32 = 60;
 
@@ -65,6 +69,20 @@ pub struct HealthPlan {
     pub timeout_secs: u32,
     /// Seconds a new instance has to become healthy.
     pub grace_secs: u32,
+    /// Consecutive successes before an instance counts as healthy.
+    #[serde(default = "one")]
+    pub healthy_threshold: u32,
+    /// Consecutive failures before an instance counts as unhealthy.
+    #[serde(default = "three")]
+    pub unhealthy_threshold: u32,
+}
+
+fn one() -> u32 {
+    DEFAULT_HEALTHY_THRESHOLD
+}
+
+fn three() -> u32 {
+    DEFAULT_UNHEALTHY_THRESHOLD
 }
 
 /// What HOSTRIX will do with a repository.
@@ -210,10 +228,21 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     let health = if serve_static {
         None
     } else {
-        let (path, origin) = pick(m.health.path.clone(), hints.health.clone());
-        let check = match path {
-            Some(path) => HealthCheck::Http { path },
-            None => HealthCheck::Tcp,
+        let (check, origin) = match (&m.health.command, m.health.tcp, &m.health.path) {
+            (Some(command), _, _) => (
+                HealthCheck::Command {
+                    command: command.clone(),
+                },
+                Origin::Manifest,
+            ),
+            (None, Some(true), _) => (HealthCheck::Tcp, Origin::Manifest),
+            _ => {
+                let (path, origin) = pick(m.health.path.clone(), hints.health.clone());
+                match path {
+                    Some(path) => (HealthCheck::Http { path }, origin),
+                    None => (HealthCheck::Tcp, origin),
+                }
+            }
         };
         origins.insert("health".to_owned(), origin);
         if origin == Origin::Default {
@@ -232,6 +261,14 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
                 .unwrap_or(DEFAULT_TIMEOUT_SECS)
                 .min(interval_secs),
             grace_secs: m.health.grace_secs.unwrap_or(DEFAULT_GRACE_SECS),
+            healthy_threshold: m
+                .health
+                .healthy_threshold
+                .unwrap_or(DEFAULT_HEALTHY_THRESHOLD),
+            unhealthy_threshold: m
+                .health
+                .unhealthy_threshold
+                .unwrap_or(DEFAULT_UNHEALTHY_THRESHOLD),
         })
     };
 

@@ -20,6 +20,7 @@ use hostrix_native::NativeRuntime;
 use paquets::test::TestClient;
 
 use super::*;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const SECRET: &str = "webhook-secret";
 
@@ -357,32 +358,6 @@ async fn a_push_becomes_a_running_application() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn health_checks_read_the_status_line() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        for status in ["200 OK", "503 Service Unavailable"] {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buffer = [0u8; 512];
-            let _ = socket.read(&mut buffer).await;
-            let _ = socket
-                .write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").as_bytes())
-                .await;
-        }
-    });
-    let check = HealthCheck::Http {
-        path: "/health".into(),
-    };
-    assert!(healthy(&check, port).await);
-    assert!(!healthy(&check, port).await, "a 503 is not healthy");
-    assert!(healthy(&HealthCheck::Tcp, port).await || !healthy(&HealthCheck::Tcp, 1).await);
-    let error = wait_healthy(&check, 1, Duration::from_millis(300))
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("did not become healthy"));
 }
 
 mod modes {

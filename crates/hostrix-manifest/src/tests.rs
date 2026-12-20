@@ -378,3 +378,46 @@ fn volumes_are_checked() {
         assert!(text.contains(expected), "{expected} in {text}");
     }
 }
+
+#[test]
+fn health_can_be_a_command_or_a_port_with_thresholds() {
+    use hostrix_core::model::HealthCheck;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(FILE_NAME),
+        "[app]\nstack = \"go\"\n[run]\ncommand = \"./server\"\n[health]\ncommand = \"./healthcheck --port $PORT\"\nhealthy_threshold = 2\nunhealthy_threshold = 5\n",
+    )
+    .unwrap();
+    let plan = plan_for(dir.path()).unwrap();
+    let health = plan.health.unwrap();
+    assert_eq!(
+        health.check,
+        HealthCheck::Command {
+            command: "./healthcheck --port $PORT".into()
+        }
+    );
+    assert_eq!(
+        (health.healthy_threshold, health.unhealthy_threshold),
+        (2, 5)
+    );
+
+    std::fs::write(
+        dir.path().join(FILE_NAME),
+        "[app]\nstack = \"go\"\n[run]\ncommand = \"./server\"\n[health]\ntcp = true\n",
+    )
+    .unwrap();
+    let health = plan_for(dir.path()).unwrap().health.unwrap();
+    assert_eq!(health.check, HealthCheck::Tcp);
+    assert_eq!(
+        (health.healthy_threshold, health.unhealthy_threshold),
+        (1, 3),
+        "the defaults"
+    );
+
+    let text = problems_of("[health]\npath = \"/up\"\ntcp = true\nunhealthy_threshold = 0\n");
+    assert!(
+        text.contains("choose one of path, command and tcp"),
+        "{text}"
+    );
+    assert!(text.contains("health.unhealthy_threshold (0)"), "{text}");
+}
