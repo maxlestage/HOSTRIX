@@ -55,7 +55,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 4.1 `hostrix-github` : GitHub App (JWT, jetons d'installation), cache des jetons
 - [x] 4.2 `hostrix-webhooks` : réception, vérification de signature HMAC, anti-rejeu
 - [x] 4.3 Événements `push`, `pull_request`, `release` → événements HOSTRIX
-- [ ] 4.4 Statuts de commit et checks GitHub pendant un déploiement
+- [x] 4.4 Statuts de commit et checks GitHub pendant un déploiement
 - [ ] 4.5 Liste des dépôts accessibles et branchement d'un dépôt à une application
 
 ### Phase 5 · Repository Manager

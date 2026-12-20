@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -382,4 +383,280 @@ async fn the_app_and_all_its_installations_are_listed() {
             .iter()
             .all(|c| c.bearer.expose().split('.').count() == 3)
     );
+}
+
+mod reporting {
+    use super::*;
+    use crate::checks::{CheckReporter, DeploymentTarget, Deployments};
+
+    #[derive(Default)]
+    struct Known(HashMap<DeploymentId, DeploymentTarget>);
+
+    #[async_trait::async_trait]
+    impl Deployments for Known {
+        async fn target(
+            &self,
+            deployment: DeploymentId,
+        ) -> HostrixResult<Option<DeploymentTarget>> {
+            Ok(self.0.get(&deployment).cloned())
+        }
+    }
+
+    fn target(repository: &str) -> DeploymentTarget {
+        DeploymentTarget {
+            repository: repository.into(),
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            app: "shop".into(),
+            environment: "production".into(),
+            details_url: Some("https://hostrix.example.com/apps/shop".into()),
+        }
+    }
+
+    /// A GitHub where max/shop has the App (installation 77), max/blog does
+    /// not, and writing checks is allowed unless `checks` is false.
+    fn github(clock: ManualClock, checks: bool) -> Arc<FakeGitHub> {
+        let issued = issuing(clock);
+        FakeGitHub::new(move |req, n| match (req.method, req.path.as_str()) {
+            (Method::Get, "/repos/max/shop/installation") => answer(200, json!({ "id": 77 })),
+            (Method::Get, _) => answer(404, json!({ "message": "Not Found" })),
+            (Method::Post, p) if p.ends_with("/access_tokens") => (issued.handler)(req, n),
+            (Method::Post, "/repos/max/shop/check-runs") if checks => {
+                answer(201, json!({ "id": 555 }))
+            }
+            (Method::Post, "/repos/max/shop/check-runs") => answer(
+                403,
+                json!({ "message": "Resource not accessible by integration" }),
+            ),
+            (Method::Patch, "/repos/max/shop/check-runs/555") => answer(200, json!({ "id": 555 })),
+            (Method::Post, p) if p.starts_with("/repos/max/shop/statuses/") => {
+                answer(201, json!({}))
+            }
+            _ => answer(500, json!({ "message": "unexpected" })),
+        })
+    }
+
+    fn reporter(github: &Arc<FakeGitHub>, clock: &ManualClock, known: Known) -> CheckReporter {
+        CheckReporter::new(
+            app(Arc::clone(github), clock),
+            Arc::new(known),
+            Arc::new(clock.clone()),
+        )
+    }
+
+    fn event(clock: &ManualClock, kind: EventKind) -> Event {
+        Event::new(clock, None, kind)
+    }
+
+    fn step(deployment: DeploymentId, step: u8, status: StepStatus) -> EventKind {
+        EventKind::DeploymentStep {
+            deployment,
+            step,
+            name: "Build".into(),
+            status,
+        }
+    }
+
+    /// The requests to the repository, without the tokens and lookups.
+    fn writes(github: &FakeGitHub) -> Vec<ApiRequest> {
+        github
+            .calls()
+            .into_iter()
+            .filter(|c| c.method != Method::Get && !c.path.ends_with("/access_tokens"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_deployment_is_a_check_run_on_its_commit() {
+        let clock = ManualClock::default();
+        let github = github(clock.clone(), true);
+        let id = DeploymentId::new();
+        let reporter = reporter(
+            &github,
+            &clock,
+            Known(HashMap::from([(id, target("max/shop"))])),
+        );
+        let commit = "0123456789abcdef0123456789abcdef01234567".to_string();
+
+        reporter
+            .handle(&event(
+                &clock,
+                EventKind::DeploymentQueued {
+                    deployment: id,
+                    commit,
+                },
+            ))
+            .await
+            .unwrap();
+        reporter
+            .handle(&event(&clock, step(id, 1, StepStatus::Running)))
+            .await
+            .unwrap();
+        reporter
+            .handle(&event(&clock, step(id, 1, StepStatus::Succeeded)))
+            .await
+            .unwrap();
+        assert_eq!(reporter.following(), 1);
+        let release = ReleaseId::new();
+        reporter
+            .handle(&event(
+                &clock,
+                EventKind::DeploymentSucceeded {
+                    deployment: id,
+                    release,
+                },
+            ))
+            .await
+            .unwrap();
+        assert_eq!(reporter.following(), 0);
+
+        let writes = writes(&github);
+        assert_eq!(writes.len(), 3, "{writes:#?}");
+        let created = writes[0].body.as_ref().unwrap();
+        assert_eq!(writes[0].path, "/repos/max/shop/check-runs");
+        assert_eq!(created["name"], "HOSTRIX · shop (production)");
+        assert_eq!(
+            created["head_sha"],
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+        assert_eq!(created["status"], "queued");
+        assert_eq!(created["external_id"], id.to_string());
+        assert_eq!(
+            created["details_url"],
+            "https://hostrix.example.com/apps/shop"
+        );
+        assert_eq!(writes[1].method, Method::Patch);
+        assert_eq!(writes[1].body.as_ref().unwrap()["status"], "in_progress");
+        assert_eq!(
+            writes[1].body.as_ref().unwrap()["output"]["title"],
+            "Step 1/19: Build"
+        );
+        let done = writes[2].body.as_ref().unwrap();
+        assert_eq!(
+            (done["status"].as_str(), done["conclusion"].as_str()),
+            (Some("completed"), Some("success"))
+        );
+        assert!(
+            done["output"]["summary"]
+                .as_str()
+                .unwrap()
+                .contains(&release.to_string())
+        );
+        // Every write used the installation token, not the JWT.
+        assert!(writes.iter().all(|w| w.bearer.expose().starts_with("ghs_")));
+    }
+
+    #[tokio::test]
+    async fn without_the_checks_permission_commit_statuses_are_written() {
+        let clock = ManualClock::default();
+        let github = github(clock.clone(), false);
+        let id = DeploymentId::new();
+        let reporter = reporter(
+            &github,
+            &clock,
+            Known(HashMap::from([(id, target("max/shop"))])),
+        );
+        // A step seen first starts the report all the same.
+        reporter
+            .handle(&event(&clock, step(id, 4, StepStatus::Running)))
+            .await
+            .unwrap();
+        let error = format!("the build failed: {}", "x".repeat(300));
+        reporter
+            .handle(&event(
+                &clock,
+                EventKind::DeploymentFailed {
+                    deployment: id,
+                    error,
+                },
+            ))
+            .await
+            .unwrap();
+        let statuses: Vec<Value> = writes(&github)
+            .into_iter()
+            .filter(|w| w.path.contains("/statuses/"))
+            .map(|w| w.body.unwrap())
+            .collect();
+        let states: Vec<&str> = statuses
+            .iter()
+            .map(|s| s["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(states, ["pending", "pending", "failure"]);
+        assert_eq!(statuses[1]["description"], "Step 4/19: Build");
+        assert_eq!(statuses[2]["context"], "HOSTRIX · shop (production)");
+        assert_eq!(
+            statuses[2]["description"].as_str().unwrap().chars().count(),
+            140
+        );
+        assert_eq!(
+            statuses[2]["target_url"],
+            "https://hostrix.example.com/apps/shop"
+        );
+    }
+
+    #[tokio::test]
+    async fn repositories_without_the_app_and_other_deployments_are_left_alone() {
+        let clock = ManualClock::default();
+        let github = github(clock.clone(), true);
+        let (blog, manual) = (DeploymentId::new(), DeploymentId::new());
+        let reporter = reporter(
+            &github,
+            &clock,
+            Known(HashMap::from([(blog, target("max/blog"))])),
+        );
+        for id in [blog, manual] {
+            let queued = EventKind::DeploymentQueued {
+                deployment: id,
+                commit: "c".into(),
+            };
+            reporter.handle(&event(&clock, queued)).await.unwrap();
+            let failed = EventKind::DeploymentFailed {
+                deployment: id,
+                error: "e".into(),
+            };
+            reporter.handle(&event(&clock, failed)).await.unwrap();
+        }
+        assert!(writes(&github).is_empty());
+        assert_eq!(reporter.following(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_reporter_follows_the_bus() {
+        let clock = ManualClock::default();
+        let github = github(clock.clone(), true);
+        let id = DeploymentId::new();
+        let reporter = Arc::new(reporter(
+            &github,
+            &clock,
+            Known(HashMap::from([(id, target("max/shop"))])),
+        ));
+        let bus = hostrix_events::EventBus::new(16, 0);
+        let following = tokio::spawn(Arc::clone(&reporter).follow(&bus));
+        bus.publish(event(
+            &clock,
+            EventKind::DeploymentQueued {
+                deployment: id,
+                commit: "c".into(),
+            },
+        ));
+        bus.publish(event(
+            &clock,
+            EventKind::Alert {
+                severity: Severity::Info,
+                message: "x".into(),
+            },
+        ));
+        bus.publish(event(
+            &clock,
+            EventKind::DeploymentSucceeded {
+                deployment: id,
+                release: ReleaseId::new(),
+            },
+        ));
+        drop(bus);
+        tokio::time::timeout(Duration::from_secs(5), following)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(writes(&github).len(), 2);
+    }
 }

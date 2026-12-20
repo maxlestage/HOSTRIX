@@ -10,6 +10,8 @@ description = "HOSTRIX GitHub: the GitHub App (JWT, installation tokens) and the
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-events = { workspace = true }
+async-trait = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
 reqwest = { workspace = true }

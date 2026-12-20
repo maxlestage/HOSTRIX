@@ -1050,9 +1050,11 @@ dependencies = [
 name = "hostrix-github"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64",
  "chrono",
  "hostrix-core",
+ "hostrix-events",
  "reqwest",
  "rsa",
  "serde",

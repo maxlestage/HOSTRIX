@@ -24,7 +24,7 @@ use hostrix_database::audit::{Actor, AuditHead, NewEntry};
 use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
-use hostrix_github::{AppKey, GitHubApp};
+use hostrix_github::{AppKey, CheckReporter, DeploymentTarget, Deployments, GitHubApp};
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
 use tokio::sync::watch;
@@ -225,6 +225,42 @@ fn write_audit_head(config: &HostrixConfig, head: &AuditHead) -> HostrixResult<(
     Ok(())
 }
 
+/// The deployments, as the database knows them, for GitHub.
+struct DbDeployments {
+    stores: Stores,
+    public_url: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl Deployments for DbDeployments {
+    async fn target(&self, id: DeploymentId) -> HostrixResult<Option<DeploymentTarget>> {
+        let deployment = self.stores.deployments().get(id).await?;
+        let app = self.stores.apps().get(deployment.app).await?;
+        let Some(repository) = app.repository else {
+            return Ok(None);
+        };
+        let environment = self
+            .stores
+            .environments()
+            .get(deployment.environment)
+            .await?;
+        let details_url = self.public_url.as_ref().map(|url| {
+            format!(
+                "{}/apps/{}/deployments/{id}",
+                url.trim_end_matches('/'),
+                app.name
+            )
+        });
+        Ok(Some(DeploymentTarget {
+            repository,
+            commit: deployment.commit,
+            app: app.name,
+            environment: environment.name,
+            details_url,
+        }))
+    }
+}
+
 /// Every day at 04:17 UTC.
 const CLEANUP_SCHEDULE: &str = "17 4 * * *";
 /// How long a webhook delivery is remembered against replays.
@@ -347,6 +383,18 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     );
     api_state.trust_proxy = config.api.trust_proxy;
     api_state.events = Arc::clone(&events);
+    if let Some(github) = &github {
+        let source = Arc::new(DbDeployments {
+            stores: stores.clone(),
+            public_url: config.api.public_url.clone(),
+        });
+        let reporter = Arc::new(CheckReporter::new(
+            github.clone(),
+            source,
+            Arc::clone(&clock),
+        ));
+        tokio::spawn(reporter.follow(&events));
+    }
     api_state.github = github;
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
@@ -421,5 +469,64 @@ async fn shutdown_signal() -> HostrixResult<&'static str> {
             .await
             .map(|()| "Ctrl-C")
             .context("listening for Ctrl-C")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hostrix_core::clock::ManualClock;
+    use hostrix_database::models::Trigger;
+    use hostrix_database::stores::NewApp;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn github_learns_the_repository_and_commit_of_a_deployment() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        options.sync = false;
+        let db = Database::open(options).unwrap();
+        hostrix_database::migrations::migrate(&db).await.unwrap();
+        let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+        let shop = stores
+            .apps()
+            .create(NewApp::new("shop").repository("max/shop"))
+            .await
+            .unwrap();
+        let local = stores.apps().create(NewApp::new("local")).await.unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let deploy = |app: AppId| {
+            let stores = stores.clone();
+            async move {
+                let env = stores.environments().production(app).await.unwrap();
+                stores
+                    .deployments()
+                    .create(env.id, commit, Trigger::Push, None)
+                    .await
+                    .unwrap()
+            }
+        };
+        let source = DbDeployments {
+            stores: stores.clone(),
+            public_url: Some("https://hostrix.example.com/".into()),
+        };
+        let shown = deploy(shop.id).await;
+        let target = source.target(shown.id).await.unwrap().unwrap();
+        assert_eq!(target.repository, "max/shop");
+        assert_eq!(target.commit, commit);
+        assert_eq!(
+            (target.app.as_str(), target.environment.as_str()),
+            ("shop", "production")
+        );
+        assert_eq!(
+            target.details_url.unwrap(),
+            format!(
+                "https://hostrix.example.com/apps/shop/deployments/{}",
+                shown.id
+            )
+        );
+        // An application without a repository is not shown on GitHub.
+        let hidden = deploy(local.id).await;
+        assert!(source.target(hidden.id).await.unwrap().is_none());
     }
 }

@@ -25,6 +25,7 @@
 //! # }
 //! ```
 
+pub mod checks;
 pub mod jwt;
 pub mod transport;
 
@@ -36,6 +37,7 @@ use hostrix_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use checks::{CheckReporter, DeploymentTarget, Deployments};
 pub use jwt::{AppKey, Claims};
 pub use transport::{
     ApiRequest, ApiResponse, GITHUB_API, HttpTransport, Method, REST_API_VERSION, Transport,
