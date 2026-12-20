@@ -313,6 +313,48 @@ impl hostrix_scheduler::Job for Cleanup {
     }
 }
 
+/// What deploys pushes: native instances, the tools of the server, the
+/// caches and folders of `data_dir`.
+fn deployer(
+    config: &HostrixConfig,
+    stores: &Stores,
+    repositories: RepositoryCache,
+    events: &Arc<EventBus>,
+    clock: SharedClock,
+) -> HostrixResult<hostrix_deploy::Deployer> {
+    let paths = &config.paths;
+    let native =
+        hostrix_native::NativeRuntime::new(paths.logs().join("instances"), Arc::clone(&clock));
+    let instances =
+        hostrix_runtime::Instances::new(Arc::new(native), events.clone(), Arc::clone(&clock));
+    let toolbox = hostrix_buildpacks::Toolbox {
+        installer: None,
+        cache: Some(hostrix_dependency::DependencyCache::new(
+            paths.builds().join("dependencies"),
+        )),
+        artifacts: paths.builds().join("packaged"),
+        build_timeout: std::time::Duration::from_secs(u64::from(config.builds.timeout_secs)),
+        build_cache: Some(hostrix_buildpacks::BuildCache::new(
+            paths.builds().join("incremental"),
+        )),
+    };
+    Ok(hostrix_deploy::Deployer {
+        stores: stores.clone(),
+        repositories,
+        url_of: Arc::new(|repository: &str| hostrix_github::clone_url(repository)),
+        toolbox,
+        workspaces: paths.builds().join("workspaces"),
+        artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock)),
+        instances,
+        ports: hostrix_process::Ports::new(
+            config.proxy.app_port_start..=config.proxy.app_port_end,
+        )?,
+        events: events.clone(),
+        clock,
+        default_grace: std::time::Duration::from_secs(60),
+    })
+}
+
 /// The private key of the GitHub App, when the App is configured.
 fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
     match (&config.github.app_id, &config.github.private_key_path) {
@@ -424,6 +466,15 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         ));
         tokio::spawn(reporter.follow(&events));
     }
+    // Pushes marked to deploy become running applications.
+    let deployer = deployer(
+        &config,
+        &stores,
+        repositories.clone(),
+        &events,
+        Arc::clone(&clock),
+    )?;
+    tokio::spawn(deployer.follow(&events));
     api_state.github = github;
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
