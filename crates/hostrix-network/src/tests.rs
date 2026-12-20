@@ -60,25 +60,25 @@ fn service_ports_are_stable_and_kept() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("network/services.json");
     let (a, b, c) = (AppId::new(), AppId::new(), AppId::new());
-    let ports = ServicePorts::open(&file, 43300..=43301).unwrap();
-    assert_eq!(ports.of(a).unwrap(), 43300);
-    assert_eq!(ports.of(b).unwrap(), 43301);
-    assert_eq!(ports.of(a).unwrap(), 43300, "the same again");
+    let ports = ServicePorts::open(&file, 23300..=23301).unwrap();
+    assert_eq!(ports.of(a).unwrap(), 23300);
+    assert_eq!(ports.of(b).unwrap(), 23301);
+    assert_eq!(ports.of(a).unwrap(), 23300, "the same again");
     assert_eq!(
         ports.of(c).unwrap_err().kind(),
         hostrix_core::ErrorKind::LimitExceeded
     );
 
     // After a restart: the same ports.
-    let again = ServicePorts::open(&file, 43300..=43301).unwrap();
-    assert_eq!(again.of(b).unwrap(), 43301);
-    assert_eq!(again.release(a).unwrap(), Some(43300));
-    assert_eq!(again.of(c).unwrap(), 43300, "given back, given again");
+    let again = ServicePorts::open(&file, 23300..=23301).unwrap();
+    assert_eq!(again.of(b).unwrap(), 23301);
+    assert_eq!(again.release(a).unwrap(), Some(23300));
+    assert_eq!(again.of(c).unwrap(), 23300, "given back, given again");
     assert_eq!(again.release(a).unwrap(), None);
 
     std::fs::write(&file, "{").unwrap();
     assert_eq!(
-        ServicePorts::open(&file, 43300..=43301).unwrap_err().kind(),
+        ServicePorts::open(&file, 23300..=23301).unwrap_err().kind(),
         hostrix_core::ErrorKind::Config
     );
 }
@@ -88,7 +88,7 @@ async fn connections_go_to_the_instances_in_turn() {
     let one = server("one").await;
     let two = server("two").await;
     let down = refused().await;
-    let network = Network::new(ServicePorts::in_memory(43310..=43319), loopback());
+    let network = Network::new(ServicePorts::in_memory(23310..=23319), loopback());
     let app = AppId::new();
     let port = network.expose(app, "api", vec![one, two]).await.unwrap();
     assert_eq!(network.port(app), Some(port));
@@ -132,7 +132,7 @@ async fn connections_go_to_the_instances_in_turn() {
 #[tokio::test]
 async fn instances_learn_where_the_others_are() {
     let one = server("one").await;
-    let network = Network::new(ServicePorts::in_memory(43320..=43329), loopback());
+    let network = Network::new(ServicePorts::in_memory(23320..=23329), loopback());
     let api = network
         .expose(AppId::new(), "api", vec![one])
         .await
@@ -153,8 +153,8 @@ async fn instances_learn_where_the_others_are() {
 
 #[tokio::test]
 async fn a_taken_port_is_said() {
-    let taken = TcpListener::bind("127.0.0.1:43330").await.unwrap();
-    let network = Network::new(ServicePorts::in_memory(43330..=43330), loopback());
+    let taken = TcpListener::bind("127.0.0.1:23330").await.unwrap();
+    let network = Network::new(ServicePorts::in_memory(23330..=23330), loopback());
     let error = network
         .expose(AppId::new(), "api", Vec::new())
         .await

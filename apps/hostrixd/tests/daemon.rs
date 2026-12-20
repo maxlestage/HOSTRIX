@@ -114,6 +114,18 @@ fn prints_the_configuration_without_secrets() {
     );
 }
 
+/// Kills hostrixd if the test stops halfway (a failure): forgotten once it
+/// has stopped by itself.
+struct KillOnDrop(u32);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .args(["-KILL", &self.0.to_string()])
+            .status();
+    }
+}
+
 /// A GET over a plain socket: the answer, headers and body.
 fn http_get(addr: &str, path: &str) -> std::io::Result<String> {
     use std::io::{Read, Write};
@@ -145,6 +157,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let guard = KillOnDrop(child.id());
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut before = Vec::new();
     let mut ready = String::new();
@@ -208,6 +221,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
         );
         std::thread::sleep(Duration::from_millis(50));
     };
+    std::mem::forget(guard);
     assert!(status.success());
     let rest: Vec<String> = lines.map_while(Result::ok).collect();
     assert!(rest.iter().any(|l| l.contains("SIGTERM")), "{rest:?}");
@@ -262,6 +276,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let guard = KillOnDrop(child.id());
     let lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut seen = Vec::new();
     for line in lines.map_while(Result::ok) {
@@ -273,6 +288,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
     }
     child.kill().unwrap();
     child.wait().unwrap();
+    std::mem::forget(guard);
     assert!(
         seen.iter()
             .any(|l| l.contains("audit log intact") && l.contains("\"entries\":2")),
@@ -330,6 +346,7 @@ fn sighup_reloads_the_proxy_without_stopping() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let guard = KillOnDrop(child.id());
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut wait_for = |text: &str| {
         for line in lines.by_ref() {
@@ -372,6 +389,7 @@ fn sighup_reloads_the_proxy_without_stopping() {
         assert!(start.elapsed() < Duration::from_secs(10), "did not stop");
         std::thread::sleep(Duration::from_millis(50));
     }
+    std::mem::forget(guard);
 }
 
 #[cfg(unix)]
