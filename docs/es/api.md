@@ -1,0 +1,98 @@
+# API
+
+[Documentación](README.md) · [English](../en/api.md) · [Français](../fr/api.md)
+
+El panel usa la misma API que usted. Su contrato completo, con los esquemas de
+peticiones y respuestas, es [openapi.json](../openapi.json), servido también en
+`GET /v1/openapi.json`.
+
+## Principios
+
+- JSON de entrada y de salida, bajo `/v1`; cada respuesta lleva
+  `Hostrix-Api-Version: v1`.
+- Los errores son *problem details* (`application/problem+json`): `status`,
+  `detail`, un `code` estable (`not_found`, `conflict`, `limit_exceeded`,
+  `storage_full`…) y `retryable`. Un error interno (`500`) nunca muestra sus
+  detalles: están en el registro de hostrixd.
+- Las peticiones están limitadas por dirección (`[api] rate_limit_*`): por
+  encima del límite, `429`.
+
+## Iniciar sesión
+
+```sh
+curl -s http://127.0.0.1:7070/v1/auth/sign-in \
+  -H 'content-type: application/json' \
+  -d '{"email":"usted@example.com","password":"…"}'
+# {"token":"…","session":{"id":"ses_…","expires_at":"…"}}
+```
+
+Con la autenticación en dos pasos, añada `"code"`: el código TOTP, o un código
+de recuperación. Después envíe `Authorization: Bearer <token>`. Para scripts,
+cree mejor un token de API: `POST /v1/tokens` con
+`{"name":"ci","valid_for_days":90}`.
+
+## Eventos en directo
+
+`GET /v1/events` abre un WebSocket por el que llega cada evento en cuanto ocurre
+(despliegues, sus pasos, instancias, salud, caídas, alertas, dominios…),
+filtrado con `app=`, `kinds=`, y `replay=` para los más recientes. Se firma con
+`Authorization: Bearer`, o, desde un navegador, que no puede enviar esa cabecera
+en un WebSocket, con `?ticket=` obtenido de `POST /v1/events/ticket` (de corta
+duración, de un solo uso).
+
+## Rutas
+
+Lo que pide cada ruta: **público**, **con sesión**, o un permiso (que tienen los
+roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
+
+| Ruta | Pide |
+| --- | --- |
+| `GET /health` | público |
+| `GET /v1/info` | público |
+| `GET /v1/openapi.json` | público |
+| `POST /v1/auth/sign-in` | público |
+| `POST /v1/auth/sign-out` | con sesión |
+| `GET /v1/me` | con sesión |
+| `POST /v1/me/totp/setup` | con sesión |
+| `POST /v1/me/totp/enable` | con sesión |
+| `POST /v1/me/totp/disable` | con sesión |
+| `POST /v1/me/recovery-codes` | con sesión |
+| `GET /v1/tokens` | manage_own_tokens |
+| `POST /v1/tokens` | manage_own_tokens |
+| `DELETE /v1/tokens/:id` | manage_own_tokens |
+| `GET /v1/users` | view_users |
+| `POST /v1/users` | manage_users |
+| `PATCH /v1/users/:id` | manage_users |
+| `GET /v1/audit` | view_audit |
+| `GET /v1/apps` | view_apps |
+| `POST /v1/apps` | manage_apps |
+| `GET /v1/apps/:id` | view_apps |
+| `PATCH /v1/apps/:id` | manage_apps |
+| `DELETE /v1/apps/:id` | delete_apps |
+| `GET /v1/apps/:id/mode` | view_apps |
+| `POST /v1/apps/:id/mode` | manage_apps |
+| `PUT /v1/apps/:id/repository` | manage_apps |
+| `DELETE /v1/apps/:id/repository` | manage_apps |
+| `GET /v1/apps/:id/releases` | view_apps |
+| `GET /v1/apps/:id/deployments` | view_apps |
+| `POST /v1/apps/:id/rollback` | deploy |
+| `GET /v1/apps/:id/domains` | view_apps |
+| `POST /v1/apps/:id/domains` | manage_domains |
+| `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
+| `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `GET /v1/apps/:id/secrets` | view_apps |
+| `PUT /v1/apps/:id/secrets/:name` | manage_secrets |
+| `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
+| `GET /v1/apps/:id/logs` | view_apps |
+| `GET /v1/apps/:id/logs/follow` | view_apps |
+| `GET /v1/apps/:id/metrics` | view_apps |
+| `GET /v1/apps/:id/volumes` | view_apps |
+| `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `GET /v1/metrics` | view_apps |
+| `GET /v1/status` | view_apps |
+| `GET /v1/alerts` | manage_settings |
+| `POST /v1/alerts/test` | manage_settings |
+| `POST /v1/events/ticket` | view_apps |
+| `GET /v1/events` | view_apps |
+| `POST /v1/webhooks/github` | público (firmado por GitHub) |
+| `GET /v1/github/repositories` | manage_apps |

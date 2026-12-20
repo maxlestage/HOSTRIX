@@ -1,0 +1,98 @@
+# API
+
+[Documentation](README.md) · [English](../en/api.md) · [Español](../es/api.md)
+
+Le tableau de bord utilise la même API que vous. Son contrat complet, schémas
+des requêtes et des réponses compris, est [openapi.json](../openapi.json), aussi
+servi sur `GET /v1/openapi.json`.
+
+## Principes
+
+- Du JSON en entrée et en sortie, sous `/v1` ; chaque réponse porte
+  `Hostrix-Api-Version: v1`.
+- Les erreurs sont des *problem details* (`application/problem+json`) :
+  `status`, `detail`, un `code` stable (`not_found`, `conflict`,
+  `limit_exceeded`, `storage_full`…) et `retryable`. Une erreur interne (`500`)
+  ne montre jamais ses détails : ils sont dans le journal de hostrixd.
+- Les requêtes sont limitées par adresse (`[api] rate_limit_*`) : au-delà,
+  `429`.
+
+## Se connecter
+
+```sh
+curl -s http://127.0.0.1:7070/v1/auth/sign-in \
+  -H 'content-type: application/json' \
+  -d '{"email":"vous@example.com","password":"…"}'
+# {"token":"…","session":{"id":"ses_…","expires_at":"…"}}
+```
+
+Avec l'authentification à deux facteurs, ajoutez `"code"` : le code TOTP, ou un
+code de secours. Envoyez ensuite `Authorization: Bearer <jeton>`. Pour des
+scripts, créez plutôt un jeton d'API : `POST /v1/tokens` avec
+`{"name":"ci","valid_for_days":90}`.
+
+## Événements en direct
+
+`GET /v1/events` ouvre un WebSocket sur lequel chaque événement arrive quand il
+se produit (déploiements, leurs étapes, instances, santé, plantages, alertes,
+domaines…), filtré avec `app=`, `kinds=`, et `replay=` pour les plus récents. Il
+est signé avec `Authorization: Bearer`, ou, depuis un navigateur, qui ne peut
+pas envoyer cet en-tête sur un WebSocket, avec `?ticket=` obtenu par
+`POST /v1/events/ticket` (de courte durée, à usage unique).
+
+## Routes
+
+Ce que demande chaque route : **public**, **connecté**, ou une permission
+(détenue par les rôles décrits dans [Exploitation](operations.md#utilisateurs-et-sécurité)).
+
+| Route | Demande |
+| --- | --- |
+| `GET /health` | public |
+| `GET /v1/info` | public |
+| `GET /v1/openapi.json` | public |
+| `POST /v1/auth/sign-in` | public |
+| `POST /v1/auth/sign-out` | connecté |
+| `GET /v1/me` | connecté |
+| `POST /v1/me/totp/setup` | connecté |
+| `POST /v1/me/totp/enable` | connecté |
+| `POST /v1/me/totp/disable` | connecté |
+| `POST /v1/me/recovery-codes` | connecté |
+| `GET /v1/tokens` | manage_own_tokens |
+| `POST /v1/tokens` | manage_own_tokens |
+| `DELETE /v1/tokens/:id` | manage_own_tokens |
+| `GET /v1/users` | view_users |
+| `POST /v1/users` | manage_users |
+| `PATCH /v1/users/:id` | manage_users |
+| `GET /v1/audit` | view_audit |
+| `GET /v1/apps` | view_apps |
+| `POST /v1/apps` | manage_apps |
+| `GET /v1/apps/:id` | view_apps |
+| `PATCH /v1/apps/:id` | manage_apps |
+| `DELETE /v1/apps/:id` | delete_apps |
+| `GET /v1/apps/:id/mode` | view_apps |
+| `POST /v1/apps/:id/mode` | manage_apps |
+| `PUT /v1/apps/:id/repository` | manage_apps |
+| `DELETE /v1/apps/:id/repository` | manage_apps |
+| `GET /v1/apps/:id/releases` | view_apps |
+| `GET /v1/apps/:id/deployments` | view_apps |
+| `POST /v1/apps/:id/rollback` | deploy |
+| `GET /v1/apps/:id/domains` | view_apps |
+| `POST /v1/apps/:id/domains` | manage_domains |
+| `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
+| `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `GET /v1/apps/:id/secrets` | view_apps |
+| `PUT /v1/apps/:id/secrets/:name` | manage_secrets |
+| `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
+| `GET /v1/apps/:id/logs` | view_apps |
+| `GET /v1/apps/:id/logs/follow` | view_apps |
+| `GET /v1/apps/:id/metrics` | view_apps |
+| `GET /v1/apps/:id/volumes` | view_apps |
+| `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `GET /v1/metrics` | view_apps |
+| `GET /v1/status` | view_apps |
+| `GET /v1/alerts` | manage_settings |
+| `POST /v1/alerts/test` | manage_settings |
+| `POST /v1/events/ticket` | view_apps |
+| `GET /v1/events` | view_apps |
+| `POST /v1/webhooks/github` | public (signé par GitHub) |
+| `GET /v1/github/repositories` | manage_apps |

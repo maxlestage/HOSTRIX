@@ -1,0 +1,118 @@
+# Operaciones
+
+[Documentación](README.md) · [English](../en/operations.md) · [Français](../fr/operations.md)
+
+## Copias de seguridad
+
+Una copia contiene la base de datos y todos los volúmenes, cifrados con la clave
+de `data_dir/secrets/backup.key` (**guarde una copia de ella en otro sitio**:
+sin ella, una copia no se puede leer). Se envía a cada destino de `[backups]`
+(una carpeta, un bucket compatible con S3), cada `every_hours`; se conservan las
+`keep` más recientes. Cada copia programada se restaura aparte justo después de
+hacerse, para probar que puede restaurarse (un simulacro).
+
+```sh
+hostrixd --list-backups                     # las copias, la más reciente primero
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --backup-now # una ahora (hostrixd detenido), con restauración probada
+```
+
+Para restaurar todo el servidor, desde una carpeta de base vacía (un servidor
+nuevo, la misma `backup.key` copiada en `data_dir/secrets/`):
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup hostrix-20261220T030000Z-….hxb
+systemctl start hostrixd
+```
+
+Además, la base guarda sus propias instantáneas (`[database] backup`); una
+carpeta de base vacía se restaura desde ellas al arrancar.
+`hostrixd --restore <carpeta>` restaura una a mano.
+
+## Vigilancia y alertas
+
+- `GET /v1/status` (y el panel): el estado de cada aplicación, de los
+  certificados (¿caducan pronto?), de las copias (¿con retraso?), del disco.
+- `GET /v1/metrics`: el servidor, procesador, memoria, disco, red.
+- Las alertas (un despliegue que falla, una aplicación que cae en bucle, un
+  certificado que caduca, una copia con retraso, un disco casi lleno, un volumen
+  por encima del 90 % de su cuota…) van a los canales de `[alerts]`: e-mail,
+  Slack, Discord, un webhook firmado. `POST /v1/alerts/test` envía una prueba a
+  cada canal.
+
+## Usuarios y seguridad
+
+| Rol | Puede |
+| --- | --- |
+| `viewer` | Ver las aplicaciones, sus registros y métricas |
+| `developer` | Y crear, configurar y desplegar aplicaciones, sus dominios y secretos; crear tokens de API |
+| `admin` | Y borrar aplicaciones, gestionar usuarios, leer el registro de auditoría, cambiar ajustes |
+| `owner` | Todo, propietarios incluidos |
+
+- Las contraseñas se guardan con Argon2id; los intentos de inicio de sesión
+  están limitados.
+- Autenticación en dos pasos (TOTP), con códigos de recuperación: en el panel,
+  o `POST /v1/me/totp/setup` y después `/v1/me/totp/enable`.
+- Tokens de API (`POST /v1/tokens`), cada uno con su caducidad, revocables.
+- Cada cambio se escribe en un **registro de auditoría** encadenado por
+  huellas: una entrada modificada o borrada se detecta al arrancar
+  («audit log intact»). Léalo con `GET /v1/audit`.
+- hostrixd corre sin ningún privilegio; la base y los secretos están cifrados;
+  la API solo responde en `127.0.0.1` por defecto.
+
+## Cortafuegos
+
+`[firewall] enabled = true` (o `HOSTRIX_FIREWALL=1` en la instalación), y después
+`systemctl reload hostrix-agent`. El agente escribe la tabla nftables
+`inet hostrix`, sustituida entera en una sola transacción (las tablas de Docker
+y las suyas no se tocan):
+
+- todo lo que entra se descarta, salvo SSH, los puertos 80 y 443, `open_tcp` y
+  `open_udp`; pasan las respuestas, la interfaz local, `trusted_interfaces`, y
+  lo que IPv4 e IPv6 necesitan (errores ICMP, descubrimiento de vecinos, DHCP);
+- cada dirección puede abrir `ssh_connections_per_minute` conexiones SSH por
+  minuto;
+- una dirección que falla al iniciar sesión `ban_after_failures` veces en
+  `failure_window_secs` (leído en el registro del servidor SSH) queda bloqueada
+  `ban_secs`, el doble cada vez siguiente, hasta `max_ban_secs`; los bloqueos
+  sobreviven a los reinicios; las redes `trusted` nunca se bloquean.
+
+```sh
+hostrix-agent --print-firewall          # las reglas que aplicaría; no aplica nada
+hostrix-agent --unban 203.0.113.5       # levanta un bloqueo; después systemctl reload hostrix-agent
+nft list table inet hostrix             # las reglas vigentes
+```
+
+Ponga su propia dirección en `trusted` antes de activarlo, y compruebe que
+`ssh_ports` contiene el puerto en el que escucha su servidor SSH.
+
+## Actualizaciones
+
+```sh
+hostrix-agent --check-update            # ¿hay una versión más reciente?
+hostrix-agent --update                  # la instala
+```
+
+El agente lee la `VERSION` de la última versión (`[updates] url`), descarga su
+archivo y lo comprueba con `SHA256SUMS`, lo desempaqueta aparte, ejecuta primero
+los nuevos programas (su versión, la configuración leída por el nuevo
+hostrixd), guarda lo instalado en `/var/lib/hostrix-agent/previous`, sustituye
+los archivos renombrándolos, y reinicia hostrixd. Los puertos 80 y 443 siguen
+abiertos mientras tanto (`hostrixd.socket`): un cliente espera un momento,
+ninguno es rechazado. Si el nuevo hostrixd no responde con su nueva versión en
+`health_timeout_secs`, se vuelve a poner la versión anterior. Con
+`[updates] auto = true`, el agente lo hace cada `check_every_hours`.
+
+## Solución de problemas
+
+| Síntoma | Dónde mirar |
+| --- | --- |
+| hostrixd no arranca | `journalctl -u hostrixd -e`; `hostrixd --check-config` |
+| «AUDIT LOG BROKEN» al arrancar | Se modificaron o borraron entradas: restaure una copia, averigüe quién tenía acceso |
+| Un despliegue falla | Sus pasos y registros en el panel; la construcción en `hostrix.toml` |
+| Un dominio no tiene certificado | ¿Resuelve hacia el servidor? ¿El puerto 80 es accesible? ¿Se dio `proxy.acme_email`? |
+| `507 storage_full` | El disco está lleno: libere espacio; hostrixd vuelve a escribir enseguida |
+| `503` «the database is busy» | Muchos cambios a la vez: vuelva a intentarlo |
+| Bloqueado por el cortafuegos | Desde la consola del proveedor: `nft delete table inet hostrix`, y corrija `[firewall]` |
+| Una dirección bloqueada por error | `hostrix-agent --unban <dirección>` |
