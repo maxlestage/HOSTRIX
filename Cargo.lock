@@ -2085,6 +2085,7 @@ dependencies = [
  "hostrix-github",
  "hostrix-permissions",
  "hostrix-release",
+ "hostrix-rollback",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -2278,6 +2279,7 @@ dependencies = [
  "hostrix-process",
  "hostrix-release",
  "hostrix-repository",
+ "hostrix-rollback",
  "hostrix-runtime",
  "hostrix-webhooks",
  "paquets",
@@ -2495,6 +2497,12 @@ name = "hostrix-rollback"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "hostrix-database",
+ "hostrix-manifest",
+ "hostrix-release",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

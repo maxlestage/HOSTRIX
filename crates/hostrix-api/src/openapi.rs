@@ -248,6 +248,17 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "RollingBack",
+        object(
+            &["to_version", "release", "commit"],
+            json!({
+                "to_version": { "type": "integer" },
+                "release": { "type": "string" },
+                "commit": { "type": "string" }
+            }),
+        ),
+    )
+    .schema(
         "ModeSwitch",
         object(
             &["override", "redeploying"],
@@ -607,6 +618,24 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The releases, the newest first",
             list_of("ReleaseSummary"),
+        )),
+        ("POST", "/v1/apps/:id/rollback") => missing(invalid(
+            app_id(
+                op.summary("Goes back to an earlier release")
+                    .description(
+                        "The release before the current one, or `version`. It starts again exactly as \
+                         it was frozen, with no build, and takes the traffic once healthy; the current \
+                         release stays if it does not. Answers 409 when there is nothing to go back to \
+                         or the release cannot be started again. Follow it with the `deployment_*` events.",
+                    )
+                    .tag("apps")
+                    .operation_id("rollbackApp")
+                    .body(body(&[], json!({
+                        "version": { "type": "integer", "description": "The version to go back to." }
+                    })))
+                    .response_json(202, "The rollback started", schema("RollingBack"))
+                    .response_json(409, "Nothing to go back to, or the release cannot run again", schema("Problem")),
+            ),
         )),
         ("POST", "/v1/apps/:id/mode") => missing(invalid(
             app_id(

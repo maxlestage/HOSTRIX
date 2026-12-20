@@ -13,6 +13,7 @@ hostrix-core = { workspace = true }
 hostrix-auth = { workspace = true }
 hostrix-permissions = { workspace = true }
 hostrix-release = { workspace = true }
+hostrix-rollback = { workspace = true }
 chrono = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }

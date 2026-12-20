@@ -1090,3 +1090,88 @@ async fn new_instances_that_fail_leave_the_old_ones_serving() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_rollback_brings_the_earlier_release_back_in_one_action() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    let v2 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+
+    let back = deployer.rollback(world.app, None).await.unwrap();
+    assert_eq!(back.release, v1.release, "v1 runs again, no new release");
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert!(
+        get(running[0].port, "/built.txt")
+            .await
+            .contains("built from 1")
+    );
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_eq!(environment.current_release, Some(v1.release));
+    let skipped: Vec<u8> = back
+        .steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Skipped)
+        .map(|s| s.step)
+        .collect();
+    // 15 too: no proxy in this world.
+    assert_eq!(skipped, [2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 18]);
+    assert_eq!(back.steps.len(), 19);
+    let deployment = &world
+        .stores
+        .deployments()
+        .recent(world.app, 1)
+        .await
+        .unwrap()[0];
+    assert_eq!(deployment.trigger, Trigger::Rollback);
+    assert_eq!(deployment.status, RunStatus::Succeeded);
+
+    // Forward again, by version.
+    let forward = deployer.rollback(world.app, Some(2)).await.unwrap();
+    assert_eq!(forward.release, v2.release);
+    assert!(
+        get(live(&world)[0].port, "/built.txt")
+            .await
+            .contains("built from 2")
+    );
+
+    // An artifact cleaned up cannot be started again: v2 stays.
+    let v1_build = world.stores.releases().get(v1.release).await.unwrap().build;
+    let artifact = deployer.artifacts.get(world.app, v1_build).await.unwrap();
+    std::fs::remove_dir_all(deployer.artifacts.files(&artifact).parent().unwrap()).unwrap();
+    let error = deployer.rollback(world.app, Some(1)).await.unwrap_err();
+    assert!(error.to_string().contains("was cleaned up"), "{error}");
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_eq!(environment.current_release, Some(v2.release));
+    assert!(
+        get(live(&world)[0].port, "/built.txt")
+            .await
+            .contains("built from 2")
+    );
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

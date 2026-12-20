@@ -2025,3 +2025,101 @@ async fn the_releases_of_an_application_are_listed() {
     );
     assert_eq!(client.get("/v1/apps/shop/releases").await.status(), 401);
 }
+
+#[tokio::test]
+async fn a_rollback_is_asked_for_in_one_action() {
+    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_database::stores::NewApp;
+    use hostrix_events::Filter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let bus = Arc::clone(&state.events);
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+
+    let res = client
+        .post("/v1/apps/shop/rollback")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 409, "nothing runs yet: {}", res.text());
+
+    let environment = stores.environments().production(app_id).await.unwrap();
+    for n in 1..=2 {
+        let commit = n.to_string().repeat(40);
+        let build = stores.builds().create(app_id, &commit).await.unwrap();
+        stores.builds().start(build.id).await.unwrap();
+        let artifact = Artifact {
+            build: build.id,
+            location: "/a".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some("./server".into()),
+        };
+        stores
+            .builds()
+            .finish(build.id, Ok(&artifact))
+            .await
+            .unwrap();
+        let config = serde_json::json!({
+            "schema": 1, "artifact": artifact, "mode": "native", "mode_decided_by": "server",
+            "mode_reasons": [], "stack": "go", "framework": null, "port": null, "instances": 1,
+            "health": null, "limits": {"cpu_millis": null, "memory_mib": null, "timeout_secs": null},
+            "env": {}, "secrets": [], "volumes": [], "commit": commit, "branch": "main"
+        });
+        let release = stores
+            .releases()
+            .create(environment.id, build.id, &config)
+            .await
+            .unwrap();
+        stores
+            .environments()
+            .set_current_release(environment.id, release.id)
+            .await
+            .unwrap();
+    }
+    let res = client
+        .post("/v1/apps/shop/rollback")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let body: Value = res.json();
+    assert_eq!(body["to_version"], 1);
+    assert_eq!(body["commit"], "1".repeat(40));
+    let published = bus.history(&Filter::all().app(app_id).kind("rollback_requested"));
+    assert!(matches!(
+        published[0].kind,
+        EventKind::RollbackRequested {
+            to_version: Some(1)
+        }
+    ));
+
+    let res = client
+        .post("/v1/apps/shop/rollback")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "version": 2 }))
+        .await;
+    assert_eq!(res.status(), 409, "v2 is the one running");
+    let res = client
+        .post("/v1/apps/shop/rollback")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "version": 7 }))
+        .await;
+    assert_eq!(res.status(), 404);
+}
