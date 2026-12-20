@@ -13,6 +13,7 @@
 //!
 //! [build]
 //! command = "cargo build --release --locked"
+//! test = "cargo test --release --locked"   # a failure stops the deployment
 //! output = "target/release/api"
 //! memory_mib = 4096
 //! timeout_secs = 1800
@@ -103,6 +104,8 @@ pub struct AppSection {
 pub struct BuildSection {
     /// The build command, run by a shell in the project directory.
     pub command: Option<String>,
+    /// The tests, run after the build; a failure stops the deployment.
+    pub test: Option<String>,
     /// What the build produces (a file or a directory), relative to the project.
     pub output: Option<String>,
     /// The memory of the build, in mebibytes.
@@ -220,6 +223,7 @@ impl Manifest {
         }
         for (name, command) in [
             ("build.command", &self.build.command),
+            ("build.test", &self.build.test),
             ("run.command", &self.run.command),
         ] {
             if let Some(command) = command {

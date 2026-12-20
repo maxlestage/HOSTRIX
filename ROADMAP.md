@@ -114,7 +114,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 ## Version 0.7 — Déploiement automatique
 
 ### Phase 12 · Deployment Engine et Releases
-- [ ] 12.1 `hostrix-deploy` : le workflow de déploiement en 19 étapes, chaque étape observable
+- [x] 12.1 `hostrix-deploy` : le workflow de déploiement en 19 étapes, chaque étape observable
 - [ ] 12.2 `hostrix-release` : releases numérotées, configuration figée par release
 - [ ] 12.3 Déploiement sans interruption : la nouvelle instance démarre, passe la santé, puis remplace l'ancienne
 - [ ] 12.4 `hostrix-health` : contrôles HTTP, TCP et commande, délais et seuils

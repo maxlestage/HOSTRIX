@@ -16,6 +16,7 @@ hostrix-container = { workspace = true }
 hostrix-buildpacks = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-dependency = { workspace = true }
+hostrix-detector = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-git = { workspace = true }
 hostrix-manifest = { workspace = true }
@@ -28,6 +29,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-git = { workspace = true, features = ["testing"] }
 hostrix-native = { workspace = true }

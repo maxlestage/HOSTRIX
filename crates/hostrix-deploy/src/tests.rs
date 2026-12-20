@@ -60,6 +60,7 @@ struct World {
     instances: Instances,
     bus: Arc<EventBus>,
     app: AppId,
+    deployer: Deployer,
 }
 
 async fn world() -> World {
@@ -103,15 +104,24 @@ async fn world() -> World {
         workspaces: root.join("workspaces"),
         artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
         instances: instances.clone(),
-        ports: Ports::new(42100..=42199).unwrap(),
+        // A range of its own: worlds of tests running at once must not hand
+        // out the same port (a server has one Ports for everything).
+        ports: {
+            static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(42100);
+            let start = NEXT.fetch_add(20, std::sync::atomic::Ordering::Relaxed);
+            Ports::new(start..=start + 19).unwrap()
+        },
         events: bus.clone(),
         clock,
         default_grace: Duration::from_secs(30),
         probe: Arc::new(hostrix_dependency::choice::FixedProbe(python_server())),
         engine: None,
+        proxy: None,
+        turns: Arc::default(),
     };
-    deployer.follow(&bus);
+    deployer.clone().follow(&bus);
     World {
+        deployer,
         _dir: dir,
         origin,
         client,
@@ -204,7 +214,7 @@ async fn a_push_becomes_a_running_application() {
     let running = live(&world);
     assert_eq!(running.len(), 1);
     let port = running[0].port;
-    assert!((42100..=42199).contains(&port));
+    assert!((42100..=43000).contains(&port));
     let page = get(port, "/").await;
     assert!(
         page.starts_with("HTTP/1.0 200") || page.starts_with("HTTP/1.1 200"),
@@ -228,7 +238,7 @@ async fn a_push_becomes_a_running_application() {
         .await
         .unwrap()[0];
     assert_eq!(deployment.status, RunStatus::Succeeded);
-    assert_eq!(deployment.step, 8);
+    assert_eq!(deployment.step, 19);
     assert_eq!(deployment.commit, first);
     let build = world
         .stores
@@ -284,7 +294,7 @@ async fn a_push_becomes_a_running_application() {
         .unwrap();
     assert_eq!(environment.current_release, Some(release_2));
 
-    // Steps were published, in order, for each deployment.
+    // The 19 steps were published, in order, each starting then ending.
     let history = world
         .bus
         .history(&Filter::all().app(world.app).kind("deployment_step"));
@@ -294,12 +304,52 @@ async fn a_push_becomes_a_running_application() {
             EventKind::DeploymentStep { step, status, .. } => Some((*step, *status)),
             _ => None,
         })
-        .take(16)
+        .take(38)
         .collect();
-    let expected: Vec<(u8, StepStatus)> = (1..=8)
-        .flat_map(|n| [(n, StepStatus::Running), (n, StepStatus::Succeeded)])
+    let skipped = [6, 8, 15, 16];
+    let expected: Vec<(u8, StepStatus)> = (1..=19)
+        .flat_map(|n| {
+            let end = if skipped.contains(&n) {
+                StepStatus::Skipped
+            } else {
+                StepStatus::Succeeded
+            };
+            [(n, StepStatus::Running), (n, end)]
+        })
         .collect();
     assert_eq!(first_run, expected);
+    let notes: Vec<String> = history
+        .iter()
+        .take(38)
+        .filter_map(|e| match &e.kind {
+            EventKind::DeploymentStep {
+                status: StepStatus::Skipped,
+                note,
+                ..
+            } => note.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notes.iter().any(|n| n.contains("runtimes of the server")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("no proxy yet")),
+        "{notes:?}"
+    );
+    assert!(
+        history.iter().all(|e| match &e.kind {
+            EventKind::DeploymentStep {
+                status: StepStatus::Running,
+                duration_ms,
+                ..
+            } => duration_ms.is_none(),
+            EventKind::DeploymentStep { duration_ms, .. } => duration_ms.is_some(),
+            _ => true,
+        }),
+        "every step that ends says how long it took"
+    );
 
     world
         .instances
@@ -369,7 +419,7 @@ mod modes {
         for (path, content) in files {
             std::fs::write(dir.path().join(path), content).unwrap();
         }
-        let plan = plan_for(dir.path()).unwrap();
+        let plan = hostrix_manifest::plan_for(dir.path()).unwrap();
         let requests = hostrix_dependency::requests(dir.path(), plan.stack).unwrap();
         (dir, plan, requests)
     }
@@ -508,6 +558,8 @@ mod modes {
             default_grace: Duration::from_secs(5),
             probe: Arc::new(FixedProbe(server(true, true))),
             engine: Some(engine.clone()),
+            proxy: None,
+            turns: Arc::default(),
         };
         (
             origin, dir, engine, stores, created.id, deployer, listener, commit,
@@ -728,4 +780,135 @@ mod modes {
             });
         }
     }
+}
+
+/// Remembers the routes it is given.
+#[derive(Debug, Default)]
+struct Routes(std::sync::Mutex<Vec<hostrix_core::model::Route>>);
+
+#[async_trait::async_trait]
+impl hostrix_core::ports::Proxy for Routes {
+    async fn set_route(
+        &self,
+        route: hostrix_core::model::Route,
+    ) -> hostrix_core::prelude::HostrixResult<()> {
+        self.0.lock().unwrap().push(route);
+        Ok(())
+    }
+
+    async fn remove_route(&self, _domain: &str) -> hostrix_core::prelude::HostrixResult<()> {
+        Ok(())
+    }
+
+    async fn routes(
+        &self,
+    ) -> hostrix_core::prelude::HostrixResult<Vec<hostrix_core::model::Route>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+#[tokio::test]
+async fn the_report_the_tests_the_routes_and_the_turns() {
+    let mut world = world().await;
+    let routes = Arc::new(Routes::default());
+    let mut deployer = world.deployer.clone();
+    deployer.proxy = Some(routes.clone());
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    world
+        .stores
+        .domains()
+        .add(environment.id, "shop.example.com")
+        .await
+        .unwrap();
+
+    // Tests that pass, then a deployment that goes through all 19 steps.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace("[run]", "test = \"test -f built.txt\"\n[run]"),
+    );
+    let commit = world.origin.commits.last().unwrap().clone();
+    let deployed = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(deployed.steps.len(), 19);
+    let status = |n: usize| deployed.steps[n - 1].status;
+    assert_eq!(status(8), StepStatus::Succeeded, "the tests ran");
+    assert_eq!(status(15), StepStatus::Succeeded, "the traffic was routed");
+    assert!(
+        deployed
+            .steps
+            .iter()
+            .all(|s| s.name == STEPS[usize::from(s.step) - 1])
+    );
+    let port = world.instances.get(deployed.instance).unwrap().port;
+    let route = routes.0.lock().unwrap()[0].clone();
+    assert_eq!(route.domain, "shop.example.com");
+    assert_eq!(route.upstreams, [format!("127.0.0.1:{port}")]);
+
+    // Tests that fail stop the deployment at step 8; the release before stays.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace("[run]", "test = \"exit 4\"\n[run]"),
+    );
+    let broken = world.origin.commits.last().unwrap().clone();
+    let error = deployer
+        .deploy(world.app, &broken, Trigger::Manual)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("the tests failed"), "{error}");
+    let failed = &world
+        .stores
+        .deployments()
+        .recent(world.app, 1)
+        .await
+        .unwrap()[0];
+    assert_eq!((failed.status, failed.step), (RunStatus::Failed, 8));
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_eq!(environment.current_release, Some(deployed.release));
+
+    // Two deployments of the same application take turns.
+    let (a, b) = tokio::join!(
+        deployer.deploy(world.app, &commit, Trigger::Manual),
+        deployer.deploy(world.app, &commit, Trigger::Manual)
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let versions = [
+        world
+            .stores
+            .releases()
+            .get(a.release)
+            .await
+            .unwrap()
+            .version,
+        world
+            .stores
+            .releases()
+            .get(b.release)
+            .await
+            .unwrap()
+            .version,
+    ];
+    assert!(
+        versions.contains(&2) && versions.contains(&3),
+        "{versions:?}"
+    );
+    let running: Vec<_> = live(&world);
+    assert_eq!(running.len(), 1, "the second replaced the first");
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
 }

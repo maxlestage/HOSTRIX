@@ -80,6 +80,9 @@ pub struct Plan {
     pub root: String,
     /// The build command, when there is one.
     pub build: Option<String>,
+    /// The tests, run after the build.
+    #[serde(default)]
+    pub test: Option<String>,
     /// What the build produces.
     pub output: Option<String>,
     /// The command that starts the application; `None` for static files.
@@ -256,6 +259,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         mode,
         root,
         build,
+        test: m.build.test.clone(),
         output,
         run,
         serve_static,

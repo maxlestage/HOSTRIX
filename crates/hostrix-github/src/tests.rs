@@ -364,6 +364,8 @@ mod reporting {
             step,
             name: "Build".into(),
             status,
+            duration_ms: None,
+            note: None,
         }
     }
 
