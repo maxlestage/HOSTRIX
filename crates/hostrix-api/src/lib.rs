@@ -45,7 +45,7 @@ use hostrix_auth::Auth;
 use hostrix_core::prelude::*;
 use hostrix_database::stores::Stores;
 use paquets::securite::prelude::{Quota, RateLimit};
-use paquets::securite::{ClientIpSource, ShieldBuilder};
+use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder};
 use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response, Server};
 use serde::Serialize;
@@ -143,6 +143,9 @@ pub struct ApiState {
     pub public_url: Option<String>,
     /// Requests allowed per second and per address, and the burst above it.
     pub rate_limit: (u32, u32),
+    /// Whether the client address is read from `X-Forwarded-For`, set by the
+    /// proxy in front of the API.
+    pub trust_proxy: bool,
 }
 
 impl ApiState {
@@ -155,6 +158,7 @@ impl ApiState {
             started_at,
             public_url: None,
             rate_limit: (20, 50),
+            trust_proxy: false,
         }
     }
 }
@@ -213,6 +217,15 @@ impl IntoResponse for ApiError {
 
 /// The result of a handler.
 pub type ApiResult<T> = Result<Json<T>, ApiError>;
+
+/// The client address, as the shield resolved it: behind a trusted proxy,
+/// the one the proxy forwarded.
+pub(crate) fn client_ip(req: &Request) -> Option<String> {
+    req.get::<ClientIp>()
+        .map(|ip| ip.0)
+        .or_else(|| req.ip())
+        .map(|ip| ip.to_string())
+}
 
 fn state(req: &Request) -> &'static ApiState {
     req.state::<ApiState>()
@@ -322,12 +335,17 @@ async fn not_found(req: Request) -> Response {
 pub fn app(state: ApiState) -> App {
     let mut app = App::new();
     let (per_second, burst) = state.rate_limit;
+    // Behind the proxy of HOSTRIX the peer is the proxy itself: the client
+    // address is the last one it added.
+    let client_ip = if state.trust_proxy {
+        ClientIpSource::XForwardedFor { trusted_hops: 0 }
+    } else {
+        ClientIpSource::Peer
+    };
     app.state(state);
-    // Behind the proxy of HOSTRIX the peer is the proxy itself; the client
-    // address will come from it (phase 7).
     app.middleware(
         ShieldBuilder::api()
-            .client_ip(ClientIpSource::Peer)
+            .client_ip(client_ip)
             .guard(RateLimit::new(Quota::per_second(per_second).burst(burst)))
             .build(),
     );

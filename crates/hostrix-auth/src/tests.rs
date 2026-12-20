@@ -532,3 +532,39 @@ async fn two_factor_authentication_guards_the_sign_in() {
         assert!(actions.iter().any(|x| x == a), "{a} in {actions:?}");
     }
 }
+
+#[tokio::test]
+async fn repeated_failures_lock_the_account_even_for_the_right_password() {
+    let (_dir, clock, auth) = auth().await;
+    auth.bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        let err = auth
+            .sign_in(SignIn::new("max@example.com", "a wrong guess!!"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unauthenticated);
+    }
+    let locked = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap_err();
+    assert_eq!(locked.kind(), ErrorKind::LimitExceeded);
+    assert!(locked.to_string().contains("try again in 60 s"), "{locked}");
+    assert!(matches!(
+        auth.locked("max@example.com", None),
+        Some(Locked::Account(_))
+    ));
+    assert!(
+        actions(&auth)
+            .await
+            .iter()
+            .any(|a| a == "user.sign_in_locked")
+    );
+
+    clock.advance(Duration::from_secs(61));
+    auth.sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+}

@@ -9,6 +9,9 @@
 //! - **API tokens** (`hxt_…`) are for the CLI and CI jobs: named, shown once,
 //!   optionally dated, revocable one by one.
 //!
+//! - **Brute force** is slowed down: five failed sign-ins of an account, or
+//!   twenty from an address, within 15 minutes lock it for a minute, then
+//!   two, four… up to an hour ([`throttle`]).
 //! - **Two-factor authentication** (TOTP, RFC 6238) is turned on by
 //!   scanning a QR code and typing the first code; ten recovery codes, each
 //!   usable once, stand in for a lost phone. A code is not accepted twice.
@@ -52,7 +55,11 @@ use hostrix_database::models::{ApiToken, Role, Session, User};
 use hostrix_database::stores::Stores;
 use sha2::{Digest, Sha256};
 
+pub mod throttle;
 pub mod totp;
+
+use throttle::Throttle;
+pub use throttle::{Locked, ThrottleSettings};
 
 /// The start of a session token.
 pub const SESSION_PREFIX: &str = "hxs_";
@@ -327,6 +334,8 @@ pub struct Auth {
     settings: AuthSettings,
     /// The last two-factor step accepted per user: a code is not used twice.
     last_steps: Arc<Mutex<HashMap<UserId, i64>>>,
+    /// The failed sign-ins.
+    throttle: Throttle,
 }
 
 impl Auth {
@@ -341,6 +350,38 @@ impl Auth {
             stores,
             settings,
             last_steps: Arc::default(),
+            throttle: Throttle::default(),
+        }
+    }
+
+    /// With these limits of failed sign-ins.
+    pub fn throttled(mut self, limits: ThrottleSettings) -> Self {
+        self.throttle = Throttle::new(limits);
+        self
+    }
+
+    /// Whether a sign-in of `email` from `ip` must wait now, and how long.
+    pub fn locked(&self, email: &str, ip: Option<&str>) -> Option<Locked> {
+        self.throttle.locked(email, ip, self.now())
+    }
+
+    /// Counts a failed sign-in, and writes the lock it starts in the audit log.
+    async fn sign_in_failed(&self, attempt: &SignIn) {
+        if let Some(lock) = self
+            .throttle
+            .failed(&attempt.email, attempt.ip.as_deref(), self.now())
+        {
+            let (what, secs) = match lock {
+                Locked::Account(d) => ("account", d.as_secs()),
+                Locked::Address(d) => ("address", d.as_secs()),
+            };
+            let mut entry = NewEntry::new(Actor::System("auth".into()), "user.sign_in_locked")
+                .target(attempt.email.trim().to_lowercase())
+                .details(serde_json::json!({ "locked": what, "seconds": secs }));
+            if let Some(ip) = &attempt.ip {
+                entry = entry.ip(ip.clone());
+            }
+            self.audit(entry).await;
         }
     }
 
@@ -394,6 +435,16 @@ impl Auth {
 
     /// Checks an e-mail address and a password, and opens a session.
     pub async fn sign_in(&self, attempt: SignIn) -> HostrixResult<NewSession> {
+        if let Some(lock) = self.locked(&attempt.email, attempt.ip.as_deref()) {
+            let whom = match lock {
+                Locked::Account(_) => "this account",
+                Locked::Address(_) => "this address",
+            };
+            return Err(HostrixError::LimitExceeded(format!(
+                "too many failed sign-ins for {whom}: try again in {} s",
+                lock.retry_after().as_secs()
+            )));
+        }
         let user = match self.stores.users().by_email(&attempt.email).await {
             Ok(user) => Some(user),
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => None,
@@ -417,6 +468,7 @@ impl Auth {
                     entry = entry.ip(ip.clone());
                 }
                 self.audit(entry).await;
+                self.sign_in_failed(&attempt).await;
                 return Err(unauthenticated(WRONG_CREDENTIALS));
             }
         };
@@ -432,9 +484,11 @@ impl Auth {
                     entry = entry.ip(ip.clone());
                 }
                 self.audit(entry).await;
+                self.sign_in_failed(&attempt).await;
                 return Err(unauthenticated(WRONG_CODE));
             }
         }
+        self.throttle.succeeded(&attempt.email);
         let token = new_token(SESSION_PREFIX)?;
         let now = self.now();
         let session = Session {

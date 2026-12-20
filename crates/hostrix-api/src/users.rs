@@ -115,8 +115,8 @@ async fn audit(
     let mut entry = NewEntry::new(Actor::User(actor), action)
         .target(target.to_string())
         .details(details);
-    if let Some(ip) = req.ip() {
-        entry = entry.ip(ip.to_string());
+    if let Some(ip) = crate::client_ip(req) {
+        entry = entry.ip(ip);
     }
     if let Err(e) = state(req).stores.audit().record(entry).await {
         tracing::error!(error = %e, "could not write the audit log");

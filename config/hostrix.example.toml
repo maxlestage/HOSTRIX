@@ -10,6 +10,11 @@ data_dir = "/var/lib/hostrix"
 # The API and the dashboard listen locally; the proxy publishes them.
 listen = "127.0.0.1:7070"
 # public_url = "https://hostrix.example.com"
+# Requests allowed per second from one address, and the burst above it.
+rate_limit_per_second = 20
+rate_limit_burst = 50
+# Read the client address from X-Forwarded-For: only behind a proxy that sets it.
+trust_proxy = false
 
 [proxy]
 http_port = 80
