@@ -681,6 +681,7 @@ pub struct ContainerRuntime {
     clock: Arc<dyn Clock>,
     ids: Arc<Mutex<HashMap<InstanceId, String>>>,
     user: Option<String>,
+    storage: Option<hostrix_storage::Storage>,
 }
 
 impl std::fmt::Debug for ContainerRuntime {
@@ -699,7 +700,15 @@ impl ContainerRuntime {
             clock,
             ids: Arc::default(),
             user: Some(DEFAULT_USER.to_owned()),
+            storage: None,
         }
+    }
+
+    /// The same runtime, the volumes being folders of `storage` (measured
+    /// against a quota) rather than volumes of the engine.
+    pub fn with_storage(mut self, storage: hostrix_storage::Storage) -> Self {
+        self.storage = Some(storage);
+        self
     }
 
     /// The same runtime, running containers as `user` (`None`: as the
@@ -796,8 +805,14 @@ impl Runtime for ContainerRuntime {
             volumes: spec
                 .volumes
                 .iter()
-                .map(|v| (volume_name(spec.app, &v.name), v.path.clone()))
-                .collect(),
+                .map(|v| {
+                    let source = match &self.storage {
+                        Some(storage) => storage.ensure(spec.app, &v.name)?.display().to_string(),
+                        None => volume_name(spec.app, &v.name),
+                    };
+                    Ok((source, v.path.clone()))
+                })
+                .collect::<HostrixResult<_>>()?,
             hardened: true,
             // The server, for the service ports of the other applications.
             extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],

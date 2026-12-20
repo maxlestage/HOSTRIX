@@ -16,6 +16,7 @@ hostrix-release = { workspace = true }
 hostrix-rollback = { workspace = true }
 hostrix-domains = { workspace = true }
 hostrix-secrets = { workspace = true }
+hostrix-storage = { workspace = true }
 chrono = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }

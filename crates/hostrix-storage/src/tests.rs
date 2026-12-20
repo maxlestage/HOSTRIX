@@ -1,0 +1,118 @@
+use hostrix_core::ErrorKind;
+
+use super::*;
+
+fn write(path: &Path, bytes: usize) {
+    std::fs::write(path, vec![0u8; bytes]).unwrap();
+}
+
+#[test]
+fn volumes_are_folders_of_their_application() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1000);
+    let app = AppId::new();
+    let data = storage.ensure(app, "data").unwrap();
+    assert_eq!(data, dir.path().join(format!("volumes/{app}/data")));
+    assert!(data.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(&data).unwrap().permissions().mode() & 0o777,
+            0o770
+        );
+    }
+    // Made once: what it holds stays.
+    write(&data.join("kept"), 10);
+    storage.ensure(app, "data").unwrap();
+    assert!(data.join("kept").exists());
+    for bad in ["", "../etc", "Data", "a/b"] {
+        assert_eq!(
+            storage.path(app, bad).unwrap_err().kind(),
+            ErrorKind::InvalidInput,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn usage_adds_up_files_without_following_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1000);
+    let app = AppId::new();
+    let data = storage.ensure(app, "data").unwrap();
+    let uploads = storage.ensure(app, "uploads").unwrap();
+    write(&data.join("a"), 100);
+    std::fs::create_dir_all(data.join("deep/er")).unwrap();
+    write(&data.join("deep/er/b"), 50);
+    write(&uploads.join("c"), 7);
+    // A link to a big file elsewhere counts as a link, not as the file.
+    let outside = dir.path().join("outside");
+    write(&outside, 100_000);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, uploads.join("link")).unwrap();
+
+    let usage = storage.usage(app).unwrap();
+    assert_eq!(
+        usage[0],
+        VolumeUsage {
+            name: "data".into(),
+            bytes: 150,
+            files: 2
+        }
+    );
+    assert_eq!(usage[1].name, "uploads");
+    assert!(usage[1].bytes < 1000, "{usage:?}");
+    assert!(storage.usage(AppId::new()).unwrap().is_empty());
+}
+
+#[test]
+fn the_quota_is_watched_once_per_crossing() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1000);
+    let app = AppId::new();
+    let data = storage.ensure(app, "data").unwrap();
+    write(&data.join("a"), 500);
+    assert_eq!(storage.state(app).unwrap().level, Level::Fine);
+    assert!(storage.check().unwrap().is_empty());
+
+    write(&data.join("b"), 400);
+    let worse = storage.check().unwrap();
+    assert_eq!(worse.len(), 1);
+    assert_eq!(
+        worse[0].1,
+        QuotaState {
+            used: 900,
+            quota: 1000,
+            level: Level::Near
+        }
+    );
+    assert!(storage.check().unwrap().is_empty(), "said once");
+
+    write(&data.join("c"), 200);
+    let worse = storage.check().unwrap();
+    assert_eq!(worse[0].1.level, Level::Over);
+    assert!(storage.check().unwrap().is_empty());
+
+    // Back below, then over again: said again.
+    std::fs::remove_file(data.join("c")).unwrap();
+    std::fs::remove_file(data.join("b")).unwrap();
+    assert!(storage.check().unwrap().is_empty());
+    write(&data.join("d"), 600);
+    assert_eq!(storage.check().unwrap()[0].1.level, Level::Over);
+}
+
+#[test]
+fn volumes_are_deleted_alone_or_with_their_application() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1000);
+    let app = AppId::new();
+    storage.ensure(app, "data").unwrap();
+    storage.ensure(app, "cache").unwrap();
+    assert!(storage.remove(app, "cache").unwrap());
+    assert!(!storage.remove(app, "cache").unwrap());
+    assert_eq!(storage.usage(app).unwrap().len(), 1);
+    storage.remove_app(app).unwrap();
+    assert!(storage.usage(app).unwrap().is_empty());
+    assert!(!dir.path().join(format!("volumes/{app}")).exists());
+}

@@ -69,6 +69,7 @@ pub mod github;
 pub mod openapi;
 pub mod secrets;
 pub mod users;
+pub mod volumes;
 pub mod webhooks;
 
 pub use hostrix_permissions::Permission;
@@ -178,6 +179,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/volumes",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/volumes/:name",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/secrets",
         Access::Needs(Permission::ViewApps),
     ),
@@ -260,6 +271,8 @@ pub struct ApiState {
     pub secrets: Option<hostrix_secrets::Vault>,
     /// The domains: verified by DNS, automatic sub-domains.
     pub domains: Option<hostrix_domains::Domains>,
+    /// The persistent volumes of the applications.
+    pub storage: Option<hostrix_storage::Storage>,
 }
 
 impl ApiState {
@@ -280,6 +293,7 @@ impl ApiState {
             webhook_secret: None,
             secrets: None,
             domains: None,
+            storage: None,
         }
     }
 }
@@ -504,6 +518,7 @@ pub fn app(state: ApiState) -> App {
     apps::routes(&mut app);
     secrets::routes(&mut app);
     domains::routes(&mut app);
+    volumes::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);

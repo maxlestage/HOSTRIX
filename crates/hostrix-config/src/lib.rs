@@ -42,6 +42,8 @@ pub struct HostrixConfig {
     pub domains: DomainSettings,
     /// The internal network of the applications.
     pub network: NetworkSettings,
+    /// The persistent volumes of the applications.
+    pub storage: StorageSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The journal.
@@ -253,6 +255,22 @@ impl Default for Deployments {
     }
 }
 
+/// The persistent volumes, in `paths.data_dir/volumes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageSettings {
+    /// What all the volumes of one application may hold, in mebibytes.
+    pub volume_quota_mib: u64,
+}
+
+impl Default for StorageSettings {
+    fn default() -> Self {
+        Self {
+            volume_quota_mib: 10_240,
+        }
+    }
+}
+
 /// The internal network: a service port per application, forwarded to
 /// its live instances.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +476,9 @@ impl HostrixConfig {
             if value == 0 {
                 out.push(format!("{name} must be at least 1"));
             }
+        }
+        if self.storage.volume_quota_mib == 0 {
+            out.push("storage.volume_quota_mib must be at least 1".into());
         }
         let n = &self.network;
         if n.service_port_start > n.service_port_end {

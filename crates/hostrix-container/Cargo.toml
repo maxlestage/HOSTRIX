@@ -10,6 +10,7 @@ description = "HOSTRIX containers: the Docker Engine API on its socket (no CLI),
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-storage = { workspace = true }
 bollard = { workspace = true }
 async-trait = { workspace = true }
 futures-util = { workspace = true }

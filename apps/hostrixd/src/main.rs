@@ -315,6 +315,13 @@ impl hostrix_scheduler::Job for Cleanup {
     }
 }
 
+/// What the deployer shares with the rest of `hostrixd`.
+struct Parts {
+    secrets: hostrix_secrets::Vault,
+    proxy: hostrix_proxy::HttpProxy,
+    storage: hostrix_storage::Storage,
+}
+
 /// What deploys pushes: native instances, the tools of the server, the
 /// caches and folders of `data_dir`.
 fn deployer(
@@ -323,9 +330,13 @@ fn deployer(
     repositories: RepositoryCache,
     events: &Arc<EventBus>,
     clock: SharedClock,
-    secrets: hostrix_secrets::Vault,
-    proxy: hostrix_proxy::HttpProxy,
+    parts: Parts,
 ) -> HostrixResult<hostrix_deploy::Deployer> {
+    let Parts {
+        secrets,
+        proxy,
+        storage,
+    } = parts;
     let paths = &config.paths;
     let native =
         hostrix_native::NativeRuntime::new(paths.logs().join("instances"), Arc::clone(&clock));
@@ -342,7 +353,8 @@ fn deployer(
         };
     if let Some(engine) = &engine {
         let containers =
-            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock));
+            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock))
+                .with_storage(storage);
         instances = instances.with_containers(Arc::new(containers));
     }
     let toolbox = hostrix_buildpacks::Toolbox {
@@ -398,6 +410,66 @@ fn deployer(
                 .collect(),
         )),
     })
+}
+
+/// Checks the volumes against their quota every ten minutes (an alert
+/// when an application nears or passes it), and deletes the volumes of the
+/// applications deleted.
+async fn watch_storage(
+    storage: hostrix_storage::Storage,
+    events: Arc<EventBus>,
+    clock: SharedClock,
+    mut stop: watch::Receiver<bool>,
+) {
+    use hostrix_core::events::{Event, EventKind, Severity};
+    let mut deleted = events.subscribe(hostrix_events::Filter::all().kind("app_deleted"));
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+    enum Next {
+        Check,
+        Deleted(Option<AppId>),
+        Stop,
+    }
+    loop {
+        let next = tokio::select! {
+            _ = tick.tick() => Next::Check,
+            event = deleted.next() => event.map_or(Next::Stop, |e| Next::Deleted(e.app)),
+            _ = stop.wait_for(|s| *s) => Next::Stop,
+        };
+        match next {
+            Next::Stop => break,
+            Next::Deleted(None) => {}
+            Next::Deleted(Some(app)) => {
+                if let Err(error) = storage.remove_app(app) {
+                    tracing::warn!(%app, %error, "volumes of a deleted application not removed");
+                }
+            }
+            Next::Check => match storage.check() {
+                Ok(worse) => {
+                    for (app, state) in worse {
+                        let over = state.level == hostrix_storage::Level::Over;
+                        events.publish(Event::new(
+                            clock.as_ref(),
+                            Some(app),
+                            EventKind::Alert {
+                                severity: if over {
+                                    Severity::Critical
+                                } else {
+                                    Severity::Warning
+                                },
+                                message: format!(
+                                    "the volumes hold {} MiB of {} MiB{}",
+                                    state.used / (1024 * 1024),
+                                    state.quota / (1024 * 1024),
+                                    if over { ": past the quota" } else { "" }
+                                ),
+                            },
+                        ));
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "volumes not measured"),
+            },
+        }
+    }
 }
 
 /// A listener on `port` of every address: IPv6 (and IPv4 with it), or IPv4
@@ -528,6 +600,14 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
     );
     api_state.secrets = Some(secrets.clone());
+    // The persistent volumes: folders of the server, given to the user of
+    // the containers (10001).
+    let storage = hostrix_storage::Storage::new(
+        config.paths.data_dir.join("volumes"),
+        config.storage.volume_quota_mib * 1024 * 1024,
+    )
+    .owned_by(10001, 10001);
+    api_state.storage = Some(storage.clone());
     // The domains: verified by the DNS of the system, sub-domains under
     // the base domain.
     let addresses = config
@@ -608,9 +688,19 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         repositories.clone(),
         &events,
         Arc::clone(&clock),
-        secrets,
-        proxy.clone(),
+        Parts {
+            secrets,
+            proxy: proxy.clone(),
+            storage: storage.clone(),
+        },
     )?;
+    // Volumes over their quota are said; those of a deleted application go.
+    tokio::spawn(watch_storage(
+        storage.clone(),
+        Arc::clone(&events),
+        Arc::clone(&clock),
+        stopped.clone(),
+    ));
     // Crashed instances start again, crash loops are left alone.
     let supervising = deployer
         .supervisor

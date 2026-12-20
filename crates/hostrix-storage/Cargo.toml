@@ -6,10 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-storage: Object/file storage abstraction"
+description = "HOSTRIX storage: persistent volumes per application, kept on the server, measured against a quota"
 
 [dependencies]
 hostrix-core = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

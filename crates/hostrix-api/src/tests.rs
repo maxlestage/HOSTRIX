@@ -2360,3 +2360,103 @@ async fn domains_are_added_verified_and_removed() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
+    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let storage = hostrix_storage::Storage::new(dir.path().join("volumes"), 1000);
+    let mut state = ApiState::new(stores.clone());
+    state.storage = Some(storage.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+
+    // The running release mounts `data`; `old` stays from before.
+    let environment = stores.environments().production(app_id).await.unwrap();
+    let commit = "1".repeat(40);
+    let build = stores.builds().create(app_id, &commit).await.unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let artifact = Artifact {
+        build: build.id,
+        location: "shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    stores
+        .builds()
+        .finish(build.id, Ok(&artifact))
+        .await
+        .unwrap();
+    let config = serde_json::json!({
+        "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+        "mode_reasons": [], "stack": "go", "framework": null, "port": null, "instances": 1,
+        "health": null, "limits": {"cpu_millis": null, "memory_mib": null, "timeout_secs": null},
+        "env": {}, "secrets": [], "volumes": [{"name": "data", "path": "/var/lib/data"}],
+        "commit": commit, "branch": "main"
+    });
+    let release = stores
+        .releases()
+        .create(environment.id, build.id, &config)
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(environment.id, release.id)
+        .await
+        .unwrap();
+    let old = storage.ensure(app_id, "old").unwrap();
+    std::fs::write(old.join("f"), vec![0u8; 950]).unwrap();
+
+    let res = client
+        .get("/v1/apps/shop/volumes")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let shown: Value = res.json();
+    assert_eq!(shown["quota"]["used"], 950);
+    assert_eq!(shown["quota"]["quota"], 1000);
+    assert_eq!(shown["quota"]["level"], "near");
+    assert_eq!(shown["volumes"][0]["name"], "data");
+    assert_eq!(shown["volumes"][0]["path"], "/var/lib/data");
+    assert_eq!(shown["volumes"][1]["name"], "old");
+    assert_eq!(shown["volumes"][1]["path"], Value::Null);
+    assert_eq!(shown["volumes"][1]["bytes"], 950);
+
+    let delete = |name: &str| {
+        client
+            .delete(&format!("/v1/apps/shop/volumes/{name}"))
+            .header("authorization", &token)
+    };
+    assert_eq!(delete("data").await.status(), 409, "mounted");
+    assert_eq!(delete("old").await.status(), 204);
+    assert_eq!(delete("old").await.status(), 404);
+    assert!(!old.exists());
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "volume.delete"));
+
+    // A server that keeps no volumes says so.
+    let res = TestClient::new(app(ApiState::new(stores.clone())))
+        .get("/v1/apps/shop/volumes")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 503);
+}
