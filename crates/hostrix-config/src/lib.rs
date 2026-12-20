@@ -40,6 +40,8 @@ pub struct HostrixConfig {
     pub deployments: Deployments,
     /// The domains of the applications.
     pub domains: DomainSettings,
+    /// The internal network of the applications.
+    pub network: NetworkSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The journal.
@@ -239,6 +241,30 @@ impl Default for Deployments {
     }
 }
 
+/// The internal network: a service port per application, forwarded to
+/// its live instances.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkSettings {
+    /// The first service port.
+    pub service_port_start: u16,
+    /// The last service port.
+    pub service_port_end: u16,
+    /// Where the service ports listen: the loopback, and the address of the
+    /// container bridge (`172.17.0.1`) for containers to reach them.
+    pub listen: Vec<String>,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            service_port_start: 40000,
+            service_port_end: 40999,
+            listen: vec!["127.0.0.1".to_owned()],
+        }
+    }
+}
+
 /// The domains of the applications.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -409,6 +435,26 @@ impl HostrixConfig {
             out.push(format!(
                 "proxy.acme_email is not an e-mail address (`{email}`)"
             ));
+        }
+        let n = &self.network;
+        if n.service_port_start > n.service_port_end {
+            out.push(format!(
+                "network.service_port_start ({}) is after network.service_port_end ({})",
+                n.service_port_start, n.service_port_end
+            ));
+        }
+        let services = n.service_port_start..=n.service_port_end;
+        if services.contains(&self.proxy.app_port_start)
+            || services.contains(&self.proxy.app_port_end)
+        {
+            out.push(
+                "the service ports overlap the ports of the instances (proxy.app_port_*)".into(),
+            );
+        }
+        for address in &n.listen {
+            if address.parse::<std::net::IpAddr>().is_err() {
+                out.push(format!("network.listen: `{address}` is not an IP address"));
+            }
         }
         for address in &self.domains.server_addresses {
             if address.parse::<std::net::IpAddr>().is_err() {
@@ -698,6 +744,26 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("domains.base is not a domain name"), "{err}");
+    }
+
+    #[test]
+    fn the_network_is_checked() {
+        let config = HostrixConfig::default();
+        assert_eq!(config.network.service_port_start, 40000);
+        assert_eq!(config.network.listen, ["127.0.0.1"]);
+        let err = HostrixConfig::from_toml_str(
+            "[network]\nservice_port_start = 41500\nservice_port_end = 41400\nlisten = [\"local\"]",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("is after network.service_port_end"), "{err}");
+        assert!(err.contains("`local` is not an IP address"), "{err}");
+        let err = HostrixConfig::from_toml_str(
+            "[network]\nservice_port_start = 41000\nservice_port_end = 41100",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("overlap"), "{err}");
     }
 
     #[test]

@@ -2382,6 +2382,7 @@ dependencies = [
  "hostrix-health",
  "hostrix-manifest",
  "hostrix-native",
+ "hostrix-network",
  "hostrix-process",
  "hostrix-release",
  "hostrix-repository",
@@ -2534,6 +2535,10 @@ name = "hostrix-network"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2799,6 +2804,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-github",
  "hostrix-native",
+ "hostrix-network",
  "hostrix-process",
  "hostrix-proxy",
  "hostrix-recovery",

@@ -45,6 +45,14 @@ auto_rollback = true
 # address it resolves to is one of these.
 # server_addresses = ["203.0.113.7", "2001:db8::7"]
 
+[network]
+# Each application exposed gets a service port of its own, stable across its
+# releases: the others reach it at HOSTRIX_SERVICE_<NAME> (127.0.0.1:<port>).
+service_port_start = 40000
+service_port_end = 40999
+# Add the address of the container bridge (172.17.0.1) for containers.
+listen = ["127.0.0.1"]
+
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.
 # A repository no build has used for this many days is removed (every night).

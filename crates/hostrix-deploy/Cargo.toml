@@ -21,6 +21,7 @@ hostrix-events = { workspace = true }
 hostrix-git = { workspace = true }
 hostrix-health = { workspace = true }
 hostrix-manifest = { workspace = true }
+hostrix-network = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-release = { workspace = true }
 hostrix-repository = { workspace = true }

@@ -101,6 +101,7 @@ impl Server {
             secrets: None,
             supervisor: None,
             auto_rollback: true,
+            network: None,
         };
         (deployer, bus)
     }

@@ -127,6 +127,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer)) -> World {
         secrets: None,
         supervisor: None,
         auto_rollback: true,
+        network: None,
         drain: std::time::Duration::from_millis(200),
     };
     setup(&mut deployer);
@@ -548,6 +549,7 @@ mod modes {
             secrets: None,
             supervisor: None,
             auto_rollback: true,
+            network: None,
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -1597,6 +1599,53 @@ async fn the_routes_follow_the_domains() {
 
     // Without a proxy: nothing.
     assert_eq!(world.deployer.reroute(world.app).await.unwrap(), 0);
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn applications_reach_each_other_on_their_service_port() {
+    let mut world = world_with(|d| {
+        d.network = Some(hostrix_network::Network::new(
+            hostrix_network::ServicePorts::in_memory(43400..=43409),
+            vec![std::net::IpAddr::from([127, 0, 0, 1])],
+        ));
+    })
+    .await;
+    let deployer = world.deployer.clone();
+    let network = deployer.network.clone().unwrap();
+    let first = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let port = network.port(world.app).unwrap();
+    assert!(get(port, "/built.txt").await.contains("built from 1"));
+
+    // The next release: the same port, now to the new instance, which
+    // knows where the applications are.
+    world.origin.commit("VERSION", "2");
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace(
+            "command = \"exec python3",
+            "command = \"d=$(mktemp -d) && cp built.txt \\\"$d\\\" && printf %s \\\"$HOSTRIX_SERVICE_SHOP\\\" > \\\"$d/service.txt\\\" && cd \\\"$d\\\" && exec python3",
+        ),
+    );
+    let second = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(network.port(world.app), Some(port));
+    assert!(get(port, "/built.txt").await.contains("built from 2"));
+    assert_eq!(
+        get(port, "/service.txt").await.lines().last().unwrap(),
+        format!("127.0.0.1:{port}")
+    );
     world
         .instances
         .stop_app(world.app, Duration::from_secs(5))

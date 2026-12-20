@@ -59,6 +59,7 @@ use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
 use hostrix_health::{CommandContext, Policy, wait_until_healthy};
 use hostrix_manifest::{Manifest, Plan};
+use hostrix_network::Network;
 use hostrix_process::Ports;
 use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
@@ -145,6 +146,8 @@ pub struct Deployer {
     /// Whether a release that crashes in a loop is replaced by the last
     /// one that went live.
     pub auto_rollback: bool,
+    /// The internal network: a service port per application.
+    pub network: Option<Network>,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -769,7 +772,14 @@ impl Deployer {
         t.begin().await?;
         let mut specs = Vec::with_capacity(started.len());
         for (instance, port) in &started {
-            let spec = frozen.spec(app, release.id, release.version, *instance, *port, &secrets)?;
+            let mut spec =
+                frozen.spec(app, release.id, release.version, *instance, *port, &secrets)?;
+            // Where the other applications are.
+            if let Some(network) = &self.network {
+                for (name, value) in network.env(frozen.mode == ExecutionMode::Container) {
+                    spec.env.entry(name).or_insert(value);
+                }
+            }
             if let Err(error) = self.instances.start(&spec, &NullLogs).await {
                 abandon(started).await;
                 return Err(error);
@@ -842,6 +852,10 @@ impl Deployer {
                 t.done();
             }
         }
+
+        // The other applications reach it on its service port.
+        self.expose(app, &started.iter().map(|(_, p)| *p).collect::<Vec<_>>())
+            .await;
 
         // 16. Stop the previous instances, once what they were answering is
         // answered (the drain period).
@@ -973,6 +987,24 @@ impl Deployer {
         }
     }
 
+    /// `app` on its service port, its connections going to `ports`.
+    async fn expose(&self, app: AppId, ports: &[u16]) {
+        let Some(network) = &self.network else {
+            return;
+        };
+        let name = match self.stores.apps().get(app).await {
+            Ok(record) => record.name,
+            Err(_) => return,
+        };
+        let upstreams = ports
+            .iter()
+            .map(|port| std::net::SocketAddr::from(([127, 0, 0, 1], *port)))
+            .collect();
+        if let Err(error) = network.expose(app, &name, upstreams).await {
+            tracing::warn!(%app, %error, "not exposed on the internal network");
+        }
+    }
+
     /// The routes of `app` follow its domains: the instances of its current
     /// release serve each domain of its production (HTTPS forced where a
     /// certificate is active), and a domain removed is no longer routed.
@@ -1014,6 +1046,11 @@ impl Deployer {
         if upstreams.is_empty() {
             return Ok(0);
         }
+        let ports: Vec<u16> = upstreams
+            .iter()
+            .filter_map(|u| u.rsplit_once(':').and_then(|(_, p)| p.parse().ok()))
+            .collect();
+        self.expose(app, &ports).await;
         for (domain, secure) in &domains {
             proxy
                 .set_route(Route {
@@ -1243,10 +1280,19 @@ impl Deployer {
                 .kind("mode_switch_requested")
                 .kind("rollback_requested")
                 .kind("crash_loop")
-                .kind("domain_changed"),
+                .kind("domain_changed")
+                .kind("app_deleted"),
         );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
+                if let (Some(app), EventKind::AppDeleted) = (event.app, &event.kind) {
+                    if let Some(network) = &self.network
+                        && let Err(error) = network.forget(app)
+                    {
+                        tracing::warn!(%app, %error, "its service port was not given back");
+                    }
+                    continue;
+                }
                 if let (Some(app), EventKind::DomainChanged { .. }) = (event.app, &event.kind) {
                     if let Err(error) = self.reroute(app).await {
                         tracing::warn!(%app, %error, "the routes did not follow the domains");

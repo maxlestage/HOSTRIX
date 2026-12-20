@@ -651,6 +651,7 @@ async fn limits_volumes_and_a_non_root_user() {
         [(volume_name(spec.app, "data"), "/var/lib/data".to_owned())]
     );
     assert!(created.hardened);
+    assert_eq!(created.extra_hosts, ["host.docker.internal:host-gateway"]);
 
     // A redeployment mounts the same volume: the data stays.
     runtime.stop(spec.instance, 1).await.unwrap();
