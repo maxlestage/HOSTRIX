@@ -227,3 +227,64 @@ fn challenges_are_answered_while_under_way() {
     challenges.remove("token");
     assert!(challenges.answer("token").is_none());
 }
+
+/// Whether `issued` is valid for `domain` to a client trusting `root_pem`.
+fn trusted(root_pem: &str, issued: &Issued, domain: &str) -> bool {
+    use rustls::client::danger::ServerCertVerifier as _;
+    use rustls::pki_types::pem::PemObject as _;
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    let mut roots = rustls::RootCertStore::empty();
+    for root in CertificateDer::pem_slice_iter(root_pem.as_bytes()) {
+        roots.add(root.unwrap()).unwrap();
+    }
+    let chain: Vec<CertificateDer<'_>> =
+        CertificateDer::pem_slice_iter(issued.chain_pem.as_bytes())
+            .map(Result::unwrap)
+            .collect();
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        std::sync::Arc::new(roots),
+        std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+    )
+    .build()
+    .unwrap();
+    verifier
+        .verify_server_cert(
+            &chain[0],
+            &chain[1..],
+            &ServerName::try_from(domain.to_owned()).unwrap(),
+            &[],
+            UnixTime::now(),
+        )
+        .is_ok()
+}
+
+#[tokio::test]
+async fn the_local_authority_of_the_server_keeps_its_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let ssl = dir.path().join("ssl");
+    let first = LocalIssuer::open(&ssl).unwrap();
+    let root = std::fs::read_to_string(ssl.join("local-authority.pem")).unwrap();
+    assert_eq!(first.root_pem(), root);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(ssl.join("local-authority.key"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // Started again: the same root, and what it issues is trusted by those
+    // who trust that root.
+    let again = LocalIssuer::open(&ssl).unwrap();
+    assert_eq!(again.root_pem(), root);
+    let issued = again
+        .issue("shop.example.com", &Challenges::default())
+        .await
+        .unwrap();
+    assert!(trusted(&root, &issued, "shop.example.com"));
+    assert!(!trusted(&root, &issued, "other.example.com"));
+    // Another authority's root does not vouch for it.
+    let stranger = LocalIssuer::new().unwrap();
+    assert!(!trusted(stranger.root_pem(), &issued, "shop.example.com"));
+}

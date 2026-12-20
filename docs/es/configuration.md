@@ -39,6 +39,7 @@ archivo vacío funciona. El ejemplo comentado es
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | Los puertos del proxy (también en `hostrixd.socket`) |
+| `certificates` | `acme` | `acme`: Let's Encrypt (con `acme_email`); `local`: una autoridad del servidor (servidores internos o de preproducción), su raíz a aceptar en `data_dir/ssl/local-authority.pem` |
 | `acme_email` | ninguna | Con ella, cada dominio de una aplicación recibe un certificado de Let's Encrypt, renovado 30 días antes de caducar; HTTP redirige entonces a HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | Los puertos locales dados a las instancias |
 | `max_body_mib` | `100` | El cuerpo de petición más grande |
@@ -162,6 +163,8 @@ La aplicación de GitHub en cuyo nombre actúa HOSTRIX; las tres juntas.
 
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
+| `url` | `https://github.com` | De dónde vienen los repositorios: GitHub, un GitHub Enterprise Server, o un espejo (`file:///srv/git`) |
+| `api_url` | `https://api.github.com` | Su API (`https://<servidor>/api/v3` para GitHub Enterprise) |
 | `app_id` | ninguno | Su número |
 | `private_key_path` | ninguna | Su clave privada (PEM) |
 | `webhook_secret` | ninguno | El secreto de su webhook, que apunta a `https://<public_url>/v1/webhooks/github` |

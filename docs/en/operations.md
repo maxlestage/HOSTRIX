@@ -17,14 +17,21 @@ systemctl stop hostrixd
 runuser -u hostrix -- hostrixd --backup-now # one now (hostrixd stopped), proved to restore
 ```
 
-To restore the whole server, from an empty database directory (a new server,
-the same `backup.key` copied into `data_dir/secrets/`):
+To restore the whole server, from an empty database directory (a new server),
+first copy the folder `data_dir/secrets/` of the old server into the new one:
+`backup.key` reads the backup, `database.key` the database it holds,
+`master.key` the secrets of the applications (**keep a copy of this folder
+away from the server**). hostrixd says what is missing otherwise. Then:
 
 ```sh
 systemctl stop hostrixd
 runuser -u hostrix -- hostrixd --restore-backup hostrix-20261220T030000Z-….hxb
 systemctl start hostrixd
 ```
+
+Once started, hostrixd puts every application back: on a new server, where
+what was built is not there, each release is built again from its commit (its
+repository must be reachable), and the certificates are issued again.
 
 Besides, the database keeps its own snapshots (`[database] backup`); an empty
 database directory is restored from them at startup. `hostrixd --restore <dir>`

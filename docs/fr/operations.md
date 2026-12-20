@@ -19,13 +19,21 @@ runuser -u hostrix -- hostrixd --backup-now # une maintenant (hostrixd arrêté)
 ```
 
 Pour restaurer tout le serveur, depuis un dossier de base vide (un nouveau
-serveur, la même `backup.key` copiée dans `data_dir/secrets/`) :
+serveur), copiez d'abord le dossier `data_dir/secrets/` de l'ancien serveur dans
+le nouveau : `backup.key` lit la sauvegarde, `database.key` la base qu'elle
+contient, `master.key` les secrets des applications (**gardez une copie de ce
+dossier loin du serveur**). Sinon, hostrixd dit ce qui manque. Puis :
 
 ```sh
 systemctl stop hostrixd
 runuser -u hostrix -- hostrixd --restore-backup hostrix-20261220T030000Z-….hxb
 systemctl start hostrixd
 ```
+
+Une fois démarré, hostrixd remet chaque application en place : sur un nouveau
+serveur, où ce qui a été construit n'est pas là, chaque version est reconstruite
+depuis son commit (son dépôt doit être joignable), et les certificats sont
+émis de nouveau.
 
 Par ailleurs, la base garde ses propres instantanés (`[database] backup`) ; un
 dossier de base vide est restauré depuis eux au démarrage.

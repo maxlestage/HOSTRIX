@@ -25,6 +25,9 @@ https_port = 443
 # application gets a certificate once live (HTTP-01 on http_port), served on
 # https_port and renewed 30 days before it expires; HTTP then redirects to HTTPS.
 # acme_email = "admin@example.com"
+# Or "local": certificates from an authority of the server, for internal or
+# staging servers; its root, to trust, in <data_dir>/ssl/local-authority.pem.
+certificates = "acme"
 # The ports given to the applications, one per instance.
 app_port_start = 41000
 app_port_end = 41999
@@ -173,6 +176,11 @@ keep_snapshots = 7
 restore_required = false
 
 [github]
+# Where repositories come from, and the API: GitHub, a GitHub Enterprise
+# Server (https://ghe.example.com, https://ghe.example.com/api/v3), or a
+# mirror on this server (url = "file:///srv/git").
+url = "https://github.com"
+api_url = "https://api.github.com"
 # The GitHub App HOSTRIX acts as (all three together).
 # app_id = 123456
 # private_key_path = "/etc/hostrix/github-app.pem"

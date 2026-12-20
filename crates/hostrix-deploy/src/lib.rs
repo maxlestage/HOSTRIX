@@ -103,6 +103,18 @@ pub type UrlOf = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 type Turns = Mutex<HashMap<AppId, Arc<tokio::sync::Mutex<()>>>>;
 
+/// The command serving the plain files of `output` (a folder of the
+/// artifact; all of it when none or `.`).
+fn static_server(output: Option<&str>) -> String {
+    let folder = output
+        .map(|o| o.trim_end_matches('/'))
+        .filter(|o| !o.is_empty() && *o != "." && !o.contains('*'))
+        .unwrap_or(".");
+    // Quoted for the shell: the folder comes from the repository.
+    let quoted = format!("'{}'", folder.replace('\'', "'\\''"));
+    format!("python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory {quoted}")
+}
+
 /// What a deployment needs.
 #[derive(Clone)]
 pub struct Deployer {
@@ -597,8 +609,10 @@ impl Deployer {
             let packaged =
                 packaged.ok_or_else(|| HostrixError::other("the build packaged nothing"))?;
             let start_command = if plan.serve_static {
-                // Plain files: served by a minimal server until the proxy does.
-                Some("python3 -m http.server \"$PORT\" --bind 127.0.0.1".to_owned())
+                // Plain files: served by a minimal server until the proxy does,
+                // from the folder the build produced (kept by that name in
+                // the artifact: `dist/`, `public/`…).
+                Some(static_server(plan.output.as_deref()))
             } else {
                 plan.run.clone()
             };
@@ -1101,10 +1115,27 @@ impl Deployer {
         self.conclude(tracker, result).await
     }
 
+    /// Whether what `frozen` runs is still on this server: its artifact, or
+    /// its image.
+    async fn still_built(&self, app: AppId, frozen: &ReleaseConfig) -> bool {
+        match frozen.mode {
+            ExecutionMode::Native => self.artifacts.get(app, frozen.artifact.build).await.is_ok(),
+            ExecutionMode::Container => match &self.engine {
+                Some(engine) => engine
+                    .has_image(&frozen.artifact.location)
+                    .await
+                    .unwrap_or(true),
+                None => true,
+            },
+        }
+    }
+
     /// Starts the current release of `app` again, as it was frozen, when
     /// none of its instances runs (after a restart of the server): the
     /// steps of a rollback, triggered by the recovery. `None` when there is
     /// nothing to do: no release yet, or instances already alive.
+    /// On a new server, where what was built is gone, the commit of the
+    /// release is built again and deployed.
     pub async fn restore(&self, app: AppId) -> HostrixResult<Option<Deployed>> {
         let environment = self.stores.environments().production(app).await?;
         let Some(current) = environment.current_release else {
@@ -1125,6 +1156,20 @@ impl Deployer {
                 release.version
             ))
         })?;
+        // On a new server (a backup restored), what was built is not there:
+        // the same commit is built again, then deployed.
+        if !self.still_built(app, &frozen).await {
+            tracing::info!(
+                app = %app,
+                version = release.version,
+                commit = %frozen.commit,
+                "what was built is gone (a new server?): built again from its commit"
+            );
+            return self
+                .deploy(app, &frozen.commit, Trigger::Recovery)
+                .await
+                .map(Some);
+        }
         let deployment = self
             .stores
             .deployments()

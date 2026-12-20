@@ -427,6 +427,16 @@ impl Certificates {
         info.not_after - before <= now
     }
 
+    /// Whether a certificate for `domain` is on this server (on a server
+    /// restored from a backup, the database may say one was issued while
+    /// its files are not there).
+    pub fn holds(&self, domain: &str) -> bool {
+        check_domain(domain)
+            .ok()
+            .and_then(|domain| self.store.load(&domain).ok().flatten())
+            .is_some()
+    }
+
     /// A valid certificate for `domain`: the one kept when it is not due,
     /// a new one otherwise.
     pub async fn ensure(&self, domain: &str) -> HostrixResult<CertificateInfo> {

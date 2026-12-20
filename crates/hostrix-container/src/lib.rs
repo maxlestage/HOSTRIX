@@ -204,6 +204,10 @@ fn docker_error(what: &str, error: bollard::errors::Error) -> HostrixError {
 #[derive(Debug, Clone)]
 pub struct DockerEngine {
     docker: Docker,
+    /// The client speaking the version of the API the engine takes, agreed
+    /// on first use: the newest both know (Debian's Docker is older than
+    /// this client).
+    agreed: std::sync::Arc<tokio::sync::OnceCell<Docker>>,
 }
 
 impl DockerEngine {
@@ -215,7 +219,23 @@ impl DockerEngine {
                     "cannot reach the container engine at {path}: {e}"
                 ))
             })?;
-        Ok(DockerEngine { docker })
+        Ok(DockerEngine {
+            docker,
+            agreed: std::sync::Arc::default(),
+        })
+    }
+
+    /// The client, the version of the API agreed with the engine.
+    async fn client(&self) -> &Docker {
+        self.agreed
+            .get_or_init(|| async {
+                match self.docker.clone().negotiate_version().await {
+                    Ok(agreed) => agreed,
+                    // Unreachable for now: the calls say so themselves.
+                    Err(_) => self.docker.clone(),
+                }
+            })
+            .await
     }
 }
 
@@ -227,7 +247,8 @@ fn labels_of(labels: Option<HashMap<String, String>>) -> BTreeMap<String, String
 impl ContainerEngine for DockerEngine {
     async fn info(&self) -> HostrixResult<EngineInfo> {
         let version = self
-            .docker
+            .client()
+            .await
             .version()
             .await
             .map_err(|e| docker_error("version", e))?;
@@ -241,7 +262,8 @@ impl ContainerEngine for DockerEngine {
 
     async fn has_image(&self, image: &str) -> HostrixResult<bool> {
         match self
-            .docker
+            .client()
+            .await
             .inspect_image(
                 image,
                 None::<bollard::query_parameters::InspectImageOptions>,
@@ -262,7 +284,10 @@ impl ContainerEngine for DockerEngine {
         if !tag.is_empty() {
             options = options.tag(tag);
         }
-        let mut progress = self.docker.create_image(Some(options.build()), None, None);
+        let mut progress = self
+            .client()
+            .await
+            .create_image(Some(options.build()), None, None);
         while let Some(step) = progress.next().await {
             let step = step.map_err(|e| docker_error(image, e))?;
             if let Some(detail) = step.error_detail {
@@ -278,7 +303,8 @@ impl ContainerEngine for DockerEngine {
     async fn ensure_network(&self, name: &str) -> HostrixResult<String> {
         let filters = HashMap::from([("name", vec![name])]);
         let found = self
-            .docker
+            .client()
+            .await
             .list_networks(Some(
                 ListNetworksOptionsBuilder::default()
                     .filters(&filters)
@@ -290,7 +316,8 @@ impl ContainerEngine for DockerEngine {
             return Ok(network.id.unwrap_or_default());
         }
         let created = self
-            .docker
+            .client()
+            .await
             .create_network(NetworkCreateRequest {
                 name: name.to_owned(),
                 driver: Some("bridge".to_owned()),
@@ -359,7 +386,8 @@ impl ContainerEngine for DockerEngine {
             .name(&spec.name)
             .build();
         let created = self
-            .docker
+            .client()
+            .await
             .create_container(Some(options), body)
             .await
             .map_err(|e| docker_error(&spec.name, e))?;
@@ -368,7 +396,8 @@ impl ContainerEngine for DockerEngine {
 
     async fn start(&self, id: &str) -> HostrixResult<()> {
         // Already started counts as started.
-        self.docker
+        self.client()
+            .await
             .start_container(id, None::<bollard::query_parameters::StartContainerOptions>)
             .await
             .map(|_| ())
@@ -379,7 +408,8 @@ impl ContainerEngine for DockerEngine {
         let grace = i32::try_from(grace_secs).unwrap_or(i32::MAX);
         let options = StopContainerOptionsBuilder::default().t(grace).build();
         // Already stopped counts as stopped.
-        self.docker
+        self.client()
+            .await
             .stop_container(id, Some(options))
             .await
             .map(|_| ())
@@ -392,7 +422,8 @@ impl ContainerEngine for DockerEngine {
             one_shot: false,
         };
         let stats = self
-            .docker
+            .client()
+            .await
             .stats(id, Some(options))
             .next()
             .await
@@ -440,14 +471,16 @@ impl ContainerEngine for DockerEngine {
     }
 
     async fn pause(&self, id: &str) -> HostrixResult<()> {
-        self.docker
+        self.client()
+            .await
             .pause_container(id)
             .await
             .map_err(|e| docker_error(id, e))
     }
 
     async fn unpause(&self, id: &str) -> HostrixResult<()> {
-        self.docker
+        self.client()
+            .await
             .unpause_container(id)
             .await
             .map_err(|e| docker_error(id, e))
@@ -458,7 +491,12 @@ impl ContainerEngine for DockerEngine {
             .force(true)
             .v(true)
             .build();
-        match self.docker.remove_container(id, Some(options)).await {
+        match self
+            .client()
+            .await
+            .remove_container(id, Some(options))
+            .await
+        {
             Ok(()) => Ok(true),
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
@@ -469,7 +507,8 @@ impl ContainerEngine for DockerEngine {
 
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo> {
         let found = self
-            .docker
+            .client()
+            .await
             .inspect_container(
                 id,
                 None::<bollard::query_parameters::InspectContainerOptions>,
@@ -497,7 +536,8 @@ impl ContainerEngine for DockerEngine {
             .filters(&filters)
             .build();
         let found = self
-            .docker
+            .client()
+            .await
             .list_containers(Some(options))
             .await
             .map_err(|e| docker_error("containers", e))?;
@@ -533,9 +573,11 @@ impl ContainerEngine for DockerEngine {
             .rm(true)
             .forcerm(true)
             .build();
-        let mut progress =
-            self.docker
-                .build_image(options, None, Some(bollard::body_full(context.into())));
+        let mut progress = self.client().await.build_image(
+            options,
+            None,
+            Some(bollard::body_full(context.into())),
+        );
         while let Some(step) = progress.next().await {
             let step = step.map_err(|e| docker_error(tag, e))?;
             if let Some(detail) = step.error_detail {

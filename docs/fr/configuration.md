@@ -37,6 +37,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `http_port`, `https_port` | `80`, `443` | Les ports du proxy (aussi dans `hostrixd.socket`) |
+| `certificates` | `acme` | `acme` : Let's Encrypt (avec `acme_email`) ; `local` : une autorité du serveur (serveurs internes ou de préproduction), sa racine à approuver dans `data_dir/ssl/local-authority.pem` |
 | `acme_email` | aucune | Avec elle, chaque domaine d'une application reçoit un certificat Let's Encrypt, renouvelé 30 jours avant son expiration ; HTTP redirige alors vers HTTPS |
 | `app_port_start`, `app_port_end` | `41000`, `41999` | Les ports locaux donnés aux instances |
 | `max_body_mib` | `100` | Le plus grand corps de requête |
@@ -160,6 +161,8 @@ L'application GitHub au nom de laquelle HOSTRIX agit ; les trois ensemble.
 
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
+| `url` | `https://github.com` | D'où viennent les dépôts : GitHub, un GitHub Enterprise Server, ou un miroir (`file:///srv/git`) |
+| `api_url` | `https://api.github.com` | Son API (`https://<serveur>/api/v3` pour GitHub Enterprise) |
 | `app_id` | aucun | Son numéro |
 | `private_key_path` | aucun | Sa clé privée (PEM) |
 | `webhook_secret` | aucun | Le secret de son webhook, qui pointe vers `https://<public_url>/v1/webhooks/github` |

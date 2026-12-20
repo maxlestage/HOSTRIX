@@ -1696,3 +1696,20 @@ async fn what_a_live_instance_writes_reaches_its_log() {
         .await
         .unwrap();
 }
+
+#[test]
+fn static_files_are_served_from_the_folder_the_build_made() {
+    assert_eq!(
+        static_server(Some("dist")),
+        "python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory 'dist'"
+    );
+    assert!(static_server(Some("public/")).ends_with("--directory 'public'"));
+    for whole in [None, Some("."), Some(""), Some("out/*.html")] {
+        assert!(
+            static_server(whole).ends_with("--directory '.'"),
+            "{whole:?}"
+        );
+    }
+    // A quote in the name stays a name for the shell.
+    assert!(static_server(Some("it's")).ends_with("--directory 'it'\\''s'"));
+}
