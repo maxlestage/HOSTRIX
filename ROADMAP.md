@@ -165,7 +165,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [ ] 18.4 ⏸ Test sur un vrai VPS OVHcloud (quand le VPS sera pris)
 
 ### Phase 19 · Sécurité avancée et tests de production
-- [ ] 19.1 Audit des dépendances (`cargo audit`, `cargo deny`) dans la CI
+- [x] 19.1 Audit des dépendances (`cargo audit`, `cargo deny`) dans la CI
 - [ ] 19.2 Tests de charge, tests de pannes (coupure, disque plein, crash)
 - [ ] 19.3 Fuzzing des entrées (webhooks, manifeste, API)
 

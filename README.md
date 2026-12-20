@@ -128,6 +128,10 @@ cargo build --workspace
 # Lint / format
 cargo clippy --workspace --all-targets
 cargo fmt --all
+
+# Dependencies: RustSec advisories, licenses, sources (as the CI does)
+cargo audit
+cargo deny check
 ```
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the dependency model

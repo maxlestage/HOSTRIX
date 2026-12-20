@@ -7,6 +7,8 @@
 #   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh), then
 #   the archive of scripts/package.sh, installed by scripts/install.sh in
 #   Debian 13 and Ubuntu 26.04 containers (scripts/test-install.sh);
+# - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
+#   licenses, sources; deny.toml, .cargo/audit.toml);
 # - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
 #   site in Chromium at phone and desktop widths (no horizontal scrolling, no
 #   console error); then the static export for GitHub Pages, through Chromium too;
@@ -99,6 +101,19 @@ jobs:
             dist/SHA256SUMS
           retention-days: 7
 
+  dependencies:
+    name: Dependencies (cargo audit, cargo deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
+      - name: Known vulnerabilities, unmaintained or unsound crates (RustSec)
+        run: cargo audit
+      - name: Advisories, licenses, sources, bans
+        run: cargo deny --locked check --hide-inclusion-graph
+
   test:
     name: Site (check, format, tests, browser)
     needs: changes
@@ -164,10 +179,10 @@ jobs:
 
   merge:
     name: Merge into master
-    needs: [rust, test]
+    needs: [rust, dependencies, test]
     if: >-
       always() && github.event_name == 'push' && github.ref_name != 'master' &&
-      needs.rust.result == 'success' &&
+      needs.rust.result == 'success' && needs.dependencies.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
