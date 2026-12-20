@@ -1,17 +1,32 @@
-//! # Hostrix hostrix-testkit
+//! # HOSTRIX testkit
 //!
-//! Shared testing utilities and fixtures
+//! What the tests of every crate need, without a VPS:
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - [`Project`]: a temporary project on disk, written from a template
+//!   (`Project::rust_app()`, `Project::node_app()`…) or file by file;
+//! - [`FakeSource`]: a [`SourceFetcher`] that "checks out" those projects;
+//! - [`FakeRuntime`]: a [`Runtime`] that starts nothing but keeps the states,
+//!   and can be told to crash an instance or to fail the next start;
+//! - [`MemoryProxy`], [`ScriptedHealth`]: a proxy that only remembers its routes,
+//!   health checks that answer what they are told;
+//! - [`RecordedLogs`], [`RecordedEvents`]: sinks that keep what they receive;
+//! - [`ManualClock`]: the clock that moves only when told to.
+//!
+//! ```
+//! use hostrix_testkit::Project;
+//!
+//! let project = Project::rust_app();
+//! assert!(project.path().join("Cargo.toml").is_file());
+//! ```
 
-use hostrix_core::prelude::HostrixResult;
+mod fakes;
+mod project;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-testkit";
+pub use fakes::{
+    FakeRuntime, FakeSource, MemoryProxy, RecordedEvents, RecordedLogs, ScriptedHealth,
+};
+pub use hostrix_core::clock::ManualClock;
+pub use project::Project;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
-}
+#[cfg(test)]
+mod tests;

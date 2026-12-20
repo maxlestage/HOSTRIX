@@ -20,7 +20,7 @@ use chrono::{DateTime, TimeZone, Utc};
 pub type Timestamp = DateTime<Utc>;
 
 /// Where the code reads the time.
-pub trait Clock: Send + Sync + 'static {
+pub trait Clock: Send + Sync + std::fmt::Debug + 'static {
     /// The current time.
     fn now(&self) -> Timestamp;
 }
