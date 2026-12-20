@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | sudo bash
 #
-# On Debian 13 or Ubuntu 26.04 LTS (x86_64). It installs what HOSTRIX needs,
+# On Debian 13 or Ubuntu 26.04 LTS (x86_64). It installs what HOSTRIX needs (bubblewrap: the sandbox of builds),
 # makes the user `hostrix`, installs hostrixd, hostrix-agent and the
 # dashboard, the configuration (/etc/hostrix/hostrix.toml, never
 # overwritten) and the services hostrixd (its ports held by systemd:
@@ -93,7 +93,7 @@ install_packages() {
   real || return 0
   say "packages"
   export DEBIAN_FRONTEND=noninteractive
-  local packages=(ca-certificates curl tar nftables)
+  local packages=(ca-certificates curl tar nftables bubblewrap)
   if [ "$WITH_DOCKER" = 1 ]; then
     packages+=(docker.io)
   fi

@@ -1610,7 +1610,7 @@ async fn the_routes_follow_the_domains() {
 async fn applications_reach_each_other_on_their_service_port() {
     let mut world = world_with(|d| {
         d.network = Some(hostrix_network::Network::new(
-            hostrix_network::ServicePorts::in_memory(43400..=43409),
+            hostrix_network::ServicePorts::in_memory(23400..=23409),
             vec![std::net::IpAddr::from([127, 0, 0, 1])],
         ));
     })

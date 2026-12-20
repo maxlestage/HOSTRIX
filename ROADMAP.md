@@ -1,6 +1,6 @@
 # HOSTRIX — feuille de route
 
-Les 20 phases du cahier des charges, découpées en tâches qu'une séance de travail
+Les 20 phases du cahier des charges (et une phase d'idées pour après 1.0), découpées en tâches qu'une séance de travail
 termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
 
 **Comment s'en servir depuis un téléphone :** cocher, décocher, réordonner ou annoter
@@ -168,8 +168,24 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 19.1 Audit des dépendances (`cargo audit`, `cargo deny`) dans la CI
 - [x] 19.2 Tests de charge, tests de pannes (coupure, disque plein, crash)
 - [x] 19.3 Fuzzing des entrées (webhooks, manifeste, API)
+- [x] 19.4 Isolation des builds renforcée : espaces de noms Linux, seccomp, réseau coupé, système de fichiers en lecture seule
+- [ ] 19.5 Test de bout en bout du parcours complet en conteneur : dépôt Git → build → déploiement → HTTPS → sauvegarde → restauration sur un serveur neuf
+- [ ] 19.6 Limites des builds en production : cgroups délégués par systemd (processeur, mémoire, processus), quota de disque du dossier de build
+- [ ] 19.7 Sauvegarde complète et cohérente : configuration et clés comprises (chiffrées par une phrase secrète), manifeste avec empreintes SHA-256, vérification d'intégrité avant toute restauration
+- [ ] 19.8 Corruption de données : détection au démarrage (base, journal d'audit, volumes), restauration guidée depuis le dernier instantané sain
+- [ ] 19.9 Déploiement prudent : mémoire, disque et ports vérifiés avant de construire ; refus expliqué plutôt qu'une panne à mi-chemin
 
 ### Phase 20 · HOSTRIX 1.0
 - [x] 20.1 Documentation complète (FR, EN, ES)
 - [ ] 20.2 Binaires publiés pour chaque version, notes de version
 - [ ] 20.3 HOSTRIX héberge son propre site
+
+## Après 1.0 — idées mises de côté
+
+Le parcours complet d'une application (dépôt GitHub → HTTPS, sauvegarde et
+restauration fiables) passe avant toute nouvelle fonction : ces lignes attendent 1.0.
+
+### Phase 21 · Au-delà de 1.0
+- [ ] 21.1 ⏸ Répartition du trafic : déploiement progressif (canari), poids par version
+- [ ] 21.2 ⏸ Analyse des ressources par application : processeur, mémoire, disque, trafic, dans le temps
+- [ ] 21.3 ⏸ `hostrix-sdk` : client Rust de l'API (aujourd'hui une coquille vide)

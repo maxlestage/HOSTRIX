@@ -5,10 +5,13 @@
 //! it is stopped when the build is cancelled or when it takes longer than
 //! its time limit. Its exit code decides the step.
 
+use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use hostrix_core::id::BuildId;
 use hostrix_core::ports::LogSink;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -31,6 +34,25 @@ pub trait Isolation: Send + Sync + std::fmt::Debug {
     fn usage(&self) -> Option<String> {
         None
     }
+    /// The program actually started for `program` with `args` in `dir`: a
+    /// sandbox around it, for instance. By default, the program itself.
+    fn wrap(&self, program: &str, args: Vec<String>, dir: &Path) -> (String, Vec<String>) {
+        let _ = dir;
+        (program.to_owned(), args)
+    }
+    /// What confines the command, in words, written in the log first.
+    fn notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Frees what confined the command, once it is over.
+    fn release(&self) {}
+}
+
+/// Confines each command of a build when it starts: an [`Isolation`] of its
+/// own, for the build and the directory it runs in.
+pub trait Confiner: Send + Sync + std::fmt::Debug {
+    /// The isolation of a command of `build` in `dir`.
+    fn confine(&self, build: BuildId, dir: &Path) -> HostrixResult<Arc<dyn Isolation>>;
 }
 
 /// Runs `command` with `sh -c`.
@@ -39,7 +61,8 @@ pub struct CommandStep {
     name: String,
     command: String,
     timeout: Duration,
-    isolation: Option<std::sync::Arc<dyn Isolation>>,
+    isolation: Option<Arc<dyn Isolation>>,
+    confiner: Option<Arc<dyn Confiner>>,
 }
 
 impl CommandStep {
@@ -50,12 +73,19 @@ impl CommandStep {
             command: command.into(),
             timeout,
             isolation: None,
+            confiner: None,
         }
     }
 
     /// The same step, confined by `isolation`.
-    pub fn isolated(mut self, isolation: std::sync::Arc<dyn Isolation>) -> Self {
+    pub fn isolated(mut self, isolation: Arc<dyn Isolation>) -> Self {
         self.isolation = Some(isolation);
+        self
+    }
+
+    /// The same step, confined by what `confiner` makes when it starts.
+    pub fn confined(mut self, confiner: Option<Arc<dyn Confiner>>) -> Self {
+        self.confiner = confiner;
         self
     }
 }
@@ -75,10 +105,40 @@ impl Step for CommandStep {
 
     async fn run(&self, ctx: &mut StepContext) -> HostrixResult<StepOutcome> {
         ctx.log.line(&format!("$ {}", self.command));
-        let mut command = tokio::process::Command::new("sh");
+        // An isolation given is shared by the steps; one made for this
+        // command is released after it.
+        let (isolation, made) = match (&self.isolation, &self.confiner) {
+            (Some(isolation), _) => (Some(Arc::clone(isolation)), false),
+            (None, Some(confiner)) => (Some(confiner.confine(ctx.build, &ctx.dir)?), true),
+            (None, None) => (None, false),
+        };
+        let outcome = self.run_in(ctx, isolation.as_ref()).await;
+        if let (Some(isolation), true) = (&isolation, made) {
+            isolation.release();
+        }
+        outcome
+    }
+}
+
+impl CommandStep {
+    async fn run_in(
+        &self,
+        ctx: &mut StepContext,
+        isolation: Option<&Arc<dyn Isolation>>,
+    ) -> HostrixResult<StepOutcome> {
+        let args = vec!["-c".to_owned(), self.command.clone()];
+        let (program, args) = match isolation {
+            Some(isolation) => {
+                for note in isolation.notes() {
+                    ctx.log.line(&format!("   {note}"));
+                }
+                isolation.wrap("sh", args, &ctx.dir)
+            }
+            None => ("sh".to_owned(), args),
+        };
+        let mut command = tokio::process::Command::new(program);
         command
-            .arg("-c")
-            .arg(&self.command)
+            .args(args)
             .current_dir(&ctx.dir)
             .env_clear()
             .envs(&ctx.env)
@@ -92,20 +152,20 @@ impl Step for CommandStep {
         if !ctx.env.contains_key("HOME") {
             command.env("HOME", &ctx.dir);
         }
-        if let Some(isolation) = &self.isolation {
+        if let Some(isolation) = isolation {
             isolation.configure(&mut command)?;
         }
         let mut child = command
             .spawn()
             .map_err(|e| HostrixError::other(format!("cannot start the command: {e}")))?;
-        if let (Some(isolation), Some(pid)) = (&self.isolation, child.id())
+        if let (Some(isolation), Some(pid)) = (isolation, child.id())
             && let Err(error) = isolation.attach(pid)
         {
             let _ = child.kill().await;
             return Err(error);
         }
         let kill_all = |child: &mut tokio::process::Child| {
-            if let Some(isolation) = &self.isolation {
+            if let Some(isolation) = isolation {
                 isolation.kill_all();
             }
             child.start_kill()
@@ -142,7 +202,7 @@ impl Step for CommandStep {
         for pump in [stdout, stderr].into_iter().flatten() {
             let _ = pump.await;
         }
-        if let Some(usage) = self.isolation.as_ref().and_then(|i| i.usage()) {
+        if let Some(usage) = isolation.and_then(|i| i.usage()) {
             ctx.log.line(&format!("   used {usage}"));
         }
         if status.success() {

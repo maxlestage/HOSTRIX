@@ -37,6 +37,8 @@ use tokio::sync::watch;
 
 /// The default place of the configuration.
 const DEFAULT_CONFIG: &str = "/etc/hostrix/hostrix.toml";
+/// The folder of the configuration, hidden from builds.
+const DEFAULT_CONFIG_DIR: &str = "/etc/hostrix";
 
 #[derive(Parser, Debug)]
 #[command(name = "hostrixd", about = "The HOSTRIX daemon", version)]
@@ -387,6 +389,7 @@ fn deployer(
         build_cache: Some(hostrix_buildpacks::BuildCache::new(
             paths.builds().join("incremental"),
         )),
+        confiner: confiner(config)?,
     };
     let supervisor = hostrix_supervisor::Supervisor::new(
         instances.clone(),
@@ -435,6 +438,38 @@ fn deployer(
 /// The backups of the server: snapshots (containers paused while their
 /// volumes are archived), encrypted, sent to the folder and the bucket
 /// configured.
+/// What confines the commands of builds: bubblewrap, HOSTRIX's data and
+/// configuration hidden, the shared download caches writable.
+fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {
+    if !config.builds.sandbox {
+        tracing::warn!("builds run without a sandbox ([builds] sandbox = false)");
+        return Ok(None);
+    }
+    let network = match config.builds.network.as_str() {
+        "none" => hostrix_build_isolation::Network::None,
+        _ => hostrix_build_isolation::Network::Open,
+    };
+    let jail = match hostrix_build_isolation::Jail::find() {
+        Some(bwrap) => {
+            let paths = &config.paths;
+            let mut jail = hostrix_build_isolation::Jail::new(bwrap, network)?
+                .hiding(&paths.data_dir)
+                .writing(paths.builds().join("dependencies").join("tools"));
+            if std::path::Path::new(DEFAULT_CONFIG_DIR).is_dir() {
+                jail = jail.hiding(DEFAULT_CONFIG_DIR);
+            }
+            Some(jail)
+        }
+        None => {
+            tracing::warn!(
+                "bubblewrap is missing: builds run without a sandbox (apt install bubblewrap)"
+            );
+            None
+        }
+    };
+    Ok(Some(Arc::new(hostrix_build_isolation::Jailer::new(jail))))
+}
+
 fn backups(
     config: &HostrixConfig,
     storage: hostrix_storage::Storage,

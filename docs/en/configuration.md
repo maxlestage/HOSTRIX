@@ -51,6 +51,8 @@ file works. The commented example is
 | `max_parallel` | `2` | Builds at once |
 | `timeout_secs` | `1800` | Longest build |
 | `memory_mib` | `4096` | Memory of a build |
+| `sandbox` | `true` | Run the build commands in a sandbox (bubblewrap): see [Operations](operations.md#users-and-security) |
+| `network` | `open` | `open`: the network of the server, to download dependencies; `none`: cut |
 
 ## `[deployments]`
 

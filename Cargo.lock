@@ -674,6 +674,7 @@ checksum = "7f7cac61f94c3dde1a995a8819fa609572d309118648f02d166c21ed1bdfd977"
 dependencies = [
  "nix",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -2869,8 +2870,11 @@ dependencies = [
 name = "hostrix-build-isolation"
 version = "0.1.0"
 dependencies = [
+ "command-fds",
  "hostrix-build",
  "hostrix-core",
+ "libc",
+ "seccompiler",
  "serde",
  "tempfile",
  "tokio",
@@ -3502,6 +3506,8 @@ dependencies = [
  "hostrix-artifacts",
  "hostrix-auth",
  "hostrix-backup",
+ "hostrix-build",
+ "hostrix-build-isolation",
  "hostrix-buildpacks",
  "hostrix-config",
  "hostrix-container",
@@ -5789,6 +5795,15 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "securite"

@@ -53,6 +53,8 @@ archivo vacío funciona. El ejemplo comentado es
 | `max_parallel` | `2` | Construcciones simultáneas |
 | `timeout_secs` | `1800` | Construcción más larga |
 | `memory_mib` | `4096` | Memoria de una construcción |
+| `sandbox` | `true` | Ejecutar las órdenes de construcción en un entorno aislado (bubblewrap): vea [Operaciones](operations.md#usuarios-y-seguridad) |
+| `network` | `open` | `open`: la red del servidor, para descargar dependencias; `none`: cortada |
 
 ## `[deployments]`
 

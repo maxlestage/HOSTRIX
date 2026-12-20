@@ -283,3 +283,213 @@ async fn commands_run_as_the_build_user() {
     );
     prepared.dispose().unwrap();
 }
+
+#[test]
+fn the_seccomp_filter_refuses_each_call_listed() {
+    let Some(filter) = seccomp_filter().unwrap() else {
+        return;
+    };
+    // BPF instructions of 8 bytes: at least a check per call refused.
+    assert_eq!(DENIED.len(), 44, "docs/*/operations.md say 44");
+    assert_eq!(filter.len() % 8, 0);
+    assert!(filter.len() / 8 > DENIED.len(), "{}", filter.len());
+}
+
+#[test]
+fn the_jail_binds_hides_and_cuts() {
+    let jail = Jail::new("/usr/bin/bwrap", Network::None)
+        .unwrap()
+        .hiding("/var/lib/hostrix")
+        .hiding("/etc/hostrix")
+        .writing("/var/lib/hostrix/builds/dependencies/tools");
+    let dir = Path::new("/var/lib/hostrix/builds/b1/project");
+    let args = jail.args(dir).join(" ");
+    for wanted in [
+        "--unshare-user --unshare-pid",
+        "--disable-userns",
+        "--cap-drop ALL",
+        "--ro-bind / /",
+        "--unshare-net",
+        "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --chdir /var/lib/hostrix/builds/b1/project",
+    ] {
+        assert!(args.contains(wanted), "{wanted}: {args}");
+    }
+    let open = Jail::new("/usr/bin/bwrap", Network::Open).unwrap();
+    assert!(!open.args(dir).contains(&"--unshare-net".to_owned()));
+    assert!(open.notes().iter().any(|n| n.starts_with("network: open")));
+}
+
+/// A command of a build run through [`Jailer`], in `dir`: its report and
+/// what it logged.
+async fn jailed(
+    jailer: Jailer,
+    dir: &Path,
+    command: &str,
+    cancel: Cancel,
+) -> (hostrix_build::BuildReport, Vec<String>) {
+    let events = Arc::new(Lines::default());
+    let clock = ManualClock::default();
+    let build = BuildId::new();
+    let log = BuildLog::new(build, None, None, events.clone(), Arc::new(clock.clone())).unwrap();
+    let step = CommandStep::new("build", command, Duration::from_secs(60))
+        .confined(Some(Arc::new(jailer)));
+    let ctx = StepContext {
+        build,
+        dir: dir.to_path_buf(),
+        env: BTreeMap::from([("GREETING".to_owned(), "hello".to_owned())]),
+        values: BTreeMap::new(),
+        log,
+        cancel,
+    };
+    let report = Pipeline::new()
+        .then(step)
+        .run(ctx, None, events.as_ref(), &clock)
+        .await;
+    let lines = events.0.lock().unwrap().clone();
+    (report, lines)
+}
+
+/// Bubblewrap here, able to make namespaces without privilege; none
+/// otherwise (skipped, unless `BWRAP_REQUIRED` is set: the CI).
+fn bubblewrap() -> Option<PathBuf> {
+    let found = Jail::find().filter(|bwrap| {
+        std::process::Command::new(bwrap)
+            .args(["--unshare-user", "--ro-bind", "/", "/", "true"])
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    if found.is_none() {
+        assert!(
+            std::env::var_os("BWRAP_REQUIRED").is_none(),
+            "bubblewrap cannot make a sandbox here"
+        );
+        eprintln!("skipped: bubblewrap cannot make a sandbox here");
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix() {
+    let Some(bwrap) = bubblewrap() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let project = data.join("builds/b1/project");
+    let cache = data.join("builds/dependencies/tools");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::create_dir_all(data.join("secrets")).unwrap();
+    std::fs::write(data.join("secrets/master.key"), "the keys of everything").unwrap();
+    let jail = Jail::new(bwrap, Network::None)
+        .unwrap()
+        .hiding(&data)
+        .writing(&cache);
+    let secret = data.join("secrets/master.key").display().to_string();
+    let script = format!(
+        "set -e
+echo built > out.txt
+echo cached > {cache}/npm.txt
+echo $GREETING
+if cat {secret} 2>/dev/null; then echo SECRET-$((40+2)); fi
+if touch /etc/hostrix-was-here 2>/dev/null; then echo SYSTEM-$((40+2)); fi
+echo tmp > /tmp/x && cat /tmp/x
+echo interfaces=$(grep -c : /proc/net/dev)
+echo processes=$(ls /proc | grep -c '^[0-9]')
+grep -E '^(Seccomp|NoNewPrivs|CapEff):' /proc/self/status | tr -s '\\t ' ' '
+if unshare -r true 2>/dev/null; then echo NAMESPACE-$((40+2)); fi
+if mount -t tmpfs none /tmp 2>/dev/null; then echo MOUNTED-$((40+2)); fi
+echo uid=$(id -u)",
+        cache = cache.display()
+    );
+    let (report, lines) = jailed(
+        Jailer::new(Some(jail)),
+        &project,
+        &script,
+        Cancel::default(),
+    )
+    .await;
+    let text = lines.join("\n");
+    assert_eq!(report.status, BuildStatus::Succeeded, "{text}");
+    assert_eq!(
+        std::fs::read_to_string(project.join("out.txt")).unwrap(),
+        "built\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(cache.join("npm.txt")).unwrap(),
+        "cached\n"
+    );
+    for wanted in [
+        "sandbox: namespaces of its own",
+        "network: cut",
+        "hello",
+        "tmp",
+        "interfaces=1",
+        "Seccomp: 2",
+        "NoNewPrivs: 1",
+        "CapEff: 0000000000000000",
+    ] {
+        assert!(text.contains(wanted), "{wanted}:\n{text}");
+    }
+    for unwanted in ["SECRET-42", "SYSTEM-42", "NAMESPACE-42", "MOUNTED-42"] {
+        assert!(!text.contains(unwanted), "{unwanted}:\n{text}");
+    }
+    let processes: usize = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("processes="))
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert!(
+        processes < 10,
+        "it sees the processes of the server: {processes}"
+    );
+    // Nothing escaped to the real folders.
+    assert!(!Path::new("/etc/hostrix-was-here").exists());
+}
+
+#[tokio::test]
+async fn a_cancelled_jailed_build_leaves_nothing_running() {
+    let Some(bwrap) = bubblewrap() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    // A duration no other process sleeps: the mark of these ones.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    let marker = format!("sleep 9{nanos}");
+    let cancel = Cancel::default();
+    let cancelling = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        cancelling.cancel();
+    });
+    let jail = Jail::new(bwrap, Network::None).unwrap();
+    let command = format!("{marker} & {marker}");
+    let (report, _) = jailed(Jailer::new(Some(jail)), dir.path(), &command, cancel).await;
+    assert_eq!(report.status, BuildStatus::Cancelled);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let left = std::process::Command::new("pgrep")
+        .args(["-f", &marker])
+        .output()
+        .unwrap();
+    assert!(
+        left.stdout.is_empty(),
+        "left running: {}",
+        String::from_utf8_lossy(&left.stdout)
+    );
+}
+
+#[tokio::test]
+async fn without_bubblewrap_the_log_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (report, lines) = jailed(Jailer::new(None), dir.path(), "true", Cancel::default()).await;
+    assert_eq!(report.status, BuildStatus::Succeeded);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("sandbox: none (install bubblewrap")),
+        "{lines:?}"
+    );
+}

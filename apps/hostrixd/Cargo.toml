@@ -27,6 +27,8 @@ hostrix-github = { workspace = true }
 hostrix-repository = { workspace = true }
 hostrix-artifacts = { workspace = true }
 hostrix-buildpacks = { workspace = true }
+hostrix-build = { workspace = true }
+hostrix-build-isolation = { workspace = true }
 hostrix-container = { workspace = true }
 hostrix-dependency = { workspace = true }
 hostrix-deploy = { workspace = true }

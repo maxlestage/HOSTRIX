@@ -13,6 +13,12 @@
 //!   `memory.peak` and `cpu.stat` say what the build used;
 //! - the **duration** is bounded by the build command's time limit.
 //!
+//! - a **jail** ([`Jail`], bubblewrap): namespaces of its own, a read-only
+//!   system where HOSTRIX's own data is hidden, no capability, dangerous
+//!   system calls refused (seccomp), the network cut or not.
+//!
+//! [`Jailer`] confines each command of a build as it starts.
+//!
 //! The cgroup tree is read from a configurable root
 //! (`/sys/fs/cgroup/hostrix` on the server): without cgroups v2, or
 //! without the rights to use them, the build still runs and its report
@@ -21,7 +27,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hostrix_build::Isolation;
+use hostrix_build::{Confiner, Isolation};
 use hostrix_core::id::BuildId;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
@@ -185,6 +191,8 @@ impl Cgroup {
 pub struct Confinement {
     user: Option<BuildUser>,
     cgroup: Option<Cgroup>,
+    jail: Option<Jail>,
+    notes: Vec<String>,
     group: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
 }
 
@@ -196,10 +204,48 @@ impl Confinement {
 }
 
 impl Isolation for Confinement {
+    fn wrap(&self, program: &str, args: Vec<String>, dir: &Path) -> (String, Vec<String>) {
+        match &self.jail {
+            Some(jail) => {
+                let mut wrapped = jail.args(dir);
+                wrapped.push("--".to_owned());
+                wrapped.push(program.to_owned());
+                wrapped.extend(args);
+                (jail.program().display().to_string(), wrapped)
+            }
+            None => (program.to_owned(), args),
+        }
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.notes.clone()
+    }
+
+    fn release(&self) {
+        if let Some(cgroup) = &self.cgroup {
+            let _ = cgroup.remove();
+        }
+    }
+
     fn configure(&self, command: &mut tokio::process::Command) -> HostrixResult<()> {
         #[cfg(unix)]
         if let Some(user) = self.user {
             command.uid(user.uid).gid(user.gid);
+        }
+        // The seccomp program, read by bubblewrap on its descriptor 3.
+        #[cfg(target_os = "linux")]
+        if let Some(filter) = self.jail.as_ref().and_then(Jail::filter) {
+            use command_fds::{CommandFdExt as _, FdMapping};
+            use std::io::{Seek as _, Write as _};
+            let mut file = tempfile::tempfile()?;
+            file.write_all(filter)?;
+            file.rewind()?;
+            command
+                .fd_mappings(vec![FdMapping {
+                    parent_fd: file.into(),
+                    child_fd: 3,
+                }])
+                .map_err(|e| HostrixError::other(e.to_string()))?;
         }
         // Its own process group: a signal reaches the whole build.
         #[cfg(unix)]
@@ -365,12 +411,73 @@ impl Sandbox {
             confinement: Confinement {
                 user: self.user,
                 cgroup,
+                jail: None,
+                notes: Vec::new(),
                 group: std::sync::Arc::default(),
             },
             notes,
         })
     }
 }
+
+/// Confines each command of the builds as it starts: in a [`Jail`] when
+/// there is one, in a cgroup with the limits when cgroups are available.
+#[derive(Debug, Clone)]
+pub struct Jailer {
+    jail: Option<Jail>,
+    cgroups: Option<PathBuf>,
+    limits: Limits,
+}
+
+impl Jailer {
+    /// Commands in `jail` (none: not jailed, and the log says so).
+    pub fn new(jail: Option<Jail>) -> Self {
+        Jailer {
+            jail,
+            cgroups: None,
+            limits: Limits::default(),
+        }
+    }
+
+    /// The same, each command in a cgroup under `root` with `limits`.
+    pub fn with_cgroups(mut self, root: impl Into<PathBuf>, limits: Limits) -> Self {
+        self.cgroups = Some(root.into());
+        self.limits = limits;
+        self
+    }
+}
+
+impl Confiner for Jailer {
+    fn confine(&self, build: BuildId, _dir: &Path) -> HostrixResult<std::sync::Arc<dyn Isolation>> {
+        let mut notes = match &self.jail {
+            Some(jail) => jail.notes(),
+            None => vec!["sandbox: none (install bubblewrap: apt install bubblewrap)".to_owned()],
+        };
+        let cgroup = match &self.cgroups {
+            Some(root) if Cgroup::available(root) => {
+                match Cgroup::create(root, build, &self.limits) {
+                    Ok(cgroup) => Some(cgroup),
+                    Err(error) => {
+                        notes.push(format!("the limits do not apply: {error}"));
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        Ok(std::sync::Arc::new(Confinement {
+            user: None,
+            cgroup,
+            jail: self.jail.clone(),
+            notes,
+            group: std::sync::Arc::default(),
+        }))
+    }
+}
+
+mod jail;
+
+pub use jail::{DENIED, Jail, Network, seccomp_filter};
 
 #[cfg(test)]
 mod tests;
