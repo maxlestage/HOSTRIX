@@ -59,6 +59,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1"];
 /// The header that says which version of the API answered.
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
+pub mod apps;
 pub mod auth;
 pub mod users;
 
@@ -128,6 +129,19 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageUsers),
     ),
     route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
+    route("GET", "/v1/apps", Access::Needs(Permission::ViewApps)),
+    route("POST", "/v1/apps", Access::Needs(Permission::ManageApps)),
+    route("GET", "/v1/apps/:id", Access::Needs(Permission::ViewApps)),
+    route(
+        "PATCH",
+        "/v1/apps/:id",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id",
+        Access::Needs(Permission::DeleteApps),
+    ),
 ];
 
 /// What the handlers share.
@@ -225,6 +239,18 @@ pub(crate) fn client_ip(req: &Request) -> Option<String> {
         .map(|ip| ip.0)
         .or_else(|| req.ip())
         .map(|ip| ip.to_string())
+}
+
+/// Writes an entry of the audit log with the client address. A failure is
+/// logged: the action itself is already done.
+pub(crate) async fn record(req: &Request, entry: hostrix_database::audit::NewEntry) {
+    let entry = match client_ip(req) {
+        Some(ip) => entry.ip(ip),
+        None => entry,
+    };
+    if let Err(e) = state(req).stores.audit().record(entry).await {
+        tracing::error!(error = %e, "could not write the audit log");
+    }
 }
 
 fn state(req: &Request) -> &'static ApiState {
@@ -361,6 +387,7 @@ pub fn app(state: ApiState) -> App {
     app.get("/v1/info", info);
     auth::routes(&mut app);
     users::routes(&mut app);
+    apps::routes(&mut app);
     app.fallback(not_found);
     app
 }

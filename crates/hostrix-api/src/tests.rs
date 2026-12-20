@@ -627,3 +627,138 @@ async fn behind_a_trusted_proxy_each_client_is_counted_apart() {
     let res = attempt("198.51.100.4", "max@example.com".into(), PASSWORD).await;
     assert_eq!(res.status(), 201, "{}", res.text());
 }
+
+#[tokio::test]
+async fn applications_are_created_listed_changed_and_deleted() {
+    let (_dir, client, sessions) = client_with_every_role().await;
+    let (viewer, dev, admin) = (&sessions[0].1, &sessions[1].1, &sessions[2].1);
+
+    let made = client
+        .post("/v1/apps")
+        .header("authorization", dev)
+        .json(&serde_json::json!({ "name": "shop", "repository": "max/shop" }))
+        .await;
+    assert_eq!(made.status(), 201, "{}", made.text());
+    let location = made.header("location").unwrap().to_string();
+    let made: Value = made.json();
+    assert_eq!(made["branch"], "main");
+    assert_eq!(made["auto_deploy"], true);
+    assert_eq!(
+        location,
+        format!("/v1/apps/{}", made["id"].as_str().unwrap())
+    );
+
+    let again = client
+        .post("/v1/apps")
+        .header("authorization", dev)
+        .json(&serde_json::json!({ "name": "shop" }))
+        .await;
+    assert_eq!(again.status(), 409);
+    let bad = client
+        .post("/v1/apps")
+        .header("authorization", dev)
+        .json(&serde_json::json!({ "name": "Shop!" }))
+        .await;
+    assert_eq!(bad.status(), 400);
+
+    // Viewers see it, by id or by name, with its production environment.
+    let by_name: Value = client
+        .get("/v1/apps/shop")
+        .header("authorization", viewer)
+        .await
+        .json();
+    assert_eq!(by_name["id"], made["id"]);
+    assert_eq!(by_name["environments"][0]["name"], "production");
+    assert_eq!(by_name["domains"], serde_json::json!([]));
+    let by_id = client.get(&location).header("authorization", viewer).await;
+    assert_eq!(by_id.status(), 200);
+    let list: Value = client
+        .get("/v1/apps")
+        .header("authorization", viewer)
+        .await
+        .json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(
+        client
+            .get("/v1/apps/nothing")
+            .header("authorization", viewer)
+            .await
+            .status(),
+        404
+    );
+
+    // Changes: renamed, branch, mode set, repository cleared.
+    let changed = client
+        .patch("/v1/apps/shop")
+        .header("authorization", dev)
+        .json(&serde_json::json!({
+            "name": "store", "branch": "release", "mode": "container", "repository": null,
+            "auto_deploy": false
+        }))
+        .await;
+    assert_eq!(changed.status(), 200, "{}", changed.text());
+    let changed: Value = changed.json();
+    assert_eq!(changed["name"], "store");
+    assert_eq!(changed["mode"], "container");
+    assert_eq!(changed["repository"], Value::Null);
+    assert_eq!(changed["auto_deploy"], false);
+    let unknown = client
+        .patch("/v1/apps/store")
+        .header("authorization", dev)
+        .json(&serde_json::json!({ "stack": "rust" }))
+        .await;
+    assert_eq!(unknown.status(), 400);
+
+    // Deleting takes an admin and the name repeated.
+    assert_eq!(
+        client
+            .delete("/v1/apps/store?confirm=store")
+            .header("authorization", dev)
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .delete("/v1/apps/store?confirm=shop")
+            .header("authorization", admin)
+            .await
+            .status(),
+        400
+    );
+    assert_eq!(
+        client
+            .delete("/v1/apps/store?confirm=store")
+            .header("authorization", admin)
+            .await
+            .status(),
+        204
+    );
+    assert_eq!(
+        client
+            .get("/v1/apps/store")
+            .header("authorization", viewer)
+            .await
+            .status(),
+        404
+    );
+
+    // Each change is in the audit log, with what changed.
+    let log: Value = client
+        .get("/v1/audit?action=app.")
+        .header("authorization", admin)
+        .await
+        .json();
+    let actions: Vec<&str> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["app.delete", "app.update", "app.create"]);
+    assert_eq!(
+        log[1]["details"]["name"],
+        serde_json::json!({ "from": "shop", "to": "store" })
+    );
+    assert_eq!(log[1]["app"], made["id"]);
+}
