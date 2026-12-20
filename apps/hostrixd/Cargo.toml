@@ -23,6 +23,13 @@ hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-github = { workspace = true }
 hostrix-repository = { workspace = true }
+hostrix-artifacts = { workspace = true }
+hostrix-buildpacks = { workspace = true }
+hostrix-dependency = { workspace = true }
+hostrix-deploy = { workspace = true }
+hostrix-native = { workspace = true }
+hostrix-process = { workspace = true }
+hostrix-runtime = { workspace = true }
 hostrix-scheduler = { workspace = true }
 hostrix-tasks = { workspace = true }
 

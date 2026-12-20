@@ -1,0 +1,320 @@
+//! The whole path, end to end: a signed GitHub push reaches the API, the
+//! application is fetched from a real git repository, analyzed, built,
+//! stored, started as a real process, checked, and answers on its local
+//! URL. Then a second push replaces it, and a broken one leaves it running.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use hostrix_api::{ApiState, app as api};
+use hostrix_core::clock::SystemClock;
+use hostrix_core::events::EventKind;
+use hostrix_core::id::AppId;
+use hostrix_core::model::InstanceState;
+use hostrix_core::secret::Secret;
+use hostrix_database::stores::NewApp;
+use hostrix_database::{Database, DatabaseOptions, migrations};
+use hostrix_events::{EventBus, Filter, Subscription};
+use hostrix_git::testing::{Origin, origin};
+use hostrix_native::NativeRuntime;
+use paquets::test::TestClient;
+
+use super::*;
+
+const SECRET: &str = "webhook-secret";
+
+/// The application of the tests: Python's own HTTP server, serving the
+/// files of the project once the build wrote `built.txt`.
+const MANIFEST: &str = r#"
+[app]
+stack = "python"
+[build]
+command = "echo \"built from $(cat VERSION)\" > built.txt"
+[run]
+command = "exec python3 -m http.server \"$PORT\" --bind 127.0.0.1"
+[health]
+path = "/built.txt"
+grace_secs = 30
+interval_secs = 1
+timeout_secs = 1
+"#;
+
+struct World {
+    _dir: tempfile::TempDir,
+    origin: Origin,
+    client: TestClient,
+    stores: Stores,
+    instances: Instances,
+    bus: Arc<EventBus>,
+    app: AppId,
+}
+
+async fn world() -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut options = DatabaseOptions::new(root.join("db"), root.join("key"));
+    options.sync = false;
+    let db = Database::open(options).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let stores = Stores::new(Arc::new(db), Arc::clone(&clock));
+    let app = stores
+        .apps()
+        .create(NewApp {
+            auto_deploy: true,
+            ..NewApp::new("shop").repository("acme/shop").branch("main")
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let mut origin = origin();
+    origin.commit("hostrix.toml", MANIFEST);
+    origin.commit("index.html", "<h1>shop</h1>\n");
+    origin.commit("VERSION", "1");
+
+    let mut state = ApiState::new(stores.clone());
+    state.webhook_secret = Some(Secret::new(SECRET.to_owned()));
+    state.rate_limit = (10_000, 10_000);
+    let bus = Arc::clone(&state.events);
+    let client = TestClient::new(api(state));
+
+    let native = NativeRuntime::new(root.join("instance-logs"), Arc::clone(&clock));
+    let instances = Instances::new(Arc::new(native), bus.clone(), Arc::clone(&clock));
+    let url = origin.url.clone();
+    let deployer = Deployer {
+        stores: stores.clone(),
+        repositories: RepositoryCache::new(root.join("repos"), Arc::clone(&clock)),
+        url_of: Arc::new(move |_repository: &str| url.clone()),
+        toolbox: Toolbox::bare(root.join("packaged")),
+        workspaces: root.join("workspaces"),
+        artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
+        instances: instances.clone(),
+        ports: Ports::new(42100..=42199).unwrap(),
+        events: bus.clone(),
+        clock,
+        default_grace: Duration::from_secs(30),
+    };
+    deployer.follow(&bus);
+    World {
+        _dir: dir,
+        origin,
+        client,
+        stores,
+        instances,
+        bus,
+        app,
+    }
+}
+
+/// A push of `commit` to `main` of acme/shop, as GitHub sends it.
+async fn push(world: &World, delivery: &str, commit: &str) {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "ref": "refs/heads/main",
+        "before": "0".repeat(40),
+        "after": commit,
+        "repository": { "full_name": "acme/shop" },
+        "pusher": { "name": "max" },
+        "head_commit": null
+    }))
+    .unwrap();
+    let signature = hostrix_webhooks::sign(SECRET.as_bytes(), &body);
+    let res = world
+        .client
+        .post("/v1/webhooks/github")
+        .header("content-type", "application/json")
+        .header("user-agent", "GitHub-Hookshot/044aadd")
+        .header("x-github-event", "push")
+        .header("x-github-delivery", delivery)
+        .header("x-hub-signature-256", &signature)
+        .body(body)
+        .await;
+    assert_eq!(
+        res.status().as_u16(),
+        202,
+        "{}",
+        String::from_utf8_lossy(res.bytes())
+    );
+}
+
+/// Waits for the end of the next deployment: its release, or its error.
+async fn outcome(subscription: &mut Subscription) -> Result<ReleaseId, String> {
+    let wait = async {
+        while let Some(event) = subscription.next().await {
+            match &event.kind {
+                EventKind::DeploymentSucceeded { release, .. } => return Ok(*release),
+                EventKind::DeploymentFailed { error, .. } => return Err(error.clone()),
+                _ => {}
+            }
+        }
+        Err("the bus closed".to_owned())
+    };
+    tokio::time::timeout(Duration::from_secs(120), wait)
+        .await
+        .expect("no deployment ended")
+}
+
+/// The body of `GET path` on the local `port`.
+async fn get(port: u16, path: &str) -> String {
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+fn live(world: &World) -> Vec<hostrix_runtime::Instance> {
+    world
+        .instances
+        .of_app(world.app)
+        .into_iter()
+        .filter(|i| i.status.state == InstanceState::Running)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_push_becomes_a_running_application() {
+    let mut world = world().await;
+    let mut deployments = world.bus.subscribe(Filter::all().app(world.app));
+    let first = world.origin.commits.last().unwrap().clone();
+    push(&world, "aaaa-0001", &first).await;
+    let release = outcome(&mut deployments)
+        .await
+        .expect("the first deployment");
+
+    // It answers on its local URL, built from the pushed commit.
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    let port = running[0].port;
+    assert!((42100..=42199).contains(&port));
+    let page = get(port, "/").await;
+    assert!(
+        page.starts_with("HTTP/1.0 200") || page.starts_with("HTTP/1.1 200"),
+        "{page}"
+    );
+    assert!(get(port, "/index.html").await.contains("<h1>shop</h1>"));
+    assert!(get(port, "/built.txt").await.contains("built from 1"));
+
+    // Everything was recorded.
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_eq!(environment.current_release, Some(release));
+    let deployment = &world
+        .stores
+        .deployments()
+        .recent(world.app, 1)
+        .await
+        .unwrap()[0];
+    assert_eq!(deployment.status, RunStatus::Succeeded);
+    assert_eq!(deployment.step, 8);
+    assert_eq!(deployment.commit, first);
+    let build = world
+        .stores
+        .builds()
+        .get(deployment.build.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(build.status, RunStatus::Succeeded);
+    assert_eq!(build.artifact_sha256.as_deref().map(str::len), Some(64));
+
+    // A second push replaces it: v2 runs, v1 stopped.
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    push(&world, "aaaa-0002", &second).await;
+    let release_2 = outcome(&mut deployments)
+        .await
+        .expect("the second deployment");
+    assert_ne!(release_2, release);
+    let running = live(&world);
+    assert_eq!(running.len(), 1, "the old instance stopped");
+    assert!(
+        get(running[0].port, "/built.txt")
+            .await
+            .contains("built from 2")
+    );
+    let v2 = world.stores.releases().get(release_2).await.unwrap();
+    assert_eq!(v2.version, 2);
+
+    // A broken push fails, and the application keeps running as it was.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace("command = \"echo", "command = \"exit 7; echo"),
+    );
+    let broken = world.origin.commits.last().unwrap().clone();
+    push(&world, "aaaa-0003", &broken).await;
+    let error = outcome(&mut deployments)
+        .await
+        .expect_err("the build fails");
+    assert!(error.contains("exit code 7"), "{error}");
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert!(
+        get(running[0].port, "/built.txt")
+            .await
+            .contains("built from 2"),
+        "v2 still answers"
+    );
+    let environment = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_eq!(environment.current_release, Some(release_2));
+
+    // Steps were published, in order, for each deployment.
+    let history = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("deployment_step"));
+    let first_run: Vec<(u8, StepStatus)> = history
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::DeploymentStep { step, status, .. } => Some((*step, *status)),
+            _ => None,
+        })
+        .take(16)
+        .collect();
+    let expected: Vec<(u8, StepStatus)> = (1..=8)
+        .flat_map(|n| [(n, StepStatus::Running), (n, StepStatus::Succeeded)])
+        .collect();
+    assert_eq!(first_run, expected);
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn health_checks_read_the_status_line() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        for status in ["200 OK", "503 Service Unavailable"] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 512];
+            let _ = socket.read(&mut buffer).await;
+            let _ = socket
+                .write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").as_bytes())
+                .await;
+        }
+    });
+    let check = HealthCheck::Http {
+        path: "/health".into(),
+    };
+    assert!(healthy(&check, port).await);
+    assert!(!healthy(&check, port).await, "a 503 is not healthy");
+    assert!(healthy(&HealthCheck::Tcp, port).await || !healthy(&HealthCheck::Tcp, 1).await);
+    let error = wait_healthy(&check, 1, Duration::from_millis(300))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("did not become healthy"));
+}

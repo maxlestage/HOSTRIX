@@ -6,10 +6,32 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-deploy: Deployment pipeline and orchestration"
+description = "HOSTRIX deployments: from a push to a running application, each step recorded and published"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-artifacts = { workspace = true }
+hostrix-build = { workspace = true }
+hostrix-buildpacks = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-dependency = { workspace = true }
+hostrix-events = { workspace = true }
+hostrix-git = { workspace = true }
+hostrix-manifest = { workspace = true }
+hostrix-process = { workspace = true }
+hostrix-repository = { workspace = true }
+hostrix-runtime = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+hostrix-api = { workspace = true }
+hostrix-git = { workspace = true, features = ["testing"] }
+hostrix-native = { workspace = true }
+hostrix-webhooks = { workspace = true }
+paquets = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
