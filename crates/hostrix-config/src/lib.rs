@@ -36,6 +36,8 @@ pub struct HostrixConfig {
     pub proxy: ProxySettings,
     /// The builds.
     pub builds: Builds,
+    /// The cache of fetched repositories.
+    pub repositories: RepositoryCacheSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -216,6 +218,25 @@ impl Default for Builds {
     }
 }
 
+/// The cache of fetched repositories (`paths.data_dir/repos`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RepositoryCacheSettings {
+    /// A repository no build has used for this many days is removed.
+    pub keep_unused_days: u32,
+    /// Past this size, in mebibytes, the least recently used go first.
+    pub max_cache_mib: u64,
+}
+
+impl Default for RepositoryCacheSettings {
+    fn default() -> Self {
+        Self {
+            keep_unused_days: 14,
+            max_cache_mib: 10 * 1024,
+        }
+    }
+}
+
 /// How the journal is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -354,6 +375,12 @@ impl HostrixConfig {
             out.push(format!(
                 "proxy.acme_email is not an e-mail address (`{email}`)"
             ));
+        }
+        if self.repositories.keep_unused_days == 0 {
+            out.push("repositories.keep_unused_days must be at least 1".into());
+        }
+        if self.repositories.max_cache_mib == 0 {
+            out.push("repositories.max_cache_mib must be at least 1".into());
         }
         if self.database.cache_mb < 8 {
             out.push("database.cache_mb must be at least 8".into());
@@ -659,5 +686,33 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("api.rate_limit_burst"), "{err}");
+    }
+
+    #[test]
+    fn the_repository_cache_is_checked() {
+        let config = HostrixConfig::default();
+        assert_eq!(config.repositories.keep_unused_days, 14);
+        assert_eq!(config.repositories.max_cache_mib, 10240);
+        let config = HostrixConfig::from_toml_str(
+            "[repositories]
+keep_unused_days = 3
+max_cache_mib = 512",
+        )
+        .unwrap();
+        assert_eq!(config.repositories.keep_unused_days, 3);
+        assert_eq!(config.repositories.max_cache_mib, 512);
+        for (text, name) in [
+            (
+                "[repositories]\nkeep_unused_days = 0",
+                "repositories.keep_unused_days",
+            ),
+            (
+                "[repositories]\nmax_cache_mib = 0",
+                "repositories.max_cache_mib",
+            ),
+        ] {
+            let err = HostrixConfig::from_toml_str(text).unwrap_err().to_string();
+            assert!(err.contains(name), "{err}");
+        }
     }
 }

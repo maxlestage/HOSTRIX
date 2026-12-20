@@ -60,7 +60,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 5 · Repository Manager
 - [x] 5.1 `hostrix-git` : clone et fetch (gix, Rust pur), commit précis, profondeur réglable
-- [ ] 5.2 `hostrix-repository` : cache des dépôts, nettoyage, verrou par dépôt
+- [x] 5.2 `hostrix-repository` : cache des dépôts, nettoyage, verrou par dépôt
 - [ ] 5.3 Sous-modules, LFS facultatif, dépôts privés via la GitHub App
 - [ ] 5.4 Lecture de `hostrix.toml` dans le dépôt (manifeste de l'application)
 

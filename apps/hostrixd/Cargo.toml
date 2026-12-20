@@ -22,6 +22,7 @@ hostrix-auth = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-github = { workspace = true }
+hostrix-repository = { workspace = true }
 hostrix-scheduler = { workspace = true }
 hostrix-tasks = { workspace = true }
 

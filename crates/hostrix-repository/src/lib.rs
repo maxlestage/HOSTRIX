@@ -1,17 +1,305 @@
 //! # Hostrix hostrix-repository
 //!
-//! Repository abstraction and CRUD
+//! The cache of repositories: each repository an application builds from
+//! is kept on disk as a bare repository, so the next build only fetches
+//! what changed.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - [`RepositoryCache::checkout`] fetches and writes the code of a build,
+//!   one fetch at a time per repository (two builds of the same repository
+//!   wait for each other; builds of different repositories do not);
+//! - a repository that cannot be opened any more (a crash in the middle of
+//!   a fetch, a full disk) is dropped and fetched again, once;
+//! - [`RepositoryCache::cleanup`] forgets the repositories no build has used
+//!   for a while, then the least recently used ones while the cache is over
+//!   its size. A repository being fetched is never removed.
+//!
+//! The locks live in the process: one `hostrixd` owns the cache.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-repository";
+use hostrix_core::ErrorKind;
+use hostrix_core::clock::{Clock, Timestamp};
+use hostrix_core::model::Checkout;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_git::{FetchRequest, Git};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The file, inside a cached repository, holding when a build last used it.
+pub const LAST_USED_FILE: &str = "hostrix-last-used";
+
+/// When to forget cached repositories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CachePolicy {
+    /// A repository no build has used for this long is removed.
+    pub keep_unused: Duration,
+    /// Past this size, in bytes, the least recently used go first.
+    pub max_bytes: u64,
 }
+
+impl Default for CachePolicy {
+    fn default() -> Self {
+        CachePolicy {
+            keep_unused: Duration::from_secs(14 * 24 * 3600),
+            max_bytes: 10 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+/// A repository in the cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedRepository {
+    /// `owner/name`.
+    pub repository: String,
+    /// Its size on disk, in bytes.
+    pub bytes: u64,
+    /// When a build last used it.
+    pub last_used: Timestamp,
+}
+
+/// What a cleanup did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CleanupReport {
+    /// The repositories removed, as `owner/name`.
+    pub removed: Vec<String>,
+    /// The bytes given back.
+    pub freed_bytes: u64,
+    /// The repositories kept because a build was using them.
+    pub busy: Vec<String>,
+    /// What the cache holds now, in bytes.
+    pub remaining_bytes: u64,
+}
+
+type Locks = Mutex<HashMap<String, Arc<AsyncMutex<()>>>>;
+
+/// The repositories kept on disk, under one directory.
+#[derive(Debug, Clone)]
+pub struct RepositoryCache {
+    git: Git,
+    root: PathBuf,
+    clock: Arc<dyn Clock>,
+    locks: Arc<Locks>,
+}
+
+impl RepositoryCache {
+    /// A cache under `root` (created when needed).
+    pub fn new(root: impl Into<PathBuf>, clock: Arc<dyn Clock>) -> Self {
+        let root = root.into();
+        RepositoryCache {
+            git: Git::new(&root),
+            root,
+            clock,
+            locks: Arc::default(),
+        }
+    }
+
+    /// Where the repositories are.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn lock_of(&self, repository: &str) -> Arc<AsyncMutex<()>> {
+        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        // Forget the locks nobody holds or waits for.
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        Arc::clone(locks.entry(repository.to_owned()).or_default())
+    }
+
+    /// Waits for the lock of `repository`: while it is held, nothing else
+    /// fetches into it or removes it.
+    pub async fn lock(&self, repository: &str) -> HostrixResult<OwnedMutexGuard<()>> {
+        self.git.repo_dir(repository)?;
+        Ok(self.lock_of(repository).lock_owned().await)
+    }
+
+    fn try_lock(&self, repository: &str) -> Option<OwnedMutexGuard<()>> {
+        self.lock_of(repository).try_lock_owned().ok()
+    }
+
+    /// Fetches `request` for `repository` and writes its code into `dest`
+    /// (missing or empty).
+    pub async fn checkout(
+        &self,
+        repository: &str,
+        request: FetchRequest,
+        dest: impl Into<PathBuf>,
+    ) -> HostrixResult<Checkout> {
+        let dest = dest.into();
+        let repo_dir = self.git.repo_dir(repository)?;
+        let _guard = self.lock(repository).await?;
+        let checkout = match self.git.checkout(repository, request.clone(), &dest).await {
+            Err(error)
+                if error.kind() == ErrorKind::Unavailable
+                    && repo_dir.exists()
+                    && !hostrix_git::opens(&repo_dir) =>
+            {
+                // The cached copy is broken: drop it and fetch again from
+                // nothing, once.
+                tracing::warn!(%repository, %error, "fetching again from an empty repository");
+                remove_dir(&repo_dir).await?;
+                clear(&dest).await?;
+                self.git.checkout(repository, request, &dest).await?
+            }
+            other => other?,
+        };
+        self.mark_used(&repo_dir).await?;
+        Ok(checkout)
+    }
+
+    async fn mark_used(&self, repo_dir: &Path) -> HostrixResult<()> {
+        let at = self.clock.now().to_rfc3339();
+        tokio::fs::write(repo_dir.join(LAST_USED_FILE), at).await?;
+        Ok(())
+    }
+
+    /// Every repository in the cache, the least recently used first.
+    pub async fn list(&self) -> HostrixResult<Vec<CachedRepository>> {
+        let root = self.root.clone();
+        let mut found = tokio::task::spawn_blocking(move || scan(&root))
+            .await
+            .map_err(|e| HostrixError::other(format!("the cache scan failed: {e}")))??;
+        found.sort_by(|a, b| (a.last_used, &a.repository).cmp(&(b.last_used, &b.repository)));
+        Ok(found)
+    }
+
+    /// Removes `repository` from the cache, waiting for a build using it.
+    /// Answers whether it was there.
+    pub async fn remove(&self, repository: &str) -> HostrixResult<bool> {
+        let repo_dir = self.git.repo_dir(repository)?;
+        let _guard = self.lock(repository).await?;
+        if !repo_dir.exists() {
+            return Ok(false);
+        }
+        remove_dir(&repo_dir).await?;
+        remove_empty_parent(&repo_dir).await;
+        tracing::info!(%repository, "removed from the cache");
+        Ok(true)
+    }
+
+    /// Forgets what `policy` says to forget.
+    pub async fn cleanup(&self, policy: CachePolicy) -> HostrixResult<CleanupReport> {
+        let now = self.clock.now();
+        let keep = chrono::Duration::from_std(policy.keep_unused)
+            .map_err(|_| HostrixError::invalid("keep_unused is too long"))?;
+        let cached = self.list().await?;
+        let mut total: u64 = cached.iter().map(|r| r.bytes).sum();
+        let mut report = CleanupReport::default();
+        // Least recently used first: the stale ones, then as many as needed
+        // to fit the size.
+        for repository in cached {
+            let stale = now - repository.last_used > keep;
+            if !stale && total <= policy.max_bytes {
+                continue;
+            }
+            let Some(_guard) = self.try_lock(&repository.repository) else {
+                report.busy.push(repository.repository);
+                continue;
+            };
+            let repo_dir = self.git.repo_dir(&repository.repository)?;
+            remove_dir(&repo_dir).await?;
+            remove_empty_parent(&repo_dir).await;
+            total = total.saturating_sub(repository.bytes);
+            report.freed_bytes += repository.bytes;
+            report.removed.push(repository.repository);
+        }
+        report.remaining_bytes = total;
+        tracing::info!(
+            removed = report.removed.len(),
+            freed_bytes = report.freed_bytes,
+            remaining_bytes = report.remaining_bytes,
+            "repository cache cleaned"
+        );
+        Ok(report)
+    }
+}
+
+async fn remove_dir(dir: &Path) -> HostrixResult<()> {
+    match tokio::fs::remove_dir_all(dir).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Empties `dir`, keeping it.
+async fn clear(dir: &Path) -> HostrixResult<()> {
+    if dir.exists() {
+        remove_dir(dir).await?;
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    Ok(())
+}
+
+/// Removes the owner's directory once its last repository is gone.
+async fn remove_empty_parent(repo_dir: &Path) {
+    if let Some(owner) = repo_dir.parent() {
+        // Fails, as it should, while the directory still holds something.
+        let _ = tokio::fs::remove_dir(owner).await;
+    }
+}
+
+/// Finds `owner/name.git` directories under `root`.
+fn scan(root: &Path) -> HostrixResult<Vec<CachedRepository>> {
+    let mut found = Vec::new();
+    let owners = match std::fs::read_dir(root) {
+        Ok(owners) => owners,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(e) => return Err(e.into()),
+    };
+    for owner in owners {
+        let owner = owner?;
+        if !owner.file_type()?.is_dir() {
+            continue;
+        }
+        for repo in std::fs::read_dir(owner.path())? {
+            let repo = repo?;
+            let file_name = repo.file_name();
+            let Some(name) = file_name.to_str().and_then(|n| n.strip_suffix(".git")) else {
+                continue;
+            };
+            if !repo.file_type()?.is_dir() {
+                continue;
+            }
+            let path = repo.path();
+            found.push(CachedRepository {
+                repository: format!("{}/{name}", owner.file_name().to_string_lossy()),
+                bytes: size_of(&path)?,
+                last_used: last_used(&path)?,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// When a build last used the repository at `dir`: the marker, else when
+/// the directory last changed.
+fn last_used(dir: &Path) -> HostrixResult<Timestamp> {
+    if let Ok(text) = std::fs::read_to_string(dir.join(LAST_USED_FILE))
+        && let Ok(at) = chrono::DateTime::parse_from_rfc3339(text.trim())
+    {
+        return Ok(at.to_utc());
+    }
+    Ok(std::fs::metadata(dir)?.modified()?.into())
+}
+
+/// The size of the files under `dir`, links not followed.
+fn size_of(dir: &Path) -> HostrixResult<u64> {
+    let mut total = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                total += entry.metadata()?.len();
+            }
+        }
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests;

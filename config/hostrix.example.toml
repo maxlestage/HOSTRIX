@@ -30,6 +30,13 @@ max_parallel = 2
 timeout_secs = 1800
 memory_mib = 4096
 
+[repositories]
+# The fetched repositories are kept for the next builds, in data_dir/repos.
+# A repository no build has used for this many days is removed (every night).
+keep_unused_days = 14
+# Past this size, in MiB, the least recently used go first.
+max_cache_mib = 10240
+
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".
 level = "info"

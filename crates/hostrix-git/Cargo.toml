@@ -13,9 +13,14 @@ hostrix-core = { workspace = true }
 gix = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[features]
+# Repositories to fetch from in tests (needs the `git` command).
+testing = ["dep:tempfile"]
 
 [lints]
 workspace = true
