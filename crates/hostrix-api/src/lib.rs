@@ -158,6 +158,11 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ViewApps),
     ),
     route(
+        "GET",
+        "/v1/apps/:id/deployments",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
         "POST",
         "/v1/apps/:id/rollback",
         Access::Needs(Permission::Deploy),

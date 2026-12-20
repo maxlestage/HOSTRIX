@@ -152,7 +152,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 17 · Dashboard web Egui
 - [x] 17.1 `hostrix-dashboard` : application Egui compilée en WebAssembly, servie par `hostrixd`
-- [ ] 17.2 Connexion, vue d'ensemble, applications, déploiements en direct
+- [x] 17.2 Connexion, vue d'ensemble, applications, déploiements en direct
 - [ ] 17.3 Logs, monitoring, domaines, SSL, secrets, sauvegardes, utilisateurs
 - [ ] 17.4 Mobile first : utilisable sur téléphone
 

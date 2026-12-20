@@ -10,6 +10,8 @@
 //! - `GET /v1/apps/:id/releases?limit=`: its releases in production, the
 //!   newest first, the current one marked, each with its frozen
 //!   configuration and its digest;
+//! - `GET /v1/apps/:id/deployments?limit=`: its last deployments (20 by
+//!   default), the newest first, with their step and how they ended;
 //! - `POST /v1/apps/:id/rollback` `{version?}`: goes back to an earlier
 //!   release (the one before the current by default), started again from
 //!   its frozen configuration;
@@ -477,6 +479,52 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
+/// A deployment, as listed.
+#[derive(Debug, Serialize)]
+struct DeploymentView {
+    id: DeploymentId,
+    commit: String,
+    trigger: hostrix_database::models::Trigger,
+    status: hostrix_database::models::RunStatus,
+    /// The step reached, 1 to 19.
+    step: i32,
+    release: Option<ReleaseId>,
+    error: Option<String>,
+    created_at: Timestamp,
+    finished_at: Option<Timestamp>,
+}
+
+async fn list_deployments(req: Request) -> Result<Json<Vec<DeploymentView>>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let limit = req
+        .query("limit")
+        .and_then(|l| l.parse::<u64>().ok())
+        .unwrap_or(20)
+        .clamp(1, 200);
+    let found = state(&req)
+        .stores
+        .deployments()
+        .recent(app.id, limit)
+        .await?;
+    Ok(Json(
+        found
+            .into_iter()
+            .map(|d| DeploymentView {
+                id: d.id,
+                commit: d.commit,
+                trigger: d.trigger,
+                status: d.status,
+                step: d.step,
+                release: d.release,
+                error: d.error,
+                created_at: d.created_at,
+                finished_at: d.finished_at,
+            })
+            .collect(),
+    ))
+}
+
 /// Adds the routes of the applications.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps", list_apps)
@@ -493,6 +541,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/mode"));
     app.get("/v1/apps/:id/releases", list_releases)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/releases"));
+    app.get("/v1/apps/:id/deployments", list_deployments)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/deployments"));
     app.post("/v1/apps/:id/rollback", rollback)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/rollback"));
     app.post("/v1/apps/:id/mode", switch_mode)

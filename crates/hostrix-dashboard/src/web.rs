@@ -1,53 +1,139 @@
-//! In the browser: the page's `fetch`, and the start of the application
-//! on the canvas `#hostrix`.
+//! In the browser: the page's `fetch`, its WebSocket and the storage of
+//! the tab, and the start of the application on the canvas `#hostrix`.
 
 use std::sync::Arc;
 
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
-use crate::{Answer, Dashboard, Fetch};
+use crate::{Answer, Call, Dashboard, Done, Failure, Live, OnLive, Platform};
 
-/// The `fetch` of the page, to the same origin, with its cookies.
-struct BrowserFetch {
+/// Where the session's token is kept for the tab (gone when it closes).
+const TOKEN_KEY: &str = "hostrix-session";
+
+/// The browser.
+struct Browser {
     ctx: egui::Context,
 }
 
-async fn fetch(path: String) -> Answer {
-    let window = web_sys::window().ok_or("no window")?;
+async fn fetch(call: Call) -> Answer {
+    let window = web_sys::window().ok_or_else(|| Failure::network("no window"))?;
     let init = web_sys::RequestInit::new();
-    init.set_method("GET");
+    init.set_method(call.method);
     init.set_credentials(web_sys::RequestCredentials::SameOrigin);
-    let request = web_sys::Request::new_with_str_and_init(&path, &init)
-        .map_err(|_| "the request cannot be made".to_owned())?;
-    let _ = request.headers().set("accept", "application/json");
+    if let Some(body) = &call.body {
+        init.set_body(&JsValue::from_str(body));
+    }
+    let request = web_sys::Request::new_with_str_and_init(&call.path, &init)
+        .map_err(|_| Failure::network("the request cannot be made"))?;
+    let headers = request.headers();
+    let _ = headers.set("accept", "application/json");
+    if call.body.is_some() {
+        let _ = headers.set("content-type", "application/json");
+    }
+    if let Some(token) = &call.token {
+        let _ = headers.set("authorization", &format!("Bearer {token}"));
+    }
     let response: web_sys::Response =
         wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request))
             .await
-            .map_err(|_| "the network failed".to_owned())?
+            .map_err(|_| Failure::network("the network failed"))?
             .dyn_into()
-            .map_err(|_| "not a response".to_owned())?;
-    let text =
-        wasm_bindgen_futures::JsFuture::from(response.text().map_err(|_| "no body".to_owned())?)
+            .map_err(|_| Failure::network("not a response"))?;
+    let text = match response.text() {
+        Ok(promise) => wasm_bindgen_futures::JsFuture::from(promise)
             .await
-            .map_err(|_| "the body cannot be read".to_owned())?
-            .as_string()
-            .unwrap_or_default();
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    };
     if response.ok() {
         Ok(text)
     } else {
-        Err(format!("{} {}", response.status(), response.status_text()))
+        Err(Failure {
+            status: response.status(),
+            message: if text.is_empty() {
+                format!("{} {}", response.status(), response.status_text())
+            } else {
+                text
+            },
+        })
     }
 }
 
-impl Fetch for BrowserFetch {
-    fn get(&self, path: &str, done: crate::Done) {
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok()?
+}
+
+impl Platform for Browser {
+    fn call(&self, call: Call, done: Done) {
         let ctx = self.ctx.clone();
-        let path = path.to_owned();
         wasm_bindgen_futures::spawn_local(async move {
-            done(fetch(path).await);
+            done(fetch(call).await);
             ctx.request_repaint();
         });
+    }
+
+    fn live(&self, path: &str, on: OnLive) {
+        let Some(location) = web_sys::window().map(|w| w.location()) else {
+            on(Live::Closed);
+            return;
+        };
+        let scheme = if location.protocol().ok().as_deref() == Some("https:") {
+            "wss"
+        } else {
+            "ws"
+        };
+        let host = location.host().unwrap_or_default();
+        let Ok(socket) = web_sys::WebSocket::new(&format!("{scheme}://{host}{path}")) else {
+            on(Live::Closed);
+            return;
+        };
+        let on: Arc<OnLive> = Arc::new(on);
+        let (opened, messaged, closed) = (Arc::clone(&on), Arc::clone(&on), on);
+        let (c1, c2, c3) = (self.ctx.clone(), self.ctx.clone(), self.ctx.clone());
+        let on_open = Closure::<dyn FnMut()>::new(move || {
+            opened(Live::Opened);
+            c1.request_repaint();
+        });
+        let on_message =
+            Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
+                if let Some(text) = e.data().as_string() {
+                    messaged(Live::Message(text));
+                    c2.request_repaint();
+                }
+            });
+        let on_close = Closure::<dyn FnMut()>::new(move || {
+            closed(Live::Closed);
+            c3.request_repaint();
+        });
+        socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+        socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+        socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+        // They live as long as the socket, which lives as long as the page.
+        on_open.forget();
+        on_message.forget();
+        on_close.forget();
+    }
+
+    fn remember(&self, token: Option<&str>) {
+        if let Some(storage) = storage() {
+            let _ = match token {
+                Some(token) => storage.set_item(TOKEN_KEY, token),
+                None => storage.remove_item(TOKEN_KEY),
+            };
+        }
+    }
+
+    fn recall(&self) -> Option<String> {
+        storage()?.get_item(TOKEN_KEY).ok()?
+    }
+
+    fn now(&self) -> f64 {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or(0.0, |p| p.now() / 1000.0)
     }
 }
 
@@ -78,11 +164,11 @@ pub fn start() {
                 eframe::WebOptions::default(),
                 Box::new(|cc| {
                     Dashboard::style(&cc.egui_ctx);
-                    let fetch = Arc::new(BrowserFetch {
+                    let platform = Arc::new(Browser {
                         ctx: cc.egui_ctx.clone(),
                     });
                     Ok(Box::new(WebApp {
-                        dashboard: Dashboard::new(fetch),
+                        dashboard: Dashboard::new(platform),
                     }))
                 }),
             )
