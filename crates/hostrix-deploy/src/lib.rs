@@ -432,6 +432,7 @@ impl Deployer {
                 memory_mib: plan.run_limits.memory_mib,
                 timeout_secs: None,
             },
+            volumes: plan.volumes.clone(),
         };
         if let Err(error) = self.instances.start(&spec, &NullLogs).await {
             self.ports.release(instance);

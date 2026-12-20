@@ -149,6 +149,18 @@ pub struct InstanceSpec {
     pub env: BTreeMap<String, String>,
     /// Its limits.
     pub limits: ResourceLimits,
+    /// Its persistent volumes.
+    #[serde(default)]
+    pub volumes: Vec<VolumeMount>,
+}
+
+/// A persistent volume of an application, mounted in its instances.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeMount {
+    /// Its name, unique in the application (`data`).
+    pub name: String,
+    /// Where it is mounted (`/var/lib/data`).
+    pub path: String,
 }
 
 /// Limits of a build or an instance. `None`: no limit.

@@ -45,6 +45,7 @@ fn spec(world: &World, command: &str, port: u16) -> InstanceSpec {
             ("PORT".to_owned(), "1".to_owned()),
         ]),
         limits: ResourceLimits::default(),
+        volumes: Vec::new(),
     }
 }
 

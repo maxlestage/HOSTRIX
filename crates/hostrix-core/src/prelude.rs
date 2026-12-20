@@ -10,7 +10,7 @@ pub use crate::id::{
 };
 pub use crate::model::{
     Artifact, BuildRequest, Checkout, Detection, ExecutionMode, HealthCheck, HealthReport,
-    InstanceSpec, InstanceState, InstanceStatus, ResourceLimits, Route, Stack,
+    InstanceSpec, InstanceState, InstanceStatus, ResourceLimits, Route, Stack, VolumeMount,
 };
 pub use crate::ports::{
     Builder, Detector, HealthChecker, LogSink, NullLogs, Proxy, Runtime, SourceFetcher,

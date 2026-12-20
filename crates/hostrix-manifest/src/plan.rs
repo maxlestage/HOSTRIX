@@ -96,6 +96,9 @@ pub struct Plan {
     pub build_limits: ResourceLimits,
     /// The limits of an instance.
     pub run_limits: ResourceLimits,
+    /// The persistent volumes of the instances.
+    #[serde(default)]
+    pub volumes: Vec<hostrix_core::model::VolumeMount>,
     /// The version of the runtime the project asks for.
     pub runtime_version: Option<String>,
     /// Plain variables for the build and the run.
@@ -269,6 +272,15 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
             memory_mib: m.run.memory_mib,
             timeout_secs: None,
         },
+        volumes: m
+            .run
+            .volumes
+            .iter()
+            .map(|(name, path)| hostrix_core::model::VolumeMount {
+                name: name.clone(),
+                path: path.clone(),
+            })
+            .collect(),
         runtime_version: hints.runtime_version.clone(),
         env: m.env.clone(),
         build_env: m.build.env.clone(),

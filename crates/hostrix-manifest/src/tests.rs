@@ -359,3 +359,22 @@ mod plan {
         assert_eq!(plan.root, ".");
     }
 }
+
+#[test]
+fn volumes_are_checked() {
+    let manifest = Manifest::parse(
+        "[run]\nvolumes = { data = \"/var/lib/data\", uploads = \"/srv/uploads\" }\n",
+    )
+    .unwrap();
+    assert_eq!(manifest.run.volumes["data"], "/var/lib/data");
+    let text =
+        problems_of("[run]\nvolumes = { Data = \"relative\", ok = \"/a/../b\", root = \"/\" }\n");
+    for expected in [
+        "run.volumes.Data is not a volume name",
+        "run.volumes.Data (\"relative\")",
+        "run.volumes.ok",
+        "run.volumes.root",
+    ] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+}

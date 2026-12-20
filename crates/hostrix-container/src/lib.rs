@@ -13,7 +13,9 @@
 //!   [`Runtime`] port of the core: the image of the artifact, the variables
 //!   of the release and `PORT`, the port published on `127.0.0.1` only, the
 //!   network of HOSTRIX, labels naming the application, the instance and
-//!   the release, restarted when it fails, stopped gracefully then removed.
+//!   the release, restarted when it fails, stopped gracefully then removed;
+//!   not as root, with its limits (memory without swap, CPU, processes),
+//!   its named volumes kept across deployments, every capability dropped.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -81,6 +83,19 @@ pub struct ContainerSpec {
     pub network: Option<String>,
     /// Whether the engine starts it again when it fails.
     pub restart_on_failure: bool,
+    /// The user it runs as (`10001:10001`); `None`: the image's.
+    pub user: Option<String>,
+    /// Its memory, in mebibytes, without swap.
+    pub memory_mib: Option<u32>,
+    /// Thousandths of a CPU (1000 = one CPU).
+    pub cpu_millis: Option<u32>,
+    /// The most processes at once.
+    pub pids: Option<u32>,
+    /// Named volumes and where they are mounted.
+    pub volumes: Vec<(String, String)>,
+    /// Drops every capability, forbids gaining privileges, and reaps
+    /// zombies with an init.
+    pub hardened: bool,
 }
 
 /// What the engine says about a container.
@@ -279,7 +294,9 @@ impl ContainerEngine for DockerEngine {
                 }]),
             )])
         });
+        let memory = spec.memory_mib.map(|mib| i64::from(mib) * 1024 * 1024);
         let body = ContainerCreateBody {
+            user: spec.user.clone(),
             image: Some(spec.image.clone()),
             cmd: spec.command.clone(),
             env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
@@ -296,6 +313,22 @@ impl ContainerEngine for DockerEngine {
                     }),
                     maximum_retry_count: spec.restart_on_failure.then_some(5),
                 }),
+                memory,
+                // The same as the memory: no swap.
+                memory_swap: memory,
+                nano_cpus: spec.cpu_millis.map(|millis| i64::from(millis) * 1_000_000),
+                pids_limit: spec.pids.map(i64::from),
+                binds: (!spec.volumes.is_empty()).then(|| {
+                    spec.volumes
+                        .iter()
+                        .map(|(name, path)| format!("{name}:{path}"))
+                        .collect()
+                }),
+                cap_drop: spec.hardened.then(|| vec!["ALL".to_owned()]),
+                security_opt: spec
+                    .hardened
+                    .then(|| vec!["no-new-privileges:true".to_owned()]),
+                init: spec.hardened.then_some(true),
                 ..Default::default()
             }),
             ..Default::default()
@@ -628,12 +661,23 @@ pub fn container_name(instance: InstanceId) -> String {
     format!("hostrix-{instance}")
 }
 
+/// The user containers run as, unless told otherwise: not root.
+pub const DEFAULT_USER: &str = "10001:10001";
+/// The most processes a container may run at once.
+pub const DEFAULT_PIDS: u32 = 4096;
+
+/// The name of the volume `name` of `app`.
+pub fn volume_name(app: hostrix_core::id::AppId, name: &str) -> String {
+    format!("hostrix-{app}-{name}")
+}
+
 /// Runs instances as containers.
 #[derive(Clone)]
 pub struct ContainerRuntime {
     engine: Arc<dyn ContainerEngine>,
     clock: Arc<dyn Clock>,
     ids: Arc<Mutex<HashMap<InstanceId, String>>>,
+    user: Option<String>,
 }
 
 impl std::fmt::Debug for ContainerRuntime {
@@ -651,7 +695,15 @@ impl ContainerRuntime {
             engine,
             clock,
             ids: Arc::default(),
+            user: Some(DEFAULT_USER.to_owned()),
         }
+    }
+
+    /// The same runtime, running containers as `user` (`None`: as the
+    /// image says, which may be root).
+    pub fn as_user(mut self, user: Option<String>) -> Self {
+        self.user = user;
+        self
     }
 
     fn id_of(&self, instance: InstanceId) -> String {
@@ -734,6 +786,16 @@ impl Runtime for ContainerRuntime {
             ]),
             network: Some(NETWORK.to_owned()),
             restart_on_failure: true,
+            user: self.user.clone(),
+            memory_mib: spec.limits.memory_mib,
+            cpu_millis: spec.limits.cpu_millis,
+            pids: Some(DEFAULT_PIDS),
+            volumes: spec
+                .volumes
+                .iter()
+                .map(|v| (volume_name(spec.app, &v.name), v.path.clone()))
+                .collect(),
+            hardened: true,
         };
         let id = self.engine.create(&container).await?;
         self.ids
