@@ -7,7 +7,8 @@
 # On Debian 13 or Ubuntu 26.04 LTS (x86_64). It installs what HOSTRIX needs,
 # makes the user `hostrix`, installs hostrixd, hostrix-agent and the
 # dashboard, the configuration (/etc/hostrix/hostrix.toml, never
-# overwritten) and the service hostrixd, then starts it. Run again, it
+# overwritten) and the services hostrixd and hostrix-agent (the firewall,
+# off until asked), then starts them. Run again, it
 # upgrades HOSTRIX and keeps everything else.
 #
 # Settings, by variables (sudo -E, or before bash: `... | sudo VAR=x bash`):
@@ -17,6 +18,8 @@
 #   HOSTRIX_NAME="Your name"        its name (Owner by default)
 #   HOSTRIX_DOCKER=1                also installs Docker, for applications
 #                                   in containers
+#   HOSTRIX_FIREWALL=1              turns the firewall on in a new
+#                                   configuration (SSH, 80 and 443 only)
 #   HOSTRIX_ARCHIVE=/path.tar.gz    installs this archive (made by
 #                                   scripts/package.sh) instead of downloading
 #   HOSTRIX_URL=https://…           where the archive and its SHA256SUMS are
@@ -36,16 +39,18 @@ EMAIL="${HOSTRIX_EMAIL:-}"
 OWNER_NAME="${HOSTRIX_NAME:-Owner}"
 PASSWORD="${HOSTRIX_PASSWORD:-}"
 WITH_DOCKER="${HOSTRIX_DOCKER:-0}"
+WITH_FIREWALL="${HOSTRIX_FIREWALL:-0}"
 START="${HOSTRIX_START:-1}"
 ANY_OS="${HOSTRIX_ANY_OS:-0}"
 unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME \
-  HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_START HOSTRIX_ANY_OS
+  HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_FIREWALL HOSTRIX_START HOSTRIX_ANY_OS
 ARCHIVE=hostrix-linux-x86_64
 BIN="$ROOT/usr/local/bin"
 SHARE="$ROOT/usr/share/hostrix"
 ETC="$ROOT/etc/hostrix"
 DATA="$ROOT/var/lib/hostrix"
 UNIT="$ROOT/etc/systemd/system/hostrixd.service"
+AGENT_UNIT="$ROOT/etc/systemd/system/hostrix-agent.service"
 CONFIG=/etc/hostrix/hostrix.toml
 
 say()  { printf '\033[1;32m[hostrix]\033[0m %s\n' "$*"; }
@@ -86,7 +91,7 @@ install_packages() {
   real || return 0
   say "packages"
   export DEBIAN_FRONTEND=noninteractive
-  local packages=(ca-certificates curl tar)
+  local packages=(ca-certificates curl tar nftables)
   if [ "$WITH_DOCKER" = 1 ]; then
     packages+=(docker.io)
   fi
@@ -165,13 +170,30 @@ install_files() {
   else
     install -m 0640 "$from/hostrix.example.toml" "$ETC/hostrix.toml"
     say "configuration made: /etc/hostrix/hostrix.toml"
+    if [ "$WITH_FIREWALL" = 1 ]; then
+      firewall_on
+    fi
   fi
   install -m 0644 "$from/hostrixd.service" "$UNIT"
+  install -m 0644 "$from/hostrix-agent.service" "$AGENT_UNIT"
   chmod 0750 "$DATA"
   if real; then
     chown root:hostrix "$ETC/hostrix.toml"
     chown hostrix:hostrix "$DATA"
   fi
+}
+
+# Turns the firewall on in the configuration just made, with the ports the
+# SSH server listens on: the server must stay reachable.
+firewall_on() {
+  local ports=""
+  if command -v sshd >/dev/null 2>&1; then
+    ports=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }' | sort -un | paste -sd, - | sed 's/,/, /g')
+  fi
+  ports="${ports:-22}"
+  sed -i -e '/^\[firewall\]/,/^\[/ s/^enabled = false/enabled = true/' \
+    -e "/^\[firewall\]/,/^\[/ s/^ssh_ports = .*/ssh_ports = [$ports]/" "$ETC/hostrix.toml"
+  say "firewall on: SSH ($ports), 80 and 443 let in"
 }
 
 # Runs hostrixd as the user hostrix (as is under HOSTRIX_ROOT).
@@ -185,6 +207,8 @@ as_hostrix() {
 
 check_config() {
   as_hostrix --check-config >/dev/null || die "the configuration does not hold: hostrixd --config $CONFIG --check-config"
+  "$BIN/hostrix-agent" --config "$ETC/hostrix.toml" --state-dir "$ROOT/var/lib/hostrix-agent" \
+    --print-firewall >/dev/null || die "the firewall does not hold: hostrix-agent --print-firewall"
   say "configuration checked"
 }
 
@@ -213,7 +237,9 @@ start_service() {
     return 0
   fi
   systemctl daemon-reload
-  systemctl enable hostrixd >/dev/null 2>&1
+  systemctl enable hostrix-agent hostrixd >/dev/null 2>&1
+  # The firewall first (when on), then HOSTRIX.
+  systemctl restart hostrix-agent
   # A new version replaces the old one; a first start starts it.
   systemctl restart hostrixd
   local listen
@@ -227,6 +253,14 @@ start_service() {
     sleep 1
   done
   die "hostrixd did not answer: journalctl -u hostrixd"
+}
+
+firewall_state() {
+  if awk '/^\[firewall\]/{ f = 1; next } /^\[/{ f = 0 } f && /^enabled *= *true/{ found = 1 } END { exit !found }' "$ETC/hostrix.toml"; then
+    echo "on (hostrix-agent --print-firewall; journalctl -u hostrix-agent)"
+  else
+    echo "off: enabled = true in [firewall], then systemctl reload hostrix-agent"
+  fi
 }
 
 main() {
@@ -253,6 +287,7 @@ HOSTRIX is installed.
   configuration  /etc/hostrix/hostrix.toml   (then: systemctl reload hostrixd)
   data           /var/lib/hostrix
   journal        journalctl -u hostrixd -f
+  firewall       $(firewall_state)
   dashboard      from your computer: ssh -L 7070:127.0.0.1:7070 <server>
                  then http://localhost:7070
 EOF

@@ -42,6 +42,8 @@ pub struct HostrixConfig {
     pub domains: DomainSettings,
     /// The internal network of the applications.
     pub network: NetworkSettings,
+    /// The firewall of the server (applied by `hostrix-agent`).
+    pub firewall: FirewallSettings,
     /// The persistent volumes of the applications.
     pub storage: StorageSettings,
     /// The backups of the whole server (database and volumes).
@@ -451,6 +453,74 @@ impl Default for NetworkSettings {
     }
 }
 
+/// The firewall of the server, applied by `hostrix-agent` (as root): SSH,
+/// the ports of the proxy and `open_tcp` / `open_udp` let in, everything
+/// else dropped; the addresses failing to come in by SSH banned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FirewallSettings {
+    /// Whether `hostrix-agent` applies it.
+    pub enabled: bool,
+    /// The SSH ports.
+    pub ssh_ports: Vec<u16>,
+    /// The other TCP ports open to all (the proxy's are open anyway).
+    pub open_tcp: Vec<u16>,
+    /// The UDP ports open to all.
+    pub open_udp: Vec<u16>,
+    /// Networks let in everywhere and never banned (`203.0.113.7`,
+    /// `198.51.100.0/24`): the administrator's.
+    pub trusted: Vec<String>,
+    /// Interfaces let in everywhere: the containers' bridge.
+    pub trusted_interfaces: Vec<String>,
+    /// Whether the server answers ping.
+    pub ping: bool,
+    /// New SSH connections an address may open in a minute.
+    pub ssh_connections_per_minute: u32,
+    /// The failures to come in by SSH that ban an address…
+    pub ban_after_failures: u32,
+    /// …within this while, in seconds.
+    pub failure_window_secs: u64,
+    /// How long a first ban lasts, in seconds (each next one twice longer)…
+    pub ban_secs: u64,
+    /// …up to this.
+    pub max_ban_secs: u64,
+    /// The `nft` program.
+    pub nft: String,
+}
+
+impl Default for FirewallSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ssh_ports: vec![22],
+            open_tcp: Vec::new(),
+            open_udp: Vec::new(),
+            trusted: Vec::new(),
+            trusted_interfaces: vec!["docker0".to_owned()],
+            ping: true,
+            ssh_connections_per_minute: 6,
+            ban_after_failures: 5,
+            failure_window_secs: 600,
+            ban_secs: 3600,
+            max_ban_secs: 7 * 24 * 3600,
+            nft: "nft".to_owned(),
+        }
+    }
+}
+
+/// Whether `text` is an address or a network (`198.51.100.0/24`).
+fn is_network(text: &str) -> bool {
+    match text.split_once('/') {
+        None => text.parse::<std::net::IpAddr>().is_ok(),
+        Some((address, prefix)) => {
+            match (address.parse::<std::net::IpAddr>(), prefix.parse::<u8>()) {
+                (Ok(address), Ok(prefix)) => prefix <= if address.is_ipv4() { 32 } else { 128 },
+                _ => false,
+            }
+        }
+    }
+}
+
 /// The domains of the applications.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -731,6 +801,37 @@ impl HostrixConfig {
             if address.parse::<std::net::IpAddr>().is_err() {
                 out.push(format!("network.listen: `{address}` is not an IP address"));
             }
+        }
+        let f = &self.firewall;
+        if f.ssh_ports.is_empty() {
+            out.push("firewall.ssh_ports is empty: SSH would be closed".into());
+        }
+        if f.ssh_ports
+            .iter()
+            .chain(&f.open_tcp)
+            .chain(&f.open_udp)
+            .any(|p| *p == 0)
+        {
+            out.push("firewall: port 0 cannot be opened".into());
+        }
+        for network in &f.trusted {
+            if !is_network(network) {
+                out.push(format!(
+                    "firewall.trusted: `{network}` is not an address or a network"
+                ));
+            }
+        }
+        if f.ssh_connections_per_minute == 0 || f.ban_after_failures == 0 {
+            out.push(
+                "firewall.ssh_connections_per_minute and firewall.ban_after_failures must be at least 1"
+                    .into(),
+            );
+        }
+        if f.ban_secs == 0 || f.ban_secs > f.max_ban_secs || f.failure_window_secs == 0 {
+            out.push(
+                "firewall: ban_secs and failure_window_secs must be at least 1, ban_secs at most max_ban_secs"
+                    .into(),
+            );
         }
         for address in &self.domains.server_addresses {
             if address.parse::<std::net::IpAddr>().is_err() {
@@ -1055,6 +1156,29 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("5 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn the_firewall_is_off_until_asked_and_checked() {
+        let config = HostrixConfig::default();
+        assert!(!config.firewall.enabled);
+        assert_eq!(config.firewall.ssh_ports, [22]);
+        let config = HostrixConfig::from_toml_str(
+            "[firewall]\nenabled = true\nssh_ports = [2222]\ntrusted = [\"198.51.100.0/24\", \"2001:db8::1\"]",
+        )
+        .unwrap();
+        assert!(config.firewall.enabled);
+        assert_eq!(config.firewall.trusted.len(), 2);
+        let err = HostrixConfig::from_toml_str(
+            "[firewall]\nssh_ports = []\nopen_tcp = [0]\ntrusted = [\"home\", \"10.0.0.0/33\"]\nban_secs = 0",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("SSH would be closed"), "{err}");
+        assert!(err.contains("port 0"), "{err}");
+        assert!(err.contains("`home` is not an address"), "{err}");
+        assert!(err.contains("`10.0.0.0/33` is not an address"), "{err}");
+        assert!(err.contains("ban_secs"), "{err}");
     }
 
     #[test]

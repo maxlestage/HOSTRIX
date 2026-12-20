@@ -61,6 +61,28 @@ service_port_end = 40999
 # Add the address of the container bridge (172.17.0.1) for containers.
 listen = ["127.0.0.1"]
 
+[firewall]
+# Applied by hostrix-agent (as root): SSH, the ports of the proxy and those
+# below let in, everything else dropped; each address may open
+# ssh_connections_per_minute SSH connections a minute, and one failing to
+# come in ban_after_failures times in failure_window_secs is banned for
+# ban_secs, twice as long each next time (up to max_ban_secs).
+# Check the rules first: hostrix-agent --print-firewall
+# Then: systemctl reload hostrix-agent. A ban lifted: hostrix-agent --unban <address>
+enabled = false
+ssh_ports = [22]
+open_tcp = []
+open_udp = []
+# Your own address or network, never banned: trusted = ["203.0.113.7"]
+trusted = []
+trusted_interfaces = ["docker0"]
+ping = true
+ssh_connections_per_minute = 6
+ban_after_failures = 5
+failure_window_secs = 600
+ban_secs = 3600
+max_ban_secs = 604800
+
 [storage]
 # What all the persistent volumes of one application may hold (MiB); an alert
 # at 90 % and past it.
