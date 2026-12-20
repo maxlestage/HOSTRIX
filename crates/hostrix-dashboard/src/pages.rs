@@ -1,0 +1,261 @@
+//! The pages beyond the overview: logs, monitoring, domains and their
+//! certificates, secrets, the server, the users.
+
+use crate::model::{self, encode};
+use crate::{Answer, AppTab, Dashboard, Key, Load, Message, Screen, parse, problem};
+
+impl Dashboard {
+    /// Asks `path`, the answer kept for `key`.
+    pub(crate) fn ask(&self, key: Key, method: &'static str, path: String, body: Option<String>) {
+        self.send(method, path, body, move |answer| Message::Data(key, answer));
+    }
+
+    fn shown_app(&self) -> Option<String> {
+        match &self.screen {
+            Screen::App(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    /// Shows the tab `tab` of the application shown.
+    pub fn open_tab(&mut self, tab: AppTab) {
+        let Some(name) = self.shown_app() else { return };
+        self.app_tab = tab;
+        self.said = None;
+        if tab != AppTab::Logs {
+            self.following = false;
+        }
+        match tab {
+            AppTab::Overview => {}
+            AppTab::Logs => self.search_logs(),
+            AppTab::Metrics => {
+                self.app_metrics = Load::Loading;
+                self.ask(
+                    Key::AppMetrics(name.clone()),
+                    "GET",
+                    format!("/v1/apps/{name}/metrics?window=1h"),
+                    None,
+                );
+            }
+            AppTab::Domains => {
+                self.domains = Load::Loading;
+                self.ask(
+                    Key::Domains(name.clone()),
+                    "GET",
+                    format!("/v1/apps/{name}/domains"),
+                    None,
+                );
+            }
+            AppTab::Secrets => {
+                self.secrets = Load::Loading;
+                self.ask(
+                    Key::Secrets(name.clone()),
+                    "GET",
+                    format!("/v1/apps/{name}/secrets"),
+                    None,
+                );
+            }
+        }
+    }
+
+    /// Searches the logs of the application shown (the last 200 lines,
+    /// with the text asked).
+    pub fn search_logs(&mut self) {
+        let Some(name) = self.shown_app() else { return };
+        self.logs = Load::Loading;
+        let mut path = format!("/v1/apps/{name}/logs?limit=200");
+        if !self.log_query.trim().is_empty() {
+            path.push_str(&format!("&q={}", encode(self.log_query.trim())));
+        }
+        self.ask(Key::Logs(name), "GET", path, None);
+    }
+
+    /// Follows the new lines of the log, or stops.
+    pub fn set_following(&mut self, follow: bool) {
+        self.following = follow;
+        if follow {
+            self.log_query.clear();
+            self.search_logs();
+        }
+    }
+
+    fn follow_from(&mut self, name: &str) {
+        if !self.following || self.following_pending {
+            return;
+        }
+        let after = match &self.logs {
+            Load::Loaded(lines) => lines.last().map_or(0, |l| l.seq),
+            _ => return,
+        };
+        self.following_pending = true;
+        self.ask(
+            Key::Follow(name.to_owned()),
+            "GET",
+            format!("/v1/apps/{name}/logs/follow?after={after}&wait=25"),
+            None,
+        );
+    }
+
+    /// Adds the domain typed.
+    pub fn add_domain(&mut self) {
+        let Some(name) = self.shown_app() else { return };
+        let hostname = self.new_domain.trim().to_owned();
+        if hostname.is_empty() {
+            return;
+        }
+        let body = serde_json::json!({ "hostname": hostname }).to_string();
+        self.ask(
+            Key::DomainChanged(name.clone()),
+            "POST",
+            format!("/v1/apps/{name}/domains"),
+            Some(body),
+        );
+    }
+
+    /// Checks the DNS of `hostname` again.
+    pub fn verify_domain(&mut self, hostname: &str) {
+        let Some(name) = self.shown_app() else { return };
+        self.ask(
+            Key::DomainChanged(name.clone()),
+            "POST",
+            format!("/v1/apps/{name}/domains/{hostname}/verify"),
+            None,
+        );
+    }
+
+    /// Removes `hostname`.
+    pub fn remove_domain(&mut self, hostname: &str) {
+        let Some(name) = self.shown_app() else { return };
+        self.ask(
+            Key::DomainChanged(name.clone()),
+            "DELETE",
+            format!("/v1/apps/{name}/domains/{hostname}"),
+            None,
+        );
+    }
+
+    /// Sets the secret typed; its value leaves the form at once.
+    pub fn set_secret(&mut self) {
+        let Some(name) = self.shown_app() else { return };
+        let secret = self.secret_form.0.trim().to_owned();
+        if secret.is_empty() || self.secret_form.1.is_empty() {
+            return;
+        }
+        let value = std::mem::take(&mut self.secret_form.1);
+        let body = serde_json::json!({ "value": value }).to_string();
+        self.ask(
+            Key::SecretChanged(name.clone()),
+            "PUT",
+            format!("/v1/apps/{name}/secrets/{secret}"),
+            Some(body),
+        );
+    }
+
+    /// Forgets the secret `secret`.
+    pub fn delete_secret(&mut self, secret: &str) {
+        let Some(name) = self.shown_app() else { return };
+        self.ask(
+            Key::SecretChanged(name.clone()),
+            "DELETE",
+            format!("/v1/apps/{name}/secrets/{secret}"),
+            None,
+        );
+    }
+
+    /// Creates the user of the form; the password leaves it at once.
+    pub fn create_user(&mut self) {
+        let form = &mut self.user_form;
+        let body = serde_json::json!({
+            "email": form.email.trim(),
+            "name": form.name.trim(),
+            "role": form.role,
+            "password": std::mem::take(&mut form.password),
+        })
+        .to_string();
+        self.ask(Key::UserCreated, "POST", "/v1/users".into(), Some(body));
+    }
+
+    fn failed(&mut self, answer: &Answer) -> bool {
+        if let Err(failure) = answer {
+            self.said = Some((false, problem(failure)));
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn data(&mut self, key: Key, answer: Answer) {
+        let here = |name: &str, d: &Dashboard| d.screen == Screen::App(name.to_owned());
+        match key {
+            Key::Logs(name) if here(&name, self) => {
+                self.logs = parse(&answer);
+                self.follow_from(&name);
+            }
+            Key::Follow(name) => {
+                self.following_pending = false;
+                if !here(&name, self) || self.app_tab != AppTab::Logs {
+                    return;
+                }
+                match parse::<Vec<model::LogLine>>(&answer) {
+                    Load::Loaded(new) => {
+                        if let Load::Loaded(lines) = &mut self.logs {
+                            lines.extend(new);
+                            let extra = lines.len().saturating_sub(1000);
+                            lines.drain(..extra);
+                        }
+                        self.follow_from(&name);
+                    }
+                    _ => self.following = false,
+                }
+            }
+            Key::AppMetrics(name) if here(&name, self) => self.app_metrics = parse(&answer),
+            Key::HostMetrics => self.host_metrics = parse(&answer),
+            Key::Domains(name) if here(&name, self) => self.domains = parse(&answer),
+            Key::DomainChanged(name) => {
+                if self.failed(&answer) {
+                    return;
+                }
+                self.said = match parse::<model::DomainChecked>(&answer) {
+                    Load::Loaded(checked) => match checked.verification {
+                        Some(v) if !v.verified => Some((true, v.hint.unwrap_or_default())),
+                        Some(_) => {
+                            Some((true, format!("{} points here.", checked.domain.hostname)))
+                        }
+                        None => None,
+                    },
+                    _ => None,
+                };
+                self.new_domain.clear();
+                if here(&name, self) {
+                    // What the action said stays after the list is asked again.
+                    let said = self.said.take();
+                    self.open_tab(AppTab::Domains);
+                    self.said = said;
+                }
+            }
+            Key::Secrets(name) if here(&name, self) => self.secrets = parse(&answer),
+            Key::SecretChanged(name) => {
+                if self.failed(&answer) {
+                    return;
+                }
+                self.secret_form.0.clear();
+                if here(&name, self) {
+                    self.open_tab(AppTab::Secrets);
+                }
+            }
+            Key::Users => self.users = parse(&answer),
+            Key::UserCreated => {
+                if self.failed(&answer) {
+                    return;
+                }
+                self.user_form = crate::UserForm {
+                    role: "developer".into(),
+                    ..crate::UserForm::default()
+                };
+                self.said = Some((true, "The user was created.".into()));
+                self.users = Load::Loading;
+                self.ask(Key::Users, "GET", "/v1/users".into(), None);
+            }
+            _ => {}
+        }
+    }
+}

@@ -403,3 +403,250 @@ fn uptimes_read_well() {
     assert_eq!(uptime(2 * 86_400 + 5 * 3600), "2 d 5 h");
     assert_eq!(uptime(-5), "0 s");
 }
+
+/// Signed in, the application `shop` shown.
+fn on_shop(fake: &Arc<Fake>) -> (Dashboard, egui::Context) {
+    signed(fake);
+    fake.ok(
+        "/v1/apps/shop",
+        serde_json::json!({
+            "id": "app_1", "name": "shop", "repository": null, "branch": "main", "mode": null,
+            "environments": [], "domains": []
+        }),
+    );
+    fake.ok("/v1/apps/shop/deployments?limit=10", serde_json::json!([]));
+    let mut dashboard = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    dashboard.form.email = "max@example.com".into();
+    dashboard.form.password = "x".into();
+    dashboard.sign_in();
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    dashboard.open(Screen::App("shop".into()));
+    frame(&ctx, &mut dashboard);
+    (dashboard, ctx)
+}
+
+fn last_call(fake: &Fake, path_start: &str) -> Call {
+    fake.asked
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|c| c.path.starts_with(path_start))
+        .cloned()
+        .unwrap_or_else(|| panic!("{path_start} was not asked"))
+}
+
+#[test]
+fn logs_are_searched_then_followed_live() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let line = |seq: u64, text: &str| serde_json::json!({"seq": seq, "at": "2026-12-20T18:00:01Z", "instance": "ins_1", "line": text});
+    fake.ok(
+        "/v1/apps/shop/logs?limit=200&q=GET%20%2Fpay",
+        serde_json::json!([line(4, "GET /pay 500")]),
+    );
+    d.log_query = "GET /pay".into();
+    d.open_tab(AppTab::Logs);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.logs, Load::Loaded(l) if l[0].line == "GET /pay 500"));
+
+    // Live: the last lines, then what comes after.
+    fake.ok(
+        "/v1/apps/shop/logs?limit=200",
+        serde_json::json!([line(1, "ready"), line(2, "GET / 200")]),
+    );
+    fake.ok(
+        "/v1/apps/shop/logs/follow?after=2&wait=25",
+        serde_json::json!([line(3, "GET /cart 200")]),
+    );
+    d.set_following(true);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let Load::Loaded(lines) = &d.logs else {
+        panic!()
+    };
+    assert_eq!(lines.iter().map(|l| l.seq).collect::<Vec<_>>(), [1, 2, 3]);
+    // And it keeps following.
+    assert_eq!(
+        last_call(&fake, "/v1/apps/shop/logs/follow").path,
+        "/v1/apps/shop/logs/follow?after=3&wait=25"
+    );
+    // Leaving the tab stops it.
+    d.open_tab(AppTab::Overview);
+    assert!(!d.following);
+}
+
+#[test]
+fn domains_are_added_with_what_to_do() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let domain = |verified: bool, tls: &str| serde_json::json!({"id": "dom_1", "hostname": "shop.com", "verified": verified, "tls": tls, "environment": "env_1", "tls_expires_at": "2027-03-01T00:00:00Z"});
+    fake.ok("/v1/apps/shop/domains", serde_json::json!([]));
+    d.open_tab(AppTab::Domains);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.domains, Load::Loaded(l) if l.is_empty()));
+
+    fake.ok("/v1/apps/shop/domains", serde_json::json!({
+        "domain": domain(false, "none"),
+        "verification": {"hostname": "shop.com", "verified": false, "expected": ["203.0.113.7"], "found": [], "hint": "shop.com does not resolve: add the record A 203.0.113.7 to it"}
+    }));
+    fake.ok(
+        "/v1/apps/shop/domains",
+        serde_json::json!([domain(false, "none")]),
+    );
+    d.new_domain = " shop.com ".into();
+    d.add_domain();
+    frame(&ctx, &mut d);
+    let sent = last_call(&fake, "/v1/apps/shop/domains");
+    assert_eq!(sent.method, "GET", "the list asked again after the POST");
+    let post = fake
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.method == "POST" && c.path == "/v1/apps/shop/domains")
+        .cloned()
+        .unwrap();
+    assert_eq!(post.body.as_deref(), Some(r#"{"hostname":"shop.com"}"#));
+    assert!(
+        d.said.as_ref().unwrap().1.contains("A 203.0.113.7"),
+        "{:?}",
+        d.said
+    );
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.domains, Load::Loaded(l) if l.len() == 1));
+    assert!(d.new_domain.is_empty());
+
+    fake.answer(
+        "/v1/apps/shop/domains/shop.com",
+        Err(Failure {
+            status: 409,
+            message: r#"{"detail":"the domain is used"}"#.into(),
+        }),
+    );
+    d.remove_domain("shop.com");
+    frame(&ctx, &mut d);
+    assert_eq!(d.said, Some((false, "the domain is used".into())));
+    assert_eq!(
+        last_call(&fake, "/v1/apps/shop/domains/shop.com").method,
+        "DELETE"
+    );
+}
+
+#[test]
+fn secrets_are_set_and_their_value_is_not_kept() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    fake.ok("/v1/apps/shop/secrets", serde_json::json!([]));
+    d.open_tab(AppTab::Secrets);
+    frame(&ctx, &mut d);
+    fake.ok(
+        "/v1/apps/shop/secrets/API_TOKEN",
+        serde_json::json!({"name": "API_TOKEN", "version": 1}),
+    );
+    fake.ok("/v1/apps/shop/secrets", serde_json::json!([{"name": "API_TOKEN", "version": 1, "versions": 1, "updated_at": "2026-12-20T18:00:00Z", "updated_by": null}]));
+    d.secret_form = ("API_TOKEN".into(), "tok-123".into());
+    d.set_secret();
+    assert!(
+        d.secret_form.1.is_empty(),
+        "the value left the form at once"
+    );
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let put = last_call(&fake, "/v1/apps/shop/secrets/API_TOKEN");
+    assert_eq!(
+        (put.method, put.body.as_deref()),
+        ("PUT", Some(r#"{"value":"tok-123"}"#))
+    );
+    assert!(matches!(&d.secrets, Load::Loaded(l) if l[0].name == "API_TOKEN"));
+    // Nothing to send without a value.
+    d.secret_form = ("OTHER".into(), String::new());
+    let before = fake.asked.lock().unwrap().len();
+    d.set_secret();
+    assert_eq!(fake.asked.lock().unwrap().len(), before);
+}
+
+#[test]
+fn the_server_and_the_users() {
+    let fake = server();
+    signed(&fake);
+    let mut d = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    d.form.email = "max@example.com".into();
+    d.form.password = "x".into();
+    d.sign_in();
+    frame(&ctx, &mut d);
+    fake.ok("/v1/status", serde_json::json!({"at": "2026-12-20T18:00:00Z", "level": "ok", "checks": [
+        {"subject": "backups", "app": null, "level": "ok", "message": "last made 2026-12-20 03:00 UTC, proved to restore"}
+    ]}));
+    let sample = serde_json::json!({"at": "2026-12-20T18:00:00Z", "cpu_percent": 12.5, "load": [0.1, 0.2, 0.3],
+        "memory_used": 1_073_741_824u64, "memory_total": 4_294_967_296u64, "swap_used": 0, "swap_total": 0,
+        "disk_used": 10, "disk_total": 100, "net_rx_per_sec": 2048, "net_tx_per_sec": 1024});
+    fake.ok(
+        "/v1/metrics?window=1h",
+        serde_json::json!({"latest": sample, "points": [sample, sample]}),
+    );
+    d.open(Screen::Server);
+    frame(&ctx, &mut d);
+    assert!(
+        matches!(&d.host_metrics, Load::Loaded(h) if h.points.len() == 2 && h.latest.as_ref().unwrap().cpu_percent == 12.5)
+    );
+
+    let user = |email: &str| serde_json::json!({"id": "usr_1", "email": email, "name": "Ana", "role": "developer", "created_at": "2026-12-20T18:00:00Z"});
+    fake.ok("/v1/users", serde_json::json!([user("max@example.com")]));
+    d.open(Screen::Users);
+    frame(&ctx, &mut d);
+    fake.ok("/v1/users", serde_json::json!(user("ana@example.com")));
+    fake.ok(
+        "/v1/users",
+        serde_json::json!([user("max@example.com"), user("ana@example.com")]),
+    );
+    d.user_form = UserForm {
+        email: "ana@example.com".into(),
+        name: "Ana".into(),
+        role: "viewer".into(),
+        password: "a long first password".into(),
+    };
+    d.create_user();
+    assert!(d.user_form.password.is_empty(), "not kept");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let post = fake
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.method == "POST" && c.path == "/v1/users")
+        .cloned()
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_str(post.body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        (body["role"].as_str(), body["password"].as_str()),
+        (Some("viewer"), Some("a long first password"))
+    );
+    assert!(matches!(&d.users, Load::Loaded(l) if l.len() == 2));
+    assert_eq!(d.said, Some((true, "The user was created.".into())));
+
+    // A page answered 401: the session is over.
+    fake.answer(
+        "/v1/users",
+        Err(Failure {
+            status: 401,
+            message: "{}".into(),
+        }),
+    );
+    d.open(Screen::Users);
+    frame(&ctx, &mut d);
+    assert!(!d.signed_in());
+}
+
+#[test]
+fn sizes_and_queries_read_well() {
+    use crate::model::{bytes, encode};
+    assert_eq!(bytes(800), "800 B");
+    assert_eq!(bytes(1536), "1.5 KiB");
+    assert_eq!(bytes(320 * 1024 * 1024), "320 MiB");
+    assert_eq!(encode("GET /pay?x=1"), "GET%20%2Fpay%3Fx%3D1");
+}

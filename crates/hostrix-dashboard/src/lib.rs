@@ -25,7 +25,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 
 pub mod model;
+mod pages;
 mod ui;
+mod ui_pages;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
@@ -144,6 +146,54 @@ pub enum Screen {
     Apps,
     /// One application, by name.
     App(String),
+    /// The server: what it uses, its backups, its certificates.
+    Server,
+    /// The users.
+    Users,
+}
+
+/// The tabs of an application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppTab {
+    /// Its domains and deployments.
+    #[default]
+    Overview,
+    /// Its logs.
+    Logs,
+    /// What it uses.
+    Metrics,
+    /// Its domains and certificates.
+    Domains,
+    /// Its secrets.
+    Secrets,
+}
+
+/// What an answer is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Key {
+    Logs(String),
+    Follow(String),
+    AppMetrics(String),
+    HostMetrics,
+    Domains(String),
+    DomainChanged(String),
+    Secrets(String),
+    SecretChanged(String),
+    Users,
+    UserCreated,
+}
+
+/// The form of a new user.
+#[derive(Debug, Clone, Default)]
+pub struct UserForm {
+    /// E-mail.
+    pub email: String,
+    /// Name.
+    pub name: String,
+    /// Role.
+    pub role: String,
+    /// First password.
+    pub password: String,
 }
 
 /// The sign-in form.
@@ -182,6 +232,7 @@ pub const RECONNECT_AFTER: f64 = 3.0;
 
 enum Message {
     Ignored,
+    Data(Key, Answer),
     Info(Answer),
     SignedIn(Answer),
     Me(Answer),
@@ -220,6 +271,33 @@ pub struct Dashboard {
     pub live: LiveDeployments,
     /// The live stream.
     pub live_state: LiveState,
+    /// The tab of the application shown.
+    pub app_tab: AppTab,
+    /// The lines of its log shown.
+    pub logs: Load<Vec<model::LogLine>>,
+    /// The text searched in them.
+    pub log_query: String,
+    /// Whether new lines are followed.
+    pub following: bool,
+    following_pending: bool,
+    /// What the application uses.
+    pub app_metrics: Load<model::History<model::AppSample>>,
+    /// What the server uses.
+    pub host_metrics: Load<model::History<model::HostSample>>,
+    /// Its domains.
+    pub domains: Load<Vec<model::Domain>>,
+    /// A domain being added.
+    pub new_domain: String,
+    /// A secret being set: its name, its value (gone once sent).
+    pub secret_form: (String, String),
+    /// Its secrets.
+    pub secrets: Load<Vec<model::SecretInfo>>,
+    /// The users.
+    pub users: Load<Vec<model::User>>,
+    /// A user being created.
+    pub user_form: UserForm,
+    /// What the last action said (an error, or what to do next).
+    pub said: Option<(bool, String)>,
 }
 
 impl std::fmt::Debug for Dashboard {
@@ -274,6 +352,23 @@ impl Dashboard {
             deployments: Load::NotAsked,
             live: LiveDeployments::new(),
             live_state: LiveState::Off,
+            app_tab: AppTab::Overview,
+            logs: Load::NotAsked,
+            log_query: String::new(),
+            following: false,
+            following_pending: false,
+            app_metrics: Load::NotAsked,
+            host_metrics: Load::NotAsked,
+            domains: Load::NotAsked,
+            new_domain: String::new(),
+            secret_form: (String::new(), String::new()),
+            secrets: Load::NotAsked,
+            users: Load::NotAsked,
+            user_form: UserForm {
+                role: "developer".into(),
+                ..UserForm::default()
+            },
+            said: None,
         }
     }
 
@@ -353,6 +448,15 @@ impl Dashboard {
         self.live_state = LiveState::Off;
         self.screen = Screen::Overview;
         self.notice = notice;
+        self.logs = Load::NotAsked;
+        self.following = false;
+        self.app_metrics = Load::NotAsked;
+        self.host_metrics = Load::NotAsked;
+        self.domains = Load::NotAsked;
+        self.secrets = Load::NotAsked;
+        self.secret_form = (String::new(), String::new());
+        self.users = Load::NotAsked;
+        self.said = None;
     }
 
     /// Shows `screen`, asking what it needs.
@@ -366,7 +470,24 @@ impl Dashboard {
                 self.apps = Load::Loading;
                 self.send("GET", "/v1/apps".into(), None, Message::Apps);
             }
+            Screen::Server => {
+                self.status = Load::Loading;
+                self.send("GET", "/v1/status".into(), None, Message::Status);
+                self.ask(
+                    Key::HostMetrics,
+                    "GET",
+                    "/v1/metrics?window=1h".into(),
+                    None,
+                );
+            }
+            Screen::Users => {
+                self.users = Load::Loading;
+                self.ask(Key::Users, "GET", "/v1/users".into(), None);
+            }
             Screen::App(name) => {
+                self.app_tab = AppTab::Overview;
+                self.following = false;
+                self.said = None;
                 self.app = Load::Loading;
                 self.deployments = Load::Loading;
                 let shown = name.clone();
@@ -415,6 +536,11 @@ impl Dashboard {
     fn take(&mut self, message: Message) {
         match message {
             Message::Ignored => {}
+            Message::Data(key, answer) => {
+                if !self.expired(&answer) {
+                    self.data(key, answer);
+                }
+            }
             Message::Info(answer) => self.info = parse(&answer),
             Message::SignedIn(answer) => self.signed_in_with(answer),
             Message::Me(answer) => {

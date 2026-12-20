@@ -4,15 +4,25 @@
 use egui::{Color32, RichText};
 
 use crate::model::{AppDetail, LiveDeployment};
-use crate::{ACCENT, Dashboard, LiveState, Load, Screen};
+use crate::ui_pages::{server, users};
+use crate::{ACCENT, AppTab, Dashboard, LiveState, Load, Screen};
 
 /// The widest the column grows.
 const COLUMN: f32 = 760.0;
-const AMBER: Color32 = Color32::from_rgb(245, 158, 11);
-const RED: Color32 = Color32::from_rgb(239, 68, 68);
-const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
+pub(crate) const AMBER: Color32 = Color32::from_rgb(245, 158, 11);
+pub(crate) const RED: Color32 = Color32::from_rgb(239, 68, 68);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 
-fn level_color(level: &str) -> Color32 {
+/// What the last action said.
+pub(crate) fn said(d: &Dashboard, ui: &mut egui::Ui) {
+    if let Some((fine, text)) = &d.said
+        && !text.is_empty()
+    {
+        ui.colored_label(if *fine { AMBER } else { RED }, text);
+    }
+}
+
+pub(crate) fn level_color(level: &str) -> Color32 {
     match level {
         "critical" | "failed" | "cancelled" => RED,
         "warning" | "running" | "queued" => AMBER,
@@ -45,6 +55,8 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Overview => overview(d, ui),
                                     Screen::Apps => apps(d, ui),
                                     Screen::App(name) => app(d, ui, &name),
+                                    Screen::Server => server(d, ui),
+                                    Screen::Users => users(d, ui),
                                 }
                             } else {
                                 sign_in(d, ui);
@@ -82,7 +94,20 @@ fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
         if ui.selectable_label(on_apps, "Applications").clicked() {
             d.open(Screen::Apps);
         }
-        ui.separator();
+        if ui
+            .selectable_label(d.screen == Screen::Server, "Server")
+            .clicked()
+        {
+            d.open(Screen::Server);
+        }
+        if ui
+            .selectable_label(d.screen == Screen::Users, "Users")
+            .clicked()
+        {
+            d.open(Screen::Users);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
         if let Load::Loaded(me) = &d.me {
             ui.label(RichText::new(format!("{} · {}", me.name, me.role)).color(MUTED));
         }
@@ -155,7 +180,7 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
 }
 
-fn loading<T>(ui: &mut egui::Ui, load: &Load<T>) -> bool {
+pub(crate) fn loading<T>(ui: &mut egui::Ui, load: &Load<T>) -> bool {
     match load {
         Load::NotAsked | Load::Loading => {
             ui.horizontal(|ui| {
@@ -287,6 +312,28 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
         return;
     }
     ui.label(RichText::new(name).size(20.0).strong());
+    ui.horizontal_wrapped(|ui| {
+        for (tab, label) in [
+            (AppTab::Overview, "Overview"),
+            (AppTab::Logs, "Logs"),
+            (AppTab::Metrics, "Monitoring"),
+            (AppTab::Domains, "Domains & SSL"),
+            (AppTab::Secrets, "Secrets"),
+        ] {
+            if ui.selectable_label(d.app_tab == tab, label).clicked() && d.app_tab != tab {
+                d.open_tab(tab);
+            }
+        }
+    });
+    ui.separator();
+    said(d, ui);
+    match d.app_tab {
+        AppTab::Overview => {}
+        AppTab::Logs => return crate::ui_pages::logs(d, ui),
+        AppTab::Metrics => return crate::ui_pages::app_metrics(d, ui),
+        AppTab::Domains => return crate::ui_pages::domains(d, ui),
+        AppTab::Secrets => return crate::ui_pages::secrets(d, ui),
+    }
     if loading(ui, &d.app) {
         return;
     }
