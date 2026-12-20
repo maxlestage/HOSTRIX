@@ -18,6 +18,9 @@
 //! | Java | `.java-version`, `system.properties`, `java.version` of `pom.xml` |
 //! | .NET | `global.json`, the `TargetFramework` of the project |
 //!
+//! [`cache::DependencyCache`] shares the downloads of the package managers
+//! and keeps installed dependencies by the fingerprint of the lockfiles.
+//!
 //! [`install::Installer`] then puts the version in place, its checksum
 //! verified before anything is extracted.
 //!
@@ -35,9 +38,11 @@ use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod cache;
 pub mod install;
 pub mod version;
 
+pub use cache::{DependencyCache, Ecosystem};
 pub use install::{Installed, Installer};
 pub use version::{Requirement, Version};
 

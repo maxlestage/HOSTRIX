@@ -701,3 +701,212 @@ mod install {
         assert!(python.bin.join("python3").is_file());
     }
 }
+
+mod cache {
+    use std::path::Path;
+
+    use crate::cache::*;
+
+    fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+        super::project(files)
+    }
+
+    #[test]
+    fn ecosystems_are_recognized() {
+        let dir = project(&[
+            ("package.json", "{}"),
+            ("pnpm-lock.yaml", ""),
+            ("package-lock.json", "{}"),
+            ("composer.json", "{}"),
+        ]);
+        assert_eq!(
+            Ecosystem::detect(dir.path()),
+            [Ecosystem::Pnpm, Ecosystem::Composer],
+            "one JS manager"
+        );
+        let dir = project(&[
+            ("Cargo.toml", ""),
+            ("uv.lock", ""),
+            ("requirements.txt", ""),
+        ]);
+        assert_eq!(
+            Ecosystem::detect(dir.path()),
+            [Ecosystem::Cargo, Ecosystem::Uv]
+        );
+        let dir = project(&[("Api.csproj", ""), ("build.gradle.kts", "")]);
+        assert_eq!(
+            Ecosystem::detect(dir.path()),
+            [Ecosystem::Gradle, Ecosystem::Nuget]
+        );
+    }
+
+    #[test]
+    fn download_caches_are_shared_through_variables() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DependencyCache::new(root.path());
+        let env = cache
+            .env(&[Ecosystem::Npm, Ecosystem::Go, Ecosystem::Maven])
+            .unwrap();
+        let tools = root.path().join("tools");
+        assert_eq!(
+            env["npm_config_cache"],
+            tools.join("npm").display().to_string()
+        );
+        assert_eq!(
+            env["GOMODCACHE"],
+            tools.join("go/mod").display().to_string()
+        );
+        assert_eq!(env["GOCACHE"], tools.join("go/build").display().to_string());
+        assert_eq!(
+            env["MAVEN_OPTS"],
+            format!("-Dmaven.repo.local={}", tools.join("maven").display())
+        );
+        assert!(tools.join("npm").is_dir());
+    }
+
+    #[test]
+    fn the_key_follows_the_lockfile_and_the_runtime() {
+        let cache = DependencyCache::new("/unused");
+        let a = project(&[("package-lock.json", "{\"v\":1}")]);
+        let b = project(&[("package-lock.json", "{\"v\":1}")]);
+        let c = project(&[("package-lock.json", "{\"v\":2}")]);
+        let key =
+            |dir: &Path, runtime: &str| cache.key(dir, Ecosystem::Npm, runtime).unwrap().unwrap();
+        assert_eq!(
+            key(a.path(), "22.12.0"),
+            key(b.path(), "22.12.0"),
+            "same lockfile, same key"
+        );
+        assert_ne!(key(a.path(), "22.12.0"), key(c.path(), "22.12.0"));
+        assert_ne!(
+            key(a.path(), "22.12.0"),
+            key(a.path(), "24.0.0"),
+            "native modules depend on Node"
+        );
+        assert_eq!(key(a.path(), "x").len(), 32);
+        let none = project(&[("package.json", "{}")]);
+        assert_eq!(
+            cache.key(none.path(), Ecosystem::Npm, "22").unwrap(),
+            None,
+            "nothing pinned"
+        );
+    }
+
+    #[tokio::test]
+    async fn installed_dependencies_are_saved_and_restored() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DependencyCache::new(root.path());
+        let first = project(&[
+            ("package-lock.json", "{}"),
+            ("node_modules/left-pad/index.js", "module.exports = 1"),
+            ("node_modules/left-pad/package.json", "{}"),
+        ]);
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(first.path().join("node_modules/.bin")).unwrap();
+            std::os::unix::fs::symlink(
+                "../left-pad/index.js",
+                first.path().join("node_modules/.bin/left-pad"),
+            )
+            .unwrap();
+        }
+        let key = cache
+            .key(first.path(), Ecosystem::Npm, "22")
+            .unwrap()
+            .unwrap();
+        assert!(
+            cache
+                .save(Ecosystem::Npm, &key, first.path())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !cache
+                .save(Ecosystem::Npm, &key, first.path())
+                .await
+                .unwrap(),
+            "already saved"
+        );
+
+        let next = project(&[
+            ("package-lock.json", "{}"),
+            ("node_modules/stale.js", "old"),
+        ]);
+        assert!(
+            cache
+                .restore(Ecosystem::Npm, &key, next.path())
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(next.path().join("node_modules/left-pad/index.js")).unwrap(),
+            "module.exports = 1"
+        );
+        assert!(
+            !next.path().join("node_modules/stale.js").exists(),
+            "replaced, not merged"
+        );
+        #[cfg(unix)]
+        assert!(
+            std::fs::symlink_metadata(next.path().join("node_modules/.bin/left-pad"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        let other = "0".repeat(32);
+        assert!(
+            !cache
+                .restore(Ecosystem::Npm, &other, next.path())
+                .await
+                .unwrap(),
+            "unknown key"
+        );
+        assert!(
+            cache
+                .restore(Ecosystem::Npm, "../../etc", next.path())
+                .await
+                .is_err()
+        );
+        assert!(
+            !cache.save(Ecosystem::Go, &key, first.path()).await.unwrap(),
+            "Go keeps nothing in the project"
+        );
+        let empty = project(&[("package-lock.json", "{}")]);
+        assert!(
+            !cache
+                .save(Ecosystem::Npm, &other, empty.path())
+                .await
+                .unwrap(),
+            "nothing installed"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_least_recently_used_snapshots_go_first() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DependencyCache::new(root.path());
+        let keys = ["a".repeat(32), "b".repeat(32), "c".repeat(32)];
+        for key in &keys {
+            let dir = project(&[("vendor/lib.php", &"x".repeat(1000))]);
+            assert!(
+                cache
+                    .save(Ecosystem::Composer, key, dir.path())
+                    .await
+                    .unwrap()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Using the oldest makes it the newest.
+        let dir = project(&[]);
+        cache
+            .restore(Ecosystem::Composer, &keys[0], dir.path())
+            .await
+            .unwrap();
+
+        let report = cache.cleanup(2000).await.unwrap();
+        assert_eq!(report.removed, [format!("composer/{}", keys[1])]);
+        assert_eq!(report.remaining_bytes, 2000);
+        assert_eq!(cache.cleanup(2000).await.unwrap().removed.len(), 0);
+    }
+}
