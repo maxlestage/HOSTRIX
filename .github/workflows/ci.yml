@@ -139,7 +139,9 @@ jobs:
           for target in manifest webhook api; do
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
-            cargo +nightly fuzz run "$target" "corpus/$target" -- -max_total_time=60 -rss_limit_mb=4096
+            # The target said: a cargo-fuzz built for musl would take musl.
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \
+              -- -max_total_time=60 -rss_limit_mb=4096
           done
       - if: failure()
         uses: actions/upload-artifact@v7
