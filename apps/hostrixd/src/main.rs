@@ -274,6 +274,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         config.api.rate_limit_burst,
     );
     api_state.trust_proxy = config.api.trust_proxy;
+    api_state.events = Arc::clone(&events);
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     let api = tokio::spawn(server.with_graceful_shutdown(async move {

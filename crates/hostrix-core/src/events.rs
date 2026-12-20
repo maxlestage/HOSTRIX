@@ -135,6 +135,21 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// The name of every kind.
+    pub const NAMES: [&'static str; 11] = [
+        "app_created",
+        "app_deleted",
+        "deployment_queued",
+        "deployment_step",
+        "deployment_succeeded",
+        "deployment_failed",
+        "build_log",
+        "instance_changed",
+        "certificate_issued",
+        "backup_completed",
+        "alert",
+    ];
+
     /// The stable name of the kind (`deployment_step`…), as written in JSON.
     pub const fn name(&self) -> &'static str {
         match self {
@@ -191,5 +206,50 @@ mod tests {
         let back: Event = serde_json::from_value(json).unwrap();
         assert_eq!(back, event);
         NoEvents.publish(back);
+    }
+
+    #[test]
+    fn every_kind_is_named_once() {
+        use crate::id::{BuildId, DeploymentId, InstanceId, ReleaseId, SnapshotId};
+        let kinds = [
+            EventKind::AppCreated,
+            EventKind::AppDeleted,
+            EventKind::DeploymentQueued {
+                deployment: DeploymentId::new(),
+                commit: "c".into(),
+            },
+            EventKind::DeploymentStep {
+                deployment: DeploymentId::new(),
+                step: 1,
+                name: "clone".into(),
+                status: StepStatus::Running,
+            },
+            EventKind::DeploymentSucceeded {
+                deployment: DeploymentId::new(),
+                release: ReleaseId::new(),
+            },
+            EventKind::DeploymentFailed {
+                deployment: DeploymentId::new(),
+                error: "e".into(),
+            },
+            EventKind::BuildLog {
+                build: BuildId::new(),
+                line: "l".into(),
+            },
+            EventKind::InstanceChanged {
+                instance: InstanceId::new(),
+                state: InstanceState::Running,
+            },
+            EventKind::CertificateIssued { domain: "d".into() },
+            EventKind::BackupCompleted {
+                snapshot: SnapshotId::new(),
+            },
+            EventKind::Alert {
+                severity: Severity::Info,
+                message: "m".into(),
+            },
+        ];
+        let names: Vec<&str> = kinds.iter().map(EventKind::name).collect();
+        assert_eq!(names, EventKind::NAMES);
     }
 }

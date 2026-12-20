@@ -39,11 +39,13 @@
 //! ```
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use hostrix_auth::Auth;
 
 use hostrix_core::prelude::*;
 use hostrix_database::stores::Stores;
+use hostrix_events::EventBus;
 use paquets::securite::prelude::{Quota, RateLimit};
 use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder};
 use paquets::vitesse::problem::Problem;
@@ -61,6 +63,7 @@ pub const VERSION_HEADER: &str = "hostrix-api-version";
 
 pub mod apps;
 pub mod auth;
+pub mod events;
 pub mod users;
 
 pub use hostrix_permissions::Permission;
@@ -160,6 +163,12 @@ pub struct ApiState {
     /// Whether the client address is read from `X-Forwarded-For`, set by the
     /// proxy in front of the API.
     pub trust_proxy: bool,
+    /// The event bus, followed by the WebSocket.
+    pub events: Arc<EventBus>,
+    /// The tickets of the WebSocket, for browsers.
+    pub tickets: events::Tickets,
+    /// How often the credential of a WebSocket is checked again.
+    pub recheck_every: std::time::Duration,
 }
 
 impl ApiState {
@@ -173,6 +182,9 @@ impl ApiState {
             public_url: None,
             rate_limit: (20, 50),
             trust_proxy: false,
+            events: EventBus::new(256, 1000),
+            tickets: events::Tickets::default(),
+            recheck_every: events::RECHECK_EVERY,
         }
     }
 }
@@ -388,6 +400,7 @@ pub fn app(state: ApiState) -> App {
     auth::routes(&mut app);
     users::routes(&mut app);
     apps::routes(&mut app);
+    events::routes(&mut app);
     app.fallback(not_found);
     app
 }
