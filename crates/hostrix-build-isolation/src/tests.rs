@@ -653,8 +653,12 @@ async fn delegated_limits_hold_for_real() {
             .any(|l| l.contains("limits: 0.50 CPU, 64 MiB of memory, 32 processes")),
         "{lines:?}"
     );
+    // No cgroup of a build left (the files there are the kernel's).
     let left: Vec<_> = std::fs::read_dir(delegated.root().join("builds"))
         .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.path())
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
