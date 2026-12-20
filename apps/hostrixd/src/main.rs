@@ -805,6 +805,15 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         config.api.rate_limit_burst,
     );
     api_state.trust_proxy = config.api.trust_proxy;
+    // The dashboard, when it is installed.
+    if config.api.dashboard_dir.join("index.html").is_file() {
+        api_state.dashboard_dir = Some(config.api.dashboard_dir.clone());
+    } else {
+        tracing::info!(
+            dir = %config.api.dashboard_dir.display(),
+            "no dashboard there (scripts/build-dashboard.sh builds it): the API alone is served"
+        );
+    }
     api_state.events = Arc::clone(&events);
     if let Some(github) = &github {
         let source = Arc::new(DbDeployments {

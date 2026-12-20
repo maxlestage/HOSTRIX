@@ -82,6 +82,11 @@ x509-parser = "0.18.1"
 time = "0.3.55"
 socket2 = { version = "0.6.7", features = ["all"] }
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
+egui = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = "0.3.107"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "network"] }
 sha2 = "0.11.3"
 argon2 = "0.6.0"

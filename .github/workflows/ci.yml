@@ -3,7 +3,8 @@
 # driven from a phone.
 #
 # - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, then the
-#   release binaries (hostrixd, hostrix-agent) for Linux x86_64;
+#   release binaries (hostrixd, hostrix-agent) for Linux x86_64, and the
+#   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh);
 # - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
 #   site in Chromium at phone and desktop widths (no horizontal scrolling, no
 #   console error); then the static export for GitHub Pages, through Chromium too;
@@ -73,12 +74,19 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p hostrixd -p hostrix-agent
+      - name: Dashboard (Egui, WebAssembly)
+        run: |
+          cargo clippy --locked -p hostrix-dashboard --target wasm32-unknown-unknown -- -D warnings
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          ./scripts/build-dashboard.sh
       - uses: actions/upload-artifact@v7
         with:
           name: hostrix-linux-x86_64
           path: |
             target/release/hostrixd
             target/release/hostrix-agent
+            dist/dashboard
           retention-days: 7
 
   test:

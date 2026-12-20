@@ -19,3 +19,6 @@ Cargo.lock.bak
 /site/node_modules/
 /site/package.json
 /site/package-lock.json
+
+# The dashboard, built by scripts/build-dashboard.sh.
+/dist/

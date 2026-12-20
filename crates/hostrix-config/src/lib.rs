@@ -166,6 +166,9 @@ pub struct Api {
     /// Whether the client address comes from `X-Forwarded-For`: only when a
     /// proxy that sets it stands in front of the API.
     pub trust_proxy: bool,
+    /// The folder of the dashboard (built by `scripts/build-dashboard.sh`),
+    /// served at `/` when it holds an `index.html`.
+    pub dashboard_dir: PathBuf,
 }
 
 impl Default for Api {
@@ -176,6 +179,7 @@ impl Default for Api {
             rate_limit_per_second: 20,
             rate_limit_burst: 50,
             trust_proxy: false,
+            dashboard_dir: PathBuf::from("/usr/share/hostrix/dashboard"),
         }
     }
 }

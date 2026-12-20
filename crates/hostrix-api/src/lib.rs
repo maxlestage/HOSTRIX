@@ -64,6 +64,7 @@ pub const VERSION_HEADER: &str = "hostrix-api-version";
 pub mod alerts;
 pub mod apps;
 pub mod auth;
+pub mod dashboard;
 pub mod domains;
 pub mod events;
 pub mod github;
@@ -312,6 +313,8 @@ pub struct ApiState {
     pub monitor: Option<std::sync::Arc<hostrix_monitor::Monitor>>,
     /// Who is told what happens.
     pub alerts: Option<std::sync::Arc<hostrix_alerts::Alerter>>,
+    /// The folder of the dashboard, served at `/` when set.
+    pub dashboard_dir: Option<std::path::PathBuf>,
 }
 
 impl ApiState {
@@ -337,6 +340,7 @@ impl ApiState {
             metrics: None,
             monitor: None,
             alerts: None,
+            dashboard_dir: None,
         }
     }
 }
@@ -532,6 +536,7 @@ pub fn app(state: ApiState) -> App {
     } else {
         ClientIpSource::Peer
     };
+    let dashboard_dir = state.dashboard_dir.clone();
     app.state(state);
     app.middleware(
         ShieldBuilder::api()
@@ -544,6 +549,10 @@ pub fn app(state: ApiState) -> App {
             )
             .build(),
     );
+    // The dashboard's files, before the routes (which never answer them).
+    if let Some(dir) = dashboard_dir {
+        app.middleware(dashboard::DashboardFiles::new(dir));
+    }
     app.problem_details_with(|err, problem| {
         problem.extension("code", code_for_status(err.status().as_u16()))
     });
