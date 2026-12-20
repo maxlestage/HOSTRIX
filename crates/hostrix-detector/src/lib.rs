@@ -8,7 +8,8 @@
 //! [`Hints`] for building and running it, which the manifest of the
 //! application can still override.
 //!
-//! - [`rust`]: `Cargo.toml`, workspaces, the binary to launch.
+//! - [`rust`]: `Cargo.toml`, workspaces, the binary to launch;
+//! - [`node`]: `package.json`, the package manager, the framework.
 
 use std::path::Path;
 
@@ -17,6 +18,7 @@ use hostrix_core::ports::Detector;
 use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
+pub mod node;
 pub mod rust;
 
 /// How to build and run what was detected.
@@ -65,6 +67,16 @@ pub struct RustDetector;
 impl Detector for RustDetector {
     fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
         Ok(rust::detect(dir)?.map(|finding| finding.detection))
+    }
+}
+
+/// The Node.js detector, through the port of the core.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeDetector;
+
+impl Detector for NodeDetector {
+    fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
+        Ok(node::detect(dir)?.map(|finding| finding.detection))
     }
 }
 

@@ -11,6 +11,7 @@ description = "HOSTRIX detector: what a project is (stack, framework, binary to 
 [dependencies]
 hostrix-core = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
