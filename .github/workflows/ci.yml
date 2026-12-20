@@ -37,6 +37,29 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      site: ${{ steps.diff.outputs.site }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Does this push touch the site?
+        run: |
+          # master publishes the site: always tested there. Elsewhere, only when the
+          # site, its scripts or this workflow differ from master.
+          if [ "$GITHUB_REF_NAME" = master ] || ! git rev-parse -q --verify origin/master >/dev/null; then
+            echo "site=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet origin/master HEAD -- site scripts .github; then
+            echo "site=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Site::unchanged from master, its tests are skipped"
+          else
+            echo "site=true" >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
     name: Rust (fmt, clippy, tests, binaries)
     runs-on: ubuntu-latest
@@ -59,6 +82,8 @@ jobs:
 
   test:
     name: Site (check, format, tests, browser)
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -121,7 +146,10 @@ jobs:
   merge:
     name: Merge into master
     needs: [rust, test]
-    if: github.event_name == 'push' && github.ref_name != 'master'
+    if: >-
+      always() && github.event_name == 'push' && github.ref_name != 'master' &&
+      needs.rust.result == 'success' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
