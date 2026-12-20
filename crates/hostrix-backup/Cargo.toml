@@ -6,10 +6,35 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-backup: Backup orchestration and scheduling"
+description = "HOSTRIX backups: snapshots packed, encrypted by chunks, sent to a folder or a Cloudflare R2 (S3) bucket on a schedule, kept by number, fetched back"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-snapshot = { workspace = true }
+async-trait = { workspace = true }
+chacha20poly1305 = { workspace = true }
+chrono = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+hostrix-events = { workspace = true }
+hostrix-storage = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

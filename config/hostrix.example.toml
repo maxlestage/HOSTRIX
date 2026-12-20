@@ -64,6 +64,20 @@ listen = ["127.0.0.1"]
 # at 90 % and past it.
 volume_quota_mib = 10240
 
+[backups]
+# A snapshot of the database and of every volume, encrypted with the key in
+# data_dir/secrets/backup.key (keep a copy of it elsewhere), sent to each
+# destination below; the newest `keep` are kept on each.
+every_hours = 24
+keep = 7
+# dir = "/mnt/disk2/hostrix-backups"
+# [backups.s3]
+# endpoint = "https://<account>.r2.cloudflarestorage.com"
+# bucket = "hostrix-backups"
+# prefix = "server-1"
+# access_key_id = "…"
+# secret_access_key = "…"   # or HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY
+
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.
 # A repository no build has used for this many days is removed (every night).
