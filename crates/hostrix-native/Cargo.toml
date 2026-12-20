@@ -10,6 +10,7 @@ description = "HOSTRIX native runtime: the start command of an artifact, with it
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-process = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 

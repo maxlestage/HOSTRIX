@@ -24,6 +24,7 @@ use hostrix_core::id::InstanceId;
 use hostrix_core::model::{InstanceSpec, InstanceState, InstanceStatus};
 use hostrix_core::ports::{LogSink, Runtime};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_process::Signal;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::sync::watch;
 
@@ -57,12 +58,8 @@ impl std::fmt::Debug for NativeRuntime {
 }
 
 /// Sends `signal` to the process group `pid`.
-fn signal_group(pid: u32, signal: &str) {
-    let _ = std::process::Command::new("kill")
-        .args([&format!("-{signal}"), "--", &format!("-{pid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+fn signal_group(pid: u32, signal: Signal) {
+    let _ = hostrix_process::signal_group(pid, signal);
 }
 
 impl NativeRuntime {
@@ -237,7 +234,7 @@ impl Runtime for NativeRuntime {
             process.status.state = InstanceState::Stopping;
             (process.pid, process.exited.clone())
         };
-        signal_group(pid, "TERM");
+        signal_group(pid, Signal::Term);
         let graceful = tokio::time::timeout(
             Duration::from_secs(u64::from(grace_secs)),
             exited.wait_for(|done| *done),
@@ -245,7 +242,7 @@ impl Runtime for NativeRuntime {
         .await
         .is_ok();
         if !graceful {
-            signal_group(pid, "KILL");
+            signal_group(pid, Signal::Kill);
             let killed =
                 tokio::time::timeout(Duration::from_secs(10), exited.wait_for(|done| *done))
                     .await
