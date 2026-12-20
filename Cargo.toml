@@ -77,6 +77,9 @@ anyhow = "1.0.105"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock", "serde"] }
 
+# Schedules
+croner = "5.1.0"
+
 # Observability
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
