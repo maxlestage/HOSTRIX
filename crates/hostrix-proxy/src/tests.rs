@@ -5,8 +5,10 @@ use tokio::net::TcpStream;
 
 use super::*;
 
-/// An instance: answers `name host path`, echoes what is posted, and
-/// waits a long time on `/slow`.
+/// An instance: answers `name host path`, echoes what is posted, waits a
+/// long time on `/slow`, shows what the proxy told it on `/headers`,
+/// answers text on `/text` and `/small`, and echoes a WebSocket-like
+/// upgrade on `/ws`.
 async fn instance(name: &'static str) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -17,17 +19,84 @@ async fn instance(name: &'static str) -> SocketAddr {
             };
             tokio::spawn(async move {
                 let service =
-                    hyper::service::service_fn(move |request: Request<Incoming>| async move {
-                        let host = request
-                            .headers()
-                            .get(header::HOST)
-                            .and_then(|h| h.to_str().ok())
-                            .unwrap_or("")
-                            .to_owned();
+                    hyper::service::service_fn(move |mut request: Request<Incoming>| async move {
+                        let header_of = |name: &str| {
+                            request
+                                .headers()
+                                .get(name)
+                                .and_then(|h| h.to_str().ok())
+                                .unwrap_or("-")
+                                .to_owned()
+                        };
+                        let host = header_of("host");
                         let path = request.uri().to_string();
                         let hop = request.headers().contains_key("x-hop");
-                        if path == "/slow" {
-                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        let mut response = Response::new(Full::new(Bytes::new()));
+                        response
+                            .headers_mut()
+                            .insert("x-instance", HeaderValue::from_static(name));
+                        match path.as_str() {
+                            "/ws" => {
+                                let upgrade = hyper::upgrade::on(&mut request);
+                                tokio::spawn(async move {
+                                    let mut io = TokioIo::new(upgrade.await.unwrap());
+                                    let mut buf = [0u8; 1024];
+                                    loop {
+                                        let n = io.read(&mut buf).await.unwrap_or(0);
+                                        if n == 0 {
+                                            break;
+                                        }
+                                        let mut reply = b"echo:".to_vec();
+                                        reply.extend_from_slice(&buf[..n]);
+                                        io.write_all(&reply).await.unwrap();
+                                    }
+                                });
+                                *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+                                response.headers_mut().insert(
+                                    header::CONNECTION,
+                                    HeaderValue::from_static("upgrade"),
+                                );
+                                response
+                                    .headers_mut()
+                                    .insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+                                return Ok::<_, Infallible>(response);
+                            }
+                            "/headers" => {
+                                *response.body_mut() = Full::new(Bytes::from(format!(
+                                    "for={} proto={} host={} id={}",
+                                    header_of("x-forwarded-for"),
+                                    header_of("x-forwarded-proto"),
+                                    header_of("x-forwarded-host"),
+                                    header_of("x-request-id"),
+                                )));
+                                return Ok(response);
+                            }
+                            "/text" | "/small" | "/encoded" | "/no-transform" => {
+                                let size = if path == "/small" { 10 } else { 5000 };
+                                *response.body_mut() = Full::new(Bytes::from("a".repeat(size)));
+                                response.headers_mut().insert(
+                                    header::CONTENT_TYPE,
+                                    HeaderValue::from_static("text/html; charset=utf-8"),
+                                );
+                                response
+                                    .headers_mut()
+                                    .insert(header::ETAG, HeaderValue::from_static("\"v1\""));
+                                if path == "/encoded" {
+                                    response.headers_mut().insert(
+                                        header::CONTENT_ENCODING,
+                                        HeaderValue::from_static("br"),
+                                    );
+                                }
+                                if path == "/no-transform" {
+                                    response.headers_mut().insert(
+                                        header::CACHE_CONTROL,
+                                        HeaderValue::from_static("public, no-transform"),
+                                    );
+                                }
+                                return Ok(response);
+                            }
+                            "/slow" => tokio::time::sleep(Duration::from_secs(5)).await,
+                            _ => {}
                         }
                         let posted = request.into_body().collect().await.unwrap().to_bytes();
                         let text = if posted.is_empty() {
@@ -35,14 +104,12 @@ async fn instance(name: &'static str) -> SocketAddr {
                         } else {
                             format!("{name} got {} bytes", posted.len())
                         };
-                        let mut response = Response::new(Full::new(Bytes::from(text)));
-                        response
-                            .headers_mut()
-                            .insert("x-instance", HeaderValue::from_static(name));
-                        Ok::<_, Infallible>(response)
+                        *response.body_mut() = Full::new(Bytes::from(text));
+                        Ok(response)
                     });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(TokioIo::new(stream), service)
+                    .with_upgrades()
                     .await;
             });
         }
@@ -256,7 +323,11 @@ async fn http2_clients_are_served_too() {
 async fn instances_that_are_down_or_slow() {
     let up = instance("up").await;
     let down = nothing().await;
-    let running = proxy(HttpProxy::new().with_timeout(Duration::from_millis(300))).await;
+    let running = proxy(HttpProxy::with_limits(Limits {
+        upstream_timeout: Duration::from_millis(300),
+        ..Limits::default()
+    }))
+    .await;
     let p = &running.proxy;
     p.set_route(route("shop.example.com", &[down, up]))
         .await
@@ -384,6 +455,268 @@ async fn a_request_without_host_is_refused() {
     let mut answer = String::new();
     stream.read_to_string(&mut answer).await.unwrap();
     assert!(answer.starts_with("HTTP/1.0 400"), "{answer}");
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+#[tokio::test]
+async fn websockets_go_through() {
+    let one = instance("one").await;
+    let running = proxy(HttpProxy::new()).await;
+    running
+        .proxy
+        .set_route(route("chat.example.com", &[one]))
+        .await
+        .unwrap();
+    let mut stream = TcpStream::connect(running.addr).await.unwrap();
+    stream
+        .write_all(
+            b"GET /ws HTTP/1.1\r\nHost: chat.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap().to_ascii_lowercase();
+    assert!(head.starts_with("http/1.1 101"), "{head}");
+    assert!(head.contains("upgrade: websocket"), "{head}");
+    for message in ["hello", "again"] {
+        stream.write_all(message.as_bytes()).await.unwrap();
+        let mut reply = vec![0u8; 5 + message.len()];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, format!("echo:{message}").as_bytes());
+    }
+    drop(stream);
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+#[tokio::test]
+async fn the_instance_learns_who_asked() {
+    let one = instance("one").await;
+    let running = proxy(HttpProxy::new()).await;
+    running
+        .proxy
+        .set_route(route("shop.example.com", &[one]))
+        .await
+        .unwrap();
+    // What a client writes there is not believed.
+    let (_, headers, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/headers",
+        Bytes::new(),
+        &[
+            ("x-forwarded-for", "6.6.6.6"),
+            ("x-forwarded-proto", "https"),
+        ],
+    )
+    .await;
+    let id = headers["x-request-id"].to_str().unwrap().to_owned();
+    assert_eq!(
+        body,
+        format!("for=127.0.0.1 proto=http host=shop.example.com id={id}")
+    );
+    // A request id given is kept, and two made differ.
+    let (_, headers, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/headers",
+        Bytes::new(),
+        &[("x-request-id", "abc-123")],
+    )
+    .await;
+    assert!(body.ends_with("id=abc-123"));
+    assert_eq!(headers["x-request-id"], "abc-123");
+    let (_, other, _) = get(running.addr, "shop.example.com", "/headers").await;
+    assert_ne!(other["x-request-id"].to_str().unwrap(), id);
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+#[test]
+fn what_is_compressed() {
+    assert!(accepts_gzip("gzip, deflate, br"));
+    assert!(accepts_gzip("br;q=1.0, GZIP;q=0.5"));
+    assert!(accepts_gzip("*"));
+    assert!(!accepts_gzip("gzip;q=0"));
+    assert!(!accepts_gzip("br"));
+    assert!(compressible("text/html; charset=utf-8"));
+    assert!(compressible("application/json"));
+    assert!(compressible("application/problem+json"));
+    assert!(compressible("image/svg+xml"));
+    assert!(!compressible("image/png"));
+    assert!(!compressible("application/octet-stream"));
+}
+
+#[tokio::test]
+async fn text_is_gzipped_for_clients_that_accept_it() {
+    use std::io::Read as _;
+
+    let one = instance("one").await;
+    let running = proxy(HttpProxy::new()).await;
+    running
+        .proxy
+        .set_route(route("shop.example.com", &[one]))
+        .await
+        .unwrap();
+    let gzip = [("accept-encoding", "gzip, br")];
+    let (status, headers, _) = send(
+        running.addr,
+        "shop.example.com",
+        "/text",
+        Bytes::new(),
+        &gzip,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(headers[header::VARY], "accept-encoding");
+    assert_eq!(headers[header::ETAG], "W/\"v1\"");
+    assert!(!headers.contains_key(header::CONTENT_LENGTH));
+
+    // The bytes, decompressed, are the page.
+    let stream = TcpStream::connect(running.addr).await.unwrap();
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    let request = Request::builder()
+        .uri("/text")
+        .header(header::HOST, "shop.example.com")
+        .header(header::ACCEPT_ENCODING, "gzip")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let compressed = sender
+        .send_request(request)
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(compressed.len() < 200, "{} bytes", compressed.len());
+    let mut page = String::new();
+    flate2::read::GzDecoder::new(&compressed[..])
+        .read_to_string(&mut page)
+        .unwrap();
+    assert_eq!(page, "a".repeat(5000));
+
+    // Not compressed: a client that does not accept it, a small answer,
+    // one already encoded, one that forbids it, what is not text.
+    for (path, headers) in [
+        ("/text", &[][..]),
+        ("/small", &gzip[..]),
+        ("/encoded", &gzip[..]),
+        ("/no-transform", &gzip[..]),
+        ("/", &gzip[..]),
+    ] {
+        let (_, answered, _) = send(
+            running.addr,
+            "shop.example.com",
+            path,
+            Bytes::new(),
+            headers,
+        )
+        .await;
+        assert_ne!(
+            answered
+                .get(header::CONTENT_ENCODING)
+                .map(|v| v.to_str().unwrap()),
+            Some("gzip"),
+            "{path}"
+        );
+    }
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+#[tokio::test]
+async fn bodies_over_the_limit_are_refused() {
+    let one = instance("one").await;
+    let running = proxy(HttpProxy::with_limits(Limits {
+        max_body: 1000,
+        ..Limits::default()
+    }))
+    .await;
+    running
+        .proxy
+        .set_route(route("shop.example.com", &[one]))
+        .await
+        .unwrap();
+    let (status, _, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/",
+        Bytes::from(vec![1u8; 1000]),
+        &[],
+    )
+    .await;
+    assert_eq!((status, body.as_str()), (200, "one got 1000 bytes"));
+    // Said in Content-Length.
+    let (status, _, _) = send(
+        running.addr,
+        "shop.example.com",
+        "/",
+        Bytes::from(vec![1u8; 1001]),
+        &[],
+    )
+    .await;
+    assert_eq!(status, 413);
+    // Streamed, without a length.
+    let mut stream = TcpStream::connect(running.addr).await.unwrap();
+    let chunk = "a".repeat(600);
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: shop.example.com\r\nTransfer-Encoding: chunked\r\n\r\n258\r\n{chunk}\r\n258\r\n{chunk}\r\n0\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = vec![0u8; 12];
+    stream.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 413");
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+#[tokio::test]
+async fn slow_clients_and_too_many_connections() {
+    let one = instance("one").await;
+    let running = proxy(HttpProxy::with_limits(Limits {
+        max_connections: 1,
+        header_timeout: Duration::from_millis(300),
+        ..Limits::default()
+    }))
+    .await;
+    running
+        .proxy
+        .set_route(route("shop.example.com", &[one]))
+        .await
+        .unwrap();
+
+    // A client that never finishes its headers is cut off.
+    let mut slow = TcpStream::connect(running.addr).await.unwrap();
+    slow.write_all(b"GET / HTTP/1.1\r\nHost: shop")
+        .await
+        .unwrap();
+    // Meanwhile, the only slot is taken: a second client waits.
+    let waiting = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let (status, _, _) = get(running.addr, "shop.example.com", "/").await;
+        (status, started.elapsed())
+    });
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(3), slow.read_to_end(&mut rest)).await;
+    assert!(read.is_ok(), "the slow client was cut off");
+    let (status, waited) = waiting.await.unwrap();
+    assert_eq!(status, 200);
+    assert!(
+        waited >= Duration::from_millis(200),
+        "it waited for the slot: {waited:?}"
+    );
     running.stop.send_replace(true);
     running.served.await.unwrap();
 }
