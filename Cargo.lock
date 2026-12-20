@@ -2129,6 +2129,10 @@ name = "hostrix-dependency"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

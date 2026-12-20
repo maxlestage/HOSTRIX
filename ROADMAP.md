@@ -76,7 +76,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 6.7 `hostrix-manifest` : manifeste final (commande de build, de lancement, port, santé)
 
 ### Phase 7 · Dependency Manager hybride
-- [ ] 7.1 `hostrix-dependency` : versions des runtimes demandées par le projet (fichiers `.nvmrc`, `rust-toolchain.toml`…)
+- [x] 7.1 `hostrix-dependency` : versions des runtimes demandées par le projet (fichiers `.nvmrc`, `rust-toolchain.toml`…)
 - [ ] 7.2 Installation des runtimes par version, sommes de contrôle vérifiées
 - [ ] 7.3 Cache partagé des dépendances (cargo, npm, pip…) par empreinte des fichiers de verrouillage
 - [ ] 7.4 Choix natif ou conteneur selon ce qui est disponible sur le VPS
