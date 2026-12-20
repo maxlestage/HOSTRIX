@@ -14,14 +14,17 @@ hostrix-auth = { workspace = true }
 hostrix-permissions = { workspace = true }
 chrono = { workspace = true }
 hostrix-database = { workspace = true }
+hostrix-events = { workspace = true }
 paquets = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+futures-util = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
 
 [lints]
 workspace = true

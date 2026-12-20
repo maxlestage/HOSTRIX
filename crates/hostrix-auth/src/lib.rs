@@ -277,7 +277,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// A new token: the prefix, then 256 random bits in hexadecimal.
-fn new_token(prefix: &str) -> HostrixResult<String> {
+pub fn new_token(prefix: &str) -> HostrixResult<String> {
     Ok(format!("{prefix}{}", random_hex(32)?))
 }
 

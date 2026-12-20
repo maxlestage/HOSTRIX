@@ -1,0 +1,250 @@
+//! The live events, over a WebSocket: deployments, builds, instances, alerts.
+//!
+//! - `POST /v1/events/ticket`: a ticket for a browser, which cannot sign a
+//!   WebSocket with a header. It works once, within 30 seconds.
+//! - `GET /v1/events?app=&kinds=&replay=&ticket=`: the WebSocket. Signed with
+//!   `Authorization: Bearer` or `?ticket=`. Each message is an event in JSON
+//!   (`{"id", "at", "app", "type", …}`); `app` keeps one application (id or
+//!   name), `kinds` a comma-separated list of types, and `replay=true` sends the
+//!   last events kept first.
+//!
+//! A subscriber too slow to follow receives `{"type": "missed", "count": n}`
+//! instead of the events it skipped. The credential is checked again every
+//! minute (see [`ApiState::recheck_every`]): a session that ends or a user who loses access is disconnected.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use hostrix_core::prelude::*;
+use hostrix_events::Filter;
+use hostrix_permissions::{Permission, check};
+use paquets::vitesse::ws::{Message, Upgrade, WebSocket};
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
+use serde::{Deserialize, Serialize};
+
+use crate::auth::{principal, require};
+use crate::{ApiError, ApiState, state};
+
+/// How long a ticket works.
+pub const TICKET_TTL: Duration = Duration::from_secs(30);
+/// How often the credential of a socket is checked again, by default.
+pub const RECHECK_EVERY: Duration = Duration::from_secs(60);
+const TICKET_PREFIX: &str = "hxw_";
+const MAX_TICKETS: usize = 10_000;
+
+/// The tickets waiting to be used: the credential they stand for, and until when.
+#[derive(Debug, Clone, Default)]
+pub struct Tickets(Arc<Mutex<HashMap<String, (String, Timestamp)>>>);
+
+impl Tickets {
+    fn issue(&self, token: &str, now: Timestamp) -> HostrixResult<String> {
+        let ticket = hostrix_auth::new_token(TICKET_PREFIX)?;
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        map.retain(|_, (_, until)| *until > now);
+        if map.len() >= MAX_TICKETS {
+            return Err(HostrixError::LimitExceeded(
+                "too many tickets waiting: try again later".into(),
+            ));
+        }
+        let until = now + chrono::Duration::seconds(TICKET_TTL.as_secs().cast_signed());
+        map.insert(
+            hostrix_auth::token_hash(&ticket),
+            (token.to_string(), until),
+        );
+        Ok(ticket)
+    }
+
+    fn redeem(&self, ticket: &str, now: Timestamp) -> Option<String> {
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (token, until) = map.remove(&hostrix_auth::token_hash(ticket))?;
+        (until > now).then_some(token)
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct TicketView {
+    ticket: String,
+    expires_in: u64,
+}
+
+async fn ticket(req: Request) -> Result<Response, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let token = crate::auth::bearer(&req)?;
+    let state = state(&req);
+    let ticket = state.tickets.issue(token, state.stores.now())?;
+    Ok((
+        201,
+        Json(TicketView {
+            ticket,
+            expires_in: TICKET_TTL.as_secs(),
+        }),
+    )
+        .into_response())
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventsQuery {
+    app: Option<String>,
+    kinds: Option<String>,
+    replay: Option<bool>,
+    ticket: Option<String>,
+}
+
+/// The filter asked for by the query.
+async fn filter(state: &ApiState, query: &EventsQuery) -> Result<Filter, ApiError> {
+    let mut filter = Filter::all();
+    if let Some(app) = query.app.as_deref().filter(|a| !a.is_empty()) {
+        let apps = state.stores.apps();
+        let app = match app.parse::<AppId>() {
+            Ok(id) => apps.get(id).await?,
+            Err(_) => apps.by_name(app).await?,
+        };
+        filter = filter.app(app.id);
+    }
+    for kind in query
+        .kinds
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        let name = EventKind::NAMES
+            .iter()
+            .find(|name| **name == kind)
+            .ok_or_else(|| {
+                ApiError(HostrixError::invalid(format!(
+                    "unknown event type `{kind}` (known: {})",
+                    EventKind::NAMES.join(", ")
+                )))
+            })?;
+        filter = filter.kind(name);
+    }
+    Ok(filter)
+}
+
+/// Whether the page that opens the socket may: a browser always says where
+/// it comes from, and only the dashboard itself is let in.
+fn origin_allowed(req: &Request, public_url: Option<&str>) -> bool {
+    let Some(origin) = req.header("origin").map(str::trim) else {
+        return true; // not a browser: the credential is enough
+    };
+    if let Some(url) = public_url {
+        return origin.eq_ignore_ascii_case(url.trim_end_matches('/'));
+    }
+    let host = req.header("host").unwrap_or_default();
+    ["http://", "https://"]
+        .iter()
+        .any(|scheme| origin.eq_ignore_ascii_case(&format!("{scheme}{host}")))
+}
+
+async fn events(req: Request) -> Result<Response, ApiError> {
+    let state = state(&req);
+    let query: EventsQuery = req.query_as().map_err(|e| {
+        ApiError(HostrixError::invalid(format!(
+            "the query is not understood: {}",
+            e.message()
+        )))
+    })?;
+    let token = match &query.ticket {
+        Some(ticket) => state
+            .tickets
+            .redeem(ticket, state.stores.now())
+            .ok_or_else(|| {
+                ApiError(HostrixError::Unauthenticated(
+                    "this ticket is unknown, used or expired".into(),
+                ))
+            })?,
+        None => crate::auth::bearer(&req)?.to_string(),
+    };
+    let who = match &query.ticket {
+        Some(_) => state.auth.authenticate(&token).await?,
+        None => principal(&req).await?,
+    };
+    check(who.user.role, Permission::ViewApps)?;
+    if !origin_allowed(&req, state.public_url.as_deref()) {
+        return Err(ApiError(HostrixError::Permission(
+            "this page may not open the events of HOSTRIX".into(),
+        )));
+    }
+    let filter = filter(state, &query).await?;
+    let upgrade = match Upgrade::new(&req) {
+        Ok(upgrade) => upgrade.max_message_size(64 * 1024),
+        Err(e) => return Ok(e.into_response()),
+    };
+    let replay = query.replay.unwrap_or(false);
+    Ok(upgrade.on_upgrade(req, move |_req, socket| {
+        stream(state, token, filter, replay, socket)
+    }))
+}
+
+async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool {
+    match serde_json::to_string(value) {
+        Ok(text) => socket.send(text).await.is_ok(),
+        Err(_) => true,
+    }
+}
+
+async fn stream(
+    state: &'static ApiState,
+    token: String,
+    filter: Filter,
+    replay: bool,
+    mut socket: WebSocket,
+) {
+    let (past, mut events) = if replay {
+        state.events.replay_and_subscribe(filter)
+    } else {
+        (Vec::new(), state.events.subscribe(filter))
+    };
+    for event in past {
+        if !send(&mut socket, event.as_ref()).await {
+            return;
+        }
+    }
+    let mut recheck = tokio::time::interval(state.recheck_every);
+    recheck.tick().await;
+    let mut missed = 0;
+    loop {
+        tokio::select! {
+            event = events.next() => {
+                let Some(event) = event else {
+                    let _ = socket.close(1001, "HOSTRIX is stopping").await;
+                    return;
+                };
+                if events.missed() > missed {
+                    let count = events.missed() - missed;
+                    missed = events.missed();
+                    if !send(&mut socket, &serde_json::json!({ "type": "missed", "count": count })).await {
+                        return;
+                    }
+                }
+                if !send(&mut socket, event.as_ref()).await {
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {} // the client has nothing to say
+            },
+            _ = recheck.tick() => {
+                let allowed = match state.auth.authenticate(&token).await {
+                    Ok(who) => check(who.user.role, Permission::ViewApps).is_ok(),
+                    Err(_) => false,
+                };
+                if !allowed {
+                    let _ = socket.close(4401, "the credential no longer gives access").await;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Adds the routes of the events.
+pub fn routes(app: &mut App) {
+    app.post("/v1/events/ticket", ticket);
+    app.get("/v1/events", events);
+}

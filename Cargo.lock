@@ -694,15 +694,18 @@ name = "hostrix-api"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "futures-util",
  "hostrix-auth",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-events",
  "hostrix-permissions",
  "paquets",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
 ]
 

@@ -154,6 +154,12 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
     }
     new.created_by = Some(who.user.id);
     let app = state(&req).stores.apps().create(new).await?;
+    let state = state(&req);
+    state.events.publish(Event::new(
+        state.stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::AppCreated,
+    ));
     audit(
         &req,
         who.user.id,
@@ -260,7 +266,13 @@ async fn delete_app(req: Request) -> Result<Response, ApiError> {
             app.name
         ))));
     }
-    state(&req).stores.apps().delete(app.id).await?;
+    let state = state(&req);
+    state.stores.apps().delete(app.id).await?;
+    state.events.publish(Event::new(
+        state.stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::AppDeleted,
+    ));
     audit(&req, who.user.id, "app.delete", &app, serde_json::json!({})).await;
     Ok(Response::new().status(204))
 }

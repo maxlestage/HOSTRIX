@@ -87,7 +87,7 @@ impl From<&ApiToken> for TokenView {
 }
 
 /// The token in `Authorization: Bearer …`.
-fn bearer(req: &Request) -> Result<&str, ApiError> {
+pub(crate) fn bearer(req: &Request) -> Result<&str, ApiError> {
     req.header("authorization")
         .and_then(|h| {
             let (scheme, token) = h.trim().split_once(' ')?;

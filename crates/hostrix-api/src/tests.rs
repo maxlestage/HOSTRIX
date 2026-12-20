@@ -762,3 +762,218 @@ async fn applications_are_created_listed_changed_and_deleted() {
     );
     assert_eq!(log[1]["app"], made["id"]);
 }
+
+mod live {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    use super::*;
+
+    type Socket = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    /// A real server on a free port, its address, the owner's token and the bus.
+    async fn serve(
+        public_url: Option<&str>,
+        recheck: Duration,
+    ) -> (
+        tempfile::TempDir,
+        SocketAddr,
+        String,
+        Arc<EventBus>,
+        ManualClock,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let clock = ManualClock::default();
+        let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+        let mut state = ApiState::new(stores);
+        state.public_url = public_url.map(str::to_string);
+        state.rate_limit = (10_000, 10_000);
+        state.recheck_every = recheck;
+        state
+            .auth
+            .bootstrap_owner("max@example.com", "Max", PASSWORD)
+            .await
+            .unwrap();
+        let session = state
+            .auth
+            .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+            .await
+            .unwrap();
+        let bus = Arc::clone(&state.events);
+        let server = bind(app(state), "127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let addr = server.local_addr();
+        tokio::spawn(server.with_graceful_shutdown(std::future::pending::<()>()));
+        (
+            dir,
+            addr,
+            format!("Bearer {}", session.token.expose()),
+            bus,
+            clock,
+        )
+    }
+
+    async fn open(url: String, headers: &[(&str, &str)]) -> Result<Socket, u16> {
+        let mut req = url.into_client_request().unwrap();
+        for (name, value) in headers {
+            let name: tokio_tungstenite::tungstenite::http::HeaderName = name.parse().unwrap();
+            req.headers_mut().insert(name, value.parse().unwrap());
+        }
+        match tokio_tungstenite::connect_async(req).await {
+            Ok((socket, _)) => Ok(socket),
+            Err(tokio_tungstenite::tungstenite::Error::Http(res)) => Err(res.status().as_u16()),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    async fn next_json(socket: &mut Socket) -> Value {
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+                .await
+                .expect("an event in time")
+                .unwrap()
+                .unwrap();
+            if let WsMessage::Text(text) = message {
+                return serde_json::from_str(&text).unwrap();
+            }
+        }
+    }
+
+    async fn http(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        auth: &str,
+        body: &str,
+    ) -> (u16, Value) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nhost: {addr}\r\nauthorization: {auth}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        stream.read_to_string(&mut out).await.unwrap();
+        let status = out[9..12].parse().unwrap();
+        let json = out
+            .split_once("\r\n\r\n")
+            .and_then(|(_, b)| serde_json::from_str(b).ok())
+            .unwrap_or(Value::Null);
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn the_socket_streams_the_events_asked_for() {
+        let (_dir, addr, owner, bus, clock) = serve(None, Duration::from_secs(60)).await;
+        let url = format!("ws://{addr}/v1/events?kinds=app_created,alert");
+        let mut socket = open(url, &[("authorization", &owner)]).await.unwrap();
+
+        // An application made through the API reaches the socket...
+        let (status, made) = http(addr, "POST", "/v1/apps", &owner, r#"{"name":"shop"}"#).await;
+        assert_eq!(status, 201);
+        let event = next_json(&mut socket).await;
+        assert_eq!(event["type"], "app_created");
+        assert_eq!(event["app"], made["id"]);
+
+        // ...a kind not asked for does not, an alert does.
+        bus.publish(Event::new(
+            &clock,
+            None,
+            EventKind::BuildLog {
+                build: BuildId::new(),
+                line: "x".into(),
+            },
+        ));
+        bus.publish(Event::new(
+            &clock,
+            None,
+            EventKind::Alert {
+                severity: Severity::Warning,
+                message: "disk".into(),
+            },
+        ));
+        assert_eq!(next_json(&mut socket).await["type"], "alert");
+
+        // One application only, with what happened before.
+        let url = format!("ws://{addr}/v1/events?app=shop&replay=true");
+        let mut shop = open(url, &[("authorization", &owner)]).await.unwrap();
+        let first = next_json(&mut shop).await;
+        assert_eq!(first["type"], "app_created");
+        assert_eq!(first["app"], made["id"]);
+        socket.send(WsMessage::Close(None)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_socket_checks_who_opens_it() {
+        let (_dir, addr, owner, _bus, _clock) =
+            serve(Some("https://hostrix.example.com"), Duration::from_secs(60)).await;
+        let url = format!("ws://{addr}/v1/events");
+        assert_eq!(open(url.clone(), &[]).await.err(), Some(401));
+        assert_eq!(
+            open(format!("{url}?kinds=nothing"), &[("authorization", &owner)])
+                .await
+                .err(),
+            Some(400)
+        );
+        assert_eq!(
+            open(format!("{url}?app=nothing"), &[("authorization", &owner)])
+                .await
+                .err(),
+            Some(404)
+        );
+        // A page of another site is refused, the dashboard is let in.
+        let evil = [
+            ("authorization", owner.as_str()),
+            ("origin", "https://evil.example"),
+        ];
+        assert_eq!(open(url.clone(), &evil).await.err(), Some(403));
+        let dashboard = [
+            ("authorization", owner.as_str()),
+            ("origin", "https://hostrix.example.com"),
+        ];
+        assert!(open(url.clone(), &dashboard).await.is_ok());
+
+        // A browser uses a ticket, once.
+        let (status, ticket) = http(addr, "POST", "/v1/events/ticket", &owner, "").await;
+        assert_eq!(status, 201);
+        assert_eq!(ticket["expires_in"], 30);
+        let ticket = ticket["ticket"].as_str().unwrap();
+        let with_ticket = format!("{url}?ticket={ticket}");
+        let origin = [("origin", "https://hostrix.example.com")];
+        assert!(open(with_ticket.clone(), &origin).await.is_ok());
+        assert_eq!(open(with_ticket, &origin).await.err(), Some(401));
+
+        // A plain request is told to upgrade.
+        let (status, _) = http(addr, "GET", "/v1/events", &owner, "").await;
+        assert_eq!(status, 426);
+    }
+
+    #[tokio::test]
+    async fn a_revoked_session_is_disconnected() {
+        let (_dir, addr, owner, _bus, _clock) = serve(None, Duration::from_millis(200)).await;
+        let mut socket = open(
+            format!("ws://{addr}/v1/events"),
+            &[("authorization", &owner)],
+        )
+        .await
+        .unwrap();
+        let (status, _) = http(addr, "POST", "/v1/auth/sign-out", &owner, "").await;
+        assert_eq!(status, 204);
+        let closed = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap();
+        match closed {
+            Some(Ok(WsMessage::Close(Some(frame)))) => assert_eq!(u16::from(frame.code), 4401),
+            other => panic!("expected a close, got {other:?}"),
+        }
+    }
+}

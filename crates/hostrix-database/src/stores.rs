@@ -47,6 +47,11 @@ impl Stores {
         self.clock.now()
     }
 
+    /// The clock of the stores.
+    pub fn clock(&self) -> &SharedClock {
+        &self.clock
+    }
+
     /// The database under the stores.
     pub fn database(&self) -> &Arc<Database> {
         &self.db

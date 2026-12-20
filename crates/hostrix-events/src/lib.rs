@@ -133,6 +133,16 @@ impl EventBus {
     }
 }
 
+impl std::fmt::Debug for EventBus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventBus")
+            .field("subscribers", &self.tx.receiver_count())
+            .field("history_len", &self.history_len)
+            .field("published", &self.published())
+            .finish()
+    }
+}
+
 impl EventSink for EventBus {
     fn publish(&self, event: Event) {
         let event = Arc::new(event);
