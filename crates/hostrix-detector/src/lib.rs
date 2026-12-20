@@ -9,7 +9,8 @@
 //! application can still override.
 //!
 //! - [`rust`]: `Cargo.toml`, workspaces, the binary to launch;
-//! - [`node`]: `package.json`, the package manager, the framework.
+//! - [`node`]: `package.json`, the package manager, the framework;
+//! - [`python`]: pip, Poetry, uv, Pipenv; Django, FastAPI, Flask….
 
 use std::path::Path;
 
@@ -19,6 +20,7 @@ use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
 pub mod node;
+pub mod python;
 pub mod rust;
 
 /// How to build and run what was detected.
@@ -77,6 +79,16 @@ pub struct NodeDetector;
 impl Detector for NodeDetector {
     fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
         Ok(node::detect(dir)?.map(|finding| finding.detection))
+    }
+}
+
+/// The Python detector, through the port of the core.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PythonDetector;
+
+impl Detector for PythonDetector {
+    fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
+        Ok(python::detect(dir)?.map(|finding| finding.detection))
     }
 }
 
