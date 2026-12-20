@@ -269,6 +269,11 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
 
     let mut api_state = ApiState::new(stores.clone());
     api_state.public_url = config.api.public_url.clone();
+    api_state.rate_limit = (
+        config.api.rate_limit_per_second,
+        config.api.rate_limit_burst,
+    );
+    api_state.trust_proxy = config.api.trust_proxy;
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     let api = tokio::spawn(server.with_graceful_shutdown(async move {

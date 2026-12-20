@@ -149,8 +149,10 @@ struct SessionView {
 
 async fn sign_in(req: Request) -> Result<Response, ApiError> {
     let input: SignInBody = body(&req).await?;
+    let email = input.email.clone();
+    let ip = crate::client_ip(&req);
     let mut attempt = SignIn::new(input.email, input.password);
-    attempt.ip = req.ip().map(|ip| ip.to_string());
+    attempt.ip = ip.clone();
     attempt.user_agent = req.header("user-agent").map(str::to_string);
     if let Some(code) = input.code {
         attempt = attempt.code(code);
@@ -164,6 +166,16 @@ async fn sign_in(req: Request) -> Result<Response, ApiError> {
                 .extension("code", "totp_required")
                 .extension("retryable", false)
                 .into_response());
+        }
+        Err(e @ HostrixError::LimitExceeded(_)) => {
+            let wait = auth
+                .locked(&email, ip.as_deref())
+                .map_or(60, |lock| lock.retry_after().as_secs().max(1));
+            let mut res = ApiError(e).into_response();
+            if let Ok(value) = wait.to_string().parse() {
+                res.headers_mut().insert("retry-after", value);
+            }
+            return Ok(res);
         }
         Err(e) => return Err(e.into()),
     };

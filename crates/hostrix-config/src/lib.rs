@@ -145,6 +145,13 @@ pub struct Api {
     pub listen: SocketAddr,
     /// The public address of the dashboard, when it has a domain.
     pub public_url: Option<String>,
+    /// Requests allowed per second from one address.
+    pub rate_limit_per_second: u32,
+    /// Requests allowed at once above that rate.
+    pub rate_limit_burst: u32,
+    /// Whether the client address comes from `X-Forwarded-For`: only when a
+    /// proxy that sets it stands in front of the API.
+    pub trust_proxy: bool,
 }
 
 impl Default for Api {
@@ -152,6 +159,9 @@ impl Default for Api {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 7070)),
             public_url: None,
+            rate_limit_per_second: 20,
+            rate_limit_burst: 50,
+            trust_proxy: false,
         }
     }
 }
@@ -405,6 +415,15 @@ impl HostrixConfig {
                 "api.public_url must start with https:// (it is `{url}`)"
             ));
         }
+        if self.api.rate_limit_per_second == 0 {
+            out.push("api.rate_limit_per_second must be at least 1".into());
+        }
+        if self.api.rate_limit_burst < self.api.rate_limit_per_second {
+            out.push(format!(
+                "api.rate_limit_burst must be at least api.rate_limit_per_second ({})",
+                self.api.rate_limit_per_second
+            ));
+        }
         out
     }
 
@@ -624,5 +643,21 @@ mod tests {
     fn the_example_file_is_valid() {
         let text = include_str!("../../../config/hostrix.example.toml");
         HostrixConfig::from_toml_str(text).unwrap();
+    }
+
+    #[test]
+    fn the_rate_limit_is_checked() {
+        let config = HostrixConfig::from_toml_str("[api]\ntrust_proxy = true").unwrap();
+        assert!(config.api.trust_proxy);
+        let err = HostrixConfig::from_toml_str("[api]\nrate_limit_per_second = 0")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("api.rate_limit_per_second"), "{err}");
+        let err = HostrixConfig::from_toml_str(
+            "[api]\nrate_limit_per_second = 30\nrate_limit_burst = 10",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("api.rate_limit_burst"), "{err}");
     }
 }

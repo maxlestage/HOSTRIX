@@ -547,3 +547,83 @@ async fn too_many_requests_are_slowed_down() {
     assert_eq!(statuses[0], 200);
     assert_eq!(*statuses.last().unwrap(), 429, "past the burst of 50");
 }
+
+#[tokio::test]
+async fn guessing_passwords_gets_a_429_with_retry_after() {
+    let (_dir, client) = client_with_owner().await;
+    for _ in 0..5 {
+        let res = client
+            .post("/v1/auth/sign-in")
+            .json(&serde_json::json!({ "email": "max@example.com", "password": "a wrong guess!!" }))
+            .await;
+        assert_eq!(res.status(), 401);
+    }
+    let res = client
+        .post("/v1/auth/sign-in")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": PASSWORD }))
+        .await;
+    assert_eq!(res.status(), 429);
+    assert_eq!(res.header("retry-after"), Some("60"));
+    let body: Value = res.json();
+    assert_eq!(body["code"], "limit_exceeded");
+    assert_eq!(body["retryable"], true);
+}
+
+#[tokio::test]
+async fn responses_carry_the_security_headers() {
+    let (_dir, _clock, client) = client().await;
+    for path in ["/health", "/v1/info", "/v1/nothing"] {
+        let res = client.get(path).await;
+        assert_eq!(
+            res.header("x-content-type-options"),
+            Some("nosniff"),
+            "{path}"
+        );
+        assert_eq!(res.header("referrer-policy"), Some("no-referrer"), "{path}");
+        assert_eq!(res.header("cache-control"), Some("no-store"), "{path}");
+        let csp = res.header("content-security-policy").unwrap_or_default();
+        assert!(
+            csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"),
+            "{path}: {csp}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_each_client_is_counted_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores);
+    state.trust_proxy = true;
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let client = TestClient::new(app(state));
+    let attempt = |from: &'static str, email: String, password: &'static str| {
+        client
+            .post("/v1/auth/sign-in")
+            .header("x-forwarded-for", from)
+            .json(&serde_json::json!({ "email": email, "password": password }))
+    };
+    // One address tries twenty accounts and is stopped...
+    for n in 0..20 {
+        let res = attempt(
+            "203.0.113.7",
+            format!("guess{n}@example.com"),
+            "a wrong guess!!",
+        )
+        .await;
+        assert_eq!(res.status(), 401);
+    }
+    let res = attempt("203.0.113.7", "max@example.com".into(), PASSWORD).await;
+    assert_eq!(res.status(), 429);
+    // ...while another one, behind the same proxy, still signs in.
+    let res = attempt("198.51.100.4", "max@example.com".into(), PASSWORD).await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+}
