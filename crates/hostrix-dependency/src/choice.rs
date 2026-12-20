@@ -1,0 +1,296 @@
+//! Native or container: what the server can do decides.
+//!
+//! A [`Probe`] says what the server has: a container engine (Docker or
+//! Podman), cgroups v2, the runtimes already installed and their versions.
+//! [`choose`] then decides, and says why:
+//!
+//! 1. a mode asked by `hostrix.toml` is kept, if the server can do it;
+//! 2. a Dockerfile needs a container engine;
+//! 3. otherwise **native** is preferred when every runtime is on the server
+//!    in a fitting version, or can be installed by HOSTRIX;
+//! 4. else a **container** from the official image of the runtime, when
+//!    an engine is there;
+//! 5. else the build cannot run, and what is missing is listed.
+//!
+//! [`SystemProbe`] asks the real server (it runs `docker version`,
+//! `node --version`…); tests and the simulated platform use a fixed one.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use hostrix_core::model::ExecutionMode;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use serde::{Deserialize, Serialize};
+
+use crate::{Runtime, RuntimeRequest, Version};
+
+/// A container engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Engine {
+    /// `docker` or `podman`.
+    pub name: String,
+    /// Its version.
+    pub version: Version,
+}
+
+/// What the server has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities {
+    /// The container engine, when there is one.
+    pub engine: Option<Engine>,
+    /// Whether cgroups v2 can limit processes (CPU, memory).
+    pub cgroups_v2: bool,
+    /// The runtimes found on the server and their versions.
+    pub runtimes: BTreeMap<Runtime, Version>,
+}
+
+/// Asks the server what it has.
+#[async_trait]
+pub trait Probe: Send + Sync + std::fmt::Debug {
+    /// What the server has now.
+    async fn capabilities(&self) -> HostrixResult<Capabilities>;
+}
+
+/// A server described in advance (tests, simulation).
+#[derive(Debug, Clone, Default)]
+pub struct FixedProbe(pub Capabilities);
+
+#[async_trait]
+impl Probe for FixedProbe {
+    async fn capabilities(&self) -> HostrixResult<Capabilities> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The decision, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    /// Native process or container.
+    pub mode: ExecutionMode,
+    /// The image to build in, for a container without its own Dockerfile.
+    pub image: Option<String>,
+    /// The runtimes HOSTRIX must install first (native).
+    pub to_install: Vec<RuntimeRequest>,
+    /// Why, in plain words.
+    pub reasons: Vec<String>,
+}
+
+/// The official image of `runtime` at `version` (or its newest).
+pub fn image_for(runtime: Runtime, version: Option<&str>) -> Option<String> {
+    let (name, variant) = match runtime {
+        Runtime::Node => ("docker.io/library/node", "slim"),
+        Runtime::Bun => ("docker.io/oven/bun", "slim"),
+        Runtime::Deno => ("docker.io/denoland/deno", ""),
+        Runtime::Python => ("docker.io/library/python", "slim"),
+        Runtime::Rust => ("docker.io/library/rust", "slim"),
+        Runtime::Go => ("docker.io/library/golang", ""),
+        Runtime::Ruby => ("docker.io/library/ruby", "slim"),
+        Runtime::Php => ("docker.io/library/php", "cli"),
+        Runtime::Java => ("docker.io/library/eclipse-temurin", "jdk"),
+        Runtime::Dotnet => ("mcr.microsoft.com/dotnet/sdk", ""),
+        Runtime::Rythme | Runtime::Facile => return None,
+    };
+    let tag = match (version, variant) {
+        (Some(version), "") => version.to_owned(),
+        (Some(version), variant) => format!("{version}-{variant}"),
+        (None, "") => "latest".to_owned(),
+        (None, variant) => variant.to_owned(),
+    };
+    Some(format!("{name}:{tag}"))
+}
+
+/// The exact version a requirement names, when it names one (`22.12.0`,
+/// `3.12`, `21`), for an image tag.
+fn exact(request: &RuntimeRequest) -> Option<String> {
+    let text = request.requirement.to_string();
+    text.parse::<Version>().ok().map(|v| v.to_string())
+}
+
+/// Decides how a project of `requests` runs on a server of `capabilities`.
+/// `asked` is the mode of `hostrix.toml`, `dockerfile` whether the project
+/// brings its own image, `installable` whether HOSTRIX can install a
+/// runtime by itself.
+pub fn choose(
+    requests: &[RuntimeRequest],
+    capabilities: &Capabilities,
+    asked: Option<ExecutionMode>,
+    dockerfile: bool,
+    installable: impl Fn(Runtime) -> bool,
+) -> HostrixResult<Decision> {
+    let mut reasons = Vec::new();
+    let engine = capabilities.engine.as_ref();
+    if let Some(engine) = engine {
+        reasons.push(format!("{} {} is installed", engine.name, engine.version));
+    }
+
+    // What native needs: each runtime on the server in a fitting version,
+    // or installable.
+    let mut to_install = Vec::new();
+    let mut missing = Vec::new();
+    for request in requests {
+        let present = capabilities
+            .runtimes
+            .get(&request.runtime)
+            .filter(|version| request.requirement.matches(version));
+        match present {
+            Some(version) => reasons.push(format!(
+                "{} {version} is on the server ({} asks {})",
+                request.runtime, request.source, request.requirement
+            )),
+            None if installable(request.runtime) => {
+                reasons.push(format!(
+                    "{} {} will be installed",
+                    request.runtime, request.requirement
+                ));
+                to_install.push(request.clone());
+            }
+            None => missing.push(format!("{} {}", request.runtime, request.requirement)),
+        }
+    }
+    let native_possible = missing.is_empty() && !dockerfile;
+    let image = || {
+        requests
+            .first()
+            .and_then(|r| image_for(r.runtime, exact(r).as_deref()))
+    };
+    let container = |mut reasons: Vec<String>, why: String| -> HostrixResult<Decision> {
+        if engine.is_none() {
+            return Err(HostrixError::Unavailable(format!(
+                "{why}, but no container engine (Docker or Podman) is installed on the server"
+            )));
+        }
+        reasons.push(why);
+        Ok(Decision {
+            mode: ExecutionMode::Container,
+            image: if dockerfile { None } else { image() },
+            to_install: Vec::new(),
+            reasons,
+        })
+    };
+
+    match asked {
+        Some(ExecutionMode::Container) => {
+            return container(reasons, "hostrix.toml asks for a container".to_owned());
+        }
+        Some(ExecutionMode::Native) if !missing.is_empty() => {
+            return Err(HostrixError::Unavailable(format!(
+                "hostrix.toml asks for a native process, but HOSTRIX cannot provide {}",
+                missing.join(", ")
+            )));
+        }
+        Some(ExecutionMode::Native) => {
+            reasons.push("hostrix.toml asks for a native process".to_owned());
+            return Ok(Decision {
+                mode: ExecutionMode::Native,
+                image: None,
+                to_install,
+                reasons,
+            });
+        }
+        None => {}
+    }
+    if dockerfile {
+        return container(reasons, "the project brings its Dockerfile".to_owned());
+    }
+    if native_possible {
+        if !capabilities.cgroups_v2 {
+            reasons.push("no cgroups v2: the limits of CPU and memory will not apply".to_owned());
+        }
+        reasons.push("every runtime is available: a native process, the lightest".to_owned());
+        return Ok(Decision {
+            mode: ExecutionMode::Native,
+            image: None,
+            to_install,
+            reasons,
+        });
+    }
+    container(
+        reasons,
+        format!(
+            "HOSTRIX cannot install {} natively: a container",
+            missing.join(", ")
+        ),
+    )
+}
+
+/// Reads the version in the output of `<tool> --version`.
+pub fn version_in(output: &str) -> Option<Version> {
+    output
+        .split(|c: char| c.is_whitespace() || c == '"' || c == ',' || c == '(')
+        .map(|word| word.trim_start_matches("go").trim_start_matches('v'))
+        .find_map(|word| {
+            let version: Version = word.parse().ok()?;
+            version.minor.is_some().then_some(version)
+        })
+}
+
+/// Asks the server itself, running its programs.
+#[derive(Debug, Clone, Default)]
+pub struct SystemProbe;
+
+/// Runs `program args`, answering its output (both streams) when it
+/// succeeds within five seconds.
+async fn output_of(program: &str, args: &[&str]) -> Option<String> {
+    let run = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .ok()?
+        .ok()?;
+    output.status.success().then(|| {
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push('\n');
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        text
+    })
+}
+
+#[async_trait]
+impl Probe for SystemProbe {
+    async fn capabilities(&self) -> HostrixResult<Capabilities> {
+        let mut capabilities = Capabilities {
+            cgroups_v2: std::path::Path::new("/sys/fs/cgroup/cgroup.controllers").is_file(),
+            ..Capabilities::default()
+        };
+        for engine in ["docker", "podman"] {
+            if let Some(version) = output_of(engine, &["--version"])
+                .await
+                .as_deref()
+                .and_then(version_in)
+            {
+                capabilities.engine = Some(Engine {
+                    name: engine.to_owned(),
+                    version,
+                });
+                break;
+            }
+        }
+        let tools: [(Runtime, &str, &[&str]); 11] = [
+            (Runtime::Node, "node", &["--version"]),
+            (Runtime::Bun, "bun", &["--version"]),
+            (Runtime::Python, "python3", &["--version"]),
+            (Runtime::Rust, "rustc", &["--version"]),
+            (Runtime::Go, "go", &["version"]),
+            (Runtime::Ruby, "ruby", &["--version"]),
+            (Runtime::Php, "php", &["--version"]),
+            (Runtime::Java, "java", &["-version"]),
+            (Runtime::Dotnet, "dotnet", &["--version"]),
+            (Runtime::Rythme, "rythme", &["--version"]),
+            (Runtime::Facile, "facile", &["version"]),
+        ];
+        for (runtime, program, args) in tools {
+            if let Some(version) = output_of(program, args)
+                .await
+                .as_deref()
+                .and_then(version_in)
+            {
+                capabilities.runtimes.insert(runtime, version);
+            }
+        }
+        Ok(capabilities)
+    }
+}

@@ -910,3 +910,194 @@ mod cache {
         assert_eq!(cache.cleanup(2000).await.unwrap().removed.len(), 0);
     }
 }
+
+mod choice {
+    use std::collections::BTreeMap;
+
+    use hostrix_core::model::ExecutionMode;
+
+    use crate::choice::*;
+    use crate::{Runtime, RuntimeRequest, Version};
+
+    fn request(runtime: Runtime, text: &str) -> RuntimeRequest {
+        RuntimeRequest {
+            runtime,
+            requirement: text.parse().unwrap(),
+            source: "test".into(),
+        }
+    }
+
+    fn server(engine: bool, runtimes: &[(Runtime, &str)]) -> Capabilities {
+        Capabilities {
+            engine: engine.then(|| Engine {
+                name: "podman".into(),
+                version: Version::new(5, 4, 0),
+            }),
+            cgroups_v2: true,
+            runtimes: runtimes
+                .iter()
+                .map(|(r, v)| (*r, v.parse().unwrap()))
+                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    #[test]
+    fn native_when_the_runtimes_are_there_or_installable() {
+        let requests = [
+            request(Runtime::Node, ">=22"),
+            request(Runtime::Python, "3.12"),
+        ];
+        let caps = server(
+            true,
+            &[(Runtime::Node, "22.12.0"), (Runtime::Python, "3.11.2")],
+        );
+        let decision = choose(&requests, &caps, None, false, |r| r == Runtime::Python).unwrap();
+        assert_eq!(decision.mode, ExecutionMode::Native);
+        assert_eq!(
+            decision.to_install.len(),
+            1,
+            "Python 3.11 does not fit 3.12"
+        );
+        assert_eq!(decision.to_install[0].runtime, Runtime::Python);
+        assert!(
+            decision
+                .reasons
+                .iter()
+                .any(|r| r.contains("node 22.12.0 is on the server"))
+        );
+    }
+
+    #[test]
+    fn a_container_when_native_cannot_be() {
+        let requests = [request(Runtime::Ruby, "3.4.1")];
+        let decision = choose(&requests, &server(true, &[]), None, false, |_| false).unwrap();
+        assert_eq!(decision.mode, ExecutionMode::Container);
+        assert_eq!(
+            decision.image.as_deref(),
+            Some("docker.io/library/ruby:3.4.1-slim")
+        );
+        assert!(
+            decision
+                .reasons
+                .last()
+                .unwrap()
+                .contains("cannot install ruby 3.4.1")
+        );
+
+        let error = choose(&requests, &server(false, &[]), None, false, |_| false).unwrap_err();
+        assert!(error.to_string().contains("no container engine"), "{error}");
+    }
+
+    #[test]
+    fn a_dockerfile_needs_an_engine() {
+        let decision = choose(&[], &server(true, &[]), None, true, |_| true).unwrap();
+        assert_eq!(decision.mode, ExecutionMode::Container);
+        assert_eq!(decision.image, None, "its own image");
+        assert!(choose(&[], &server(false, &[]), None, true, |_| true).is_err());
+    }
+
+    #[test]
+    fn the_mode_of_the_manifest_is_kept_when_possible() {
+        let requests = [request(Runtime::Go, "stable")];
+        let decision = choose(
+            &requests,
+            &server(true, &[]),
+            Some(ExecutionMode::Container),
+            false,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(decision.mode, ExecutionMode::Container);
+        assert_eq!(
+            decision.image.as_deref(),
+            Some("docker.io/library/golang:latest")
+        );
+
+        let error = choose(
+            &requests,
+            &server(true, &[]),
+            Some(ExecutionMode::Native),
+            false,
+            |_| false,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("cannot provide go stable"),
+            "{error}"
+        );
+        let decision = choose(
+            &requests,
+            &server(false, &[]),
+            Some(ExecutionMode::Native),
+            false,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(decision.mode, ExecutionMode::Native);
+    }
+
+    #[test]
+    fn without_cgroups_the_limits_are_said_not_to_apply() {
+        let mut caps = server(false, &[(Runtime::Rust, "1.100.1")]);
+        caps.cgroups_v2 = false;
+        let decision = choose(
+            &[request(Runtime::Rust, ">=1.90")],
+            &caps,
+            None,
+            false,
+            |_| false,
+        )
+        .unwrap();
+        assert!(decision.reasons.iter().any(|r| r.contains("cgroups v2")));
+    }
+
+    #[test]
+    fn images_and_versions() {
+        assert_eq!(
+            image_for(Runtime::Node, Some("22.12.0")).unwrap(),
+            "docker.io/library/node:22.12.0-slim"
+        );
+        assert_eq!(
+            image_for(Runtime::Node, None).unwrap(),
+            "docker.io/library/node:slim"
+        );
+        assert_eq!(
+            image_for(Runtime::Dotnet, Some("10.0")).unwrap(),
+            "mcr.microsoft.com/dotnet/sdk:10.0"
+        );
+        assert_eq!(image_for(Runtime::Facile, None), None);
+        for (output, expected) in [
+            ("Docker version 28.1.1, build 4eba377", "28.1.1"),
+            ("podman version 5.4.0", "5.4.0"),
+            ("v22.12.0", "22.12.0"),
+            ("Python 3.12.3", "3.12.3"),
+            ("go version go1.25.3 linux/amd64", "1.25.3"),
+            (
+                "ruby 3.4.1 (2024-12-25 revision 48d4efcb85) +PRISM [x86_64-linux]",
+                "3.4.1",
+            ),
+            ("PHP 8.4.2 (cli) (built: Dec 17 2024)", "8.4.2"),
+            ("openjdk version \"21.0.5\" 2024-10-15", "21.0.5"),
+            ("rustc 1.100.1 (abc 2026-11-01)", "1.100.1"),
+            ("10.0.100", "10.0.100"),
+        ] {
+            assert_eq!(
+                version_in(output).unwrap().to_string(),
+                expected,
+                "{output}"
+            );
+        }
+        assert_eq!(version_in("command not found"), None);
+    }
+
+    #[tokio::test]
+    async fn the_probes_answer() {
+        let fixed = FixedProbe(server(true, &[]));
+        assert!(fixed.capabilities().await.unwrap().engine.is_some());
+        // The real server: whatever it has, the probe answers.
+        let real = SystemProbe.capabilities().await.unwrap();
+        if let Some(rust) = real.runtimes.get(&Runtime::Rust) {
+            assert!(rust.major >= 1);
+        }
+    }
+}

@@ -18,6 +18,9 @@
 //! | Java | `.java-version`, `system.properties`, `java.version` of `pom.xml` |
 //! | .NET | `global.json`, the `TargetFramework` of the project |
 //!
+//! [`choice::choose`] decides between a native process and a container
+//! from what the server has.
+//!
 //! [`cache::DependencyCache`] shares the downloads of the package managers
 //! and keeps installed dependencies by the fingerprint of the lockfiles.
 //!
@@ -39,10 +42,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod cache;
+pub mod choice;
 pub mod install;
 pub mod version;
 
 pub use cache::{DependencyCache, Ecosystem};
+pub use choice::{Capabilities, Decision, Probe, choose};
 pub use install::{Installed, Installer};
 pub use version::{Requirement, Version};
 
