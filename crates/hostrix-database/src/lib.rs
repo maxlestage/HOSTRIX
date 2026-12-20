@@ -24,11 +24,18 @@
 //! ```
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
 
 use hostrix_core::prelude::*;
 pub use memoire_orm;
+pub mod audit;
+pub mod migrations;
 pub mod models;
-use nuage::{Embedded, Encryption, EngineOptions};
+pub mod stores;
+use nuage::{BackupOptions, DirectoryStore, Embedded, Encryption, Engine, EngineOptions};
 
 /// How to open the database.
 #[derive(Debug, Clone)]
@@ -43,6 +50,75 @@ pub struct DatabaseOptions {
     pub cache_mb: u32,
     /// Sync the log at each commit (only tests turn it off).
     pub sync: bool,
+    /// Where the database is backed up, if it is.
+    pub backup: Option<BackupSettings>,
+}
+
+/// How the database is backed up: snapshots of its pages and the log since,
+/// in a directory (another disk, a mounted volume), encrypted with its key.
+///
+/// At startup, an empty or missing database directory (a new disk, a
+/// restored VPS) is restored from the backup before anything else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSettings {
+    /// The directory of the backup.
+    pub dir: PathBuf,
+    /// Time between two snapshots; the log is sent in between.
+    pub snapshot_every: Duration,
+    /// Snapshots kept.
+    pub keep_snapshots: usize,
+    /// Refuse to start with an empty database when the backup holds nothing:
+    /// a backup directory that points at the wrong place then stops the start
+    /// instead of starting an empty HOSTRIX.
+    pub restore_required: bool,
+}
+
+impl BackupSettings {
+    /// Backups in `dir`: a snapshot each hour, seven kept.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            snapshot_every: Duration::from_secs(3600),
+            keep_snapshots: 7,
+            restore_required: false,
+        }
+    }
+}
+
+/// Where the backup is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupReport {
+    /// Where it goes (`None`: no backup).
+    pub target: Option<String>,
+    /// The last time everything reached the backup.
+    pub last_at: Option<DateTime<Utc>>,
+    /// The last snapshot.
+    pub last_snapshot_at: Option<DateTime<Utc>>,
+    /// Why the last round failed, if it did.
+    pub last_error: Option<String>,
+    /// The database was restored from the backup at this start.
+    pub restored: bool,
+    /// The database directory was empty and so was the backup: a new database.
+    pub started_empty: bool,
+}
+
+/// What a backup directory holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSummary {
+    /// When its latest snapshot was taken.
+    pub snapshot_at: Option<DateTime<Utc>>,
+    /// The position in the log it reaches.
+    pub reach: u64,
+    /// It is encrypted.
+    pub encrypted: bool,
+}
+
+fn from_millis(ms: i64) -> Option<DateTime<Utc>> {
+    if ms <= 0 {
+        None
+    } else {
+        DateTime::from_timestamp_millis(ms)
+    }
 }
 
 impl DatabaseOptions {
@@ -54,7 +130,14 @@ impl DatabaseOptions {
             key_file: key_file.into(),
             cache_mb: 64,
             sync: true,
+            backup: None,
         }
+    }
+
+    /// With a backup.
+    pub fn backup(mut self, backup: BackupSettings) -> Self {
+        self.backup = Some(backup);
+        self
     }
 
     /// With a key (or a passphrase of at least 16 characters).
@@ -84,6 +167,12 @@ impl Database {
             .map_err(|e| HostrixError::Config(format!("the database key: {e}")))?;
         std::fs::create_dir_all(&options.dir)
             .with_context(|| format!("creating {}", options.dir.display()))?;
+        let backup = options.backup.as_ref().map(|b| BackupOptions {
+            snapshot_every: b.snapshot_every,
+            keep_snapshots: b.keep_snapshots.max(1),
+            restore_when_empty: true,
+            ..BackupOptions::new(Arc::new(DirectoryStore::new(&b.dir)))
+        });
         let engine_options = EngineOptions {
             cache_bytes: usize::try_from(options.cache_mb)
                 .unwrap_or(64)
@@ -91,12 +180,26 @@ impl Database {
             encryption: Some(encryption),
             sync: options.sync,
             name: "hostrix".into(),
+            backup,
             ..EngineOptions::default()
         };
-        let db = Embedded::open_with(&options.dir, engine_options).map_err(|e| {
+        let required = options.backup.as_ref().is_some_and(|b| b.restore_required);
+        let engine = if required {
+            Engine::open_existing(&options.dir, engine_options)
+        } else {
+            Engine::open(&options.dir, engine_options)
+        };
+        let db = Embedded::from_engine(engine.map_err(|e| {
             db_error(e).context(format!("opening the database in {}", options.dir.display()))
-        })?;
-        tracing::info!(dir = %options.dir.display(), key_generated, "database open (encrypted)");
+        })?);
+        let status = db.engine().backup_status();
+        if status.restored {
+            tracing::warn!(
+                from = status.restored_from.as_deref().unwrap_or_default(),
+                "the database directory was empty: restored from the backup"
+            );
+        }
+        tracing::info!(dir = %options.dir.display(), key_generated, backup = status.target.as_deref().unwrap_or("none"), "database open (encrypted)");
         Ok(Self {
             db,
             dir: options.dir,
@@ -117,6 +220,66 @@ impl Database {
     /// Whether this start made the key file.
     pub fn key_was_generated(&self) -> bool {
         self.key_generated
+    }
+
+    /// Sends everything committed to the backup now, with a new snapshot.
+    /// When it returns, the backup holds every commit made before the call.
+    pub async fn backup_now(&self) -> HostrixResult<()> {
+        let engine = Arc::clone(self.db.engine());
+        tokio::task::spawn_blocking(move || engine.backup_now(true))
+            .await
+            .map_err(|e| HostrixError::other(format!("the backup stopped: {e}")))?
+            .map_err(|e| db_error(e).context("backing up the database"))
+    }
+
+    /// Where the backup is.
+    pub fn backup_report(&self) -> BackupReport {
+        let s = self.db.engine().backup_status();
+        BackupReport {
+            target: s.target,
+            last_at: s.last_at.and_then(from_millis),
+            last_snapshot_at: s.last_snapshot_at.and_then(from_millis),
+            last_error: if s.last_ok { None } else { s.last_error },
+            restored: s.restored,
+            started_empty: s.started_empty,
+        }
+    }
+
+    /// Makes everything durable and stops the upkeep: the last call before
+    /// the process ends.
+    pub fn close(&self) -> HostrixResult<()> {
+        self.db.engine().close().map_err(db_error)
+    }
+
+    /// What the backup in `dir` holds, `None` when it holds none.
+    pub fn inspect_backup(dir: &Path) -> HostrixResult<Option<BackupSummary>> {
+        let info = nuage::engine::backup::inspect(&DirectoryStore::new(dir))
+            .map_err(|e| db_error(e).context(format!("reading the backup in {}", dir.display())))?;
+        Ok(info.map(|i| BackupSummary {
+            snapshot_at: from_millis(i.at),
+            reach: i.reach,
+            encrypted: i.encrypted,
+        }))
+    }
+
+    /// Restores the backup in `backup_dir` into `options.dir`, which must be
+    /// empty or missing, with the key of `options`, and closes it: what
+    /// `hostrixd --restore` does before the daemon starts on it.
+    pub fn restore(backup_dir: &Path, mut options: DatabaseOptions) -> HostrixResult<()> {
+        let occupied = std::fs::read_dir(&options.dir)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+        if occupied {
+            return Err(HostrixError::Conflict(format!(
+                "{} is not empty: move the database away before restoring a backup into it",
+                options.dir.display()
+            )));
+        }
+        let mut settings = BackupSettings::new(backup_dir);
+        settings.restore_required = true;
+        options.backup = Some(settings);
+        let db = Self::open(options)?;
+        db.close()
     }
 
     /// The names of the tables.
@@ -314,5 +477,101 @@ mod tests {
             }
         }
         out
+    }
+
+    fn with_backup(dir: &Path) -> DatabaseOptions {
+        options(dir).backup(BackupSettings::new(dir.join("backups/database")))
+    }
+
+    async fn write_note(db: &Database, text: &str) {
+        db.db().create_table_if_not_exists::<Note>().await.unwrap();
+        Note {
+            id: 0,
+            text: text.into(),
+        }
+        .insert(db.db())
+        .await
+        .unwrap();
+    }
+
+    async fn texts(db: &Database) -> Vec<String> {
+        Note::query()
+            .all(db.db())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|n| n.text)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_lost_database_directory_is_restored_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backups/database");
+        assert_eq!(Database::inspect_backup(&backups).unwrap(), None);
+        {
+            let db = Database::open(with_backup(dir.path())).unwrap();
+            let report = db.backup_report();
+            assert!(report.started_empty && !report.restored);
+            assert!(report.target.unwrap().ends_with("backups/database"));
+            write_note(&db, "kept").await;
+            db.backup_now().await.unwrap();
+            let report = db.backup_report();
+            assert!(report.last_snapshot_at.is_some() && report.last_error.is_none());
+            db.close().unwrap();
+        }
+        let summary = Database::inspect_backup(&backups).unwrap().unwrap();
+        assert!(summary.encrypted && summary.snapshot_at.is_some());
+
+        // The disk of the database is lost; the key and the backup are not.
+        std::fs::remove_dir_all(dir.path().join("db")).unwrap();
+        let db = Database::open(with_backup(dir.path())).unwrap();
+        assert!(db.backup_report().restored);
+        assert_eq!(texts(&db).await, ["kept"]);
+    }
+
+    #[tokio::test]
+    async fn a_backup_is_restored_into_an_empty_directory_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backups/database");
+        {
+            let db = Database::open(with_backup(dir.path())).unwrap();
+            write_note(&db, "one").await;
+            write_note(&db, "two").await;
+            db.backup_now().await.unwrap();
+            db.close().unwrap();
+        }
+        let mut elsewhere = options(dir.path());
+        elsewhere.dir = dir.path().join("restored");
+        Database::restore(&backups, elsewhere.clone()).unwrap();
+        let db = Database::open(elsewhere.clone()).unwrap();
+        assert_eq!(texts(&db).await, ["one", "two"]);
+        drop(db);
+
+        let err = Database::restore(&backups, elsewhere).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+
+        // Another key cannot read it.
+        let mut stranger = options(dir.path()).key(Secret::new(Encryption::generate_key()));
+        stranger.dir = dir.path().join("stranger");
+        assert!(Database::restore(&backups, stranger).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_empty_backup_stops_a_start_that_requires_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = with_backup(dir.path());
+        if let Some(b) = o.backup.as_mut() {
+            b.restore_required = true;
+        }
+        assert!(Database::open(o).is_err());
+        assert!(
+            std::fs::read_dir(dir.path().join("db"))
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(true),
+            "nothing was created"
+        );
+        let err = Database::restore(&dir.path().join("nothing"), options(dir.path()));
+        assert!(err.is_err());
     }
 }

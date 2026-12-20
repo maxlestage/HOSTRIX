@@ -13,12 +13,14 @@ hostrix-core = { workspace = true, features = ["db"] }
 nuage = { workspace = true }
 memoire-orm = { workspace = true }
 tracing = { workspace = true }
+tokio = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true }
 
 [lints]
 workspace = true

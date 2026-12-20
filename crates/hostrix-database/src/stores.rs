@@ -1,0 +1,926 @@
+//! The stores: the operations HOSTRIX does on its tables, validated, so that
+//! the other crates never write a row by hand.
+//!
+//! ```
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> hostrix_core::HostrixResult<()> {
+//! use std::sync::Arc;
+//! use hostrix_core::prelude::*;
+//! use hostrix_database::{Database, DatabaseOptions, migrations, stores::{NewApp, Stores}};
+//!
+//! let dir = tempfile::tempdir()?;
+//! let db = Database::open(DatabaseOptions::new(dir.path().join("db"), dir.path().join("key")))?;
+//! migrations::migrate(&db).await?;
+//! let stores = Stores::new(Arc::new(db), Arc::new(SystemClock));
+//! let app = stores.apps().create(NewApp::new("shop").repository("acme/shop")).await?;
+//! let production = stores.environments().production(app.id).await?;
+//! assert_eq!(production.name, "production");
+//! # Ok(()) }
+//! ```
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use hostrix_core::prelude::*;
+use memoire_orm::Database as _;
+use memoire_orm::prelude::*;
+use nuage::Embedded;
+
+use crate::models::*;
+use crate::{Database, db_error};
+
+/// The stores of a database.
+#[derive(Debug, Clone)]
+pub struct Stores {
+    db: Arc<Database>,
+    clock: SharedClock,
+}
+
+impl Stores {
+    /// The stores of a migrated database.
+    pub fn new(db: Arc<Database>, clock: SharedClock) -> Self {
+        Self { db, clock }
+    }
+
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        self.clock.now()
+    }
+
+    pub(crate) fn db(&self) -> &Embedded {
+        self.db.db()
+    }
+
+    /// The applications.
+    pub fn apps(&self) -> AppStore<'_> {
+        AppStore(self)
+    }
+
+    /// The environments.
+    pub fn environments(&self) -> EnvironmentStore<'_> {
+        EnvironmentStore(self)
+    }
+
+    /// The builds.
+    pub fn builds(&self) -> BuildStore<'_> {
+        BuildStore(self)
+    }
+
+    /// The releases.
+    pub fn releases(&self) -> ReleaseStore<'_> {
+        ReleaseStore(self)
+    }
+
+    /// The deployments.
+    pub fn deployments(&self) -> DeploymentStore<'_> {
+        DeploymentStore(self)
+    }
+
+    /// The domains.
+    pub fn domains(&self) -> DomainStore<'_> {
+        DomainStore(self)
+    }
+
+    /// The users.
+    pub fn users(&self) -> UserStore<'_> {
+        UserStore(self)
+    }
+
+    /// The audit log.
+    pub fn audit(&self) -> crate::audit::AuditLog<'_> {
+        crate::audit::AuditLog(self)
+    }
+}
+
+// ----- validation ---------------------------------------------------------------
+
+/// An application name: 1 to 40 lower-case letters, digits and dashes, not
+/// starting or ending with a dash (it becomes a sub-domain).
+pub fn check_app_name(name: &str) -> HostrixResult<()> {
+    let ok = (1..=40).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-');
+    if ok {
+        Ok(())
+    } else {
+        Err(HostrixError::invalid(format!(
+            "`{name}` is not a valid application name: 1 to 40 lower-case letters, digits and dashes, not starting or ending with a dash"
+        )))
+    }
+}
+
+/// A GitHub repository: `owner/name`.
+pub fn check_repository(repository: &str) -> HostrixResult<()> {
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 100
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    match repository.split_once('/') {
+        Some((owner, name)) if valid(owner) && valid(name) && name != "." && name != ".." => Ok(()),
+        _ => Err(HostrixError::invalid(format!(
+            "`{repository}` is not a GitHub repository (expected `owner/name`)"
+        ))),
+    }
+}
+
+/// A host name, returned in lower case (`Shop.Example.com` → `shop.example.com`).
+pub fn normalize_hostname(hostname: &str) -> HostrixResult<String> {
+    let host = hostname.trim().trim_end_matches('.').to_ascii_lowercase();
+    let label_ok = |l: &str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let labels: Vec<&str> = host.split('.').collect();
+    if host.len() <= 253 && labels.len() >= 2 && labels.iter().all(|l| label_ok(l)) {
+        Ok(host)
+    } else {
+        Err(HostrixError::invalid(format!(
+            "`{hostname}` is not a domain name (like `shop.example.com`)"
+        )))
+    }
+}
+
+/// A commit: 40 hexadecimal digits, returned in lower case.
+pub fn normalize_commit(commit: &str) -> HostrixResult<String> {
+    if commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(commit.to_ascii_lowercase())
+    } else {
+        Err(HostrixError::invalid(format!(
+            "`{commit}` is not a full commit hash (40 hexadecimal digits)"
+        )))
+    }
+}
+
+/// An e-mail address, returned in lower case.
+pub fn normalize_email(email: &str) -> HostrixResult<String> {
+    let email = email.trim().to_lowercase();
+    match email.split_once('@') {
+        Some((local, domain))
+            if !local.is_empty()
+                && domain.contains('.')
+                && !email.contains(char::is_whitespace)
+                && email.len() <= 254 =>
+        {
+            Ok(email)
+        }
+        _ => Err(HostrixError::invalid(format!(
+            "`{email}` is not an e-mail address"
+        ))),
+    }
+}
+
+fn missing(what: &'static str, id: impl std::fmt::Display) -> HostrixError {
+    HostrixError::not_found(what, id)
+}
+
+// ----- applications ---------------------------------------------------------------
+
+/// What is needed to create an application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewApp {
+    /// Its name.
+    pub name: String,
+    /// Its GitHub repository.
+    pub repository: Option<String>,
+    /// The branch deployed to production (`main`).
+    pub branch: String,
+    /// Deploy on each push.
+    pub auto_deploy: bool,
+    /// Who creates it.
+    pub created_by: Option<UserId>,
+}
+
+impl NewApp {
+    /// An application named `name`, on `main`, deployed on each push.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            repository: None,
+            branch: "main".into(),
+            auto_deploy: true,
+            created_by: None,
+        }
+    }
+
+    /// With a repository.
+    pub fn repository(mut self, repository: impl Into<String>) -> Self {
+        self.repository = Some(repository.into());
+        self
+    }
+
+    /// With a branch.
+    pub fn branch(mut self, branch: impl Into<String>) -> Self {
+        self.branch = branch.into();
+        self
+    }
+}
+
+/// The applications.
+#[derive(Debug, Clone, Copy)]
+pub struct AppStore<'a>(&'a Stores);
+
+impl AppStore<'_> {
+    /// Creates an application and its `production` environment.
+    pub async fn create(&self, new: NewApp) -> HostrixResult<App> {
+        check_app_name(&new.name)?;
+        if let Some(repository) = &new.repository {
+            check_repository(repository)?;
+        }
+        if new.branch.trim().is_empty() {
+            return Err(HostrixError::invalid("the branch is empty"));
+        }
+        let now = self.0.now();
+        let app = App {
+            id: AppId::new(),
+            name: new.name,
+            repository: new.repository,
+            branch: new.branch,
+            stack: None,
+            mode: None,
+            auto_deploy: new.auto_deploy,
+            created_by: new.created_by,
+            created_at: now,
+            updated_at: now,
+        };
+        let env = Environment {
+            id: EnvironmentId::new(),
+            app: app.id,
+            name: "production".into(),
+            current_release: None,
+            created_at: now,
+        };
+        let result = self
+            .0
+            .db()
+            .transaction(|tx| {
+                let (mut app, mut env) = (app.clone(), env.clone());
+                Box::pin(async move {
+                    app.insert(tx).await?;
+                    env.insert(tx).await?;
+                    Ok(())
+                })
+            })
+            .await;
+        match result {
+            Ok(()) => Ok(app),
+            Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(
+                "an application named `{}` already exists",
+                app.name
+            ))),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// An application.
+    pub async fn get(&self, id: AppId) -> HostrixResult<App> {
+        App::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("application", id))
+    }
+
+    /// An application, by its name.
+    pub async fn by_name(&self, name: &str) -> HostrixResult<App> {
+        App::query()
+            .filter(App::NAME.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("application", name))
+    }
+
+    /// Every application, by name.
+    pub async fn list(&self) -> HostrixResult<Vec<App>> {
+        App::query()
+            .order_by(App::NAME.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The applications deployed from a repository on push (for the webhooks).
+    pub async fn by_repository(&self, repository: &str) -> HostrixResult<Vec<App>> {
+        App::query()
+            .filter(App::REPOSITORY.eq(repository))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Saves the changes of an application (its name stays valid and unique).
+    pub async fn update(&self, mut app: App) -> HostrixResult<App> {
+        check_app_name(&app.name)?;
+        if let Some(repository) = &app.repository {
+            check_repository(repository)?;
+        }
+        app.updated_at = self.0.now();
+        match app.update(self.0.db()).await {
+            Ok(()) => Ok(app),
+            Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(
+                "an application named `{}` already exists",
+                app.name
+            ))),
+            Err(e) if e.is_not_found() => Err(missing("application", app.id)),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// Deletes an application with its environments and domains. Its builds,
+    /// releases and deployments are kept for the audit.
+    pub async fn delete(&self, id: AppId) -> HostrixResult<()> {
+        self.get(id).await?;
+        self.0
+            .db()
+            .transaction(|tx| {
+                Box::pin(async move {
+                    Domain::delete_many()
+                        .filter(Domain::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    Environment::delete_many()
+                        .filter(Environment::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    App::delete_by_key(tx, id).await?;
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- environments ---------------------------------------------------------------
+
+/// The environments.
+#[derive(Debug, Clone, Copy)]
+pub struct EnvironmentStore<'a>(&'a Stores);
+
+impl EnvironmentStore<'_> {
+    /// An environment.
+    pub async fn get(&self, id: EnvironmentId) -> HostrixResult<Environment> {
+        Environment::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("environment", id))
+    }
+
+    /// The environments of an application, by name.
+    pub async fn of_app(&self, app: AppId) -> HostrixResult<Vec<Environment>> {
+        Environment::query()
+            .filter(Environment::APP.eq(app))
+            .order_by(Environment::NAME.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The `production` environment of an application.
+    pub async fn production(&self, app: AppId) -> HostrixResult<Environment> {
+        self.named(app, "production").await
+    }
+
+    /// An environment of an application, by name.
+    pub async fn named(&self, app: AppId, name: &str) -> HostrixResult<Environment> {
+        Environment::query()
+            .filter(Environment::APP.eq(app))
+            .filter(Environment::NAME.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("environment", format!("{app}/{name}")))
+    }
+
+    /// Adds an environment (`staging`, `preview-42`…).
+    pub async fn create(&self, app: AppId, name: &str) -> HostrixResult<Environment> {
+        check_app_name(name).map_err(|_| {
+            HostrixError::invalid(format!(
+                "`{name}` is not a valid environment name: lower-case letters, digits and dashes"
+            ))
+        })?;
+        self.0.apps().get(app).await?;
+        let mut env = Environment {
+            id: EnvironmentId::new(),
+            app,
+            name: name.into(),
+            current_release: None,
+            created_at: self.0.now(),
+        };
+        match env.insert(self.0.db()).await {
+            Ok(()) => Ok(env),
+            Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(
+                "the environment `{name}` already exists"
+            ))),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// Records the release now running in an environment.
+    pub async fn set_current_release(
+        &self,
+        id: EnvironmentId,
+        release: ReleaseId,
+    ) -> HostrixResult<Environment> {
+        let mut env = self.get(id).await?;
+        env.current_release = Some(release);
+        env.update(self.0.db()).await.map_err(db_error)?;
+        Ok(env)
+    }
+}
+
+// ----- builds ---------------------------------------------------------------
+
+/// The builds.
+#[derive(Debug, Clone, Copy)]
+pub struct BuildStore<'a>(&'a Stores);
+
+impl BuildStore<'_> {
+    /// Records a build to do.
+    pub async fn create(&self, app: AppId, commit: &str) -> HostrixResult<Build> {
+        let commit = normalize_commit(commit)?;
+        self.0.apps().get(app).await?;
+        let mut build = Build {
+            id: BuildId::new(),
+            app,
+            commit,
+            status: RunStatus::Queued,
+            artifact: None,
+            artifact_sha256: None,
+            error: None,
+            created_at: self.0.now(),
+            started_at: None,
+            finished_at: None,
+        };
+        build.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(build)
+    }
+
+    /// A build.
+    pub async fn get(&self, id: BuildId) -> HostrixResult<Build> {
+        Build::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("build", id))
+    }
+
+    /// The build started.
+    pub async fn start(&self, id: BuildId) -> HostrixResult<Build> {
+        let mut build = self.get(id).await?;
+        if build.status != RunStatus::Queued {
+            return Err(HostrixError::Conflict(format!(
+                "the build {id} is {:?}, not queued",
+                build.status
+            )));
+        }
+        build.status = RunStatus::Running;
+        build.started_at = Some(self.0.now());
+        build.update(self.0.db()).await.map_err(db_error)?;
+        Ok(build)
+    }
+
+    /// The build finished: with its artifact, or with the reason it failed.
+    pub async fn finish(
+        &self,
+        id: BuildId,
+        result: Result<&Artifact, &str>,
+    ) -> HostrixResult<Build> {
+        let mut build = self.get(id).await?;
+        if build.status.is_finished() {
+            return Err(HostrixError::Conflict(format!(
+                "the build {id} is already finished"
+            )));
+        }
+        match result {
+            Ok(artifact) => {
+                build.status = RunStatus::Succeeded;
+                build.artifact = Some(artifact.location.clone());
+                build.artifact_sha256 = Some(artifact.sha256.clone());
+            }
+            Err(reason) => {
+                build.status = RunStatus::Failed;
+                build.error = Some(reason.to_string());
+            }
+        }
+        build.finished_at = Some(self.0.now());
+        build.update(self.0.db()).await.map_err(db_error)?;
+        Ok(build)
+    }
+
+    /// The last successful build of a commit, to reuse it.
+    pub async fn succeeded_for(&self, app: AppId, commit: &str) -> HostrixResult<Option<Build>> {
+        let commit = normalize_commit(commit)?;
+        Build::query()
+            .filter(Build::APP.eq(app))
+            .filter(Build::COMMIT.eq(commit))
+            .filter(Build::STATUS.eq(RunStatus::Succeeded))
+            .order_by(Build::CREATED_AT.desc())
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- releases ---------------------------------------------------------------
+
+/// The releases.
+#[derive(Debug, Clone, Copy)]
+pub struct ReleaseStore<'a>(&'a Stores);
+
+impl ReleaseStore<'_> {
+    /// Makes the next release of an environment (v1, v2…) from a successful build.
+    pub async fn create(
+        &self,
+        environment: EnvironmentId,
+        build: BuildId,
+        config: &serde_json::Value,
+    ) -> HostrixResult<Release> {
+        let env = self.0.environments().get(environment).await?;
+        let built = self.0.builds().get(build).await?;
+        if built.status != RunStatus::Succeeded {
+            return Err(HostrixError::Conflict(format!(
+                "the build {build} did not succeed: no release from it"
+            )));
+        }
+        if built.app != env.app {
+            return Err(HostrixError::invalid(
+                "the build and the environment are of different applications",
+            ));
+        }
+        let config = config.to_string();
+        let now = self.0.now();
+        let app = env.app;
+        // The number is read and used in one transaction; two deployments at
+        // once that read the same last number collide on (environment,
+        // version), and the second one reads again: v4 and v5, never two v4.
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let result = self
+                .0
+                .db()
+                .transaction(|tx| {
+                    let config = config.clone();
+                    Box::pin(async move {
+                        let last = Release::query()
+                            .filter(Release::ENVIRONMENT.eq(environment))
+                            .order_by(Release::VERSION.desc())
+                            .first(tx)
+                            .await?;
+                        let mut release = Release {
+                            id: ReleaseId::new(),
+                            app,
+                            environment,
+                            version: last.map_or(1, |r| r.version + 1),
+                            build,
+                            config,
+                            created_at: now,
+                        };
+                        release.insert(tx).await?;
+                        Ok(release)
+                    })
+                })
+                .await;
+            match result {
+                Err(e) if e.is_unique_violation() && attempt < 8 => continue,
+                result => return result.map_err(db_error),
+            }
+        }
+    }
+
+    /// A release.
+    pub async fn get(&self, id: ReleaseId) -> HostrixResult<Release> {
+        Release::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("release", id))
+    }
+
+    /// The releases of an environment, newest first.
+    pub async fn of_environment(
+        &self,
+        environment: EnvironmentId,
+        limit: u64,
+    ) -> HostrixResult<Vec<Release>> {
+        Release::query()
+            .filter(Release::ENVIRONMENT.eq(environment))
+            .order_by(Release::VERSION.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- deployments ---------------------------------------------------------------
+
+/// The deployments.
+#[derive(Debug, Clone, Copy)]
+pub struct DeploymentStore<'a>(&'a Stores);
+
+impl DeploymentStore<'_> {
+    /// Records a deployment asked for.
+    pub async fn create(
+        &self,
+        environment: EnvironmentId,
+        commit: &str,
+        trigger: Trigger,
+        started_by: Option<UserId>,
+    ) -> HostrixResult<Deployment> {
+        let commit = normalize_commit(commit)?;
+        let env = self.0.environments().get(environment).await?;
+        let mut deployment = Deployment {
+            id: DeploymentId::new(),
+            app: env.app,
+            environment,
+            commit,
+            trigger,
+            status: RunStatus::Queued,
+            step: 0,
+            build: None,
+            release: None,
+            error: None,
+            started_by,
+            created_at: self.0.now(),
+            finished_at: None,
+        };
+        deployment.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(deployment)
+    }
+
+    /// A deployment.
+    pub async fn get(&self, id: DeploymentId) -> HostrixResult<Deployment> {
+        Deployment::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("deployment", id))
+    }
+
+    /// The deployment reached a step (1 to 19) and is running.
+    pub async fn step(&self, id: DeploymentId, step: u8) -> HostrixResult<Deployment> {
+        if !(1..=19).contains(&step) {
+            return Err(HostrixError::invalid(format!(
+                "a deployment has 19 steps, not {step}"
+            )));
+        }
+        let mut d = self.get(id).await?;
+        if d.status.is_finished() {
+            return Err(HostrixError::Conflict(format!(
+                "the deployment {id} is finished"
+            )));
+        }
+        d.status = RunStatus::Running;
+        d.step = i32::from(step);
+        d.update(self.0.db()).await.map_err(db_error)?;
+        Ok(d)
+    }
+
+    /// Links the build used.
+    pub async fn set_build(&self, id: DeploymentId, build: BuildId) -> HostrixResult<Deployment> {
+        let mut d = self.get(id).await?;
+        d.build = Some(build);
+        d.update(self.0.db()).await.map_err(db_error)?;
+        Ok(d)
+    }
+
+    /// The deployment finished: live with its release, or failed with a reason, or cancelled.
+    pub async fn finish(
+        &self,
+        id: DeploymentId,
+        status: RunStatus,
+        release: Option<ReleaseId>,
+        error: Option<&str>,
+    ) -> HostrixResult<Deployment> {
+        if !status.is_finished() {
+            return Err(HostrixError::invalid(format!("{status:?} is not an end")));
+        }
+        let mut d = self.get(id).await?;
+        if d.status.is_finished() {
+            return Err(HostrixError::Conflict(format!(
+                "the deployment {id} is already finished"
+            )));
+        }
+        d.status = status;
+        d.release = release.or(d.release);
+        d.error = error.map(str::to_string);
+        d.finished_at = Some(self.0.now());
+        d.update(self.0.db()).await.map_err(db_error)?;
+        Ok(d)
+    }
+
+    /// The last deployments of an application, newest first.
+    pub async fn recent(&self, app: AppId, limit: u64) -> HostrixResult<Vec<Deployment>> {
+        Deployment::query()
+            .filter(Deployment::APP.eq(app))
+            .order_by(Deployment::CREATED_AT.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The deployments not finished (to resume or fail them after a restart).
+    pub async fn unfinished(&self) -> HostrixResult<Vec<Deployment>> {
+        Deployment::query()
+            .filter(Deployment::STATUS.is_in([RunStatus::Queued, RunStatus::Running]))
+            .order_by(Deployment::CREATED_AT.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- domains ---------------------------------------------------------------
+
+/// The domains.
+#[derive(Debug, Clone, Copy)]
+pub struct DomainStore<'a>(&'a Stores);
+
+impl DomainStore<'_> {
+    /// Points a domain to an environment.
+    pub async fn add(&self, environment: EnvironmentId, hostname: &str) -> HostrixResult<Domain> {
+        let hostname = normalize_hostname(hostname)?;
+        let env = self.0.environments().get(environment).await?;
+        let mut domain = Domain {
+            id: DomainId::new(),
+            app: env.app,
+            environment,
+            hostname,
+            verified: false,
+            tls: TlsStatus::None,
+            tls_expires_at: None,
+            created_at: self.0.now(),
+        };
+        match domain.insert(self.0.db()).await {
+            Ok(()) => Ok(domain),
+            Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(
+                "the domain `{}` is already used",
+                domain.hostname
+            ))),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// A domain, by its host name.
+    pub async fn by_hostname(&self, hostname: &str) -> HostrixResult<Domain> {
+        let hostname = normalize_hostname(hostname)?;
+        Domain::query()
+            .filter(Domain::HOSTNAME.eq(hostname.clone()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("domain", hostname))
+    }
+
+    /// The domains of an application.
+    pub async fn of_app(&self, app: AppId) -> HostrixResult<Vec<Domain>> {
+        Domain::query()
+            .filter(Domain::APP.eq(app))
+            .order_by(Domain::HOSTNAME.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Records the DNS check and the certificate of a domain.
+    pub async fn set_status(
+        &self,
+        id: DomainId,
+        verified: bool,
+        tls: TlsStatus,
+        tls_expires_at: Option<DateTime<Utc>>,
+    ) -> HostrixResult<Domain> {
+        let mut domain = Domain::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("domain", id))?;
+        domain.verified = verified;
+        domain.tls = tls;
+        domain.tls_expires_at = tls_expires_at;
+        domain.update(self.0.db()).await.map_err(db_error)?;
+        Ok(domain)
+    }
+
+    /// Removes a domain.
+    pub async fn remove(&self, id: DomainId) -> HostrixResult<()> {
+        if Domain::delete_by_key(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+        {
+            Ok(())
+        } else {
+            Err(missing("domain", id))
+        }
+    }
+}
+
+// ----- users ---------------------------------------------------------------
+
+/// The users.
+#[derive(Debug, Clone, Copy)]
+pub struct UserStore<'a>(&'a Stores);
+
+impl UserStore<'_> {
+    /// Creates a user. `password_hash` is already hashed (`hostrix-auth`).
+    pub async fn create(
+        &self,
+        email: &str,
+        name: &str,
+        role: Role,
+        password_hash: String,
+    ) -> HostrixResult<User> {
+        let email = normalize_email(email)?;
+        if name.trim().is_empty() {
+            return Err(HostrixError::invalid("the name is empty"));
+        }
+        if !password_hash.starts_with("$argon2id$") {
+            return Err(HostrixError::invalid(
+                "the password must be stored as an Argon2id hash",
+            ));
+        }
+        let now = self.0.now();
+        let mut user = User {
+            id: UserId::new(),
+            email,
+            name: name.trim().to_string(),
+            role,
+            password_hash,
+            totp_secret: None,
+            disabled: false,
+            created_at: now,
+            updated_at: now,
+        };
+        match user.insert(self.0.db()).await {
+            Ok(()) => Ok(user),
+            Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(
+                "a user with the e-mail address {} already exists",
+                user.email
+            ))),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// A user.
+    pub async fn get(&self, id: UserId) -> HostrixResult<User> {
+        User::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("user", id))
+    }
+
+    /// A user, by e-mail address (any case).
+    pub async fn by_email(&self, email: &str) -> HostrixResult<User> {
+        let email = normalize_email(email)?;
+        User::query()
+            .filter(User::EMAIL.eq(email.clone()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("user", email))
+    }
+
+    /// Every user, by e-mail address.
+    pub async fn list(&self) -> HostrixResult<Vec<User>> {
+        User::query()
+            .order_by(User::EMAIL.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Saves the changes of a user. The last owner cannot lose the role or be disabled.
+    pub async fn update(&self, mut user: User) -> HostrixResult<User> {
+        user.email = normalize_email(&user.email)?;
+        let before = self.get(user.id).await?;
+        let stops_being_owner = before.role == Role::Owner
+            && !before.disabled
+            && (user.role != Role::Owner || user.disabled);
+        if stops_being_owner && self.active_owners().await? <= 1 {
+            return Err(HostrixError::Conflict(
+                "this is the last owner: make someone else owner first".into(),
+            ));
+        }
+        user.updated_at = self.0.now();
+        user.update(self.0.db()).await.map_err(db_error)?;
+        Ok(user)
+    }
+
+    /// How many enabled owners there are.
+    pub async fn active_owners(&self) -> HostrixResult<u64> {
+        User::query()
+            .filter(User::ROLE.eq(Role::Owner))
+            .filter(User::DISABLED.eq(false))
+            .count(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -263,33 +263,6 @@ pub struct Domain {
     pub created_at: DateTime<Utc>,
 }
 
-/// Creates every table that does not exist yet.
-pub async fn create_tables(db: &nuage::Embedded) -> HostrixResult<()> {
-    use crate::db_error;
-    db.create_table_if_not_exists::<User>()
-        .await
-        .map_err(db_error)?;
-    db.create_table_if_not_exists::<App>()
-        .await
-        .map_err(db_error)?;
-    db.create_table_if_not_exists::<Environment>()
-        .await
-        .map_err(db_error)?;
-    db.create_table_if_not_exists::<Build>()
-        .await
-        .map_err(db_error)?;
-    db.create_table_if_not_exists::<Release>()
-        .await
-        .map_err(db_error)?;
-    db.create_table_if_not_exists::<Deployment>()
-        .await
-        .map_err(db_error)?;
-    db.create_table_if_not_exists::<Domain>()
-        .await
-        .map_err(db_error)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +277,7 @@ mod tests {
         let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
         o.sync = false;
         let db = Database::open(o).unwrap();
-        create_tables(db.db()).await.unwrap();
+        crate::migrations::migrate(&db).await.unwrap();
         (dir, db)
     }
 
@@ -321,24 +294,6 @@ mod tests {
             created_at: now(),
             updated_at: now(),
         }
-    }
-
-    #[tokio::test]
-    async fn every_table_is_created_once() {
-        let (_dir, db) = open().await;
-        create_tables(db.db()).await.unwrap();
-        assert_eq!(
-            db.tables().await.unwrap(),
-            [
-                "apps",
-                "builds",
-                "deployments",
-                "domains",
-                "environments",
-                "releases",
-                "users"
-            ]
-        );
     }
 
     #[tokio::test]

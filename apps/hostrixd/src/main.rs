@@ -7,6 +7,7 @@
 //! hostrixd --config hostrix.toml
 //! hostrixd --check-config         # says what is wrong, exits with 2 if anything is
 //! hostrixd --print-config         # the configuration in effect, secrets hidden
+//! hostrixd --restore /mnt/backup/hostrix   # restores a backup into an empty data_dir/db
 //! ```
 
 use std::path::PathBuf;
@@ -16,7 +17,9 @@ use std::sync::Arc;
 use clap::Parser;
 use hostrix_config::{HostrixConfig, LogFormat};
 use hostrix_core::prelude::*;
-use hostrix_database::{Database, DatabaseOptions};
+use hostrix_database::audit::{Actor, AuditHead, NewEntry};
+use hostrix_database::stores::Stores;
+use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
@@ -37,6 +40,10 @@ struct Cli {
     /// Prints the configuration in effect (secrets hidden) and exits.
     #[arg(long)]
     print_config: bool,
+    /// Restores the database backup in this directory into the database
+    /// directory, which must be empty, then exits.
+    #[arg(long, value_name = "BACKUP_DIR")]
+    restore: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -74,6 +81,18 @@ fn main() -> ExitCode {
     }
 
     init_logs(&config);
+    if let Some(backup) = &cli.restore {
+        return match Database::restore(backup, database_options(&config)) {
+            Ok(()) => {
+                tracing::info!(from = %backup.display(), to = %config.paths.database().display(), "database restored: start hostrixd");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "the restore failed");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -103,6 +122,44 @@ fn init_logs(config: &HostrixConfig) {
     }
 }
 
+/// How to open the database, from the configuration.
+fn database_options(config: &HostrixConfig) -> DatabaseOptions {
+    let paths = &config.paths;
+    let mut options = DatabaseOptions::new(paths.database(), paths.database_key());
+    options.encryption_key = config.database.encryption_key.clone();
+    options.cache_mb = config.database.cache_mb;
+    options.backup = config.database_backup_dir().map(|dir| BackupSettings {
+        dir,
+        snapshot_every: std::time::Duration::from_secs(
+            u64::from(config.database.snapshot_every_minutes) * 60,
+        ),
+        keep_snapshots: usize::try_from(config.database.keep_snapshots).unwrap_or(7),
+        restore_required: config.database.restore_required,
+    });
+    options
+}
+
+/// The end of the audit chain, kept next to the backups at each stop: a
+/// database put back without its last entries is found at the next start.
+fn audit_head_file(config: &HostrixConfig) -> PathBuf {
+    config.paths.backups().join("audit-head.json")
+}
+
+fn read_audit_head(config: &HostrixConfig) -> Option<AuditHead> {
+    let text = std::fs::read_to_string(audit_head_file(config)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_audit_head(config: &HostrixConfig, head: &AuditHead) -> HostrixResult<()> {
+    let file = audit_head_file(config);
+    let tmp = file.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(head)
+        .map_err(|e| HostrixError::other(format!("the audit head: {e}")))?;
+    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, &file).with_context(|| format!("writing {}", file.display()))?;
+    Ok(())
+}
+
 async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let paths = &config.paths;
     for dir in [
@@ -118,12 +175,28 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     }
 
-    let mut db_options = DatabaseOptions::new(paths.database(), paths.database_key());
-    db_options.encryption_key = config.database.encryption_key.clone();
-    db_options.cache_mb = config.database.cache_mb;
-    let database = Database::open(db_options)?;
+    let database = Arc::new(Database::open(database_options(&config))?);
+    let migrated = hostrix_database::migrations::migrate(&database).await?;
 
     let clock: SharedClock = Arc::new(SystemClock);
+    let stores = Stores::new(Arc::clone(&database), Arc::clone(&clock));
+    // A broken audit log is reported loudly but does not stop the platform:
+    // the applications keep running while the owner looks into it.
+    let kept = read_audit_head(&config).unwrap_or(AuditHead {
+        seq: 0,
+        hash: hostrix_database::audit::GENESIS.into(),
+    });
+    match stores.audit().verify_against(&kept).await {
+        Ok(v) => tracing::info!(entries = v.entries, head = %v.head.hash, "audit log intact"),
+        Err(e) => tracing::error!(error = %e, "AUDIT LOG BROKEN: entries were changed or removed"),
+    }
+    stores
+        .audit()
+        .record(
+            NewEntry::new(Actor::System("hostrixd".into()), "system.start")
+                .details(serde_json::json!({ "version": hostrix_core::version() })),
+        )
+        .await?;
     let events = EventBus::new(1024, 10_000);
     // The tasks are kept in memory until the nuage store (phase 2).
     let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
@@ -146,7 +219,8 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         version = hostrix_core::version(),
         data_dir = %paths.data_dir.display(),
         api = %config.api.listen,
-        database = %database.dir().display(),
+        database = %paths.database().display(),
+        migrations = ?migrated,
         resumed_tasks = resumed,
         "hostrixd is ready"
     );
@@ -156,6 +230,21 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     stop.send_replace(true);
     tasks.shutdown().await;
     let _ = scheduling.await;
+    stores
+        .audit()
+        .record(
+            NewEntry::new(Actor::System("hostrixd".into()), "system.stop")
+                .details(serde_json::json!({ "signal": signal })),
+        )
+        .await?;
+    write_audit_head(&config, &stores.audit().head().await?)?;
+    if database.backup_report().target.is_some() {
+        match database.backup_now().await {
+            Ok(()) => tracing::info!("database backed up"),
+            Err(e) => tracing::error!(error = %e, "the last backup failed"),
+        }
+    }
+    database.close()?;
     tracing::info!("hostrixd stopped");
     Ok(())
 }

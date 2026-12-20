@@ -53,6 +53,16 @@ pub struct DatabaseSettings {
     pub encryption_key: Option<Secret<String>>,
     /// Mebibytes of pages kept in memory.
     pub cache_mb: u32,
+    /// Back the database up in `paths.data_dir/backups/database` (or `backup_dir`).
+    pub backup: bool,
+    /// Where the backup goes instead (another disk, a mounted volume).
+    pub backup_dir: Option<PathBuf>,
+    /// Minutes between two snapshots; the log is sent in between.
+    pub snapshot_every_minutes: u32,
+    /// Snapshots kept.
+    pub keep_snapshots: u32,
+    /// Refuse to start on an empty database when the backup holds nothing.
+    pub restore_required: bool,
 }
 
 impl Default for DatabaseSettings {
@@ -60,6 +70,11 @@ impl Default for DatabaseSettings {
         Self {
             encryption_key: None,
             cache_mb: 64,
+            backup: true,
+            backup_dir: None,
+            snapshot_every_minutes: 60,
+            keep_snapshots: 7,
+            restore_required: false,
         }
     }
 }
@@ -272,6 +287,16 @@ impl HostrixConfig {
         Ok(config)
     }
 
+    /// Where the database is backed up, `None` when it is not.
+    pub fn database_backup_dir(&self) -> Option<PathBuf> {
+        self.database.backup.then(|| {
+            self.database
+                .backup_dir
+                .clone()
+                .unwrap_or_else(|| self.paths.backups().join("database"))
+        })
+    }
+
     /// Reads a configuration from TOML text, without the environment, then validates.
     pub fn from_toml_str(text: &str) -> HostrixResult<Self> {
         let config = from_table(parse_table(text)?)?;
@@ -330,6 +355,23 @@ impl HostrixConfig {
                 "database.encryption_key is too short: 64 hex digits (openssl rand -hex 32) or a passphrase of 16 characters or more"
                     .into(),
             );
+        }
+        if self.database.snapshot_every_minutes == 0 {
+            out.push("database.snapshot_every_minutes must be at least 1".into());
+        }
+        if self.database.keep_snapshots == 0 {
+            out.push("database.keep_snapshots must be at least 1".into());
+        }
+        if let Some(dir) = &self.database.backup_dir
+            && !dir.is_absolute()
+        {
+            out.push(format!(
+                "database.backup_dir must be an absolute path (it is `{}`)",
+                dir.display()
+            ));
+        }
+        if self.database.restore_required && !self.database.backup {
+            out.push("database.restore_required needs database.backup".into());
         }
         if self.builds.max_parallel == 0 {
             out.push("builds.max_parallel must be at least 1".into());
@@ -502,6 +544,38 @@ mod tests {
             HostrixConfig::load_with(None, &vars(&[("HOSTRIX_API_LISTEN", "x")])).unwrap_err();
         assert!(err.to_string().contains("unknown field"), "{err}");
         assert!(HostrixConfig::load_with(Some(Path::new("/nope.toml")), &vars(&[])).is_err());
+    }
+
+    #[test]
+    fn the_backup_goes_to_the_data_dir_or_elsewhere() {
+        let config = HostrixConfig::default();
+        assert_eq!(
+            config.database_backup_dir(),
+            Some(config.paths.data_dir.join("backups/database"))
+        );
+        let config =
+            HostrixConfig::from_toml_str("[database]\nbackup_dir = \"/mnt/backup/hostrix\"")
+                .unwrap();
+        assert_eq!(
+            config.database_backup_dir(),
+            Some(PathBuf::from("/mnt/backup/hostrix"))
+        );
+        let config = HostrixConfig::from_toml_str("[database]\nbackup = false").unwrap();
+        assert_eq!(config.database_backup_dir(), None);
+        let err = HostrixConfig::from_toml_str(
+            "[database]\nbackup = false\nrestore_required = true\nkeep_snapshots = 0\nsnapshot_every_minutes = 0\nbackup_dir = \"rel\"",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("4 problem(s)"), "{err}");
+        for part in [
+            "restore_required needs",
+            "keep_snapshots",
+            "snapshot_every_minutes",
+            "backup_dir must be",
+        ] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
     }
 
     #[test]

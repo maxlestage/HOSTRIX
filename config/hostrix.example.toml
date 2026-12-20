@@ -37,6 +37,15 @@ format = "text"
 # HOSTRIX_DATABASE__ENCRYPTION_KEY (openssl rand -hex 32).
 # encryption_key = "…"
 cache_mb = 64
+# Snapshots of the database and its log, encrypted with its key, in
+# <data_dir>/backups/database (or backup_dir, better on another disk). An empty
+# database directory is restored from there at startup.
+backup = true
+# backup_dir = "/mnt/backup/hostrix"
+snapshot_every_minutes = 60
+keep_snapshots = 7
+# Refuse to start on an empty database when the backup holds nothing.
+restore_required = false
 
 [github]
 # The GitHub App HOSTRIX acts as (all three together).
