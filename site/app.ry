@@ -55,8 +55,8 @@ textes.langues.fold(app("HOSTRIX") _routes)
     name: "HOSTRIX — Deploy. Run. Manage. Recover."
     short_name: "HOSTRIX"
     description: textes.textes("fr").description
-    theme_color: "#07070f"
-    background_color: "#07070f"
+    theme_color: "#050b08"
+    background_color: "#050b08"
     start_url: "/"
     lang: "fr"
     categories: ["developer" "productivity" "utilities"]

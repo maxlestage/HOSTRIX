@@ -128,7 +128,7 @@ fn document(lang actuel reglages contenu) = do
     image: textes.site_url + "/static/img/og.png"
     site_name: "HOSTRIX"
     locale: t.locale
-    theme_color: "#07070f"
+    theme_color: "#050b08"
     icon: "/static/img/icon.svg"
     alternates: {fr: textes.site_url + textes.lien("fr" actuel) en: textes.site_url + textes.lien("en" actuel) es: textes.site_url + textes.lien("es" actuel) "x-default": textes.site_url + textes.lien("fr" actuel)}
     css: ["/static/css/site.css"]
