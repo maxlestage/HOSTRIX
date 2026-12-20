@@ -951,7 +951,7 @@ mod dotnet {
 #[test]
 fn each_detector_keeps_to_its_own_files() {
     let (_tmp, dir) = project("readme", &[("README.md", "# hello")]);
-    let detectors: [&dyn Detector; 8] = [
+    let detectors: [&dyn Detector; 11] = [
         &RustDetector,
         &NodeDetector,
         &PythonDetector,
@@ -960,8 +960,189 @@ fn each_detector_keeps_to_its_own_files() {
         &RubyDetector,
         &JavaDetector,
         &DotnetDetector,
+        &RythmeDetector,
+        &DockerDetector,
+        &StaticDetector,
     ];
     for (n, detector) in detectors.into_iter().enumerate() {
         assert!(detector.detect(&dir).unwrap().is_none(), "detector {n}");
+    }
+}
+
+mod rythme {
+    use super::*;
+
+    fn rythme(dir: &Path) -> Finding {
+        crate::rythme::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_facile_application() {
+        let (_tmp, dir) = project(
+            "site",
+            &[
+                (
+                    "app.ry",
+                    "app() |> health() |> on_get(\"/\" fn(req) = \"hi\")\n",
+                ),
+                ("pages.ry", ""),
+                (
+                    "rythme.toml",
+                    "[project]\nname = \"site\"\n[dependencies]\ncouleurs = \"1\"\n",
+                ),
+            ],
+        );
+        let found = rythme(&dir);
+        assert_eq!(found.detection.stack, Stack::Rythme);
+        assert_eq!(found.detection.framework.as_deref(), Some("facile"));
+        assert_eq!(found.detection.confidence, 95);
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("rythme install && facile check")
+        );
+        assert_eq!(found.hints.run.as_deref(), Some("facile serve"));
+        assert_eq!(found.hints.health.as_deref(), Some("/health"));
+    }
+
+    #[test]
+    fn the_presentation_site_of_hostrix_is_a_facile_application() {
+        let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site");
+        let found = rythme(&site);
+        assert_eq!(found.detection.framework.as_deref(), Some("facile"));
+        assert_eq!(found.hints.run.as_deref(), Some("facile serve"));
+    }
+
+    #[test]
+    fn rythme_programs() {
+        let (_tmp, dir) = project(
+            "tool",
+            &[
+                ("rythme.toml", "[project]\nname = \"tool\"\n"),
+                ("src/main.ry", ""),
+            ],
+        );
+        let found = rythme(&dir);
+        assert_eq!(found.detection.framework, None);
+        assert_eq!(found.hints.build.as_deref(), Some("rythme check"));
+        assert_eq!(found.hints.run.as_deref(), Some("rythme run"));
+
+        let (_tmp, dir) = project("bot", &[("bot.ry", "print(1)\n")]);
+        assert_eq!(rythme(&dir).hints.run.as_deref(), Some("rythme bot.ry"));
+
+        let (_tmp, dir) = project("many", &[("a.ry", ""), ("b.ry", "")]);
+        let found = rythme(&dir);
+        assert_eq!(found.hints.run, None);
+        assert_eq!(found.detection.confidence, 50);
+    }
+}
+
+mod docker {
+    use super::*;
+
+    #[test]
+    fn the_port_and_health_check_of_the_last_stage() {
+        let (_tmp, dir) = project(
+            "app",
+            &[(
+                "Dockerfile",
+                "# build\nFROM rust:1.100 AS build\nEXPOSE 9999\nRUN cargo build --release\n\nFROM debian:trixie-slim\nEXPOSE 8080/tcp 9090\nHEALTHCHECK --interval=30s CMD curl -f \\\n    http://localhost:8080/healthz || exit 1\nCMD [\"/app\"]\n",
+            )],
+        );
+        let found = crate::docker::detect(&dir).unwrap().unwrap();
+        assert_eq!(found.detection.stack, Stack::Docker);
+        assert_eq!(found.hints.port, Some(8080));
+        assert_eq!(found.hints.health.as_deref(), Some("/healthz"));
+        assert!(
+            found
+                .detection
+                .reasons
+                .contains(&"2 stages, the last one from debian:trixie-slim".to_owned())
+        );
+        assert_eq!(found.detection.confidence, 90);
+    }
+
+    #[test]
+    fn a_containerfile_counts_too() {
+        let (_tmp, dir) = project("app", &[("Containerfile", "FROM alpine:3.22\n")]);
+        let found = crate::docker::detect(&dir).unwrap().unwrap();
+        assert_eq!(found.hints.port, None);
+        assert_eq!(found.detection.reasons[0], "Containerfile");
+        let (_tmp, dir) = project("empty", &[("Dockerfile", "# nothing\n")]);
+        assert_eq!(
+            crate::docker::detect(&dir)
+                .unwrap()
+                .unwrap()
+                .detection
+                .confidence,
+            40
+        );
+    }
+}
+
+mod static_site {
+    use super::*;
+
+    fn site(dir: &Path) -> Option<Finding> {
+        crate::static_site::detect(dir).unwrap()
+    }
+
+    #[test]
+    fn plain_files_are_served_as_they_are() {
+        let (_tmp, dir) = project("page", &[("index.html", "<h1>hi</h1>"), ("style.css", "")]);
+        let found = site(&dir).unwrap();
+        assert_eq!(found.detection.stack, Stack::Static);
+        assert_eq!(found.hints.output.as_deref(), Some("."));
+        assert_eq!(found.hints.build, None);
+        assert_eq!(found.hints.run, None);
+
+        let (_tmp, dir) = project("built", &[("public/index.html", "")]);
+        assert_eq!(site(&dir).unwrap().hints.output.as_deref(), Some("public"));
+        let (_tmp, dir) = project("nothing", &[("notes.txt", "")]);
+        assert!(site(&dir).is_none());
+    }
+
+    #[test]
+    fn generators_build_first() {
+        /// Files, generator, build command, output directory.
+        type Case<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str, &'a str);
+        let cases: [Case; 4] = [
+            (
+                &[("hugo.toml", "baseURL = '/'")],
+                "hugo",
+                "hugo --minify",
+                "public",
+            ),
+            (
+                &[
+                    ("config.toml", "base_url = \"https://x\"\n"),
+                    ("templates/index.html", ""),
+                ],
+                "zola",
+                "zola build",
+                "public",
+            ),
+            (
+                &[("mkdocs.yml", "site_name: Docs\n")],
+                "mkdocs",
+                "pip install mkdocs && mkdocs build",
+                "site",
+            ),
+            (
+                &[
+                    ("_config.yml", "title: Blog\n"),
+                    ("Gemfile", "gem 'jekyll'\n"),
+                ],
+                "jekyll",
+                "bundle install && bundle exec jekyll build",
+                "_site",
+            ),
+        ];
+        for (files, name, build, output) in cases {
+            let (_tmp, dir) = project("docs", files);
+            let found = site(&dir).unwrap();
+            assert_eq!(found.detection.framework.as_deref(), Some(name));
+            assert_eq!(found.hints.build.as_deref(), Some(build), "{name}");
+            assert_eq!(found.hints.output.as_deref(), Some(output), "{name}");
+        }
     }
 }

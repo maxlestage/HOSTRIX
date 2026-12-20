@@ -15,7 +15,10 @@
 //! - [`php`]: Composer, Laravel, Symfony;
 //! - [`ruby`]: Bundler, Rails, Rack;
 //! - [`java`]: Maven, Gradle, Spring Boot, Quarkus, Micronaut;
-//! - [`dotnet`]: `.csproj`, ASP.NET Core.
+//! - [`dotnet`]: `.csproj`, ASP.NET Core;
+//! - [`rythme`]: Facile applications and Rythme programs;
+//! - [`docker`]: a `Dockerfile`, its port and health check;
+//! - [`static_site`]: plain files, Hugo, Zola, Jekyll, MkDocs.
 
 use std::path::Path;
 
@@ -24,6 +27,7 @@ use hostrix_core::ports::Detector;
 use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
+pub mod docker;
 pub mod dotnet;
 pub mod go;
 pub mod java;
@@ -32,6 +36,8 @@ pub mod php;
 pub mod python;
 pub mod ruby;
 pub mod rust;
+pub mod rythme;
+pub mod static_site;
 
 /// How to build and run what was detected.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +50,8 @@ pub struct Hints {
     pub output: Option<String>,
     /// The port the application listens on, when it is fixed.
     pub port: Option<u16>,
+    /// The HTTP path that answers when the application is well.
+    pub health: Option<String>,
     /// The version of the runtime or toolchain the project asks for.
     pub runtime_version: Option<String>,
 }
@@ -120,6 +128,9 @@ detectors! {
     RubyDetector => ruby, "Ruby";
     JavaDetector => java, "Java";
     DotnetDetector => dotnet, ".NET";
+    RythmeDetector => rythme, "Rythme and Facile";
+    DockerDetector => docker, "Dockerfile";
+    StaticDetector => static_site, "static site";
 }
 
 #[cfg(test)]
