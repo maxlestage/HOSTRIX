@@ -156,6 +156,9 @@ impl Runtime for NativeRuntime {
                 .append(true)
                 .open(self.log_file(spec.instance))?,
         ));
+        if !spec.volumes.is_empty() {
+            logs.line("volumes apply to containers only: this native instance has none");
+        }
         let mut child = tokio::process::Command::new("sh");
         child
             .arg("-c")

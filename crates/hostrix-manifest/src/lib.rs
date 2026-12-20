@@ -23,6 +23,7 @@
 //! port = 8080
 //! instances = 2
 //! memory_mib = 512
+//! volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
 //!
 //! [health]
 //! path = "/health"
@@ -126,6 +127,9 @@ pub struct RunSection {
     pub memory_mib: Option<u32>,
     /// Thousandths of a CPU for an instance (1000 = one CPU).
     pub cpu_millis: Option<u32>,
+    /// Persistent volumes: their name and where they are mounted
+    /// (containers).
+    pub volumes: BTreeMap<String, String>,
 }
 
 /// `[health]`.
@@ -286,6 +290,27 @@ impl Manifest {
             if !valid {
                 out.push(format!(
                     "deploy.branch ({branch:?}) is not a valid branch name"
+                ));
+            }
+        }
+        for (name, path) in &self.run.volumes {
+            let valid_name = !name.is_empty()
+                && name.len() <= 32
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+            if !valid_name {
+                out.push(format!(
+                    "run.volumes.{name} is not a volume name (lowercase letters, digits, - and _)"
+                ));
+            }
+            let valid_path = path.starts_with('/')
+                && path != "/"
+                && !path.split('/').any(|part| part == "..")
+                && !path.contains(':');
+            if !valid_path {
+                out.push(format!(
+                    "run.volumes.{name} ({path:?}) must be an absolute path inside the container"
                 ));
             }
         }

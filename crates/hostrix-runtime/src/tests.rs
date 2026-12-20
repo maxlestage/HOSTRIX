@@ -36,6 +36,7 @@ fn spec(app: AppId, port: u16, mode: ExecutionMode) -> InstanceSpec {
         port,
         env: BTreeMap::new(),
         limits: ResourceLimits::default(),
+        volumes: Vec::new(),
     }
 }
 

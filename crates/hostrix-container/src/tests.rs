@@ -26,6 +26,7 @@ fn spec(image: &str, port: u16) -> InstanceSpec {
         port,
         env: BTreeMap::from([("GREETING".to_owned(), "bonjour".to_owned())]),
         limits: ResourceLimits::default(),
+        volumes: Vec::new(),
     }
 }
 
@@ -616,4 +617,98 @@ mod images {
             self.0.lock().unwrap().push(line.to_owned());
         }
     }
+}
+
+#[tokio::test]
+async fn limits_volumes_and_a_non_root_user() {
+    use hostrix_core::model::VolumeMount;
+    let engine = MemoryEngine::new();
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    let mut spec = spec("app:3", 41063);
+    spec.limits = ResourceLimits {
+        cpu_millis: Some(500),
+        memory_mib: Some(256),
+        timeout_secs: None,
+    };
+    spec.volumes = vec![VolumeMount {
+        name: "data".into(),
+        path: "/var/lib/data".into(),
+    }];
+    let id = runtime
+        .start(&spec, &NullLogs)
+        .await
+        .unwrap()
+        .handle
+        .unwrap();
+    let created = engine.spec_of(&id).unwrap();
+    assert_eq!(created.user.as_deref(), Some(DEFAULT_USER));
+    assert_eq!(
+        (created.memory_mib, created.cpu_millis, created.pids),
+        (Some(256), Some(500), Some(DEFAULT_PIDS))
+    );
+    assert_eq!(
+        created.volumes,
+        [(volume_name(spec.app, "data"), "/var/lib/data".to_owned())]
+    );
+    assert!(created.hardened);
+
+    // A redeployment mounts the same volume: the data stays.
+    runtime.stop(spec.instance, 1).await.unwrap();
+    let next = InstanceSpec {
+        instance: InstanceId::new(),
+        ..spec.clone()
+    };
+    let id = runtime
+        .start(&next, &NullLogs)
+        .await
+        .unwrap()
+        .handle
+        .unwrap();
+    assert_eq!(
+        engine.spec_of(&id).unwrap().volumes[0].0,
+        volume_name(spec.app, "data")
+    );
+
+    // The image's own user, when asked.
+    let root =
+        ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default())).as_user(None);
+    let other = InstanceSpec {
+        instance: InstanceId::new(),
+        port: 41064,
+        ..spec.clone()
+    };
+    let id = root.start(&other, &NullLogs).await.unwrap().handle.unwrap();
+    assert_eq!(engine.spec_of(&id).unwrap().user, None);
+}
+
+#[tokio::test]
+async fn limits_reach_the_docker_api() {
+    use hostrix_core::model::VolumeMount;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let api = Arc::new(Mutex::new(Api::default()));
+    tokio::spawn(serve(listener, Arc::clone(&api)));
+    let engine = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
+    let runtime = ContainerRuntime::new(Arc::new(engine), Arc::new(ManualClock::default()));
+    let mut spec = spec("nginx:1.29", 41071);
+    spec.limits = ResourceLimits {
+        cpu_millis: Some(1500),
+        memory_mib: Some(512),
+        timeout_secs: None,
+    };
+    spec.volumes = vec![VolumeMount {
+        name: "uploads".into(),
+        path: "/srv/uploads".into(),
+    }];
+    runtime.start(&spec, &NullLogs).await.unwrap();
+    let created = api.lock().unwrap().created[0].clone();
+    let host = &created["HostConfig"];
+    assert_eq!(host["Memory"], 536_870_912_i64);
+    assert_eq!(host["MemorySwap"], 536_870_912_i64, "no swap");
+    assert_eq!(host["NanoCpus"], 1_500_000_000_i64);
+    assert_eq!(
+        host["Binds"],
+        json!([format!("{}:/srv/uploads", volume_name(spec.app, "uploads"))])
+    );
 }
