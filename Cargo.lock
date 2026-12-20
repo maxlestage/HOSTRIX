@@ -2461,7 +2461,24 @@ dependencies = [
 name = "hostrix-recovery"
 version = "0.1.0"
 dependencies = [
+ "hostrix-artifacts",
+ "hostrix-buildpacks",
+ "hostrix-container",
  "hostrix-core",
+ "hostrix-database",
+ "hostrix-dependency",
+ "hostrix-deploy",
+ "hostrix-events",
+ "hostrix-git",
+ "hostrix-native",
+ "hostrix-process",
+ "hostrix-repository",
+ "hostrix-runtime",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2644,6 +2661,7 @@ dependencies = [
  "hostrix-github",
  "hostrix-native",
  "hostrix-process",
+ "hostrix-recovery",
  "hostrix-repository",
  "hostrix-runtime",
  "hostrix-scheduler",

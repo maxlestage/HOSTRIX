@@ -549,6 +549,16 @@ impl BuildStore<'_> {
         Ok(build)
     }
 
+    /// The builds not finished (to fail them after a restart).
+    pub async fn unfinished(&self) -> HostrixResult<Vec<Build>> {
+        Build::query()
+            .filter(Build::STATUS.is_in([RunStatus::Queued, RunStatus::Running]))
+            .order_by(Build::CREATED_AT.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
     /// The last successful build of a commit, to reuse it.
     pub async fn succeeded_for(&self, app: AppId, commit: &str) -> HostrixResult<Option<Build>> {
         let commit = normalize_commit(commit)?;

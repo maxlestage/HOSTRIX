@@ -919,6 +919,56 @@ impl Deployer {
         self.conclude(tracker, result).await
     }
 
+    /// Starts the current release of `app` again, as it was frozen, when
+    /// none of its instances runs (after a restart of the server): the
+    /// steps of a rollback, triggered by the recovery. `None` when there is
+    /// nothing to do: no release yet, or instances already alive.
+    pub async fn restore(&self, app: AppId) -> HostrixResult<Option<Deployed>> {
+        let environment = self.stores.environments().production(app).await?;
+        let Some(current) = environment.current_release else {
+            return Ok(None);
+        };
+        if self
+            .instances
+            .of_app(app)
+            .iter()
+            .any(|i| is_alive(i.status.state))
+        {
+            return Ok(None);
+        }
+        let release = self.stores.releases().get(current).await?;
+        let frozen = ReleaseConfig::parse(&release.config).map_err(|error| {
+            HostrixError::Conflict(format!(
+                "v{} was made before configurations were frozen: deploy it again ({error})",
+                release.version
+            ))
+        })?;
+        let deployment = self
+            .stores
+            .deployments()
+            .create(environment.id, &frozen.commit, Trigger::Recovery, None)
+            .await?;
+        self.publish(
+            app,
+            EventKind::DeploymentQueued {
+                deployment: deployment.id,
+                commit: deployment.commit.clone(),
+            },
+        );
+        let mut tracker = Tracker {
+            deployer: self,
+            deployment: deployment.id,
+            app,
+            next: 0,
+            running: None,
+            records: Vec::new(),
+        };
+        let result = self
+            .go_back(&mut tracker, environment.id, &release, &frozen)
+            .await;
+        self.conclude(tracker, result).await.map(Some)
+    }
+
     async fn go_back(
         &self,
         t: &mut Tracker<'_>,
@@ -937,7 +987,7 @@ impl Deployer {
         for _ in 2..=9 {
             t.begin().await?;
             t.skip(format!(
-                "going back to v{}: nothing to build",
+                "v{} starts again: nothing to build",
                 release.version
             ));
         }
