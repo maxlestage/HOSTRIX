@@ -2575,6 +2575,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -2585,7 +2586,18 @@ dependencies = [
 name = "hostrix-proxy-ha"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "hostrix-config",
  "hostrix-core",
+ "hostrix-proxy",
+ "hostrix-ssl",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2807,6 +2819,7 @@ dependencies = [
  "hostrix-network",
  "hostrix-process",
  "hostrix-proxy",
+ "hostrix-proxy-ha",
  "hostrix-recovery",
  "hostrix-repository",
  "hostrix-runtime",

@@ -36,6 +36,7 @@ hostrix-runtime = { workspace = true }
 hostrix-scheduler = { workspace = true }
 hostrix-ssl = { workspace = true }
 hostrix-proxy = { workspace = true }
+hostrix-proxy-ha = { workspace = true }
 hostrix-recovery = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-supervisor = { workspace = true }

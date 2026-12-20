@@ -125,7 +125,8 @@ impl Default for Limits {
 pub struct HttpProxy {
     routes: Routes,
     client: Client<HttpConnector, Body>,
-    limits: Limits,
+    limits: Arc<std::sync::RwLock<Limits>>,
+    slots: Arc<Slots>,
     https: bool,
     requests: Arc<AtomicU64>,
     challenges: Option<Challenges>,
@@ -135,7 +136,7 @@ impl std::fmt::Debug for HttpProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpProxy")
             .field("routes", &self.routes)
-            .field("limits", &self.limits)
+            .field("limits", &self.limits())
             .field("https", &self.https)
             .finish_non_exhaustive()
     }
@@ -259,7 +260,8 @@ impl HttpProxy {
         HttpProxy {
             routes: Routes::default(),
             client,
-            limits,
+            slots: Arc::new(Slots::new(limits.max_connections)),
+            limits: Arc::new(std::sync::RwLock::new(limits)),
             https: false,
             requests: Arc::default(),
             challenges: None,
@@ -273,9 +275,23 @@ impl HttpProxy {
         self
     }
 
-    /// Its limits.
-    pub fn limits(&self) -> &Limits {
-        &self.limits
+    /// Its limits, as they are now.
+    pub fn limits(&self) -> Limits {
+        *self
+            .limits
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Applies `limits` from the next request (and connection) on: the
+    /// connections and requests under way are not touched.
+    pub fn reload(&self, limits: Limits) {
+        self.slots.resize(limits.max_connections);
+        *self
+            .limits
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
+        tracing::info!(?limits, "proxy limits reloaded");
     }
 
     /// The routes.
@@ -298,6 +314,7 @@ impl HttpProxy {
     }
 
     async fn forward(&self, mut request: Request<Body>, peer: SocketAddr) -> Response<Body> {
+        let limits = self.limits();
         if let Some(challenges) = &self.challenges
             && let Some(token) = request.uri().path().strip_prefix(ACME_CHALLENGE)
             && let Some(answer) = challenges.answer(token)
@@ -352,7 +369,7 @@ impl HttpProxy {
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
-        if declared.is_some_and(|n| n > self.limits.max_body) {
+        if declared.is_some_and(|n| n > limits.max_body) {
             return page(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "the request body is too large",
@@ -408,7 +425,7 @@ impl HttpProxy {
         }
         let retryable = request.body().is_end_stream();
         let (parts, body) = request.into_parts();
-        let max_body = usize::try_from(self.limits.max_body).unwrap_or(usize::MAX);
+        let max_body = usize::try_from(limits.max_body).unwrap_or(usize::MAX);
         let mut body = Some(Limited::new(body, max_body).boxed());
         let mut last = page(StatusCode::BAD_GATEWAY, "the application cannot be reached");
         for upstream in upstreams {
@@ -420,8 +437,7 @@ impl HttpProxy {
             *attempt.uri_mut() = uri;
             *attempt.version_mut() = parts.version;
             *attempt.headers_mut() = parts.headers.clone();
-            match tokio::time::timeout(self.limits.upstream_timeout, self.client.request(attempt))
-                .await
+            match tokio::time::timeout(limits.upstream_timeout, self.client.request(attempt)).await
             {
                 Ok(Ok(response)) => {
                     let response = match (client_upgrade, upgrade.as_ref()) {
@@ -484,7 +500,7 @@ impl HttpProxy {
                 .get(header::CACHE_CONTROL)
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.to_ascii_lowercase().contains("no-transform"))
-            && size.is_none_or(|n| n >= self.limits.compress_from);
+            && size.is_none_or(|n| n >= self.limits().compress_from);
         if !compress {
             return Response::from_parts(parts, body.map_err(BoxError::from).boxed());
         }
@@ -545,14 +561,8 @@ impl HttpProxy {
         mut stop: tokio::sync::watch::Receiver<bool>,
         grace: Duration,
     ) {
-        let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
-        builder
-            .http1()
-            .timer(TokioTimer::new())
-            .header_read_timeout(self.limits.header_timeout);
-        builder.http2().timer(TokioTimer::new());
         let graceful = hyper_util::server::graceful::GracefulShutdown::new();
-        let slots = Arc::new(Semaphore::new(self.limits.max_connections));
+        let slots = Arc::clone(&self.slots.semaphore);
         loop {
             // A free slot first: past the limit, clients wait to connect.
             let slot = tokio::select! {
@@ -576,7 +586,14 @@ impl HttpProxy {
             };
             let _ = stream.set_nodelay(true);
             let proxy = self.clone();
-            let builder = builder.clone();
+            // The limits of now, for this connection.
+            let header_timeout = proxy.limits().header_timeout;
+            let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+            builder
+                .http1()
+                .timer(TokioTimer::new())
+                .header_read_timeout(header_timeout);
+            builder.http2().timer(TokioTimer::new());
             let watcher = graceful.watcher();
             let tls = tls.clone();
             tokio::spawn(async move {
@@ -584,11 +601,8 @@ impl HttpProxy {
                     None => proxy.connection(&builder, watcher, stream, peer).await,
                     Some(acceptor) => {
                         // The handshake within the time given to headers.
-                        let handshake = tokio::time::timeout(
-                            proxy.limits.header_timeout,
-                            acceptor.accept(stream),
-                        )
-                        .await;
+                        let handshake =
+                            tokio::time::timeout(header_timeout, acceptor.accept(stream)).await;
                         match handshake {
                             Ok(Ok(stream)) => {
                                 proxy.connection(&builder, watcher, stream, peer).await
@@ -627,6 +641,65 @@ impl HttpProxy {
             tracing::debug!(%error, "connection ended");
         }
     }
+}
+
+/// The connections allowed at once, resizable while serving.
+struct Slots {
+    semaphore: Arc<Semaphore>,
+    max: std::sync::Mutex<usize>,
+}
+
+impl Slots {
+    fn new(max: usize) -> Self {
+        Slots {
+            semaphore: Arc::new(Semaphore::new(max)),
+            max: std::sync::Mutex::new(max),
+        }
+    }
+
+    /// Allows `max` connections: more at once, or fewer as the ones under
+    /// way end (none is closed for it).
+    fn resize(&self, max: usize) {
+        let mut current = self
+            .max
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if max > *current {
+            self.semaphore.add_permits(max - *current);
+        } else if max < *current {
+            let fewer = u32::try_from(*current - max).unwrap_or(u32::MAX);
+            let semaphore = Arc::clone(&self.semaphore);
+            tokio::spawn(async move {
+                if let Ok(permits) = semaphore.acquire_many_owned(fewer).await {
+                    permits.forget();
+                }
+            });
+        }
+        *current = max;
+    }
+}
+
+/// A listener on `addr` that another process can share (SO_REUSEPORT):
+/// the next `hostrixd` listens on the port while the one before finishes
+/// its connections, and no client is refused in between.
+pub fn listen(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let domain = if addr.is_ipv6() {
+        socket2::Domain::IPV6
+    } else {
+        socket2::Domain::IPV4
+    };
+    let socket = socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
+    socket.set_reuse_address(true)?;
+    #[cfg(unix)]
+    socket.set_reuse_port(true)?;
+    if addr.is_ipv6() {
+        // The IPv6 socket takes IPv4 too.
+        let _ = socket.set_only_v6(false);
+    }
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(1024)?;
+    TcpListener::from_std(socket.into())
 }
 
 fn with_request_id(mut response: Response<Body>, id: Option<HeaderValue>) -> Response<Body> {

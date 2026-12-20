@@ -26,6 +26,12 @@ https_port = 443
 # The ports given to the applications, one per instance.
 app_port_start = 41000
 app_port_end = 41999
+# The limits of the proxy; `kill -HUP` applies a change without closing a
+# connection.
+max_body_mib = 100
+max_connections = 10000
+header_timeout_secs = 10
+upstream_timeout_secs = 60
 
 [builds]
 max_parallel = 2

@@ -125,7 +125,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config)) {
+    match runtime.block_on(run(config, path)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "hostrixd stopped on an error");
@@ -401,11 +401,12 @@ fn deployer(
 }
 
 /// A listener on `port` of every address: IPv6 (and IPv4 with it), or IPv4
-/// alone.
+/// alone; shared with the next `hostrixd`, which takes it over without a
+/// client refused.
 async fn bind_any(port: u16) -> std::io::Result<tokio::net::TcpListener> {
-    match tokio::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, port)).await {
+    match hostrix_proxy::listen((std::net::Ipv6Addr::UNSPECIFIED, port).into()) {
         Ok(listener) => Ok(listener),
-        Err(_) => tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await,
+        Err(_) => hostrix_proxy::listen((std::net::Ipv4Addr::UNSPECIFIED, port).into()),
     }
 }
 
@@ -437,7 +438,7 @@ fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Optio
     Ok(Some(app))
 }
 
-async fn run(config: HostrixConfig) -> HostrixResult<()> {
+async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResult<()> {
     let paths = &config.paths;
     for dir in [
         paths.data_dir.clone(),
@@ -555,7 +556,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     });
     // The reverse proxy in front of the applications, on the HTTP port,
     // and on the HTTPS port once there are certificates.
-    let mut proxy = hostrix_proxy::HttpProxy::new();
+    let mut proxy = hostrix_proxy::HttpProxy::with_limits(hostrix_proxy_ha::limits(&config.proxy));
     let grace = std::time::Duration::from_secs(10);
     let mut proxying = Vec::new();
     if let Some(certificates) = &certificates {
@@ -631,7 +632,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     });
     // The domains of the applications that go live get their certificates;
     // they are renewed every day.
-    let certifying = certificates.map(|certificates| {
+    let certifying = certificates.clone().map(|certificates| {
         certify::Certifier {
             certificates,
             stores: stores.clone(),
@@ -645,6 +646,46 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
             stopped.clone(),
         )
     });
+    // SIGHUP: the configuration of the proxy is read again and applied
+    // without closing a connection, the certificates and routes with it.
+    #[cfg(unix)]
+    {
+        let mut reloader = hostrix_proxy_ha::Reloader::new(
+            config_file.as_deref(),
+            config.proxy.clone(),
+            proxy.clone(),
+            certificates.clone(),
+        );
+        let deployer = deployer.clone();
+        let stores = stores.clone();
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
+            Ok(mut hangups) => {
+                tokio::spawn(async move {
+                    while hangups.recv().await.is_some() {
+                        match reloader.reload() {
+                            Ok(reloaded) => tracing::info!(
+                                certificates = reloaded.certificates,
+                                restart_needed = reloaded.needs_restart.join(", "),
+                                "configuration reloaded"
+                            ),
+                            Err(error) => {
+                                tracing::error!(%error, "configuration not reloaded: the running one stays");
+                                continue;
+                            }
+                        }
+                        for app in stores.apps().list().await.unwrap_or_default() {
+                            if let Err(error) = deployer.reroute(app.id).await {
+                                tracing::warn!(app = %app.name, %error, "routes not reloaded");
+                            }
+                        }
+                    }
+                });
+            }
+            Err(error) => tracing::warn!(%error, "SIGHUP not listened to"),
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = &config_file;
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;
     if config.github.is_configured() {

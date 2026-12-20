@@ -301,3 +301,66 @@ fn creates_the_owner_once_with_a_password_from_the_input() {
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("only once"));
 }
+
+#[cfg(unix)]
+#[test]
+fn sighup_reloads_the_proxy_without_stopping() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hostrix.toml");
+    let config = |max_body: u32| {
+        format!(
+            "[paths]\ndata_dir = \"{}\"\n[api]\nlisten = \"127.0.0.1:0\"\n[log]\nformat = \"json\"\n[proxy]\nhttp_port = 43212\nmax_body_mib = {max_body}\n",
+            dir.path().display()
+        )
+    };
+    std::fs::write(&file, config(100)).unwrap();
+    let mut child = hostrixd()
+        .arg("--config")
+        .arg(&file)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut wait_for = |text: &str| {
+        for line in lines.by_ref() {
+            let line = line.unwrap();
+            if line.contains(text) {
+                return line;
+            }
+        }
+        panic!("hostrixd never said {text:?}");
+    };
+    wait_for("hostrixd is ready");
+    let hup = || {
+        assert!(
+            Command::new("kill")
+                .args(["-HUP", &child.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+
+    std::fs::write(&file, config(5)).unwrap();
+    hup();
+    let reloaded = wait_for("proxy limits reloaded");
+    assert!(reloaded.contains("max_body: 5242880"), "{reloaded}");
+    wait_for("configuration reloaded");
+
+    // A mistake is refused; hostrixd keeps running on what it had.
+    std::fs::write(&file, config(0)).unwrap();
+    hup();
+    let refused = wait_for("configuration not reloaded");
+    assert!(refused.contains("max_body_mib"), "{refused}");
+    assert!(child.try_wait().unwrap().is_none(), "still running");
+
+    let _ = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(10), "did not stop");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
