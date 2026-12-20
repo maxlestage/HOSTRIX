@@ -412,6 +412,46 @@ fn deployer(
     })
 }
 
+/// The backups of the server: snapshots (containers paused while their
+/// volumes are archived), encrypted, sent to the folder and the bucket
+/// configured.
+fn backups(
+    config: &HostrixConfig,
+    storage: hostrix_storage::Storage,
+    deployer: &hostrix_deploy::Deployer,
+    events: &Arc<EventBus>,
+    clock: &SharedClock,
+) -> HostrixResult<hostrix_backup::Backups> {
+    let data = &config.paths.data_dir;
+    let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
+        Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
+        None => Arc::new(hostrix_snapshot::NoFreezer),
+    };
+    let mut targets: Vec<Arc<dyn hostrix_backup::BackupTarget>> = Vec::new();
+    if let Some(dir) = &config.backups.dir {
+        targets.push(Arc::new(hostrix_backup::DirectoryTarget::new(dir)));
+    }
+    if let Some(s3) = &config.backups.s3 {
+        targets.push(Arc::new(hostrix_backup::S3Target::new(
+            &s3.endpoint,
+            &s3.bucket,
+            &s3.prefix,
+            &s3.region,
+            &s3.access_key_id,
+            s3.secret_access_key.clone(),
+        )?));
+    }
+    Ok(hostrix_backup::Backups::new(
+        hostrix_snapshot::Snapshots::new(data.join("snapshots"), storage, freezer),
+        targets,
+        hostrix_backup::BackupKey::load_or_create(&data.join("secrets/backup.key"))?,
+        data.join("backups/work"),
+        usize::try_from(config.backups.keep).unwrap_or(7),
+        events.clone(),
+        Arc::clone(clock),
+    ))
+}
+
 /// Checks the volumes against their quota every ten minutes (an alert
 /// when an application nears or passes it), and deletes the volumes of the
 /// applications deleted.
@@ -694,6 +734,15 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
             storage: storage.clone(),
         },
     )?;
+    // The backups of the whole server, when a destination is configured.
+    if config.backups.is_configured() {
+        let backups = backups(&config, storage.clone(), &deployer, &events, &clock)?;
+        tokio::spawn(backups.run_every(
+            Arc::clone(&database),
+            std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600),
+            stopped.clone(),
+        ));
+    }
     // Volumes over their quota are said; those of a deleted application go.
     tokio::spawn(watch_storage(
         storage.clone(),

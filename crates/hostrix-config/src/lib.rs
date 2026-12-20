@@ -44,6 +44,8 @@ pub struct HostrixConfig {
     pub network: NetworkSettings,
     /// The persistent volumes of the applications.
     pub storage: StorageSettings,
+    /// The backups of the whole server (database and volumes).
+    pub backups: BackupsSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The journal.
@@ -253,6 +255,63 @@ impl Default for Deployments {
             auto_rollback: true,
         }
     }
+}
+
+/// The backups of the server: snapshots packed, encrypted with the key in
+/// `paths.data_dir/secrets/backup.key`, sent to a folder and/or a bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BackupsSettings {
+    /// Hours between two backups.
+    pub every_hours: u32,
+    /// How many backups each destination keeps.
+    pub keep: u32,
+    /// A folder they are sent to (another disk, a mounted share).
+    pub dir: Option<PathBuf>,
+    /// An S3-compatible bucket they are sent to (Cloudflare R2).
+    pub s3: Option<S3Settings>,
+}
+
+impl Default for BackupsSettings {
+    fn default() -> Self {
+        Self {
+            every_hours: 24,
+            keep: 7,
+            dir: None,
+            s3: None,
+        }
+    }
+}
+
+impl BackupsSettings {
+    /// Whether any destination is configured.
+    pub fn is_configured(&self) -> bool {
+        self.dir.is_some() || self.s3.is_some()
+    }
+}
+
+/// An S3-compatible bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct S3Settings {
+    /// Its address (`https://<account>.r2.cloudflarestorage.com` for R2).
+    pub endpoint: String,
+    /// The bucket.
+    pub bucket: String,
+    /// A folder in it.
+    #[serde(default)]
+    pub prefix: String,
+    /// Its region (`auto` for R2).
+    #[serde(default = "auto_region")]
+    pub region: String,
+    /// The id of the access key.
+    pub access_key_id: String,
+    /// The secret of the access key.
+    pub secret_access_key: Secret<String>,
+}
+
+fn auto_region() -> String {
+    "auto".to_owned()
 }
 
 /// The persistent volumes, in `paths.data_dir/volumes`.
@@ -476,6 +535,29 @@ impl HostrixConfig {
             if value == 0 {
                 out.push(format!("{name} must be at least 1"));
             }
+        }
+        let b = &self.backups;
+        if b.every_hours == 0 {
+            out.push("backups.every_hours must be at least 1".into());
+        }
+        if b.keep == 0 {
+            out.push("backups.keep must be at least 1".into());
+        }
+        if let Some(dir) = &b.dir
+            && !dir.is_absolute()
+        {
+            out.push(format!(
+                "backups.dir must be an absolute path (it is `{}`)",
+                dir.display()
+            ));
+        }
+        if let Some(s3) = &b.s3
+            && !(s3.endpoint.starts_with("https://") || s3.endpoint.starts_with("http://"))
+        {
+            out.push(format!(
+                "backups.s3.endpoint must be an http(s) address (it is `{}`)",
+                s3.endpoint
+            ));
         }
         if self.storage.volume_quota_mib == 0 {
             out.push("storage.volume_quota_mib must be at least 1".into());
@@ -788,6 +870,25 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("domains.base is not a domain name"), "{err}");
+    }
+
+    #[test]
+    fn the_backups_are_checked() {
+        let config = HostrixConfig::default();
+        assert!(!config.backups.is_configured());
+        let config = HostrixConfig::from_toml_str(
+            "[backups]\ndir = \"/mnt/disk2/hostrix\"\n[backups.s3]\nendpoint = \"https://acc.r2.cloudflarestorage.com\"\nbucket = \"backups\"\naccess_key_id = \"id\"\nsecret_access_key = \"secret\"",
+        )
+        .unwrap();
+        assert!(config.backups.is_configured());
+        assert_eq!(config.backups.s3.as_ref().unwrap().region, "auto");
+        assert!(!format!("{config:?}").contains("\"secret\""));
+        let err = HostrixConfig::from_toml_str(
+            "[backups]\nevery_hours = 0\nkeep = 0\ndir = \"rel\"\n[backups.s3]\nendpoint = \"r2\"\nbucket = \"b\"\naccess_key_id = \"i\"\nsecret_access_key = \"s\"",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("4 problem(s)"), "{err}");
     }
 
     #[test]
