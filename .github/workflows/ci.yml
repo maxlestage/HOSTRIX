@@ -9,7 +9,8 @@
 #   console error); then the static export for GitHub Pages, through Chromium too;
 # - merge: when the Rust and the site are green, any branch other than master is
 #   merged into master automatically; a push made by a workflow starts no other
-#   workflow, so the merge then starts this workflow on master (workflow_dispatch);
+#   workflow, so when the site changed the merge then starts this workflow on
+#   master (workflow_dispatch), which publishes it;
 # - pages: master is published on GitHub Pages (actions/deploy-pages).
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
@@ -175,11 +176,17 @@ jobs:
             echo "$BRANCH is already in master."
           else
             git fetch origin "$SHA"
+            before=$(git rev-parse HEAD)
             git merge --no-ff --no-edit "$SHA" -m "Merge branch '$BRANCH' into master (auto-merge)"
             git push origin HEAD:master
             echo "::notice title=Auto-merge::$BRANCH merged into master"
-            # Publishes master: a workflow started by workflow_dispatch does run.
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=master
+            # Publishes the site when it changed: a workflow started by
+            # workflow_dispatch does run (a push made here would not).
+            if git diff --quiet "$before" HEAD -- site scripts .github; then
+              echo "The site did not change: nothing to publish."
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=master
+            fi
           fi
 
   pages:
