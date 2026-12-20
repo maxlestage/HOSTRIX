@@ -73,7 +73,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 6.4 Go, PHP (Composer, Laravel), Ruby (Bundler, Rails), Java (Maven, Gradle), .NET
 - [x] 6.5 Sites statiques, Rythme et Facile, Dockerfile
 - [x] 6.6 Score de confiance, monorepos, explication lisible du choix
-- [ ] 6.7 `hostrix-manifest` : manifeste final (commande de build, de lancement, port, santé)
+- [x] 6.7 `hostrix-manifest` : manifeste final (commande de build, de lancement, port, santé)
 
 ### Phase 7 · Dependency Manager hybride
 - [ ] 7.1 `hostrix-dependency` : versions des runtimes demandées par le projet (fichiers `.nvmrc`, `rust-toolchain.toml`…)

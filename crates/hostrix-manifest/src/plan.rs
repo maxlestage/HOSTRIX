@@ -1,0 +1,357 @@
+//! The final manifest: what HOSTRIX will do with a repository, every
+//! value taken from `hostrix.toml` when it says so, else from what was
+//! detected, else from a default, and each one remembering where it came
+//! from so the dashboard can show it.
+//!
+//! - the **stack** and the **framework** come from the detection unless
+//!   `app.stack` names another one;
+//! - the **mode** is a container for a Dockerfile, else a native process;
+//! - **static** sites (plain files, or a build whose output is served) have
+//!   nothing to start;
+//! - the **port** is fixed only when the manifest or the Dockerfile says
+//!   so; otherwise HOSTRIX chooses one and gives it in `$PORT`;
+//! - the **health** check is HTTP on the path given or detected, else a TCP
+//!   connection to the port.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use hostrix_core::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack};
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_detector::{Analysis, Candidate, Hints};
+use serde::{Deserialize, Serialize};
+
+use crate::Manifest;
+
+/// Seconds between two health checks, by default.
+pub const DEFAULT_INTERVAL_SECS: u32 = 10;
+/// Seconds a health check may take, by default.
+pub const DEFAULT_TIMEOUT_SECS: u32 = 3;
+/// Seconds a new instance has to become healthy, by default.
+pub const DEFAULT_GRACE_SECS: u32 = 60;
+
+/// Where a value of the plan comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// `hostrix.toml`.
+    Manifest,
+    /// The detection.
+    Detected,
+    /// A default of HOSTRIX.
+    Default,
+}
+
+impl Origin {
+    /// In words.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Origin::Manifest => "from hostrix.toml",
+            Origin::Detected => "detected",
+            Origin::Default => "default",
+        }
+    }
+}
+
+/// How the health of an instance is checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthPlan {
+    /// The check.
+    pub check: HealthCheck,
+    /// Seconds between two checks.
+    pub interval_secs: u32,
+    /// Seconds a check may take.
+    pub timeout_secs: u32,
+    /// Seconds a new instance has to become healthy.
+    pub grace_secs: u32,
+}
+
+/// What HOSTRIX will do with a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The technology.
+    pub stack: Stack,
+    /// The framework, when one was recognized.
+    pub framework: Option<String>,
+    /// Native process or container.
+    pub mode: ExecutionMode,
+    /// The directory of the project, relative to the repository.
+    pub root: String,
+    /// The build command, when there is one.
+    pub build: Option<String>,
+    /// What the build produces.
+    pub output: Option<String>,
+    /// The command that starts the application; `None` for static files.
+    pub run: Option<String>,
+    /// Whether the files of `output` are served as they are.
+    pub serve_static: bool,
+    /// A fixed port; `None`: HOSTRIX chooses one and gives it in `$PORT`.
+    pub port: Option<u16>,
+    /// How many instances run.
+    pub instances: u16,
+    /// How health is checked (not for static files).
+    pub health: Option<HealthPlan>,
+    /// The limits of the build.
+    pub build_limits: ResourceLimits,
+    /// The limits of an instance.
+    pub run_limits: ResourceLimits,
+    /// The version of the runtime the project asks for.
+    pub runtime_version: Option<String>,
+    /// Plain variables for the build and the run.
+    pub env: BTreeMap<String, String>,
+    /// Plain variables for the build only.
+    pub build_env: BTreeMap<String, String>,
+    /// The branch deployed, when the manifest names it.
+    pub deploy_branch: Option<String>,
+    /// Whether a push deploys, when the manifest says so.
+    pub auto_deploy: Option<bool>,
+    /// Where each value came from (`stack`, `mode`, `root`, `build`,
+    /// `run`, `port`, `health`).
+    pub origins: BTreeMap<String, Origin>,
+    /// How sure HOSTRIX is, from 0 to 100.
+    pub confidence: u8,
+    /// What deserves a look.
+    pub warnings: Vec<String>,
+}
+
+fn pick<T: Clone>(manifest: Option<T>, detected: Option<T>) -> (Option<T>, Origin) {
+    match (manifest, detected) {
+        (Some(value), _) => (Some(value), Origin::Manifest),
+        (None, Some(value)) => (Some(value), Origin::Detected),
+        (None, None) => (None, Origin::Default),
+    }
+}
+
+/// Puts `manifest` (if any) and `analysis` together.
+pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<Plan> {
+    let empty = Manifest::default();
+    let m = manifest.unwrap_or(&empty);
+
+    // The candidate whose hints are used: the chosen one, or the one of
+    // the stack the manifest asks for.
+    let candidate: Option<&Candidate> = match m.app.stack {
+        Some(stack) => analysis
+            .chosen
+            .iter()
+            .chain(&analysis.alternatives)
+            .filter(|c| c.finding.detection.stack == stack)
+            .find(|c| {
+                m.app
+                    .root
+                    .as_deref()
+                    .is_none_or(|root| c.root == root.trim_matches('/'))
+            }),
+        None => analysis.chosen.as_ref(),
+    };
+    let stack = match (m.app.stack, candidate) {
+        (Some(stack), _) => stack,
+        (None, Some(c)) => c.finding.detection.stack,
+        (None, None) => {
+            return Err(HostrixError::invalid(
+                "nothing was recognized in the repository: set app.stack, build.command and run.command in hostrix.toml, or add a Dockerfile",
+            ));
+        }
+    };
+    let no_hints = Hints::default();
+    let hints = candidate.map_or(&no_hints, |c| &c.finding.hints);
+    let mut origins = BTreeMap::new();
+    let mut warnings = Vec::new();
+    origins.insert(
+        "stack".to_owned(),
+        if m.app.stack.is_some() {
+            Origin::Manifest
+        } else {
+            Origin::Detected
+        },
+    );
+
+    let (mode, mode_origin) = match m.app.mode {
+        Some(mode) => (mode, Origin::Manifest),
+        None if stack == Stack::Docker => (ExecutionMode::Container, Origin::Detected),
+        None => (ExecutionMode::Native, Origin::Default),
+    };
+    origins.insert("mode".to_owned(), mode_origin);
+
+    let (root, root_origin) = match (&m.app.root, candidate) {
+        (Some(root), _) => (root.trim_matches('/').to_owned(), Origin::Manifest),
+        (None, Some(c)) => (c.root.clone(), Origin::Detected),
+        (None, None) => (".".to_owned(), Origin::Default),
+    };
+    origins.insert("root".to_owned(), root_origin);
+
+    let (build, build_origin) = pick(m.build.command.clone(), hints.build.clone());
+    origins.insert("build".to_owned(), build_origin);
+    let (output, _) = pick(m.build.output.clone(), hints.output.clone());
+    let (run, run_origin) = pick(m.run.command.clone(), hints.run.clone());
+    origins.insert("run".to_owned(), run_origin);
+
+    let serve_static = run.is_none()
+        && mode == ExecutionMode::Native
+        && (stack == Stack::Static || output.is_some());
+    if run.is_none() && !serve_static && mode == ExecutionMode::Native {
+        let why = candidate
+            .map(|c| c.finding.detection.reasons.join("; "))
+            .unwrap_or_default();
+        return Err(HostrixError::invalid(format!(
+            "nothing says how to start the application: set run.command in hostrix.toml ({why})"
+        )));
+    }
+
+    let (port, port_origin) = pick(m.run.port, hints.port);
+    origins.insert("port".to_owned(), port_origin);
+
+    let health = if serve_static {
+        None
+    } else {
+        let (path, origin) = pick(m.health.path.clone(), hints.health.clone());
+        let check = match path {
+            Some(path) => HealthCheck::Http { path },
+            None => HealthCheck::Tcp,
+        };
+        origins.insert("health".to_owned(), origin);
+        if origin == Origin::Default {
+            warnings.push(
+                "no health path: an open port counts as healthy (set health.path for a real check)"
+                    .to_owned(),
+            );
+        }
+        let interval_secs = m.health.interval_secs.unwrap_or(DEFAULT_INTERVAL_SECS);
+        Some(HealthPlan {
+            check,
+            interval_secs,
+            timeout_secs: m
+                .health
+                .timeout_secs
+                .unwrap_or(DEFAULT_TIMEOUT_SECS)
+                .min(interval_secs),
+            grace_secs: m.health.grace_secs.unwrap_or(DEFAULT_GRACE_SECS),
+        })
+    };
+
+    let settled = m.app.stack.is_some() && m.build.command.is_some() && m.run.command.is_some();
+    let confidence = if settled { 100 } else { analysis.confidence };
+    if analysis.ambiguous && m.app.root.is_none() {
+        warnings.push(
+            "another project of the repository is about as likely: set app.root in hostrix.toml"
+                .to_owned(),
+        );
+    }
+    if let (Some(asked), Some(found)) = (m.app.stack, analysis.chosen.as_ref())
+        && asked != found.finding.detection.stack
+    {
+        warnings.push(format!(
+            "hostrix.toml says {}, the files look like {}",
+            asked.label(),
+            found.finding.detection.stack.label()
+        ));
+    }
+
+    Ok(Plan {
+        stack,
+        framework: candidate.and_then(|c| c.finding.detection.framework.clone()),
+        mode,
+        root,
+        build,
+        output,
+        run,
+        serve_static,
+        port,
+        instances: m.run.instances.unwrap_or(1),
+        health,
+        build_limits: ResourceLimits {
+            cpu_millis: None,
+            memory_mib: m.build.memory_mib,
+            timeout_secs: m.build.timeout_secs,
+        },
+        run_limits: ResourceLimits {
+            cpu_millis: m.run.cpu_millis,
+            memory_mib: m.run.memory_mib,
+            timeout_secs: None,
+        },
+        runtime_version: hints.runtime_version.clone(),
+        env: m.env.clone(),
+        build_env: m.build.env.clone(),
+        deploy_branch: m.deploy.branch.clone(),
+        auto_deploy: m.deploy.auto,
+        origins,
+        confidence,
+        warnings,
+    })
+}
+
+/// Reads `hostrix.toml` in the checkout at `dir`, analyzes the project it
+/// points to, and puts both together.
+pub fn plan_for(dir: &Path) -> HostrixResult<Plan> {
+    let manifest = Manifest::read(dir)?;
+    let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
+    let analysis = hostrix_detector::analyze(dir, root)?;
+    plan(manifest.as_ref(), &analysis)
+}
+
+impl Plan {
+    fn origin(&self, field: &str) -> &'static str {
+        self.origins.get(field).map_or("default", |o| o.label())
+    }
+
+    /// The plan, in plain words, each value with where it came from.
+    pub fn explain(&self) -> String {
+        let mut text = self.stack.label().to_owned();
+        if let Some(framework) = &self.framework {
+            let _ = write!(text, " ({framework})");
+        }
+        let _ = writeln!(text, ", {} % sure.", self.confidence);
+        let mode = match self.mode {
+            ExecutionMode::Native => "a native process",
+            ExecutionMode::Container => "a container",
+        };
+        let _ = writeln!(text, "Runs as {mode} ({}).", self.origin("mode"));
+        if self.root != "." {
+            let _ = writeln!(text, "Project: {}/ ({}).", self.root, self.origin("root"));
+        }
+        if let Some(build) = &self.build {
+            let _ = writeln!(text, "Build: {build} ({}).", self.origin("build"));
+        }
+        match (&self.run, &self.output) {
+            (Some(run), _) => {
+                let _ = writeln!(text, "Start: {run} ({}).", self.origin("run"));
+            }
+            (None, Some(output)) if self.serve_static => {
+                let _ = writeln!(text, "Serves the files of {output}/ as they are.");
+            }
+            _ => {}
+        }
+        match self.port {
+            Some(port) => {
+                let _ = writeln!(text, "Port: {port} ({}).", self.origin("port"));
+            }
+            None if !self.serve_static => {
+                text.push_str("Port: chosen by HOSTRIX, given in $PORT.\n")
+            }
+            None => {}
+        }
+        if let Some(health) = &self.health {
+            let check = match &health.check {
+                HealthCheck::Http { path } => format!("GET {path}"),
+                HealthCheck::Tcp => "the port opens".to_owned(),
+                HealthCheck::Command { command } => command.clone(),
+            };
+            let _ = writeln!(
+                text,
+                "Health: {check}, every {} s ({}).",
+                health.interval_secs,
+                self.origin("health")
+            );
+        }
+        if self.instances > 1 {
+            let _ = writeln!(text, "Instances: {}.", self.instances);
+        }
+        if let Some(version) = &self.runtime_version {
+            let _ = writeln!(text, "Version: {version}.");
+        }
+        for warning in &self.warnings {
+            let _ = writeln!(text, "Note: {warning}.");
+        }
+        text
+    }
+}
