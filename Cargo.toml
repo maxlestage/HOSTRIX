@@ -75,6 +75,7 @@ toml = "1.2.3"
 # Async runtime
 tokio = { version = "1.54.2", features = ["full"] }
 tokio-tungstenite = "0.30.0"
+gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "sha1"] }
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }
 base64 = "0.23.1"
 reqwest = { version = "0.13.5", features = ["json"] }

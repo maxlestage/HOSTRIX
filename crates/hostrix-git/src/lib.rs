@@ -1,17 +1,397 @@
 //! # Hostrix hostrix-git
 //!
-//! Git repository operations and history
+//! Fetching the code to build, in pure Rust with `gix`: no `git` binary is
+//! needed on the server.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - [`fetch`] brings a branch, or one precise commit, into a bare
+//!   repository kept on disk, with an adjustable depth (`1` by default
+//!   for builds: only the commit itself, not its history);
+//! - [`checkout`] writes the files of a commit into an empty directory,
+//!   without any `.git` inside: what the build sees is the code alone;
+//! - [`Git`] does both from async code, on the blocking thread pool, and
+//!   answers a [`Checkout`].
+//!
+//! Private repositories are read with a token (an installation token of
+//! the GitHub App), given as HTTP credentials and never written to disk.
+//! The repository is opened isolated: neither the user's git
+//! configuration nor credential helpers of the machine are consulted.
 
-use hostrix_core::prelude::HostrixResult;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-git";
+use gix::remote::Direction;
+use gix::remote::fetch::{Shallow, Tags};
+use hostrix_core::model::Checkout;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_core::secret::Secret;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The user name GitHub expects with an installation token.
+pub const TOKEN_USER: &str = "x-access-token";
+
+/// What to fetch.
+#[derive(Debug, Clone)]
+pub struct FetchRequest {
+    /// Where the repository is: `https://…`, or `file://…` in tests.
+    pub url: String,
+    /// The branch to follow. Without a commit, its tip is fetched.
+    pub branch: Option<String>,
+    /// One precise commit (its full hash). It wins over the branch tip.
+    pub commit: Option<String>,
+    /// How many commits of history to fetch; `None` for all of it.
+    pub depth: Option<NonZeroU32>,
+    /// A token for private repositories, sent as HTTP credentials.
+    pub token: Option<Secret<String>>,
 }
+
+impl FetchRequest {
+    /// The tip of `branch`, one commit deep.
+    pub fn branch(url: impl Into<String>, branch: impl Into<String>) -> Self {
+        FetchRequest {
+            url: url.into(),
+            branch: Some(branch.into()),
+            commit: None,
+            depth: NonZeroU32::new(1),
+            token: None,
+        }
+    }
+
+    /// One precise commit, one commit deep.
+    pub fn commit(url: impl Into<String>, commit: impl Into<String>) -> Self {
+        FetchRequest {
+            url: url.into(),
+            branch: None,
+            commit: Some(commit.into()),
+            depth: NonZeroU32::new(1),
+            token: None,
+        }
+    }
+
+    /// The same request, remembering the branch the commit belongs to.
+    pub fn on_branch(mut self, branch: impl Into<String>) -> Self {
+        self.branch = Some(branch.into());
+        self
+    }
+
+    /// The same request with `depth` commits of history (`0`: all of it).
+    pub fn with_depth(mut self, depth: u32) -> Self {
+        self.depth = NonZeroU32::new(depth);
+        self
+    }
+
+    /// The same request, authenticated with `token`.
+    pub fn with_token(mut self, token: Secret<String>) -> Self {
+        self.token = Some(token);
+        self
+    }
+
+    /// Checks the request before anything touches the network.
+    pub fn validate(&self) -> HostrixResult<()> {
+        if self.url.trim().is_empty() {
+            return Err(HostrixError::invalid("the repository URL is empty"));
+        }
+        gix::url::parse(gix::bstr::BStr::new(self.url.as_str()))
+            .map_err(|e| HostrixError::invalid(format!("the repository URL is not valid: {e}")))?;
+        match (&self.branch, &self.commit) {
+            (None, None) => {
+                return Err(HostrixError::invalid("give a branch or a commit to fetch"));
+            }
+            (Some(branch), _) => check_branch(branch)?,
+            _ => {}
+        }
+        if let Some(commit) = &self.commit {
+            check_commit(commit)?;
+        }
+        Ok(())
+    }
+}
+
+/// What a fetch brought.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetched {
+    /// The full hash of the commit to build.
+    pub commit: String,
+    /// The branch, when one was asked for.
+    pub branch: Option<String>,
+}
+
+fn check_branch(branch: &str) -> HostrixResult<()> {
+    let refused = branch.is_empty()
+        || branch.starts_with('-')
+        || branch.starts_with("refs/")
+        || gix::refs::FullName::try_from(format!("refs/heads/{branch}")).is_err();
+    if refused {
+        Err(HostrixError::invalid(format!(
+            "{branch:?} is not a valid branch name"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_commit(commit: &str) -> HostrixResult<()> {
+    let hex = commit
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if hex && (commit.len() == 40 || commit.len() == 64) {
+        Ok(())
+    } else {
+        Err(HostrixError::invalid(format!(
+            "{commit:?} is not a full commit hash (40 lowercase hexadecimal characters)"
+        )))
+    }
+}
+
+fn failed(what: &str, e: impl std::fmt::Display) -> HostrixError {
+    HostrixError::Unavailable(format!("{what}: {e}"))
+}
+
+/// Opens the bare repository at `dir`, creating it if needed.
+fn open_or_init(dir: &Path) -> HostrixResult<gix::Repository> {
+    let options = gix::open::Options::isolated();
+    if dir.join("HEAD").exists() {
+        gix::open_opts(dir, options).map_err(|e| failed("cannot open the repository", e))
+    } else {
+        std::fs::create_dir_all(dir)?;
+        gix::ThreadSafeRepository::init_opts(
+            dir,
+            gix::create::Kind::Bare,
+            gix::create::Options::default(),
+            options,
+        )
+        .map(Into::into)
+        .map_err(|e| failed("cannot create the repository", e))
+    }
+}
+
+/// The local reference a fetched branch is kept under.
+fn tracking_ref(branch: &str) -> String {
+    format!("refs/remotes/origin/{branch}")
+}
+
+/// Fetches what `request` asks for into the bare repository at
+/// `repo_dir` (created when missing), and answers the commit to build.
+///
+/// A commit asked for by hash is fetched by hash: servers such as
+/// GitHub allow it, so a build of an old commit does not need the whole
+/// history. Fetching again into the same directory reuses what is there.
+pub fn fetch(
+    repo_dir: &Path,
+    request: &FetchRequest,
+    interrupt: &AtomicBool,
+) -> HostrixResult<Fetched> {
+    request.validate()?;
+    let repo = open_or_init(repo_dir)?;
+
+    let mut specs = Vec::new();
+    if let Some(branch) = &request.branch {
+        specs.push(format!("+refs/heads/{branch}:{}", tracking_ref(branch)));
+    }
+    if let Some(commit) = &request.commit {
+        specs.push(format!("{commit}:refs/hostrix/commits/{commit}"));
+    }
+    let remote = repo
+        .remote_at(request.url.as_str())
+        .map_err(|e| HostrixError::invalid(format!("the repository URL is not valid: {e}")))?
+        .with_fetch_tags(Tags::None)
+        .with_refspecs(specs.iter().map(String::as_str), Direction::Fetch)
+        .map_err(|e| failed("invalid refspec", e))?;
+
+    let connection = remote
+        .connect(Direction::Fetch)
+        .map_err(|e| failed("cannot reach the repository", e))?;
+    let token = request.token.clone();
+    let connection = connection.with_credentials(move |action| match action {
+        gix::credentials::helper::Action::Get(context) => {
+            Ok(token
+                .as_ref()
+                .map(|token| gix::credentials::protocol::Outcome {
+                    credentials: gix::sec::identity::Credentials::UsernamePassword {
+                        username: TOKEN_USER.to_owned(),
+                        password: token.expose().clone(),
+                        oauth_refresh_token: None,
+                    },
+                    next: context.into(),
+                }))
+        }
+        _ => Ok(None),
+    });
+
+    let mut fetch = connection
+        .prepare_fetch(gix::progress::Discard, Default::default())
+        .map_err(|e| failed("cannot list the references of the repository", e))?;
+    if let Some(branch) = &request.branch {
+        let wanted = format!("refs/heads/{branch}");
+        let advertised = fetch.ref_map().mappings.iter().any(|m| {
+            m.remote
+                .as_name()
+                .is_some_and(|name| name == wanted.as_str())
+        });
+        if !advertised {
+            return Err(HostrixError::not_found("branch", branch));
+        }
+    }
+    if let Some(depth) = request.depth {
+        fetch = fetch.with_shallow(Shallow::DepthAtRemote(depth));
+    }
+    fetch
+        .receive(gix::progress::Discard, interrupt)
+        .map_err(|e| failed("the fetch failed", e))?;
+
+    let commit = match (&request.commit, &request.branch) {
+        (Some(commit), _) => commit.clone(),
+        (None, Some(branch)) => {
+            let mut reference = repo
+                .find_reference(tracking_ref(branch).as_str())
+                .map_err(|_| HostrixError::not_found("branch", branch))?;
+            reference
+                .peel_to_id()
+                .map_err(|e| failed("cannot read the branch", e))?
+                .to_string()
+        }
+        (None, None) => unreachable!("checked by validate"),
+    };
+    let id = gix::ObjectId::from_hex(commit.as_bytes())
+        .map_err(|_| HostrixError::invalid(format!("{commit:?} is not a commit hash")))?;
+    repo.find_commit(id)
+        .map_err(|_| HostrixError::not_found("commit", &commit))?;
+    tracing::debug!(url = %request.url, %commit, "fetched");
+    Ok(Fetched {
+        commit,
+        branch: request.branch.clone(),
+    })
+}
+
+/// Writes the files of `commit`, already in the repository at
+/// `repo_dir`, into `dest`, which must be missing or empty. No `.git` is
+/// written. Answers how many files were written.
+pub fn checkout(
+    repo_dir: &Path,
+    commit: &str,
+    dest: &Path,
+    interrupt: &AtomicBool,
+) -> HostrixResult<usize> {
+    check_commit(commit)?;
+    if dest.exists() && std::fs::read_dir(dest)?.next().is_some() {
+        return Err(HostrixError::Conflict(format!(
+            "{} is not empty",
+            dest.display()
+        )));
+    }
+    std::fs::create_dir_all(dest)?;
+    let repo = gix::open_opts(repo_dir, gix::open::Options::isolated())
+        .map_err(|e| failed("cannot open the repository", e))?;
+    let id = gix::ObjectId::from_hex(commit.as_bytes())
+        .map_err(|_| HostrixError::invalid(format!("{commit:?} is not a commit hash")))?;
+    let tree = repo
+        .find_commit(id)
+        .map_err(|_| HostrixError::not_found("commit", commit))?
+        .tree_id()
+        .map_err(|e| failed("cannot read the commit", e))?;
+    let mut index = repo
+        .index_from_tree(&tree)
+        .map_err(|e| failed("cannot read the tree", e))?;
+    let mut options = repo
+        .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
+        .map_err(|e| failed("cannot prepare the checkout", e))?;
+    options.destination_is_initially_empty = true;
+    let objects = repo
+        .objects
+        .clone()
+        .into_arc()
+        .map_err(|e| failed("cannot share the object database", e))?;
+    let outcome = gix::worktree::state::checkout(
+        &mut index,
+        dest,
+        objects,
+        &gix::progress::Discard,
+        &gix::progress::Discard,
+        interrupt,
+        options,
+    )
+    .map_err(|e| failed("the checkout failed", e))?;
+    if interrupt.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(HostrixError::Cancelled(
+            "the checkout was interrupted".into(),
+        ));
+    }
+    if let Some(error) = outcome.errors.first() {
+        return Err(failed(
+            &format!("cannot write {}", error.path),
+            &error.error,
+        ));
+    }
+    if let Some(collision) = outcome.collisions.first() {
+        return Err(HostrixError::Conflict(format!(
+            "{} collides with another file",
+            collision.path
+        )));
+    }
+    Ok(outcome.files_updated)
+}
+
+/// Fetching and checking out from async code.
+#[derive(Debug, Clone)]
+pub struct Git {
+    repos: PathBuf,
+}
+
+impl Git {
+    /// Repositories are kept under `repos`, one directory per repository.
+    pub fn new(repos: impl Into<PathBuf>) -> Self {
+        Git {
+            repos: repos.into(),
+        }
+    }
+
+    /// The directory holding `repository` (`owner/name`).
+    pub fn repo_dir(&self, repository: &str) -> HostrixResult<PathBuf> {
+        let mut parts = repository.split('/');
+        let valid = |part: &str| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        };
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(owner), Some(name), None) if valid(owner) && valid(name) => {
+                Ok(self.repos.join(owner).join(format!("{name}.git")))
+            }
+            _ => Err(HostrixError::invalid(format!(
+                "{repository:?} is not a repository name like owner/name"
+            ))),
+        }
+    }
+
+    /// Fetches `request` for `repository` and writes its files into
+    /// `dest`.
+    pub async fn checkout(
+        &self,
+        repository: &str,
+        request: FetchRequest,
+        dest: impl Into<PathBuf>,
+    ) -> HostrixResult<Checkout> {
+        let repo_dir = self.repo_dir(repository)?;
+        let dest = dest.into();
+        let repository = repository.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let interrupt = AtomicBool::new(false);
+            let fetched = fetch(&repo_dir, &request, &interrupt)?;
+            let files = checkout(&repo_dir, &fetched.commit, &dest, &interrupt)?;
+            tracing::info!(%repository, commit = %fetched.commit, files, "checked out");
+            Ok(Checkout {
+                path: dest,
+                repository,
+                commit: fetched.commit,
+                branch: fetched.branch,
+            })
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("the git task failed: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests;
