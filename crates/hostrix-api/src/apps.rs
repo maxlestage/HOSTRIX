@@ -7,6 +7,9 @@
 //!   environments and domains.
 //! - `GET /v1/apps/:id/mode`: how it runs (native or container), who
 //!   decided, and why; the mode chosen in the dashboard, if any;
+//! - `POST /v1/apps/:id/mode` `{mode}`: switches it to `native`,
+//!   `container` or back to the choice of HOSTRIX (`null`), and deploys
+//!   the running commit again in that mode, keeping its configuration;
 //! - `PATCH /v1/apps/:id` `{name?, repository?, branch?, auto_deploy?, mode?}`:
 //!   changes it; `null` clears the repository or the mode.
 //! - `DELETE /v1/apps/:id?confirm=<name>`: deletes it (admins and owners). The
@@ -339,6 +342,62 @@ async fn get_mode(req: Request) -> Result<Json<ModeView>, ApiError> {
     }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwitchBody {
+    mode: Option<ExecutionMode>,
+}
+
+#[derive(Debug, Serialize)]
+struct Switched {
+    #[serde(rename = "override")]
+    chosen: Option<ExecutionMode>,
+    redeploying: bool,
+}
+
+async fn switch_mode(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let mut app = find(&req).await?;
+    let input: SwitchBody = body(&req).await?;
+    let previous = app.mode;
+    app.mode = input.mode;
+    let state = state(&req);
+    let app = state.stores.apps().update(app).await?;
+    let running = state
+        .stores
+        .environments()
+        .production(app.id)
+        .await?
+        .current_release
+        .is_some();
+    if running {
+        state.events.publish(Event::new(
+            state.stores.clock().as_ref(),
+            Some(app.id),
+            EventKind::ModeSwitchRequested {
+                mode: app.mode,
+                previous,
+            },
+        ));
+    }
+    audit(
+        &req,
+        who.user.id,
+        "app.mode.switch",
+        &app,
+        serde_json::json!({ "from": previous, "to": app.mode, "redeploying": running }),
+    )
+    .await;
+    Ok((
+        202,
+        Json(Switched {
+            chosen: app.mode,
+            redeploying: running,
+        }),
+    )
+        .into_response())
+}
+
 /// Adds the routes of the applications.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps", list_apps)
@@ -353,4 +412,6 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("DELETE", "/v1/apps/:id"));
     app.get("/v1/apps/:id/mode", get_mode)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/mode"));
+    app.post("/v1/apps/:id/mode", switch_mode)
+        .doc(crate::openapi::operation("POST", "/v1/apps/:id/mode"));
 }

@@ -145,6 +145,11 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ViewApps),
     ),
     route(
+        "POST",
+        "/v1/apps/:id/mode",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
         "PATCH",
         "/v1/apps/:id",
         Access::Needs(Permission::ManageApps),

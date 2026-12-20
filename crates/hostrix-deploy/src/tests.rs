@@ -516,6 +516,145 @@ mod modes {
 
     const HEALTH: &str = "[health]\npath = \"/\"\ngrace_secs = 5\n";
 
+    /// Two neighbouring free ports, each held by a listener answering 200.
+    async fn two_ports() -> u16 {
+        loop {
+            let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = first.local_addr().unwrap().port();
+            if port == u16::MAX {
+                continue;
+            }
+            if let Ok(second) = tokio::net::TcpListener::bind(("127.0.0.1", port + 1)).await {
+                tokio::spawn(answer_200(first));
+                tokio::spawn(answer_200(second));
+                return port;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_switch_keeps_the_configuration_and_volumes_guard_native() {
+        let manifest = format!(
+            "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\n[env]\nGREETING = \"bonjour\"\n{HEALTH}"
+        );
+        let files = [("hostrix.toml", manifest.as_str()), ("app.py", "")];
+        let (_origin, _dir, engine, stores, app, mut deployer, listener, commit) =
+            container_world(&files, Some(ExecutionMode::Container)).await;
+        drop(listener);
+        let port = two_ports().await;
+        deployer.ports = Ports::with_probe(port..=port + 1, |_| true).unwrap();
+
+        let first = deployer
+            .deploy(app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+        let first_spec = engine
+            .spec_of(
+                &deployer
+                    .instances
+                    .get(first.instance)
+                    .unwrap()
+                    .status
+                    .handle
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(first_spec.env["GREETING"], "bonjour");
+
+        // Container → native: the same commit, the same variables.
+        let native = deployer
+            .switch_mode(app, Some(ExecutionMode::Native))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            deployer.instances.get(native.instance).unwrap().mode,
+            ExecutionMode::Native
+        );
+        assert_eq!(
+            engine.containers(),
+            0,
+            "the container stopped once native was healthy"
+        );
+        let release = stores.releases().get(native.release).await.unwrap();
+        assert_eq!(release.version, 2);
+        let config: serde_json::Value = serde_json::from_str(&release.config).unwrap();
+        assert_eq!(config["mode"], "native");
+        let builds = stores.builds().get(release.build).await.unwrap();
+        assert_eq!(builds.commit, commit, "the running commit, not a new one");
+
+        // Native → back to the choice of HOSTRIX (container: the dashboard said so before).
+        let back = deployer
+            .switch_mode(app, Some(ExecutionMode::Container))
+            .await
+            .unwrap()
+            .unwrap();
+        let back_spec = engine
+            .spec_of(
+                &deployer
+                    .instances
+                    .get(back.instance)
+                    .unwrap()
+                    .status
+                    .handle
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(back_spec.env["GREETING"], "bonjour");
+        assert_eq!(back_spec.volumes, first_spec.volumes);
+    }
+
+    #[tokio::test]
+    async fn a_failed_switch_restores_the_mode() {
+        let manifest = format!(
+            "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\nvolumes = {{ data = \"/data\" }}\n{HEALTH}"
+        );
+        let files = [("hostrix.toml", manifest.as_str())];
+        let (_origin, _dir, _engine, stores, app, mut deployer, listener, commit) =
+            container_world(&files, Some(ExecutionMode::Container)).await;
+        drop(listener);
+        let port = two_ports().await;
+        deployer.ports = Ports::with_probe(port..=port + 1, |_| true).unwrap();
+        let running = deployer
+            .deploy(app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+
+        let error = deployer
+            .switch_mode(app, Some(ExecutionMode::Native))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("volumes data need a container"),
+            "{error}"
+        );
+        assert_eq!(
+            stores.apps().get(app).await.unwrap().mode,
+            Some(ExecutionMode::Container),
+            "restored"
+        );
+        let environment = stores.environments().production(app).await.unwrap();
+        assert_eq!(
+            environment.current_release,
+            Some(running.release),
+            "still running"
+        );
+
+        // Nothing running: the switch only sets the mode.
+        let fresh = stores.apps().create(NewApp::new("fresh")).await.unwrap().id;
+        assert_eq!(
+            deployer
+                .switch_mode(fresh, Some(ExecutionMode::Native))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            stores.apps().get(fresh).await.unwrap().mode,
+            Some(ExecutionMode::Native)
+        );
+    }
+
     #[tokio::test]
     async fn a_project_with_a_dockerfile_runs_as_a_container() {
         let manifest = format!("[app]\nstack = \"docker\"\n{HEALTH}");

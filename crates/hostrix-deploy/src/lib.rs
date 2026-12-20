@@ -346,6 +346,13 @@ impl Deployer {
             |runtime| installer.as_ref().is_some_and(|i| i.installs(runtime)),
         )?;
         tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
+        if selection.mode == ExecutionMode::Native && !plan.volumes.is_empty() {
+            let names: Vec<&str> = plan.volumes.iter().map(|v| v.name.as_str()).collect();
+            return Err(HostrixError::invalid(format!(
+                "the volumes {} need a container: their data would not be reachable natively",
+                names.join(", ")
+            )));
+        }
         done!(2);
 
         // 3. Build.
@@ -542,11 +549,65 @@ impl Deployer {
         })
     }
 
-    /// Deploys every push the webhook marks as to deploy, one at a time.
+    /// Deploys again, in the mode now set for `app`, the commit running in
+    /// production; `None` when nothing runs yet (the mode applies at the
+    /// next deployment). The previous release keeps running until the new
+    /// one is healthy; if the switch fails, the application gets back
+    /// `previous`, its mode before.
+    pub async fn redeploy_after_switch(
+        &self,
+        app: AppId,
+        previous: Option<ExecutionMode>,
+    ) -> HostrixResult<Option<Deployed>> {
+        let environment = self.stores.environments().production(app).await?;
+        let Some(release) = environment.current_release else {
+            return Ok(None);
+        };
+        let release = self.stores.releases().get(release).await?;
+        let commit = self.stores.builds().get(release.build).await?.commit;
+        match self.deploy(app, &commit, Trigger::Manual).await {
+            Ok(deployed) => Ok(Some(deployed)),
+            Err(error) => {
+                let mut record = self.stores.apps().get(app).await?;
+                record.mode = previous;
+                self.stores.apps().update(record).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Sets the mode of `app` (`None`: HOSTRIX chooses) and deploys its
+    /// running commit again in that mode.
+    pub async fn switch_mode(
+        &self,
+        app: AppId,
+        mode: Option<ExecutionMode>,
+    ) -> HostrixResult<Option<Deployed>> {
+        let mut record = self.stores.apps().get(app).await?;
+        let previous = record.mode;
+        record.mode = mode;
+        self.stores.apps().update(record).await?;
+        self.redeploy_after_switch(app, previous).await
+    }
+
+    /// Deploys every push the webhook marks as to deploy, and every switch
+    /// of mode, one at a time.
     pub fn follow(self, bus: &Arc<EventBus>) -> tokio::task::JoinHandle<()> {
-        let mut subscription = bus.subscribe(Filter::all().kind("git_pushed"));
+        let mut subscription = bus.subscribe(
+            Filter::all()
+                .kind("git_pushed")
+                .kind("mode_switch_requested"),
+        );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
+                if let (Some(app), EventKind::ModeSwitchRequested { previous, .. }) =
+                    (event.app, &event.kind)
+                {
+                    if let Err(error) = self.redeploy_after_switch(app, *previous).await {
+                        tracing::warn!(%app, %error, "the switch of mode failed");
+                    }
+                    continue;
+                }
                 let (
                     Some(app),
                     EventKind::GitPushed {

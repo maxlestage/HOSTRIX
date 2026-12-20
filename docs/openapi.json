@@ -322,6 +322,7 @@
               "deployment_succeeded",
               "deployment_failed",
               "build_step",
+              "mode_switch_requested",
               "build_log",
               "instance_changed",
               "certificate_issued",
@@ -425,6 +426,30 @@
         "required": [
           "user",
           "via"
+        ],
+        "type": "object"
+      },
+      "ModeSwitch": {
+        "properties": {
+          "override": {
+            "enum": [
+              "native",
+              "container",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "redeploying": {
+            "description": "Whether the running commit is being deployed again.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "override",
+          "redeploying"
         ],
         "type": "object"
       },
@@ -1329,6 +1354,126 @@
         ],
         "x-hostrix-minimum-role": "viewer",
         "x-hostrix-permission": "view_apps"
+      },
+      "post": {
+        "description": "Native process, container, or `null` for the choice of HOSTRIX. The commit running in production is deployed again in that mode, with the same variables, domains and volumes; the release before keeps running until the new one is healthy, and the mode comes back if the switch fails. Follow it with the `deployment_*` events.",
+        "operationId": "switchAppMode",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "native",
+                      "container",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModeSwitch"
+                }
+              }
+            },
+            "description": "The mode is set; `redeploying` says whether a deployment started"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Switches an application to another mode",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "manage_apps"
       }
     },
     "/v1/apps/{id}/repository": {

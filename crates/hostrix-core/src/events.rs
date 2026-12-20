@@ -114,6 +114,14 @@ pub enum EventKind {
         /// How long it took, once it is over.
         duration_ms: Option<u64>,
     },
+    /// A person switched the mode of an application: the running commit is
+    /// deployed again in the new mode.
+    ModeSwitchRequested {
+        /// The mode asked for (`None`: let HOSTRIX choose again).
+        mode: Option<crate::model::ExecutionMode>,
+        /// The mode before, restored when the switch fails.
+        previous: Option<crate::model::ExecutionMode>,
+    },
     /// A line written by a build.
     BuildLog {
         /// The build.
@@ -193,7 +201,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 15] = [
+    pub const NAMES: [&'static str; 16] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -201,6 +209,7 @@ impl EventKind {
         "deployment_succeeded",
         "deployment_failed",
         "build_step",
+        "mode_switch_requested",
         "build_log",
         "instance_changed",
         "certificate_issued",
@@ -221,6 +230,7 @@ impl EventKind {
             EventKind::DeploymentSucceeded { .. } => "deployment_succeeded",
             EventKind::DeploymentFailed { .. } => "deployment_failed",
             EventKind::BuildStep { .. } => "build_step",
+            EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
             EventKind::BuildLog { .. } => "build_log",
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::CertificateIssued { .. } => "certificate_issued",
@@ -303,6 +313,10 @@ mod tests {
                 name: "build".into(),
                 status: StepStatus::Succeeded,
                 duration_ms: Some(1200),
+            },
+            EventKind::ModeSwitchRequested {
+                mode: Some(crate::model::ExecutionMode::Container),
+                previous: None,
             },
             EventKind::BuildLog {
                 build: BuildId::new(),
