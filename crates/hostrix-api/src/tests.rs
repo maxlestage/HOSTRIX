@@ -139,3 +139,127 @@ fn versions_are_read_from_the_path() {
     assert_eq!(code_for_status(413), "payload_too_large");
     assert_eq!(code_for_status(502), "internal");
 }
+
+const PASSWORD: &str = "correct horse battery staple";
+
+async fn client_with_owner() -> (tempfile::TempDir, TestClient) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores);
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    (dir, TestClient::new(app(state)))
+}
+
+async fn sign_in(client: &TestClient) -> String {
+    let res = client
+        .post("/v1/auth/sign-in")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": PASSWORD }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    res.json::<Value>()["token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn sign_in_me_and_sign_out() {
+    let (_dir, client) = client_with_owner().await;
+    let res = client.get("/v1/me").await;
+    assert_eq!(res.status(), 401);
+    assert_eq!(res.json::<Value>()["code"], "unauthenticated");
+
+    let wrong = client
+        .post("/v1/auth/sign-in")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": "nope nope nope" }))
+        .await;
+    assert_eq!(wrong.status(), 401);
+    let bad = client
+        .post("/v1/auth/sign-in")
+        .json(&serde_json::json!({ "email": "max@example.com" }))
+        .await;
+    assert_eq!(bad.status(), 400);
+    assert_eq!(bad.json::<Value>()["code"], "invalid_input");
+
+    let token = sign_in(&client).await;
+    let bearer = format!("Bearer {token}");
+    let me = client.get("/v1/me").header("authorization", &bearer).await;
+    assert_eq!(me.status(), 200);
+    let body: Value = me.json();
+    assert_eq!(body["user"]["email"], "max@example.com");
+    assert_eq!(body["user"]["role"], "owner");
+    assert_eq!(body["via"], "session");
+    assert!(body["user"].get("password_hash").is_none());
+
+    let out = client
+        .post("/v1/auth/sign-out")
+        .header("authorization", &bearer)
+        .await;
+    assert_eq!(out.status(), 204);
+    let after = client.get("/v1/me").header("authorization", &bearer).await;
+    assert_eq!(after.status(), 401);
+}
+
+#[tokio::test]
+async fn api_tokens_through_the_api() {
+    let (_dir, client) = client_with_owner().await;
+    let session = format!("Bearer {}", sign_in(&client).await);
+    let made = client
+        .post("/v1/tokens")
+        .header("authorization", &session)
+        .json(&serde_json::json!({ "name": "CI", "valid_for_days": 30 }))
+        .await;
+    assert_eq!(made.status(), 201, "{}", made.text());
+    let made: Value = made.json();
+    let token = made["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("hxt_"));
+    assert!(made["expires_at"].is_string());
+
+    let with_token = format!("Bearer {token}");
+    let me = client
+        .get("/v1/me")
+        .header("authorization", &with_token)
+        .await;
+    assert_eq!(me.json::<Value>()["via"], "token");
+    let out = client
+        .post("/v1/auth/sign-out")
+        .header("authorization", &with_token)
+        .await;
+    assert_eq!(out.status(), 400, "a token is revoked, not signed out");
+
+    let listed = client
+        .get("/v1/tokens")
+        .header("authorization", &session)
+        .await;
+    let listed: Value = listed.json();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["name"], "CI");
+    assert!(listed[0].get("token").is_none() && listed[0].get("token_hash").is_none());
+
+    let id = made["id"].as_str().unwrap();
+    let gone = client
+        .delete(&format!("/v1/tokens/{id}"))
+        .header("authorization", &session)
+        .await;
+    assert_eq!(gone.status(), 204);
+    let me = client
+        .get("/v1/me")
+        .header("authorization", &with_token)
+        .await;
+    assert_eq!(me.status(), 401);
+    let again = client
+        .delete(&format!("/v1/tokens/{id}"))
+        .header("authorization", &session)
+        .await;
+    assert_eq!(again.status(), 404);
+    let junk = client
+        .delete("/v1/tokens/nope")
+        .header("authorization", &session)
+        .await;
+    assert_eq!(junk.status(), 404);
+}

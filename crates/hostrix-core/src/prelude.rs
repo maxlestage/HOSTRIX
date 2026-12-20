@@ -5,8 +5,8 @@ pub use crate::config::Config;
 pub use crate::error::{ErrorKind, HostrixError, HostrixResult, ResultExt};
 pub use crate::events::{Event, EventKind, EventSink, NoEvents, Severity, StepStatus};
 pub use crate::id::{
-    AppId, BuildId, DeploymentId, DomainId, EnvironmentId, EventId, InstanceId, ReleaseId,
-    SecretId, SnapshotId, TaskId, UserId,
+    ApiTokenId, AppId, BuildId, DeploymentId, DomainId, EnvironmentId, EventId, InstanceId,
+    ReleaseId, SecretId, SessionId, SnapshotId, TaskId, UserId,
 };
 pub use crate::model::{
     Artifact, BuildRequest, Checkout, Detection, ExecutionMode, HealthCheck, HealthReport,

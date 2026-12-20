@@ -10,6 +10,8 @@ description = "HOSTRIX HTTP API: Paquets server, uniform JSON errors, versioned 
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-auth = { workspace = true }
+chrono = { workspace = true }
 hostrix-database = { workspace = true }
 paquets = { workspace = true }
 serde = { workspace = true }

@@ -47,6 +47,8 @@ uuid_columns!(
     DomainId,
     SnapshotId,
     SecretId,
+    SessionId,
+    ApiTokenId,
 );
 
 /// Enums stored as the name they have in JSON (`"rust"`, `"native"`…).

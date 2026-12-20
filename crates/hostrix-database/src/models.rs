@@ -263,6 +263,62 @@ pub struct Domain {
     pub created_at: DateTime<Utc>,
 }
 
+/// A signed-in session of the dashboard. Only the SHA-256 of its token is
+/// kept: a copy of the database signs nobody in.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "sessions")]
+pub struct Session {
+    /// The session.
+    #[memoire(primary_key)]
+    pub id: SessionId,
+    /// Who is signed in.
+    #[memoire(index)]
+    pub user: UserId,
+    /// The SHA-256 of the token, in hexadecimal.
+    #[memoire(unique)]
+    pub token_hash: String,
+    /// When it began.
+    pub created_at: DateTime<Utc>,
+    /// When it was last used.
+    pub last_seen_at: DateTime<Utc>,
+    /// When it ends if it is not used before.
+    pub expires_at: DateTime<Utc>,
+    /// The address it began from.
+    pub ip: Option<String>,
+    /// The browser it began in.
+    pub user_agent: Option<String>,
+    /// When it was ended (sign-out, password change).
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// A token for the API, the CLI or a CI job. Only the SHA-256 of the token is
+/// kept; it is shown once, when it is made.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "api_tokens")]
+pub struct ApiToken {
+    /// The token.
+    #[memoire(primary_key)]
+    pub id: ApiTokenId,
+    /// Whose it is: it acts as this user.
+    #[memoire(index)]
+    pub user: UserId,
+    /// What it is for (`deploy from CI`).
+    pub name: String,
+    /// The SHA-256 of the token, in hexadecimal.
+    #[memoire(unique)]
+    pub token_hash: String,
+    /// Its first characters, to recognise it in a list (`hxt_3f9a1c`).
+    pub prefix: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// When it was last used.
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// When it stops working, if it does.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// When it was revoked.
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

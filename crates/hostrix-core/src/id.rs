@@ -123,6 +123,10 @@ ids! {
     SnapshotId => "snp",
     /// A secret.
     SecretId => "sec",
+    /// A signed-in session.
+    SessionId => "ses",
+    /// An API token.
+    ApiTokenId => "tok",
 }
 
 #[cfg(test)]

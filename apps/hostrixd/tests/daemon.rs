@@ -230,3 +230,34 @@ fn starts_then_stops_cleanly_on_sigterm() {
         "{seen:?}"
     );
 }
+
+#[test]
+fn creates_the_owner_once_with_a_password_from_the_input() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let create = |password: &str| {
+        let mut child = hostrixd()
+            .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
+            .args(["--create-owner", "max@example.com", "--name", "Max"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{password}").unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let weak = create("short");
+    assert!(!weak.status.success());
+    assert!(String::from_utf8_lossy(&weak.stderr).contains("12 characters"));
+    let made = create("correct horse battery staple");
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    assert!(String::from_utf8_lossy(&made.stdout).contains("max@example.com is created"));
+    let again = create("correct horse battery staple");
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("only once"));
+}
