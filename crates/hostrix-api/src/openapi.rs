@@ -271,6 +271,60 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "HostMetrics",
+        object(
+            &["latest", "points"],
+            json!({
+                "latest": { "description": "The last sample; null before the first.", "oneOf": [schema("HostSample"), { "type": "null" }] },
+                "points": list_of("HostSample")
+            }),
+        ),
+    )
+    .schema(
+        "HostSample",
+        object(
+            &["at", "cpu_percent", "load", "memory_used", "memory_total", "swap_used", "swap_total", "disk_used", "disk_total", "net_rx_per_sec", "net_tx_per_sec"],
+            json!({
+                "at": { "type": "string", "format": "date-time" },
+                "cpu_percent": { "type": "number", "description": "Of all the CPUs." },
+                "load": { "type": "array", "items": { "type": "number" }, "description": "Over 1, 5 and 15 minutes." },
+                "memory_used": { "type": "integer" },
+                "memory_total": { "type": "integer" },
+                "swap_used": { "type": "integer" },
+                "swap_total": { "type": "integer" },
+                "disk_used": { "type": "integer", "description": "The disk of the data." },
+                "disk_total": { "type": "integer" },
+                "net_rx_per_sec": { "type": "integer" },
+                "net_tx_per_sec": { "type": "integer" }
+            }),
+        ),
+    )
+    .schema(
+        "AppMetrics",
+        object(
+            &["latest", "points"],
+            json!({
+                "latest": { "description": "The last sample; null while nothing runs.", "oneOf": [schema("AppSample"), { "type": "null" }] },
+                "points": list_of("AppSample")
+            }),
+        ),
+    )
+    .schema(
+        "AppSample",
+        object(
+            &["at", "instances", "cpu_percent", "memory_bytes", "disk_bytes", "net_rx_per_sec", "net_tx_per_sec"],
+            json!({
+                "at": { "type": "string", "format": "date-time" },
+                "instances": { "type": "integer", "description": "Its live instances." },
+                "cpu_percent": { "type": "number", "description": "Of one CPU (200: two busy)." },
+                "memory_bytes": { "type": "integer" },
+                "disk_bytes": { "type": "integer", "description": "Its volumes." },
+                "net_rx_per_sec": { "type": ["integer", "null"], "description": "Its containers; null for processes." },
+                "net_tx_per_sec": { "type": ["integer", "null"] }
+            }),
+        ),
+    )
+    .schema(
         "LogLine",
         object(
             &["seq", "at", "instance", "line"],
@@ -795,6 +849,36 @@ fn describe(method: &str, path: &str) -> Operation {
             ))
             .response(204, "Removed"),
         ),
+        ("GET", "/v1/metrics") => invalid(ok(
+            op.summary("What the server uses")
+                .description(
+                    "CPU, load, memory and swap, the disk of the data, the network: the last sample \
+                     (every 15 seconds) and the `window` before it (`15m`, `1h` by default, `24h` at \
+                     most) averaged into at most 120 points.",
+                )
+                .tag("system")
+                .operation_id("hostMetrics")
+                .query("window", "How far back: 15m, 1h, 24h", json!({ "type": "string" }))
+                .response_json(503, "The server keeps no metrics", schema("Problem")),
+            "The server",
+            schema("HostMetrics"),
+        )),
+        ("GET", "/v1/apps/:id/metrics") => missing(invalid(ok(
+            app_id(
+                op.summary("What an application uses")
+                    .description(
+                        "Its live instances, their CPU and memory (a process with its children, a \
+                         container from its engine), the network of its containers, the size of its \
+                         volumes; the last sample and the `window` before it.",
+                    )
+                    .tag("apps")
+                    .operation_id("appMetrics")
+                    .query("window", "How far back: 15m, 1h, 24h", json!({ "type": "string" }))
+                    .response_json(503, "The server keeps no metrics", schema("Problem")),
+            ),
+            "The application",
+            schema("AppMetrics"),
+        ))),
         ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
             app_id(
                 op.summary("Searches the logs of an application")

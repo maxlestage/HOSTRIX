@@ -117,6 +117,19 @@ pub struct ContainerInfo {
     pub labels: BTreeMap<String, String>,
 }
 
+/// What a container uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContainerStats {
+    /// Its CPU, in percent of one CPU (200 = two CPUs busy).
+    pub cpu_percent: f64,
+    /// Its memory, in bytes.
+    pub memory_bytes: u64,
+    /// Bytes received since it started.
+    pub rx_bytes: u64,
+    /// Bytes sent since it started.
+    pub tx_bytes: u64,
+}
+
 /// What HOSTRIX needs from a container engine.
 #[async_trait]
 pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
@@ -136,6 +149,8 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn stop(&self, id: &str, grace_secs: u32) -> HostrixResult<()>;
     /// Removes a container (stopped or not); answers whether it was there.
     async fn remove(&self, id: &str) -> HostrixResult<bool>;
+    /// What a running container uses now.
+    async fn stats(&self, id: &str) -> HostrixResult<ContainerStats>;
     /// Freezes the processes of a running container (its cgroup).
     async fn pause(&self, id: &str) -> HostrixResult<()>;
     /// Lets a frozen container run again.
@@ -371,6 +386,59 @@ impl ContainerEngine for DockerEngine {
             .map_err(|e| docker_error(id, e))
     }
 
+    async fn stats(&self, id: &str) -> HostrixResult<ContainerStats> {
+        let options = bollard::query_parameters::StatsOptions {
+            stream: false,
+            one_shot: false,
+        };
+        let stats = self
+            .docker
+            .stats(id, Some(options))
+            .next()
+            .await
+            .ok_or_else(|| HostrixError::Unavailable(format!("no statistics for {id}")))?
+            .map_err(|e| docker_error(id, e))?;
+        let usage = |s: &Option<bollard::models::ContainerCpuStats>| {
+            let s = s.as_ref();
+            (
+                s.and_then(|s| s.cpu_usage.as_ref())
+                    .and_then(|u| u.total_usage)
+                    .unwrap_or(0),
+                s.and_then(|s| s.system_cpu_usage).unwrap_or(0),
+            )
+        };
+        let (cpu, system) = usage(&stats.cpu_stats);
+        let (pre_cpu, pre_system) = usage(&stats.precpu_stats);
+        let cpus = stats
+            .cpu_stats
+            .as_ref()
+            .and_then(|s| s.online_cpus)
+            .unwrap_or(1);
+        let cpu_delta = cpu.saturating_sub(pre_cpu);
+        let system_delta = system.saturating_sub(pre_system);
+        #[allow(clippy::cast_precision_loss)]
+        let cpu_percent = if system_delta == 0 {
+            0.0
+        } else {
+            cpu_delta as f64 / system_delta as f64 * f64::from(cpus) * 100.0
+        };
+        let (rx_bytes, tx_bytes) = stats
+            .networks
+            .as_ref()
+            .map(|n| {
+                n.values().fold((0, 0), |(rx, tx), i| {
+                    (rx + i.rx_bytes.unwrap_or(0), tx + i.tx_bytes.unwrap_or(0))
+                })
+            })
+            .unwrap_or_default();
+        Ok(ContainerStats {
+            cpu_percent,
+            memory_bytes: stats.memory_stats.and_then(|m| m.usage).unwrap_or(0),
+            rx_bytes,
+            tx_bytes,
+        })
+    }
+
     async fn pause(&self, id: &str) -> HostrixResult<()> {
         self.docker
             .pause_container(id)
@@ -501,6 +569,7 @@ struct MemoryState {
     pulls: Vec<String>,
     builds: Vec<(String, String, Vec<String>)>,
     paused: std::collections::BTreeSet<String>,
+    stats: BTreeMap<String, ContainerStats>,
 }
 
 impl MemoryEngine {
@@ -540,6 +609,11 @@ impl MemoryEngine {
             info.running = false;
             info.exit_code = Some(code);
         }
+    }
+
+    /// Pretends the container uses `stats`.
+    pub fn set_stats(&self, id: &str, stats: ContainerStats) {
+        self.lock().stats.insert(id.to_owned(), stats);
     }
 
     /// Whether the container is frozen.
@@ -619,6 +693,22 @@ impl ContainerEngine for MemoryEngine {
         info.running = true;
         info.exit_code = None;
         Ok(())
+    }
+
+    async fn stats(&self, id: &str) -> HostrixResult<ContainerStats> {
+        let state = self.lock();
+        let running = state
+            .containers
+            .get(id)
+            .ok_or_else(|| HostrixError::not_found("container", id))?
+            .1
+            .running;
+        if !running {
+            return Err(HostrixError::Conflict(format!(
+                "the container {id} is not running"
+            )));
+        }
+        Ok(state.stats.get(id).copied().unwrap_or_default())
     }
 
     async fn pause(&self, id: &str) -> HostrixResult<()> {

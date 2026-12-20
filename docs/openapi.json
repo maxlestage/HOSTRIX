@@ -93,6 +93,32 @@
           }
         ]
       },
+      "AppMetrics": {
+        "properties": {
+          "latest": {
+            "description": "The last sample; null while nothing runs.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/AppSample"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "latest",
+          "points"
+        ],
+        "type": "object"
+      },
       "AppMode": {
         "properties": {
           "current": {
@@ -162,6 +188,52 @@
         "required": [
           "override",
           "current"
+        ],
+        "type": "object"
+      },
+      "AppSample": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cpu_percent": {
+            "description": "Of one CPU (200: two busy).",
+            "type": "number"
+          },
+          "disk_bytes": {
+            "description": "Its volumes.",
+            "type": "integer"
+          },
+          "instances": {
+            "description": "Its live instances.",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "type": "integer"
+          },
+          "net_rx_per_sec": {
+            "description": "Its containers; null for processes.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "net_tx_per_sec": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "instances",
+          "cpu_percent",
+          "memory_bytes",
+          "disk_bytes",
+          "net_rx_per_sec",
+          "net_tx_per_sec"
         ],
         "type": "object"
       },
@@ -424,6 +496,90 @@
         "required": [
           "status",
           "database"
+        ],
+        "type": "object"
+      },
+      "HostMetrics": {
+        "properties": {
+          "latest": {
+            "description": "The last sample; null before the first.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/HostSample"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "latest",
+          "points"
+        ],
+        "type": "object"
+      },
+      "HostSample": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cpu_percent": {
+            "description": "Of all the CPUs.",
+            "type": "number"
+          },
+          "disk_total": {
+            "type": "integer"
+          },
+          "disk_used": {
+            "description": "The disk of the data.",
+            "type": "integer"
+          },
+          "load": {
+            "description": "Over 1, 5 and 15 minutes.",
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "memory_total": {
+            "type": "integer"
+          },
+          "memory_used": {
+            "type": "integer"
+          },
+          "net_rx_per_sec": {
+            "type": "integer"
+          },
+          "net_tx_per_sec": {
+            "type": "integer"
+          },
+          "swap_total": {
+            "type": "integer"
+          },
+          "swap_used": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "cpu_percent",
+          "load",
+          "memory_used",
+          "memory_total",
+          "swap_used",
+          "swap_total",
+          "disk_used",
+          "disk_total",
+          "net_rx_per_sec",
+          "net_tx_per_sec"
         ],
         "type": "object"
       },
@@ -2261,6 +2417,120 @@
           }
         },
         "summary": "Follows the logs of an application live",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/apps/{id}/metrics": {
+      "get": {
+        "description": "Its live instances, their CPU and memory (a process with its children, a container from its engine), the network of its containers, the size of its volumes; the last sample and the `window` before it.",
+        "operationId": "appMetrics",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How far back: 15m, 1h, 24h",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMetrics"
+                }
+              }
+            },
+            "description": "The application"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What an application uses",
         "tags": [
           "apps"
         ],
@@ -4359,6 +4629,101 @@
         "tags": [
           "auth"
         ]
+      }
+    },
+    "/v1/metrics": {
+      "get": {
+        "description": "CPU, load, memory and swap, the disk of the data, the network: the last sample (every 15 seconds) and the `window` before it (`15m`, `1h` by default, `24h` at most) averaged into at most 120 points.",
+        "operationId": "hostMetrics",
+        "parameters": [
+          {
+            "description": "How far back: 15m, 1h, 24h",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostMetrics"
+                }
+              }
+            },
+            "description": "The server"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What the server uses",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
       }
     },
     "/v1/tokens": {

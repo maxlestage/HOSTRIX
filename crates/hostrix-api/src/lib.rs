@@ -67,6 +67,7 @@ pub mod domains;
 pub mod events;
 pub mod github;
 pub mod logs;
+pub mod metrics;
 pub mod openapi;
 pub mod secrets;
 pub mod users;
@@ -178,6 +179,12 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/domains/:hostname",
         Access::Needs(Permission::ManageDomains),
     ),
+    route("GET", "/v1/metrics", Access::Needs(Permission::ViewApps)),
+    route(
+        "GET",
+        "/v1/apps/:id/metrics",
+        Access::Needs(Permission::ViewApps),
+    ),
     route(
         "GET",
         "/v1/apps/:id/logs",
@@ -286,6 +293,8 @@ pub struct ApiState {
     pub storage: Option<hostrix_storage::Storage>,
     /// The logs of the applications.
     pub logs: Option<hostrix_logs::LogStore>,
+    /// What the server and its applications use.
+    pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
 }
 
 impl ApiState {
@@ -308,6 +317,7 @@ impl ApiState {
             domains: None,
             storage: None,
             logs: None,
+            metrics: None,
         }
     }
 }
@@ -534,6 +544,7 @@ pub fn app(state: ApiState) -> App {
     domains::routes(&mut app);
     volumes::routes(&mut app);
     logs::routes(&mut app);
+    metrics::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);

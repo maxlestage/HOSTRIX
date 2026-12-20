@@ -2541,3 +2541,88 @@ async fn logs_are_searched_and_followed() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn metrics_of_the_server_and_of_an_application() {
+    use hostrix_database::stores::NewApp;
+
+    struct Steady;
+    impl hostrix_metrics::Probe for Steady {
+        fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
+            hostrix_metrics::HostSample {
+                at: chrono::Utc::now(),
+                cpu_percent: 12.5,
+                load: [0.1, 0.2, 0.3],
+                memory_used: 1,
+                memory_total: 2,
+                swap_used: 0,
+                swap_total: 0,
+                disk_used: 3,
+                disk_total: 4,
+                net_rx_per_sec: 5,
+                net_tx_per_sec: 6,
+            }
+        }
+        fn processes(
+            &mut self,
+            _pids: &[u32],
+        ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
+            std::collections::HashMap::new()
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(ManualClock::default()),
+    );
+    let metrics = Arc::new(hostrix_metrics::Metrics::new(
+        Box::new(Steady),
+        instances,
+        None,
+        None,
+        dir.path(),
+    ));
+    metrics.sample().await;
+    let mut state = ApiState::new(stores.clone());
+    state.metrics = Some(Arc::clone(&metrics));
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    stores.apps().create(NewApp::new("shop")).await.unwrap();
+
+    let get = |path: &str| client.get(path).header("authorization", &token);
+    let host: Value = get("/v1/metrics?window=15m").await.json();
+    assert_eq!(host["latest"]["cpu_percent"], 12.5);
+    assert_eq!(host["points"].as_array().unwrap().len(), 1);
+    let shop: Value = get("/v1/apps/shop/metrics?window=24h").await.json();
+    assert_eq!(shop["latest"], Value::Null, "nothing runs");
+    for bad in ["1d", "0h", "h", "abc"] {
+        assert_eq!(
+            get(&format!("/v1/metrics?window={bad}")).await.status(),
+            400,
+            "{bad}"
+        );
+    }
+    assert_eq!(client.get("/v1/metrics").await.status(), 401);
+    let res = TestClient::new(app(ApiState::new(stores.clone())))
+        .get("/v1/metrics")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 503);
+}
