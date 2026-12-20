@@ -11,12 +11,16 @@ description = "HOSTRIX repositories: the cache of fetched repositories, its clea
 [dependencies]
 hostrix-core = { workspace = true }
 hostrix-git = { workspace = true }
+hostrix-github = { workspace = true }
+async-trait = { workspace = true }
 chrono = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 hostrix-git = { workspace = true, features = ["testing"] }
+hostrix-github = { workspace = true, features = ["testing"] }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

@@ -379,6 +379,11 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         )
         .await?;
     let github = github_app(&config, Arc::clone(&clock))?;
+    // The cache of repositories, fetching private ones with the App's tokens.
+    let mut repositories = RepositoryCache::new(config.paths.repositories(), Arc::clone(&clock));
+    if let Some(github) = &github {
+        repositories = repositories.with_credentials(Arc::new(github.clone()));
+    }
     let events = EventBus::new(1024, 10_000);
     // The tasks are kept in memory until the nuage store (phase 2).
     let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
@@ -391,7 +396,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         CLEANUP_SCHEDULE,
         Cleanup {
             stores: stores.clone(),
-            repositories: RepositoryCache::new(config.paths.repositories(), Arc::clone(&clock)),
+            repositories: repositories.clone(),
             policy: cache_policy(&config),
         },
     )?;

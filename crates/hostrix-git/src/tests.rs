@@ -191,3 +191,345 @@ async fn checks_out_from_async_code() {
     assert!(dest.join("README.md").exists());
     assert!(cache.path().join("repos/acme/shop.git/HEAD").exists());
 }
+
+mod submodules {
+    use super::*;
+    use crate::submodules::{module_dir, resolve_url, submodules};
+    use crate::testing::superproject;
+
+    #[test]
+    fn urls_are_resolved_like_git_does() {
+        let parent = "https://github.com/acme/shop.git";
+        let ok = |url: &str| resolve_url(parent, url).unwrap();
+        assert_eq!(ok("../lib.git"), "https://github.com/acme/lib.git");
+        assert_eq!(ok("../../other/lib"), "https://github.com/other/lib");
+        assert_eq!(ok("./sub"), "https://github.com/acme/shop.git/sub");
+        assert_eq!(
+            ok("git@github.com:acme/lib.git"),
+            "https://github.com/acme/lib.git"
+        );
+        assert_eq!(
+            ok("ssh://git@github.com/acme/lib"),
+            "https://github.com/acme/lib"
+        );
+        assert_eq!(
+            ok("https://gitlab.com/x/y.git"),
+            "https://gitlab.com/x/y.git"
+        );
+        for refused in [
+            "../../../too/high",
+            "http://example.com/plain.git",
+            "file:///etc",
+            "/srv/git/lib",
+            "git@gitlab.com:x/y.git",
+            "ext::sh -c touch% /tmp/pwned",
+        ] {
+            let error = resolve_url(parent, refused).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{refused}");
+        }
+        assert_eq!(
+            resolve_url("file:///srv/app", "../lib").unwrap(),
+            "file:///srv/lib"
+        );
+    }
+
+    #[test]
+    fn the_token_only_goes_to_the_same_host() {
+        use crate::submodules::host;
+        assert_eq!(host("https://github.com/acme/lib.git"), Some("github.com"));
+        assert_eq!(
+            host("https://x-access-token:t@github.com/a/b"),
+            Some("github.com")
+        );
+        assert_ne!(
+            host("https://gitlab.com/a/b"),
+            host("https://github.com/a/b")
+        );
+        assert_eq!(host("not a url"), None);
+    }
+
+    #[test]
+    fn each_submodule_has_its_own_cache_directory() {
+        let root = Path::new("/cache/acme/shop.git");
+        let a = module_dir(root, "https://github.com/acme/lib.git");
+        assert_eq!(
+            a,
+            Path::new("/cache/acme/shop.git/hostrix-modules/github.com_acme_lib.git")
+        );
+        assert_ne!(a, module_dir(root, "https://github.com/acme/lib2.git"));
+        assert!(module_dir(root, "https://x/../../etc").starts_with(root.join("hostrix-modules")));
+    }
+
+    #[tokio::test]
+    async fn submodules_are_written_at_their_pinned_commit() {
+        let project = superproject();
+        let cache = tempfile::tempdir().unwrap();
+        let git = Git::new(cache.path().join("repos"));
+        let dest = cache.path().join("build");
+
+        let request = FetchRequest::commit(&project.url, &project.commit);
+        let checkout = git.checkout("acme/app", request, &dest).await.unwrap();
+        assert_eq!(checkout.commit, project.commit);
+        assert_eq!(std::fs::read_to_string(dest.join("APP")).unwrap(), "app\n");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("vendor/lib/LIB")).unwrap(),
+            "lib\n",
+            "the pinned commit, not the tip"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("vendor/lib/deep/DEEP")).unwrap(),
+            "deep\n",
+            "nested submodules too"
+        );
+        assert!(!dest.join("vendor/lib/.git").exists());
+        assert!(
+            cache
+                .path()
+                .join("repos/acme/app.git/hostrix-modules")
+                .is_dir()
+        );
+
+        let repo = cache.path().join("repos/acme/app.git");
+        let found = submodules(&repo, &project.commit, &project.url).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "vendor/lib");
+        assert_eq!(found[0].commit, project.lib_commit);
+    }
+
+    #[tokio::test]
+    async fn submodules_can_be_left_out() {
+        let project = superproject();
+        let cache = tempfile::tempdir().unwrap();
+        let git = Git::new(cache.path().join("repos"));
+        let dest = cache.path().join("build");
+
+        let request = FetchRequest::commit(&project.url, &project.commit).without_submodules();
+        git.checkout("acme/app", request, &dest).await.unwrap();
+        assert!(dest.join("APP").exists());
+        assert!(!dest.join("vendor/lib/LIB").exists());
+    }
+
+    #[test]
+    fn dangerous_paths_are_refused() {
+        use crate::submodules::check_path;
+        for path in ["vendor/lib", "deep/a/b", "lib.git.d"] {
+            check_path(path).unwrap();
+        }
+        for path in [
+            "",
+            ".git/hooks",
+            "vendor/.GIT/x",
+            "../outside",
+            "a/../../b",
+            "/etc",
+            "./lib",
+            "a\\..\\b",
+        ] {
+            let error = check_path(path).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{path}");
+        }
+    }
+}
+
+mod lfs {
+    use std::net::SocketAddr;
+    use std::sync::{Arc, Mutex};
+
+    use paquets::vitesse::{App, Request, Response};
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+    use crate::lfs::{endpoint, pointer, pointers};
+
+    fn sha256(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn pointer_text(content: &[u8]) -> String {
+        format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n",
+            sha256(content),
+            content.len()
+        )
+    }
+
+    #[test]
+    fn pointers_are_recognized() {
+        let text = pointer_text(b"hello");
+        let found = pointer(text.as_bytes()).unwrap();
+        assert_eq!(found.size, 5);
+        assert_eq!(found.oid, sha256(b"hello"));
+        assert!(pointer(b"just a file").is_none());
+        assert!(pointer(b"version https://git-lfs.github.com/spec/v1\nsize 5\n").is_none());
+        let bad_oid = "version https://git-lfs.github.com/spec/v1\noid sha256:xyz\nsize 5\n";
+        assert!(pointer(bad_oid.as_bytes()).is_none());
+        let big = format!("{text}{}", "x".repeat(2000));
+        assert!(pointer(big.as_bytes()).is_none(), "pointers are small");
+    }
+
+    #[test]
+    fn the_endpoint_follows_the_url_or_lfsconfig() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            endpoint("https://github.com/acme/shop.git", dir.path()).unwrap(),
+            "https://github.com/acme/shop.git/info/lfs"
+        );
+        assert_eq!(
+            endpoint("https://github.com/acme/shop", dir.path()).unwrap(),
+            "https://github.com/acme/shop.git/info/lfs"
+        );
+        std::fs::write(
+            dir.path().join(".lfsconfig"),
+            "[lfs]\n\turl = https://lfs.example.com/x/\n",
+        )
+        .unwrap();
+        assert_eq!(
+            endpoint("https://github.com/acme/shop.git", dir.path()).unwrap(),
+            "https://lfs.example.com/x"
+        );
+        std::fs::write(
+            dir.path().join(".lfsconfig"),
+            "[lfs]\n\turl = http://evil.example.com/\n",
+        )
+        .unwrap();
+        let error = endpoint("https://github.com/acme/shop.git", dir.path()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+
+    /// An LFS server holding `objects`, on a free port; what it was asked.
+    async fn lfs_server(objects: Vec<(String, Vec<u8>)>) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let objects = Arc::new(objects);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let mut app = App::new();
+        let seen = Arc::clone(&asked);
+        app.post("/lfs/objects/batch", move |req: Request| {
+            let seen = Arc::clone(&seen);
+            async move {
+                assert_eq!(req.header("accept"), Some("application/vnd.git-lfs+json"));
+                let body: serde_json::Value =
+                    serde_json::from_slice(&req.bytes().await.unwrap()).unwrap();
+                let mut answers = Vec::new();
+                for object in body["objects"].as_array().unwrap() {
+                    let oid = object["oid"].as_str().unwrap().to_owned();
+                    seen.lock().unwrap().push(oid.clone());
+                    answers.push(if oid.starts_with("00") {
+                        serde_json::json!({ "oid": oid, "error": { "code": 404, "message": "gone" } })
+                    } else {
+                        serde_json::json!({ "oid": oid, "size": object["size"], "actions": { "download": {
+                            "href": format!("http://{addr}/objects/{oid}"),
+                            "header": { "x-signed": "yes" }
+                        } } })
+                    });
+                }
+                Response::new()
+                    .content_type("application/vnd.git-lfs+json")
+                    .send(serde_json::to_vec(&serde_json::json!({ "objects": answers })).unwrap())
+            }
+        });
+        app.get("/objects/:oid", move |req: Request| {
+            let objects = Arc::clone(&objects);
+            async move {
+                if req.header("x-signed") != Some("yes") {
+                    return Response::new().status(403);
+                }
+                let oid = req.param("oid").unwrap_or_default().to_owned();
+                match objects.iter().find(|(o, _)| *o == oid) {
+                    Some((_, content)) => Response::new().send(content.clone()),
+                    None => Response::new().status(404),
+                }
+            }
+        });
+        let server = app.bind(addr).await.unwrap();
+        tokio::spawn(server.with_graceful_shutdown(std::future::pending::<()>()));
+        (addr, asked)
+    }
+
+    #[tokio::test]
+    async fn lfs_files_replace_their_pointers() {
+        let model = b"a large model, pretend".to_vec();
+        let (addr, asked) = lfs_server(vec![(sha256(&model), model.clone())]).await;
+        let mut origin = origin();
+        origin.commit(".lfsconfig", &format!("[lfs]\n\turl = http://{addr}/lfs\n"));
+        std::fs::create_dir_all(origin.work.join("assets")).unwrap();
+        origin.commit("assets/model.bin", &pointer_text(&model));
+        origin.commit("copy.bin", &pointer_text(&model));
+
+        let cache = tempfile::tempdir().unwrap();
+        let git = Git::new(cache.path().join("repos"));
+        let plain = cache.path().join("plain");
+        git.checkout(
+            "acme/shop",
+            FetchRequest::branch(&origin.url, "main"),
+            &plain,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            pointers(&plain).unwrap().len(),
+            2,
+            "without LFS the pointers stay"
+        );
+
+        let dest = cache.path().join("with-lfs");
+        let request = FetchRequest::branch(&origin.url, "main").with_lfs();
+        git.checkout("acme/shop", request, &dest).await.unwrap();
+        assert_eq!(std::fs::read(dest.join("assets/model.bin")).unwrap(), model);
+        assert_eq!(std::fs::read(dest.join("copy.bin")).unwrap(), model);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [sha256(&model)],
+            "one object, asked once"
+        );
+        assert!(pointers(&dest).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_that_does_not_match_its_pointer_is_refused() {
+        let model = b"the real content".to_vec();
+        let (addr, _) = lfs_server(vec![(sha256(&model), b"tampered content".to_vec())]).await;
+        let mut origin = origin();
+        origin.commit(".lfsconfig", &format!("[lfs]\n\turl = http://{addr}/lfs\n"));
+        origin.commit("model.bin", &pointer_text(&model));
+
+        let cache = tempfile::tempdir().unwrap();
+        let git = Git::new(cache.path().join("repos"));
+        let dest = cache.path().join("build");
+        let request = FetchRequest::branch(&origin.url, "main").with_lfs();
+        let error = git.checkout("acme/shop", request, &dest).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unavailable, "{error}");
+        assert!(pointer(&std::fs::read(dest.join("model.bin")).unwrap()).is_some());
+        let leftovers: Vec<_> = std::fs::read_dir(&dest)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".hostrix-lfs"))
+            .collect();
+        assert!(leftovers.is_empty(), "no partial file left behind");
+    }
+
+    #[tokio::test]
+    async fn a_missing_lfs_object_is_not_found() {
+        let (addr, _) = lfs_server(Vec::new()).await;
+        let mut origin = origin();
+        origin.commit(".lfsconfig", &format!("[lfs]\n\turl = http://{addr}/lfs\n"));
+        let text = format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:00{}\nsize 3\n",
+            "a".repeat(62)
+        );
+        origin.commit("gone.bin", &text);
+
+        let cache = tempfile::tempdir().unwrap();
+        let git = Git::new(cache.path().join("repos"));
+        let request = FetchRequest::branch(&origin.url, "main").with_lfs();
+        let error = git
+            .checkout("acme/shop", request, cache.path().join("build"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
+    }
+}

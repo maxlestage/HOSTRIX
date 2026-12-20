@@ -635,3 +635,31 @@ async fn the_reachable_repositories_are_listed_by_name() {
     let err = app.reachable("eve/secret").await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::NotFound);
 }
+
+#[tokio::test]
+async fn private_repositories_are_fetched_with_an_installation_token() {
+    let clock = ManualClock::default();
+    let issued = issuing(clock.clone());
+    let github = FakeGitHub::new(move |req, n| match req.path.as_str() {
+        "/repos/acme/private/installation" => answer(200, json!({ "id": 9 })),
+        p if p.ends_with("/access_tokens") => issued.answer_to(req, n),
+        "/repos/acme/broken/installation" => answer(500, json!({ "message": "oops" })),
+        _ => answer(404, json!({ "message": "Not Found" })),
+    });
+    let app = app(Arc::clone(&github), &clock);
+
+    let token = app.clone_token("acme/private").await.unwrap().unwrap();
+    assert!(token.expose().starts_with("ghs_"));
+    assert!(
+        github
+            .calls()
+            .iter()
+            .any(|c| c.path == "/app/installations/9/access_tokens")
+    );
+    assert!(app.clone_token("someone/public").await.unwrap().is_none());
+    assert!(app.clone_token("acme/broken").await.is_err());
+    assert_eq!(
+        clone_url("acme/private"),
+        "https://github.com/acme/private.git"
+    );
+}
