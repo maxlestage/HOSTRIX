@@ -68,14 +68,22 @@ async fn a_compiled_application_keeps_its_binary_and_runtime_folders() {
     let plan = plan_for(dir.path()).unwrap();
     assert_eq!(buildpack(&plan).name, "rust");
     let artifacts = tempfile::tempdir().unwrap();
-    let pipeline = pipeline(&plan, Vec::new(), &Toolbox::bare(artifacts.path())).unwrap();
+    let pipeline = pipeline(
+        AppId::new(),
+        &plan,
+        Vec::new(),
+        &Toolbox::bare(artifacts.path()),
+    )
+    .unwrap();
     assert_eq!(
         pipeline.names(),
         [
             "install the runtimes",
+            "restore the build cache",
             "restore the dependencies",
             "build",
             "save the dependencies",
+            "save the build cache",
             "package the artifact"
         ]
     );
@@ -112,7 +120,13 @@ async fn an_interpreted_application_keeps_the_project_without_git() {
     ]);
     let plan = plan_for(dir.path()).unwrap();
     let artifacts = tempfile::tempdir().unwrap();
-    let pipeline = pipeline(&plan, Vec::new(), &Toolbox::bare(artifacts.path())).unwrap();
+    let pipeline = pipeline(
+        AppId::new(),
+        &plan,
+        Vec::new(),
+        &Toolbox::bare(artifacts.path()),
+    )
+    .unwrap();
     let report = build(dir.path(), &pipeline, build_env(&plan)).await;
     assert_eq!(report.status, BuildStatus::Succeeded, "{:?}", report.error);
     let artifact = Path::new(&report.values["artifact"]).to_path_buf();
@@ -137,7 +151,13 @@ async fn a_missing_output_says_how_to_fix_it() {
     let artifacts = tempfile::tempdir().unwrap();
     let report = build(
         dir.path(),
-        &pipeline(&plan, Vec::new(), &Toolbox::bare(artifacts.path())).unwrap(),
+        &pipeline(
+            AppId::new(),
+            &plan,
+            Vec::new(),
+            &Toolbox::bare(artifacts.path()),
+        )
+        .unwrap(),
         build_env(&plan),
     )
     .await;
@@ -155,7 +175,13 @@ async fn jars_are_found_by_pattern_and_static_sites_by_folder() {
     let artifacts = tempfile::tempdir().unwrap();
     let report = build(
         dir.path(),
-        &pipeline(&plan, Vec::new(), &Toolbox::bare(artifacts.path())).unwrap(),
+        &pipeline(
+            AppId::new(),
+            &plan,
+            Vec::new(),
+            &Toolbox::bare(artifacts.path()),
+        )
+        .unwrap(),
         build_env(&plan),
     )
     .await;
@@ -168,7 +194,13 @@ async fn jars_are_found_by_pattern_and_static_sites_by_folder() {
     assert!(plan.serve_static);
     let report = build(
         dir.path(),
-        &pipeline(&plan, Vec::new(), &Toolbox::bare(artifacts.path())).unwrap(),
+        &pipeline(
+            AppId::new(),
+            &plan,
+            Vec::new(),
+            &Toolbox::bare(artifacts.path()),
+        )
+        .unwrap(),
         build_env(&plan),
     )
     .await;
@@ -198,7 +230,7 @@ async fn dependencies_are_restored_by_the_next_build() {
     let plan = plan_for(first.path()).unwrap();
     let report = build(
         first.path(),
-        &pipeline(&plan, Vec::new(), &toolbox).unwrap(),
+        &pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap(),
         build_env(&plan),
     )
     .await;
@@ -208,14 +240,14 @@ async fn dependencies_are_restored_by_the_next_build() {
         "fresh\n"
     );
     assert_eq!(
-        statuses(&report)[3],
+        statuses(&report)[4],
         ("save the dependencies".to_owned(), StepStatus::Succeeded)
     );
 
     let second = project(&files);
     let report = build(
         second.path(),
-        &pipeline(&plan, Vec::new(), &toolbox).unwrap(),
+        &pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap(),
         build_env(&plan),
     )
     .await;
@@ -224,7 +256,7 @@ async fn dependencies_are_restored_by_the_next_build() {
         "restored\n"
     );
     assert_eq!(
-        statuses(&report)[3],
+        statuses(&report)[4],
         ("save the dependencies".to_owned(), StepStatus::Skipped)
     );
 }
@@ -287,7 +319,7 @@ async fn runtimes_are_installed_and_put_first_in_path() {
     assert_eq!(requests[0].runtime, Runtime::Node);
     let report = build(
         dir.path(),
-        &pipeline(&plan, requests, &toolbox).unwrap(),
+        &pipeline(AppId::new(), &plan, requests, &toolbox).unwrap(),
         build_env(&plan),
     )
     .await;
@@ -314,7 +346,7 @@ fn every_language_has_its_buildpack_and_the_manifest_wins() {
     let dir = project(&[("Dockerfile", "FROM scratch\n")]);
     let plan = plan_for(dir.path()).unwrap();
     assert!(
-        pipeline(&plan, Vec::new(), &Toolbox::bare("/tmp/x")).is_err(),
+        pipeline(AppId::new(), &plan, Vec::new(), &Toolbox::bare("/tmp/x")).is_err(),
         "Dockerfiles are not buildpacks"
     );
 }
@@ -328,4 +360,121 @@ fn the_digest_follows_paths_and_contents() {
     assert_eq!(digest(a.path()).unwrap(), digest(b.path()).unwrap());
     assert_ne!(digest(a.path()).unwrap(), digest(c.path()).unwrap());
     assert_ne!(digest(a.path()).unwrap(), digest(d.path()).unwrap());
+}
+
+mod incremental {
+    use super::*;
+    use crate::incremental::{BuildCache, incremental_dirs, source_key};
+
+    #[tokio::test]
+    async fn compiler_caches_come_back_in_the_next_build() {
+        let cache_root = tempfile::tempdir().unwrap();
+        let artifacts = tempfile::tempdir().unwrap();
+        let toolbox = Toolbox {
+            build_cache: Some(BuildCache::new(cache_root.path())),
+            ..Toolbox::bare(artifacts.path())
+        };
+        let app = AppId::new();
+        // The "compiler" counts its runs in target/, and reuses what is there.
+        let manifest = (
+            "hostrix.toml",
+            "[app]\nstack = \"rust\"\n[build]\ncommand = \"mkdir -p target/release && echo run >> target/runs && printf bin > target/release/api\"\noutput = \"target/release/api\"\n[run]\ncommand = \"./target/release/api\"\n",
+        );
+        let first = project(&[manifest, ("src/main.rs", "1")]);
+        let plan = plan_for(first.path()).unwrap();
+        let report = build(
+            first.path(),
+            &pipeline(app, &plan, Vec::new(), &toolbox).unwrap(),
+            build_env(&plan),
+        )
+        .await;
+        assert_eq!(report.status, BuildStatus::Succeeded, "{:?}", report.error);
+        assert_eq!(
+            statuses(&report)[1],
+            ("restore the build cache".to_owned(), StepStatus::Skipped)
+        );
+        assert_eq!(
+            statuses(&report)[5],
+            ("save the build cache".to_owned(), StepStatus::Succeeded)
+        );
+
+        let second = project(&[manifest, ("src/main.rs", "2")]);
+        let report = build(
+            second.path(),
+            &pipeline(app, &plan, Vec::new(), &toolbox).unwrap(),
+            build_env(&plan),
+        )
+        .await;
+        assert_eq!(
+            statuses(&report)[1],
+            ("restore the build cache".to_owned(), StepStatus::Succeeded)
+        );
+        assert_eq!(
+            std::fs::read_to_string(second.path().join("target/runs")).unwrap(),
+            "run\nrun\n",
+            "the second build started from the first one's target/"
+        );
+
+        // Another application starts from nothing.
+        let third = project(&[manifest]);
+        let report = build(
+            third.path(),
+            &pipeline(AppId::new(), &plan, Vec::new(), &toolbox).unwrap(),
+            build_env(&plan),
+        )
+        .await;
+        assert_eq!(statuses(&report)[1].1, StepStatus::Skipped);
+    }
+
+    #[test]
+    fn an_existing_folder_is_never_overwritten() {
+        let cache = tempfile::tempdir().unwrap();
+        let cache = BuildCache::new(cache.path());
+        let app = AppId::new();
+        let built = project(&[(".next/cache/a", "old"), ("node_modules/.cache/b", "old")]);
+        assert_eq!(
+            cache.save(app, Stack::Node, built.path()).unwrap(),
+            [".next/cache", "node_modules/.cache"]
+        );
+        let next = project(&[(".next/cache/a", "mine")]);
+        assert_eq!(
+            cache.restore(app, Stack::Node, next.path()).unwrap(),
+            ["node_modules/.cache"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(next.path().join(".next/cache/a")).unwrap(),
+            "mine"
+        );
+        assert!(incremental_dirs(Stack::Python).is_empty());
+    }
+
+    #[test]
+    fn unchanged_sources_find_the_build_that_made_them() {
+        let dir = project(&[("index.html", "<h1>v1</h1>")]);
+        let plan = plan_for(dir.path()).unwrap();
+        let key = source_key(dir.path(), &plan, &[]).unwrap();
+        let same = project(&[("index.html", "<h1>v1</h1>")]);
+        assert_eq!(source_key(same.path(), &plan, &[]).unwrap(), key);
+        let changed = project(&[("index.html", "<h1>v2</h1>")]);
+        assert_ne!(source_key(changed.path(), &plan, &[]).unwrap(), key);
+        let mut other_plan = plan.clone();
+        other_plan.build = Some("make".into());
+        assert_ne!(
+            source_key(dir.path(), &other_plan, &[]).unwrap(),
+            key,
+            "the plan counts"
+        );
+
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cache = BuildCache::new(cache_dir.path());
+        let (app, build) = (AppId::new(), BuildId::new());
+        assert_eq!(cache.lookup(app, &key), None);
+        cache.remember(app, &key, build).unwrap();
+        assert_eq!(cache.lookup(app, &key), Some(build));
+        assert_eq!(cache.lookup(AppId::new(), &key), None, "per application");
+        assert_eq!(cache.lookup(app, "../../etc/passwd"), None);
+        assert!(cache.remember(app, "not-hex!", build).is_err());
+        assert_eq!(cache.forget(app, &[build]).unwrap(), 1);
+        assert_eq!(cache.lookup(app, &key), None, "its artifact is gone");
+    }
 }
