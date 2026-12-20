@@ -1,0 +1,195 @@
+//! What happens in HOSTRIX, as events: a deployment step, a line of a build, an
+//! instance that crashes… The layers publish them through an [`EventSink`]; the
+//! bus of `hostrix-events` delivers them to the dashboard, the alerts and the logs.
+
+use serde::{Deserialize, Serialize};
+
+use crate::clock::{Clock, Timestamp};
+use crate::id::{AppId, BuildId, DeploymentId, EventId, InstanceId, ReleaseId, SnapshotId};
+use crate::model::InstanceState;
+
+/// One thing that happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// Its identifier, ordered by time.
+    pub id: EventId,
+    /// When it happened.
+    pub at: Timestamp,
+    /// The application concerned, if any.
+    pub app: Option<AppId>,
+    /// What happened.
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+impl Event {
+    /// An event happening now, according to `clock`.
+    pub fn new(clock: &dyn Clock, app: Option<AppId>, kind: EventKind) -> Self {
+        Self {
+            id: EventId::new(),
+            at: clock.now(),
+            app,
+            kind,
+        }
+    }
+}
+
+/// The state of a step of a deployment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    /// It started.
+    Running,
+    /// It finished well.
+    Succeeded,
+    /// It failed.
+    Failed,
+    /// It was not needed.
+    Skipped,
+}
+
+/// How serious an alert is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// For information.
+    Info,
+    /// Needs attention soon.
+    Warning,
+    /// Needs attention now.
+    Critical,
+}
+
+/// What happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EventKind {
+    /// An application was created.
+    AppCreated,
+    /// An application was deleted.
+    AppDeleted,
+    /// A deployment was asked for.
+    DeploymentQueued {
+        /// The deployment.
+        deployment: DeploymentId,
+        /// The commit deployed.
+        commit: String,
+    },
+    /// A step of a deployment changed.
+    DeploymentStep {
+        /// The deployment.
+        deployment: DeploymentId,
+        /// Its number in the workflow (1 to 19).
+        step: u8,
+        /// Its name.
+        name: String,
+        /// Its state.
+        status: StepStatus,
+    },
+    /// A deployment is live.
+    DeploymentSucceeded {
+        /// The deployment.
+        deployment: DeploymentId,
+        /// The release now running.
+        release: ReleaseId,
+    },
+    /// A deployment failed; the previous release keeps running.
+    DeploymentFailed {
+        /// The deployment.
+        deployment: DeploymentId,
+        /// Why.
+        error: String,
+    },
+    /// A line written by a build.
+    BuildLog {
+        /// The build.
+        build: BuildId,
+        /// The line.
+        line: String,
+    },
+    /// An instance changed state.
+    InstanceChanged {
+        /// The instance.
+        instance: InstanceId,
+        /// Its new state.
+        state: InstanceState,
+    },
+    /// A certificate was issued or renewed.
+    CertificateIssued {
+        /// Its domain.
+        domain: String,
+    },
+    /// A backup was made.
+    BackupCompleted {
+        /// The snapshot saved.
+        snapshot: SnapshotId,
+    },
+    /// Something needs attention.
+    Alert {
+        /// How serious it is.
+        severity: Severity,
+        /// What it is about.
+        message: String,
+    },
+}
+
+impl EventKind {
+    /// The stable name of the kind (`deployment_step`…), as written in JSON.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            EventKind::AppCreated => "app_created",
+            EventKind::AppDeleted => "app_deleted",
+            EventKind::DeploymentQueued { .. } => "deployment_queued",
+            EventKind::DeploymentStep { .. } => "deployment_step",
+            EventKind::DeploymentSucceeded { .. } => "deployment_succeeded",
+            EventKind::DeploymentFailed { .. } => "deployment_failed",
+            EventKind::BuildLog { .. } => "build_log",
+            EventKind::InstanceChanged { .. } => "instance_changed",
+            EventKind::CertificateIssued { .. } => "certificate_issued",
+            EventKind::BackupCompleted { .. } => "backup_completed",
+            EventKind::Alert { .. } => "alert",
+        }
+    }
+}
+
+/// Where the layers publish their events.
+pub trait EventSink: Send + Sync {
+    /// Publishes an event. Never blocks, never fails: nobody listening is fine.
+    fn publish(&self, event: Event);
+}
+
+/// A sink that drops every event.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoEvents;
+
+impl EventSink for NoEvents {
+    fn publish(&self, _event: Event) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::ManualClock;
+
+    #[test]
+    fn serializes_flat_with_a_type() {
+        let clock = ManualClock::default();
+        let event = Event::new(
+            &clock,
+            None,
+            EventKind::Alert {
+                severity: Severity::Critical,
+                message: "disk full".into(),
+            },
+        );
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["type"], "alert");
+        assert_eq!(json["severity"], "critical");
+        assert_eq!(json["at"], "2026-01-01T00:00:00Z");
+        assert_eq!(event.kind.name(), "alert");
+        let back: Event = serde_json::from_value(json).unwrap();
+        assert_eq!(back, event);
+        NoEvents.publish(back);
+    }
+}

@@ -33,11 +33,11 @@ facile test          # dans site/
 ## Tout depuis un téléphone
 
 1. Modifier un fichier sur github.com ou dans l'application GitHub, sur n'importe quelle branche.
-2. Le workflow **Site** vérifie (`facile check`, `rythme fmt --check`, `facile test`, Chromium de 320 à 1280 px),
+2. Le workflow **CI** vérifie (`facile check`, `rythme fmt --check`, `facile test`, Chromium de 320 à 1280 px),
    exporte le site en fichiers statiques et repasse l'export dans Chromium,
    **fusionne automatiquement la branche dans `master`**, puis **publie `master` sur GitHub Pages**.
 3. Une seule fois, dans *Settings → Pages → Build and deployment → Source* : choisir **GitHub Actions**.
-4. Republier à la main : *Actions → Site → Run workflow* (branche `master`).
+4. Republier à la main : *Actions → CI → Run workflow* (branche `master`).
 5. Avec un nom de domaine à vous : *Settings → Pages → Custom domain*, puis les variables
    `SITE_URL` (`https://exemple.fr`) et `BASE_PATH` (`/`) dans *Settings → Secrets and variables → Actions → Variables*.
 

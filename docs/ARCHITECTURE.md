@@ -35,6 +35,15 @@ domain crates            domain crates                 domain crates
   can create a hidden coupling. When a real cross-crate dependency is needed, it
   is introduced explicitly and reviewed.
 
+* **Layers talk through interfaces.** `hostrix_core::ports` defines the traits
+  between the layers (`SourceFetcher`, `Detector`, `Builder`, `Runtime`,
+  `HealthChecker`, `Proxy`, `LogSink`) and `hostrix_core::model` the values they
+  exchange (`Checkout`, `Detection`, `BuildRequest`, `Artifact`, `InstanceSpec`,
+  `Route`…). A crate implements one trait; the binaries choose the
+  implementations; the tests replace any of them with a fake. Everything that
+  touches the system (processes, Docker, ports 80/443, the firewall) stays
+  behind such a trait, so it is tested without a VPS.
+
 * **`apps/`** are the only composition roots. Each binary (`hostrixd`,
   `hostrix-agent`) wires the domain crates it needs together. This is where
   behaviour lives; crates stay dependency-free and testable.

@@ -1,14 +1,15 @@
 [package]
 name = "hostrix-api"
-version = "0.1.0"
-edition = "2021"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "Hostrix REST/HTTP API surface, routes and handlers"
 
 [dependencies]
-hostrix-core = { path = "../hostrix-core" }
-async-trait = { workspace = true }
-tokio = { workspace = true }
+hostrix-core = { workspace = true }
 
 [lints]
 workspace = true

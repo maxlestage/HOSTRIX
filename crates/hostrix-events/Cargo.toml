@@ -1,12 +1,18 @@
 [package]
 name = "hostrix-events"
-version = "0.1.0"
-edition = "2021"
-publish = false
-description = "Hostrix hostrix-events: Typed event bus and pub/sub core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "HOSTRIX events: Typed event bus and pub/sub core"
 
 [dependencies]
-hostrix-core = { path = "../hostrix-core" }
+hostrix-core = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
 
 [lints]
 workspace = true

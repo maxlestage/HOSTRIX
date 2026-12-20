@@ -1,17 +1,488 @@
-//! # Hostrix hostrix-config
+//! # HOSTRIX configuration
 //!
-//! Configuration loading, validation and hot-reload
+//! The settings of `hostrixd`, read from `hostrix.toml` and then from the
+//! environment: `HOSTRIX_SECTION__KEY` overrides `key` in `[section]`
+//! (`HOSTRIX_API__LISTEN=0.0.0.0:9000`). Every setting has a default, so an
+//! empty file is a valid configuration; [`HostrixConfig::validate`] lists every
+//! problem at once, in sentences.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! ```
+//! use hostrix_config::HostrixConfig;
+//!
+//! let config = HostrixConfig::from_toml_str("[api]\nlisten = \"127.0.0.1:9000\"").unwrap();
+//! assert_eq!(config.api.listen.port(), 9000);
+//! assert_eq!(config.proxy.https_port, 443);
+//! ```
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-config";
+use hostrix_core::prelude::*;
+use serde::{Deserialize, Serialize};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The prefix of the environment variables read.
+pub const ENV_PREFIX: &str = "HOSTRIX_";
+
+/// Every setting of HOSTRIX.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostrixConfig {
+    /// Where HOSTRIX keeps its data.
+    pub paths: Paths,
+    /// The API and the dashboard.
+    pub api: Api,
+    /// The reverse proxy in front of the applications.
+    pub proxy: ProxySettings,
+    /// The builds.
+    pub builds: Builds,
+    /// The journal.
+    pub log: Log,
+    /// The GitHub App.
+    pub github: GitHub,
+}
+
+/// Where HOSTRIX keeps its data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Paths {
+    /// The root of everything HOSTRIX writes.
+    pub data_dir: PathBuf,
+}
+
+impl Default for Paths {
+    fn default() -> Self {
+        Self {
+            data_dir: PathBuf::from("/var/lib/hostrix"),
+        }
+    }
+}
+
+impl Paths {
+    /// The nuage database.
+    pub fn database(&self) -> PathBuf {
+        self.data_dir.join("db")
+    }
+
+    /// The checked-out repositories.
+    pub fn repositories(&self) -> PathBuf {
+        self.data_dir.join("repos")
+    }
+
+    /// The build directories and caches.
+    pub fn builds(&self) -> PathBuf {
+        self.data_dir.join("builds")
+    }
+
+    /// The artifacts.
+    pub fn artifacts(&self) -> PathBuf {
+        self.data_dir.join("artifacts")
+    }
+
+    /// The logs of the applications.
+    pub fn logs(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+
+    /// The local snapshots and backups.
+    pub fn backups(&self) -> PathBuf {
+        self.data_dir.join("backups")
+    }
+}
+
+/// The API and the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Api {
+    /// The address the API listens on. Kept local by default: the proxy publishes it.
+    pub listen: SocketAddr,
+    /// The public address of the dashboard, when it has a domain.
+    pub public_url: Option<String>,
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from(([127, 0, 0, 1], 7070)),
+            public_url: None,
+        }
+    }
+}
+
+/// The reverse proxy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProxySettings {
+    /// The HTTP port.
+    pub http_port: u16,
+    /// The HTTPS port.
+    pub https_port: u16,
+    /// The e-mail address given to Let's Encrypt.
+    pub acme_email: Option<String>,
+    /// The first port given to the applications; each instance gets the next free one.
+    pub app_port_start: u16,
+    /// The last port given to the applications.
+    pub app_port_end: u16,
+}
+
+impl Default for ProxySettings {
+    fn default() -> Self {
+        Self {
+            http_port: 80,
+            https_port: 443,
+            acme_email: None,
+            app_port_start: 41000,
+            app_port_end: 41999,
+        }
+    }
+}
+
+/// The builds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Builds {
+    /// How many builds run at the same time.
+    pub max_parallel: u16,
+    /// How long a build may take, in seconds.
+    pub timeout_secs: u32,
+    /// The memory of a build, in mebibytes.
+    pub memory_mib: u32,
+}
+
+impl Default for Builds {
+    fn default() -> Self {
+        Self {
+            max_parallel: 2,
+            timeout_secs: 1800,
+            memory_mib: 4096,
+        }
+    }
+}
+
+/// How the journal is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogFormat {
+    /// Lines for people.
+    #[default]
+    Text,
+    /// One JSON object per line.
+    Json,
+}
+
+/// The journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Log {
+    /// A filter such as `info` or `hostrix_deploy=debug,info`.
+    pub level: String,
+    /// Text or JSON.
+    pub format: LogFormat,
+}
+
+impl Default for Log {
+    fn default() -> Self {
+        Self {
+            level: "info".into(),
+            format: LogFormat::Text,
+        }
+    }
+}
+
+/// The GitHub App HOSTRIX acts as.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GitHub {
+    /// The identifier of the App.
+    pub app_id: Option<u64>,
+    /// The file of its private key (PEM).
+    pub private_key_path: Option<PathBuf>,
+    /// The secret that signs its webhooks.
+    pub webhook_secret: Option<Secret<String>>,
+}
+
+impl GitHub {
+    /// Whether the App is configured.
+    pub fn is_configured(&self) -> bool {
+        self.app_id.is_some() && self.private_key_path.is_some() && self.webhook_secret.is_some()
+    }
+}
+
+impl HostrixConfig {
+    /// Reads `path` (when it exists), then the `HOSTRIX_*` variables of the process,
+    /// then validates.
+    pub fn load(path: Option<&Path>) -> HostrixResult<Self> {
+        let vars: BTreeMap<String, String> = std::env::vars()
+            .filter(|(k, _)| k.starts_with(ENV_PREFIX))
+            .collect();
+        Self::load_with(path, &vars)
+    }
+
+    /// Like [`HostrixConfig::load`], with the variables given.
+    pub fn load_with(path: Option<&Path>, vars: &BTreeMap<String, String>) -> HostrixResult<Self> {
+        let mut table = match path {
+            Some(p) if p.exists() => {
+                let text = std::fs::read_to_string(p)
+                    .with_context(|| format!("reading {}", p.display()))?;
+                parse_table(&text).with_context(|| format!("reading {}", p.display()))?
+            }
+            Some(p) => {
+                return Err(HostrixError::Config(format!(
+                    "the configuration file {} does not exist",
+                    p.display()
+                )));
+            }
+            None => toml::Table::new(),
+        };
+        apply_env(&mut table, vars)?;
+        let config = from_table(table)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Reads a configuration from TOML text, without the environment, then validates.
+    pub fn from_toml_str(text: &str) -> HostrixResult<Self> {
+        let config = from_table(parse_table(text)?)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Every problem of the configuration, at once.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.paths.data_dir.is_absolute() {
+            out.push(format!(
+                "paths.data_dir must be an absolute path (it is `{}`)",
+                self.paths.data_dir.display()
+            ));
+        }
+        let p = &self.proxy;
+        if p.http_port == p.https_port {
+            out.push(format!(
+                "proxy.http_port and proxy.https_port are both {}",
+                p.http_port
+            ));
+        }
+        if p.app_port_start == 0 || p.app_port_start > p.app_port_end {
+            out.push(format!(
+                "the ports of the applications go from proxy.app_port_start ({}) to proxy.app_port_end ({}): the start must be above 0 and not after the end",
+                p.app_port_start, p.app_port_end
+            ));
+        }
+        let app_ports = p.app_port_start..=p.app_port_end;
+        for (name, port) in [
+            ("proxy.http_port", p.http_port),
+            ("proxy.https_port", p.https_port),
+            ("api.listen", self.api.listen.port()),
+        ] {
+            if app_ports.contains(&port) {
+                out.push(format!(
+                    "{name} ({port}) is among the ports of the applications"
+                ));
+            }
+        }
+        if let Some(email) = &p.acme_email
+            && !email.contains('@')
+        {
+            out.push(format!(
+                "proxy.acme_email is not an e-mail address (`{email}`)"
+            ));
+        }
+        if self.builds.max_parallel == 0 {
+            out.push("builds.max_parallel must be at least 1".into());
+        }
+        if self.builds.timeout_secs < 10 {
+            out.push("builds.timeout_secs must be at least 10 seconds".into());
+        }
+        if self.builds.memory_mib < 256 {
+            out.push("builds.memory_mib must be at least 256".into());
+        }
+        if self.log.level.trim().is_empty() {
+            out.push("log.level is empty (for example `info`)".into());
+        }
+        let gh = &self.github;
+        let set = [
+            gh.app_id.is_some(),
+            gh.private_key_path.is_some(),
+            gh.webhook_secret.is_some(),
+        ];
+        if set.iter().any(|s| *s) && !set.iter().all(|s| *s) {
+            out.push(
+                "the GitHub App needs github.app_id, github.private_key_path and github.webhook_secret together"
+                    .into(),
+            );
+        }
+        if let Some(url) = &self.api.public_url
+            && !url.starts_with("https://")
+            && !url.starts_with("http://")
+        {
+            out.push(format!(
+                "api.public_url must start with https:// (it is `{url}`)"
+            ));
+        }
+        out
+    }
+
+    /// Fails with every problem of the configuration, one per line.
+    pub fn validate(&self) -> HostrixResult<()> {
+        let problems = self.problems();
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(HostrixError::Config(format!(
+                "{} problem(s) in the configuration:\n- {}",
+                problems.len(),
+                problems.join("\n- ")
+            )))
+        }
+    }
+
+    /// The configuration as TOML (secrets written `[redacted]`).
+    pub fn to_toml(&self) -> HostrixResult<String> {
+        toml::to_string_pretty(self).map_err(|e| HostrixError::other(e.to_string()))
+    }
+}
+
+fn parse_table(text: &str) -> HostrixResult<toml::Table> {
+    text.parse::<toml::Table>()
+        .map_err(|e| HostrixError::Config(e.to_string()))
+}
+
+fn from_table(table: toml::Table) -> HostrixResult<HostrixConfig> {
+    toml::Value::Table(table)
+        .try_into()
+        .map_err(|e: toml::de::Error| HostrixError::Config(e.to_string()))
+}
+
+/// `HOSTRIX_SECTION__KEY=value` sets `key` in `[section]`; the value is read as
+/// TOML when it can be (`8080`, `true`, `["a"]`), as text otherwise.
+fn apply_env(table: &mut toml::Table, vars: &BTreeMap<String, String>) -> HostrixResult<()> {
+    for (name, raw) in vars {
+        let Some(path) = name.strip_prefix(ENV_PREFIX) else {
+            continue;
+        };
+        let keys: Vec<String> = path.split("__").map(str::to_ascii_lowercase).collect();
+        if keys.iter().any(String::is_empty) {
+            return Err(HostrixError::Config(format!(
+                "{name}: write HOSTRIX_SECTION__KEY, with two underscores between section and key"
+            )));
+        }
+        let value = format!("v = {raw}")
+            .parse::<toml::Table>()
+            .ok()
+            .and_then(|mut t| t.remove("v"))
+            .unwrap_or_else(|| toml::Value::String(raw.clone()));
+        let (last, sections) = keys
+            .split_last()
+            .ok_or_else(|| HostrixError::Config(format!("{name}: no key")))?;
+        let mut current = &mut *table;
+        for section in sections {
+            let entry = current
+                .entry(section.clone())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            current = entry.as_table_mut().ok_or_else(|| {
+                HostrixError::Config(format!("{name}: `{section}` is not a section"))
+            })?;
+        }
+        current.insert(last.clone(), value);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn empty_is_valid_and_complete() {
+        let config = HostrixConfig::from_toml_str("").unwrap();
+        assert_eq!(config, HostrixConfig::default());
+        assert_eq!(config.api.listen.to_string(), "127.0.0.1:7070");
+        assert_eq!(
+            config.paths.database(),
+            PathBuf::from("/var/lib/hostrix/db")
+        );
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hostrix.toml");
+        std::fs::write(
+            &file,
+            "[builds]\nmax_parallel = 4\n[log]\nlevel = \"debug\"\n",
+        )
+        .unwrap();
+        let config = HostrixConfig::load_with(
+            Some(&file),
+            &vars(&[
+                ("HOSTRIX_BUILDS__MAX_PARALLEL", "8"),
+                ("HOSTRIX_LOG__FORMAT", "json"),
+                ("HOSTRIX_API__LISTEN", "0.0.0.0:9000"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(config.builds.max_parallel, 8);
+        assert_eq!(config.log.level, "debug");
+        assert_eq!(config.log.format, LogFormat::Json);
+        assert_eq!(config.api.listen.port(), 9000);
+    }
+
+    #[test]
+    fn every_problem_is_listed() {
+        let err = HostrixConfig::from_toml_str(
+            "[paths]\ndata_dir = \"relative\"\n[proxy]\nhttp_port = 41000\nacme_email = \"nobody\"\n[builds]\nmax_parallel = 0\n[github]\napp_id = 12\n",
+        )
+        .unwrap_err();
+        let text = err.to_string();
+        assert_eq!(err.kind(), ErrorKind::Config);
+        assert!(text.contains("5 problem(s)"), "{text}");
+        assert!(text.contains("paths.data_dir"));
+        assert!(text.contains("proxy.http_port (41000)"));
+        assert!(text.contains("acme_email"));
+        assert!(text.contains("max_parallel"));
+        assert!(text.contains("github.webhook_secret together"));
+    }
+
+    #[test]
+    fn unknown_settings_and_bad_values_are_refused() {
+        assert!(HostrixConfig::from_toml_str("[api]\nlisen = \"x\"").is_err());
+        assert!(HostrixConfig::from_toml_str("[proxy]\nhttp_port = \"eighty\"").is_err());
+        let err =
+            HostrixConfig::load_with(None, &vars(&[("HOSTRIX_API_LISTEN", "x")])).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+        assert!(HostrixConfig::load_with(Some(Path::new("/nope.toml")), &vars(&[])).is_err());
+    }
+
+    #[test]
+    fn secrets_stay_hidden() {
+        let config = HostrixConfig::from_toml_str(
+            "[github]\napp_id = 1\nprivate_key_path = \"/etc/hostrix/github.pem\"\nwebhook_secret = \"s3cr3t\"\n",
+        )
+        .unwrap();
+        assert!(config.github.is_configured());
+        assert_eq!(
+            config
+                .github
+                .webhook_secret
+                .as_ref()
+                .map(|s| s.expose().as_str()),
+            Some("s3cr3t")
+        );
+        assert!(!format!("{config:?}").contains("s3cr3t"));
+        assert!(!config.to_toml().unwrap().contains("s3cr3t"));
+    }
+
+    #[test]
+    fn the_example_file_is_valid() {
+        let text = include_str!("../../../config/hostrix.example.toml");
+        HostrixConfig::from_toml_str(text).unwrap();
+    }
 }

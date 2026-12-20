@@ -1,0 +1,175 @@
+# HOSTRIX — feuille de route
+
+Les 20 phases du cahier des charges, découpées en tâches qu'une séance de travail
+termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
+
+**Comment s'en servir depuis un téléphone :** cocher, décocher, réordonner ou annoter
+une ligne directement sur github.com. La tâche suivante est toujours la première case
+non cochée, dans l'ordre du fichier. Une ligne qui commence par `⏸` est mise de côté.
+
+**Règles de chaque tâche :** des tests (`cargo test`), aucun avertissement
+(`cargo clippy -D warnings`), le format (`cargo fmt`), pas de `unsafe`, pas de `unwrap`
+hors des tests, la documentation des fonctions publiques.
+
+**Principe :** un premier déploiement complet tôt (0.5), puis chaque couche s'approfondit.
+Tant qu'aucun VPS n'est branché, tout ce qui touche le système (systemd, pare-feu,
+Docker, ports 80/443) est écrit derrière une interface et testé avec une version simulée.
+
+---
+
+## Version 0.1 — Fondations, Core, nuage et paquets
+
+### Phase 1 · Fondations Rust et workspace
+- [x] 1.1 Workspace à jour : Rust stable le plus récent, édition 2024, `rust-version`, dépendances communes aux dernières versions
+- [x] 1.2 CI Rust : `fmt`, `clippy -D warnings`, tests, binaire Linux ; fusion automatique sur `master` quand le site **et** le Rust sont verts
+- [x] 1.3 `hostrix-core` : erreurs typées (`HostrixError` avec contexte), identifiants (`AppId`, `DeploymentId`, `BuildId`… en UUID v7), horloge injectable
+- [x] 1.4 `hostrix-core` : interfaces des couches (traits `Detector`, `Builder`, `Runtime`, `Proxy`, `Store`…) pour que les modules se parlent sans dépendre les uns des autres
+- [x] 1.5 `hostrix-config` : configuration TOML + variables d'environnement, valeurs par défaut, validation avec messages clairs, `hostrix.toml` d'exemple
+- [x] 1.6 `hostrix-events` : bus d'événements asynchrone typé (publication, abonnements, historique borné)
+- [x] 1.7 `hostrix-tasks` : file de tâches avec priorités, annulation, délai maximal, reprise après redémarrage
+- [ ] 1.8 `hostrix-scheduler` : tâches périodiques (expressions cron), sans double exécution
+- [ ] 1.9 `hostrixd` : démarrage, journal structuré (`tracing`), arrêt propre sur SIGTERM, `--check-config`
+- [ ] 1.10 `hostrix-testkit` : système de fichiers temporaire, horloge simulée, faux dépôts Git, faux runtime
+
+### Phase 2 · HOSTRIX Core et intégration nuage
+- [ ] 2.1 `hostrix-database` : nuage embarqué (Memoire), ouverture, chiffrement au repos, chemins de données
+- [ ] 2.2 Modèles : applications, environnements, déploiements, builds, releases, domaines, utilisateurs
+- [ ] 2.3 Migrations versionnées et testées (montée sur base vide et sur base existante)
+- [ ] 2.4 Dépôts de données (`AppStore`, `DeploymentStore`…) derrière les traits du Core
+- [ ] 2.5 Journal d'audit : qui a fait quoi, quand, non modifiable
+- [ ] 2.6 Sauvegarde et restauration de la base au démarrage (snapshots nuage)
+
+### Phase 3 · API paquets et authentification
+- [ ] 3.1 `hostrix-api` : serveur paquets, `/health`, `/v1/info`, erreurs JSON uniformes, versionnage
+- [ ] 3.2 `hostrix-auth` : comptes, mots de passe Argon2id, sessions, jetons d'API révocables
+- [ ] 3.3 Double authentification TOTP et codes de secours
+- [ ] 3.4 `hostrix-permissions` : rôles (Owner, Admin, Developer, Viewer) et contrôle sur chaque route
+- [ ] 3.5 Limitation de débit, protection contre la force brute, en-têtes de sécurité
+- [ ] 3.6 API applications : créer, lister, modifier, supprimer
+- [ ] 3.7 WebSocket d'événements en direct (déploiements, logs)
+- [ ] 3.8 Documentation OpenAPI générée et testée
+
+## Version 0.2 — GitHub et dépôts
+
+### Phase 4 · Intégration GitHub
+- [ ] 4.1 `hostrix-github` : GitHub App (JWT, jetons d'installation), cache des jetons
+- [ ] 4.2 `hostrix-webhooks` : réception, vérification de signature HMAC, anti-rejeu
+- [ ] 4.3 Événements `push`, `pull_request`, `release` → événements HOSTRIX
+- [ ] 4.4 Statuts de commit et checks GitHub pendant un déploiement
+- [ ] 4.5 Liste des dépôts accessibles et branchement d'un dépôt à une application
+
+### Phase 5 · Repository Manager
+- [ ] 5.1 `hostrix-git` : clone et fetch (gix, Rust pur), commit précis, profondeur réglable
+- [ ] 5.2 `hostrix-repository` : cache des dépôts, nettoyage, verrou par dépôt
+- [ ] 5.3 Sous-modules, LFS facultatif, dépôts privés via la GitHub App
+- [ ] 5.4 Lecture de `hostrix.toml` dans le dépôt (manifeste de l'application)
+
+## Version 0.3 — Détection et dépendances
+
+### Phase 6 · Project Detector
+- [ ] 6.1 `hostrix-detector` : Rust (Cargo.toml, workspaces, binaire à lancer)
+- [ ] 6.2 Node.js (npm, pnpm, yarn, bun ; Next, Nuxt, Astro, Express…)
+- [ ] 6.3 Python (pip, Poetry, uv ; Django, FastAPI, Flask)
+- [ ] 6.4 Go, PHP (Composer, Laravel), Ruby (Bundler, Rails), Java (Maven, Gradle), .NET
+- [ ] 6.5 Sites statiques, Rythme et Facile, Dockerfile
+- [ ] 6.6 Score de confiance, monorepos, explication lisible du choix
+- [ ] 6.7 `hostrix-manifest` : manifeste final (commande de build, de lancement, port, santé)
+
+### Phase 7 · Dependency Manager hybride
+- [ ] 7.1 `hostrix-dependency` : versions des runtimes demandées par le projet (fichiers `.nvmrc`, `rust-toolchain.toml`…)
+- [ ] 7.2 Installation des runtimes par version, sommes de contrôle vérifiées
+- [ ] 7.3 Cache partagé des dépendances (cargo, npm, pip…) par empreinte des fichiers de verrouillage
+- [ ] 7.4 Choix natif ou conteneur selon ce qui est disponible sur le VPS
+
+## Version 0.4 — Build Engine et isolation
+
+### Phase 8 · Build Engine et Build Isolation
+- [ ] 8.1 `hostrix-build` : pipeline de build en étapes, journal en direct, durée de chaque étape
+- [ ] 8.2 `hostrix-buildpacks` : un buildpack par langage détecté
+- [ ] 8.3 `hostrix-build-isolation` : utilisateur dédié, répertoire jetable, limites CPU, mémoire et durée (cgroups v2)
+- [ ] 8.4 Builds en file, nombre maximal en parallèle, annulation
+- [ ] 8.5 `hostrix-artifacts` : artefacts versionnés, empreinte SHA-256, nettoyage
+- [ ] 8.6 Cache de build incrémental
+
+## Version 0.5 — Native Runtime (premier déploiement complet)
+
+### Phase 9 · Native Runtime
+- [ ] 9.1 `hostrix-runtime` : interface commune de lancement, arrêt, état
+- [ ] 9.2 `hostrix-native` : lancement d'un binaire ou d'une commande avec ses variables
+- [ ] 9.3 `hostrix-process` : groupes de processus, signaux, ports attribués automatiquement
+- [ ] 9.4 Unités systemd générées (simulées dans les tests)
+- [ ] 9.5 **Parcours complet** : webhook → clone → détection → build → lancement → URL locale, testé de bout en bout
+
+## Version 0.6 — Docker Runtime
+
+### Phase 10 · Container Runtime
+- [ ] 10.1 `hostrix-container` : API Docker par socket (sans CLI), images, conteneurs, réseaux
+- [ ] 10.2 Build d'images depuis un Dockerfile ou généré
+- [ ] 10.3 Limites de ressources, volumes, utilisateur non root
+
+### Phase 11 · Hybrid Execution Selector
+- [ ] 11.1 Choix natif ou conteneur par application, explicable et surchargeable
+- [ ] 11.2 Bascule d'un mode à l'autre sans perdre la configuration
+
+## Version 0.7 — Déploiement automatique
+
+### Phase 12 · Deployment Engine et Releases
+- [ ] 12.1 `hostrix-deploy` : le workflow de déploiement en 19 étapes, chaque étape observable
+- [ ] 12.2 `hostrix-release` : releases numérotées, configuration figée par release
+- [ ] 12.3 Déploiement sans interruption : la nouvelle instance démarre, passe la santé, puis remplace l'ancienne
+- [ ] 12.4 `hostrix-health` : contrôles HTTP, TCP et commande, délais et seuils
+- [ ] 12.5 `hostrix-rollback` : retour à une release précédente en une action
+- [ ] 12.6 `hostrix-secrets` : secrets chiffrés (enveloppe), rotation, masquage dans les journaux
+
+### Phase 13 · Supervisor et Recovery Engine
+- [ ] 13.1 `hostrix-supervisor` : redémarrage avec délai croissant, détection des boucles de crash
+- [ ] 13.2 `hostrix-recovery` : reprise de l'état complet au redémarrage du VPS
+- [ ] 13.3 Retour automatique à la dernière release saine
+
+## Version 0.8 — Proxy, domaines et HTTPS
+
+### Phase 14 · Reverse Proxy, domaines et SSL
+- [ ] 14.1 `hostrix-proxy` : reverse proxy HTTP/1.1 et HTTP/2 (hyper), routage par domaine
+- [ ] 14.2 WebSockets, en-têtes `X-Forwarded-*`, compression, limites
+- [ ] 14.3 `hostrix-ssl` : certificats Let's Encrypt (ACME, rustls), renouvellement automatique
+- [ ] 14.4 `hostrix-domains` : domaines personnalisés, vérification DNS, sous-domaines automatiques
+- [ ] 14.5 `hostrix-network` : ports, réseau interne des applications
+- [ ] 14.6 `hostrix-proxy-ha` : rechargement à chaud de la configuration sans couper les connexions
+
+## Version 0.9 — Dashboard, monitoring et sauvegardes
+
+### Phase 15 · Storage, Snapshots et Backups
+- [ ] 15.1 `hostrix-storage` : volumes persistants par application, quotas
+- [ ] 15.2 `hostrix-snapshot` : snapshots cohérents (applications et base)
+- [ ] 15.3 `hostrix-backup` : sauvegardes planifiées, rétention, chiffrement, Cloudflare R2 facultatif
+- [ ] 15.4 Restauration complète testée automatiquement
+
+### Phase 16 · Monitoring, Logs et Alertes
+- [ ] 16.1 `hostrix-logs` : collecte, rotation, recherche, flux en direct
+- [ ] 16.2 `hostrix-metrics` : CPU, RAM, disque, réseau par application et pour le VPS
+- [ ] 16.3 `hostrix-monitor` : état des applications, des certificats, des sauvegardes
+- [ ] 16.4 `hostrix-alerts` : règles d'alerte, notifications (e-mail, webhook)
+
+### Phase 17 · Dashboard web Egui
+- [ ] 17.1 `hostrix-dashboard` : application Egui compilée en WebAssembly, servie par `hostrixd`
+- [ ] 17.2 Connexion, vue d'ensemble, applications, déploiements en direct
+- [ ] 17.3 Logs, monitoring, domaines, SSL, secrets, sauvegardes, utilisateurs
+- [ ] 17.4 Mobile first : utilisable sur téléphone
+
+## Version 1.0 — Production autonome et sécurisée
+
+### Phase 18 · Installation VPS et Firewall
+- [ ] 18.1 Script d'installation en une commande (Debian 13, Ubuntu 26.04 LTS)
+- [ ] 18.2 `hostrix-firewall` : nftables, ports 22/80/443, protection SSH
+- [ ] 18.3 `hostrix-agent` : mise à jour de HOSTRIX lui-même, sans interruption
+- [ ] 18.4 ⏸ Test sur un vrai VPS OVHcloud (quand le VPS sera pris)
+
+### Phase 19 · Sécurité avancée et tests de production
+- [ ] 19.1 Audit des dépendances (`cargo audit`, `cargo deny`) dans la CI
+- [ ] 19.2 Tests de charge, tests de pannes (coupure, disque plein, crash)
+- [ ] 19.3 Fuzzing des entrées (webhooks, manifeste, API)
+
+### Phase 20 · HOSTRIX 1.0
+- [ ] 20.1 Documentation complète (FR, EN, ES)
+- [ ] 20.2 Binaires publiés pour chaque version, notes de version
+- [ ] 20.3 HOSTRIX héberge son propre site

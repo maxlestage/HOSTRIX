@@ -21,11 +21,11 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> HostrixResult<()> {
-    let filter = tracing_subscriber::EnvFilter::try_from(Cli::parse().log.as_str())
+    let cli = Cli::parse();
+    let filter = tracing_subscriber::EnvFilter::try_new(&cli.log)
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
-    let cli = Cli::parse();
     tracing::info!(
         hostrixd = "starting",
         bind = %cli.bind,

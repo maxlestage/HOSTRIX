@@ -1,13 +1,15 @@
-# The presentation site (site/): written in Rythme with Facile, published on
-# GitHub Pages. Everything can be driven from a phone.
+# HOSTRIX: the platform (Rust workspace) and its presentation site (site/,
+# written in Rythme with Facile, published on GitHub Pages). Everything can be
+# driven from a phone.
 #
-# - test: `facile check`, `rythme fmt --check`, `facile test`, then the site in
-#   Chromium at phone and desktop widths (no horizontal scrolling, no console
-#   error); then the site is exported as static files for GitHub Pages and the
-#   export goes through Chromium in the same way;
-# - merge: when the tests are green, any branch other than master is merged into
-#   master automatically; a push made by a workflow starts no other workflow, so
-#   the merge then starts this workflow on master (workflow_dispatch);
+# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, then the
+#   release binaries (hostrixd, hostrix-agent) for Linux x86_64;
+# - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
+#   site in Chromium at phone and desktop widths (no horizontal scrolling, no
+#   console error); then the static export for GitHub Pages, through Chromium too;
+# - merge: when the Rust and the site are green, any branch other than master is
+#   merged into master automatically; a push made by a workflow starts no other
+#   workflow, so the merge then starts this workflow on master (workflow_dispatch);
 # - pages: master is published on GitHub Pages (actions/deploy-pages).
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
@@ -15,7 +17,7 @@
 # With a domain of your own, set the variables SITE_URL (https://example.com) and
 # BASE_PATH (/) in Settings → Secrets and variables → Actions → Variables.
 
-name: Site
+name: CI
 
 on:
   push:
@@ -31,10 +33,57 @@ concurrency:
 
 env:
   RELEASES: https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      site: ${{ steps.diff.outputs.site }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Does this push touch the site?
+        run: |
+          # master publishes the site: always tested there. Elsewhere, only when the
+          # site, its scripts or this workflow differ from master.
+          if [ "$GITHUB_REF_NAME" = master ] || ! git rev-parse -q --verify origin/master >/dev/null; then
+            echo "site=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet origin/master HEAD -- site scripts .github; then
+            echo "site=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Site::unchanged from master, its tests are skipped"
+          else
+            echo "site=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  rust:
+    name: Rust (fmt, clippy, tests, binaries)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p hostrixd -p hostrix-agent
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hostrix-linux-x86_64
+          path: |
+            target/release/hostrixd
+            target/release/hostrix-agent
+          retention-days: 7
+
   test:
     name: Site (check, format, tests, browser)
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -96,8 +145,11 @@ jobs:
 
   merge:
     name: Merge into master
-    needs: test
-    if: github.event_name == 'push' && github.ref_name != 'master'
+    needs: [rust, test]
+    if: >-
+      always() && github.event_name == 'push' && github.ref_name != 'master' &&
+      needs.rust.result == 'success' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -127,7 +179,7 @@ jobs:
             git push origin HEAD:master
             echo "::notice title=Auto-merge::$BRANCH merged into master"
             # Publishes master: a workflow started by workflow_dispatch does run.
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/site.yml/dispatches" -f ref=master
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=master
           fi
 
   pages:

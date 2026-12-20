@@ -1,17 +1,281 @@
-//! # Hostrix hostrix-events
+//! # HOSTRIX events
 //!
-//! Typed event bus and pub/sub core
+//! The event bus: the layers publish [`Event`]s (through the [`EventSink`]
+//! trait of the Core), and the dashboard, the alerts and the logs subscribe to
+//! them, filtered by application or by kind. The last events are kept, so that
+//! a page opened late starts with what just happened.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! ```
+//! # tokio_test();
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn tokio_test() {
+//! use hostrix_core::prelude::*;
+//! use hostrix_core::clock::ManualClock;
+//! use hostrix_events::{EventBus, Filter};
+//!
+//! let bus = EventBus::new(256, 1000);
+//! let mut alerts = bus.subscribe(Filter::all().kind("alert"));
+//! let clock = ManualClock::default();
+//! bus.publish(Event::new(&clock, None, EventKind::AppCreated));
+//! bus.publish(Event::new(&clock, None, EventKind::Alert {
+//!     severity: Severity::Warning,
+//!     message: "disk at 85 %".into(),
+//! }));
+//! let event = alerts.next().await.unwrap();
+//! assert_eq!(event.kind.name(), "alert");
+//! # }
+//! ```
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-events";
+use hostrix_core::prelude::*;
+use tokio::sync::broadcast;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// Which events a subscriber wants.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    app: Option<AppId>,
+    kinds: BTreeSet<&'static str>,
+}
+
+impl Filter {
+    /// Every event.
+    pub fn all() -> Self {
+        Self::default()
+    }
+
+    /// Only the events of one application.
+    pub fn app(mut self, app: AppId) -> Self {
+        self.app = Some(app);
+        self
+    }
+
+    /// Only the events of this kind (`deployment_step`, `alert`…); can be called several times.
+    pub fn kind(mut self, name: &'static str) -> Self {
+        self.kinds.insert(name);
+        self
+    }
+
+    /// Whether `event` passes the filter.
+    pub fn matches(&self, event: &Event) -> bool {
+        self.app.is_none_or(|app| event.app == Some(app))
+            && (self.kinds.is_empty() || self.kinds.contains(event.kind.name()))
+    }
+}
+
+struct State {
+    history: VecDeque<Arc<Event>>,
+    published: u64,
+}
+
+/// The event bus. Cheap to share: `Arc<EventBus>`.
+pub struct EventBus {
+    tx: broadcast::Sender<Arc<Event>>,
+    state: Mutex<State>,
+    history_len: usize,
+}
+
+impl EventBus {
+    /// A bus where a slow subscriber may fall `capacity` events behind before it
+    /// misses some, keeping the last `history_len` events.
+    pub fn new(capacity: usize, history_len: usize) -> Arc<Self> {
+        let (tx, _) = broadcast::channel(capacity.max(1));
+        Arc::new(Self {
+            tx,
+            state: Mutex::new(State {
+                history: VecDeque::with_capacity(history_len.min(4096)),
+                published: 0,
+            }),
+            history_len,
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Receives the events published from now on.
+    pub fn subscribe(&self, filter: Filter) -> Subscription {
+        Subscription {
+            rx: self.tx.subscribe(),
+            filter,
+            missed: 0,
+        }
+    }
+
+    /// The kept events that pass `filter`, oldest first, and a subscription to
+    /// the next ones: nothing is missed or received twice in between.
+    pub fn replay_and_subscribe(&self, filter: Filter) -> (Vec<Arc<Event>>, Subscription) {
+        let state = self.state();
+        let past = state
+            .history
+            .iter()
+            .filter(|e| filter.matches(e))
+            .cloned()
+            .collect();
+        (past, self.subscribe(filter))
+    }
+
+    /// The kept events that pass `filter`, oldest first.
+    pub fn history(&self, filter: &Filter) -> Vec<Arc<Event>> {
+        self.state()
+            .history
+            .iter()
+            .filter(|e| filter.matches(e))
+            .cloned()
+            .collect()
+    }
+
+    /// How many events were published since the bus was made.
+    pub fn published(&self) -> u64 {
+        self.state().published
+    }
+}
+
+impl EventSink for EventBus {
+    fn publish(&self, event: Event) {
+        let event = Arc::new(event);
+        let mut state = self.state();
+        if self.history_len > 0 {
+            if state.history.len() == self.history_len {
+                state.history.pop_front();
+            }
+            state.history.push_back(Arc::clone(&event));
+        }
+        state.published += 1;
+        // Sent while the state is locked: `replay_and_subscribe` sees each event
+        // either in the history or in its subscription, never both, never none.
+        // No subscriber is not an error.
+        let _ = self.tx.send(event);
+    }
+}
+
+/// The events of a subscriber.
+pub struct Subscription {
+    rx: broadcast::Receiver<Arc<Event>>,
+    filter: Filter,
+    missed: u64,
+}
+
+impl Subscription {
+    /// The next event that passes the filter; `None` once the bus is gone.
+    /// A subscriber too slow to follow skips what it missed (see [`Subscription::missed`]).
+    pub async fn next(&mut self) -> Option<Arc<Event>> {
+        loop {
+            match self.rx.recv().await {
+                Ok(event) if self.filter.matches(&event) => return Some(event),
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(n)) => self.missed += n,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+
+    /// The next event already published, without waiting.
+    pub fn try_next(&mut self) -> Option<Arc<Event>> {
+        loop {
+            match self.rx.try_recv() {
+                Ok(event) if self.filter.matches(&event) => return Some(event),
+                Ok(_) => {}
+                Err(broadcast::error::TryRecvError::Lagged(n)) => self.missed += n,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// How many events this subscriber missed because it was too slow.
+    pub fn missed(&self) -> u64 {
+        self.missed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hostrix_core::clock::ManualClock;
+
+    use super::*;
+
+    fn log(clock: &ManualClock, app: Option<AppId>, line: &str) -> Event {
+        Event::new(
+            clock,
+            app,
+            EventKind::BuildLog {
+                build: BuildId::new(),
+                line: line.into(),
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn filters_by_app_and_kind() {
+        let bus = EventBus::new(16, 16);
+        let clock = ManualClock::default();
+        let (a, b) = (AppId::new(), AppId::new());
+        let mut only_a = bus.subscribe(Filter::all().app(a));
+        let mut created = bus.subscribe(Filter::all().kind("app_created"));
+        bus.publish(log(&clock, Some(b), "b"));
+        bus.publish(log(&clock, Some(a), "a"));
+        bus.publish(Event::new(&clock, Some(b), EventKind::AppCreated));
+        let got = only_a.next().await.unwrap();
+        assert!(matches!(&got.kind, EventKind::BuildLog { line, .. } if line == "a"));
+        assert_eq!(created.next().await.unwrap().app, Some(b));
+        assert!(only_a.try_next().is_none());
+        assert_eq!(bus.published(), 3);
+    }
+
+    #[tokio::test]
+    async fn history_is_bounded_and_replayed_without_gap() {
+        let bus = EventBus::new(16, 3);
+        let clock = ManualClock::default();
+        for i in 0..5 {
+            bus.publish(log(&clock, None, &i.to_string()));
+        }
+        let (past, mut sub) = bus.replay_and_subscribe(Filter::all());
+        let lines: Vec<_> = past
+            .iter()
+            .map(|e| match &e.kind {
+                EventKind::BuildLog { line, .. } => line.clone(),
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(lines, ["2", "3", "4"]);
+        bus.publish(log(&clock, None, "5"));
+        let next = sub.next().await.unwrap();
+        assert!(matches!(&next.kind, EventKind::BuildLog { line, .. } if line == "5"));
+        assert_eq!(bus.history(&Filter::all()).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_slow_subscriber_skips_and_counts() {
+        let bus = EventBus::new(2, 0);
+        let clock = ManualClock::default();
+        let mut slow = bus.subscribe(Filter::all());
+        for i in 0..5 {
+            bus.publish(log(&clock, None, &i.to_string()));
+        }
+        let first = slow.next().await.unwrap();
+        assert!(matches!(&first.kind, EventKind::BuildLog { line, .. } if line == "3"));
+        assert_eq!(slow.missed(), 3);
+    }
+
+    #[tokio::test]
+    async fn ends_when_the_bus_is_gone() {
+        let bus = EventBus::new(4, 4);
+        let mut sub = bus.subscribe(Filter::all());
+        drop(bus);
+        assert!(sub.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn works_as_a_shared_sink() {
+        let bus = EventBus::new(4, 4);
+        let sink: Arc<dyn EventSink> = bus.clone();
+        sink.publish(Event::new(
+            &ManualClock::default(),
+            None,
+            EventKind::AppDeleted,
+        ));
+        assert_eq!(bus.history(&Filter::all().kind("app_deleted")).len(), 1);
+    }
 }

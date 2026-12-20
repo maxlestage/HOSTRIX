@@ -1,0 +1,238 @@
+//! The data that crosses the layers of HOSTRIX: what a project is, how it is
+//! built, how it runs and how it is reached. The layers exchange these values
+//! through the interfaces of [`crate::ports`].
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::clock::Timestamp;
+use crate::id::{AppId, BuildId, InstanceId, ReleaseId};
+
+/// The technology of a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stack {
+    /// Rust (Cargo).
+    Rust,
+    /// Node.js (npm, pnpm, yarn, bun).
+    Node,
+    /// Python (pip, Poetry, uv).
+    Python,
+    /// Go.
+    Go,
+    /// PHP (Composer).
+    Php,
+    /// Ruby (Bundler).
+    Ruby,
+    /// Java (Maven, Gradle).
+    Java,
+    /// .NET.
+    Dotnet,
+    /// Rythme and Facile.
+    Rythme,
+    /// Files served as they are.
+    Static,
+    /// A Dockerfile.
+    Docker,
+}
+
+impl Stack {
+    /// The name shown to people.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Stack::Rust => "Rust",
+            Stack::Node => "Node.js",
+            Stack::Python => "Python",
+            Stack::Go => "Go",
+            Stack::Php => "PHP",
+            Stack::Ruby => "Ruby",
+            Stack::Java => "Java",
+            Stack::Dotnet => ".NET",
+            Stack::Rythme => "Rythme",
+            Stack::Static => "Static site",
+            Stack::Docker => "Docker",
+        }
+    }
+}
+
+impl fmt::Display for Stack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// What a detector found in a project, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detection {
+    /// The technology.
+    pub stack: Stack,
+    /// The framework, when one was recognized (`axum`, `next`, `django`…).
+    pub framework: Option<String>,
+    /// How sure the detector is, from 0 to 100.
+    pub confidence: u8,
+    /// The files and facts that led to this choice, for people to read.
+    pub reasons: Vec<String>,
+}
+
+/// How an application is executed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionMode {
+    /// A process on the VPS, supervised by HOSTRIX.
+    Native,
+    /// A container.
+    Container,
+}
+
+/// A source tree checked out at a given commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkout {
+    /// Where the files are.
+    pub path: PathBuf,
+    /// The repository, as `owner/name`.
+    pub repository: String,
+    /// The full commit hash.
+    pub commit: String,
+    /// The branch, when known.
+    pub branch: Option<String>,
+}
+
+/// What to build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildRequest {
+    /// The build.
+    pub build: BuildId,
+    /// The application.
+    pub app: AppId,
+    /// The source tree.
+    pub checkout: Checkout,
+    /// What the detector found.
+    pub detection: Detection,
+    /// The command that builds, when the manifest gives one.
+    pub command: Option<String>,
+    /// Variables available while building.
+    pub env: BTreeMap<String, String>,
+}
+
+/// The result of a build: what can be started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artifact {
+    /// The build that made it.
+    pub build: BuildId,
+    /// A directory (native) or an image reference (container).
+    pub location: String,
+    /// The SHA-256 of its content.
+    pub sha256: String,
+    /// How it is run.
+    pub mode: ExecutionMode,
+    /// The command that starts it.
+    pub start_command: Option<String>,
+}
+
+/// Everything needed to start one instance of a release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceSpec {
+    /// The instance.
+    pub instance: InstanceId,
+    /// The application.
+    pub app: AppId,
+    /// The release.
+    pub release: ReleaseId,
+    /// What to run.
+    pub artifact: Artifact,
+    /// The port it must listen on.
+    pub port: u16,
+    /// Its variables (secrets included, already decrypted).
+    pub env: BTreeMap<String, String>,
+    /// Its limits.
+    pub limits: ResourceLimits,
+}
+
+/// Limits of a build or an instance. `None`: no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ResourceLimits {
+    /// Thousandths of a CPU (1000 = one CPU).
+    pub cpu_millis: Option<u32>,
+    /// Memory, in mebibytes.
+    pub memory_mib: Option<u32>,
+    /// Maximum duration, in seconds (builds).
+    pub timeout_secs: Option<u32>,
+}
+
+/// The state of an instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceState {
+    /// Starting, not yet healthy.
+    Starting,
+    /// Running and healthy.
+    Running,
+    /// Running but failing its health checks.
+    Unhealthy,
+    /// Stopping.
+    Stopping,
+    /// Stopped on purpose.
+    Stopped,
+    /// Stopped by a crash.
+    Crashed,
+}
+
+/// What a runtime knows about an instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceStatus {
+    /// The instance.
+    pub instance: InstanceId,
+    /// Its state.
+    pub state: InstanceState,
+    /// Its process identifier or container identifier.
+    pub handle: Option<String>,
+    /// Since when it is in this state.
+    pub since: Timestamp,
+    /// How many times it was restarted.
+    pub restarts: u32,
+}
+
+/// A route of the reverse proxy: a domain to the instances behind it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Route {
+    /// The domain (`shop.example.com`).
+    pub domain: String,
+    /// The application.
+    pub app: AppId,
+    /// The local addresses of its healthy instances (`127.0.0.1:41001`).
+    pub upstreams: Vec<String>,
+    /// Whether HTTP is redirected to HTTPS.
+    pub force_https: bool,
+}
+
+/// How to tell that an instance is healthy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HealthCheck {
+    /// An HTTP request answered with a 2xx or 3xx status.
+    Http {
+        /// The path (`/health`).
+        path: String,
+    },
+    /// A TCP connection that opens.
+    Tcp,
+    /// A command that exits with 0.
+    Command {
+        /// The command.
+        command: String,
+    },
+}
+
+/// The answer of a health check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthReport {
+    /// Whether it is healthy.
+    pub healthy: bool,
+    /// How long the check took, in milliseconds.
+    pub latency_ms: u64,
+    /// What went wrong, when it is not healthy.
+    pub detail: Option<String>,
+}
