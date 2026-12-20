@@ -2447,7 +2447,15 @@ dependencies = [
 name = "hostrix-proxy"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "bytes",
  "hostrix-core",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2661,6 +2669,7 @@ dependencies = [
  "hostrix-github",
  "hostrix-native",
  "hostrix-process",
+ "hostrix-proxy",
  "hostrix-recovery",
  "hostrix-repository",
  "hostrix-runtime",

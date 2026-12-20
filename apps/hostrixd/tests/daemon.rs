@@ -136,6 +136,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
         .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
         .env("HOSTRIX_LOG__FORMAT", "json")
         .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
+        .env("HOSTRIX_PROXY__HTTP_PORT", "43210")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -177,6 +178,10 @@ fn starts_then_stops_cleanly_on_sigterm() {
     assert!(health.contains(r#""status":"ok""#), "{health}");
     let info = http_get(&api, "/v1/info").unwrap();
     assert!(info.contains(r#""name":"HOSTRIX""#), "{info}");
+    // The reverse proxy listens on its port, and knows no application yet.
+    let proxied = http_get("127.0.0.1:43210", "/").unwrap();
+    assert!(proxied.starts_with("HTTP/1.1 404"), "{proxied}");
+    assert!(proxied.contains("no application at 127.0.0.1"), "{proxied}");
 
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
@@ -243,6 +248,7 @@ fn starts_then_stops_cleanly_on_sigterm() {
         .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
         .env("HOSTRIX_LOG__FORMAT", "json")
         .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
+        .env("HOSTRIX_PROXY__HTTP_PORT", "43210")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

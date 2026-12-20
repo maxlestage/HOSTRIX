@@ -6,10 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-proxy: Reverse proxy core"
+description = "HOSTRIX reverse proxy: HTTP/1.1 and HTTP/2 (hyper), routing by domain, instances in turn, routes changed without dropping connections"
 
 [dependencies]
 hostrix-core = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
 
 [lints]
 workspace = true
