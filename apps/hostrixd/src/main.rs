@@ -9,6 +9,9 @@
 //! hostrixd --check-config         # says what is wrong, exits with 2 if anything is
 //! hostrixd --print-config         # the configuration in effect, secrets hidden
 //! hostrixd --restore /mnt/backup/hostrix   # restores a backup into an empty data_dir/db
+//! hostrixd --backup-now           # a backup now (hostrixd stopped), proved to restore
+//! hostrixd --list-backups         # the backups of the server, the newest first
+//! hostrixd --restore-backup hostrix-20261220T030000Z-snp_….hxb   # database and volumes
 //! echo "$PASSWORD" | hostrixd --create-owner max@example.com --name Max   # the first account
 //! ```
 
@@ -51,6 +54,18 @@ struct Cli {
     /// directory, which must be empty, then exits.
     #[arg(long, value_name = "BACKUP_DIR")]
     restore: Option<PathBuf>,
+    /// Lists the backups of the server (on the first destination that
+    /// answers), then exits.
+    #[arg(long)]
+    list_backups: bool,
+    /// Backs the server up now (database and volumes, to every destination),
+    /// proves the backup restores, then exits. hostrixd must be stopped.
+    #[arg(long)]
+    backup_now: bool,
+    /// Restores the whole server (database and volumes) from this backup of
+    /// --list-backups, the database directory being empty, then exits.
+    #[arg(long, value_name = "NAME")]
+    restore_backup: Option<String>,
     /// Creates the owner, the first account, then exits. The password is read
     /// from HOSTRIX_OWNER_PASSWORD, or else from the first line of the input.
     #[arg(long, value_name = "EMAIL")]
@@ -111,6 +126,9 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
+        return backup_command(&config, cli.backup_now, cli.restore_backup.as_deref());
     }
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
@@ -418,15 +436,11 @@ fn deployer(
 fn backups(
     config: &HostrixConfig,
     storage: hostrix_storage::Storage,
-    deployer: &hostrix_deploy::Deployer,
+    freezer: Arc<dyn hostrix_snapshot::Freezer>,
     events: &Arc<EventBus>,
     clock: &SharedClock,
 ) -> HostrixResult<hostrix_backup::Backups> {
     let data = &config.paths.data_dir;
-    let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
-        Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
-        None => Arc::new(hostrix_snapshot::NoFreezer),
-    };
     let mut targets: Vec<Arc<dyn hostrix_backup::BackupTarget>> = Vec::new();
     if let Some(dir) = &config.backups.dir {
         targets.push(Arc::new(hostrix_backup::DirectoryTarget::new(dir)));
@@ -441,6 +455,14 @@ fn backups(
             s3.secret_access_key.clone(),
         )?));
     }
+    // Each backup is restored once away from the server, to prove it.
+    let drill_config = config.clone();
+    let drill: hostrix_backup::DrillOptions = Arc::new(move |dir: &std::path::Path| {
+        let mut options = database_options(&drill_config);
+        options.dir = dir.to_path_buf();
+        options.backup = None;
+        options
+    });
     Ok(hostrix_backup::Backups::new(
         hostrix_snapshot::Snapshots::new(data.join("snapshots"), storage, freezer),
         targets,
@@ -449,7 +471,92 @@ fn backups(
         usize::try_from(config.backups.keep).unwrap_or(7),
         events.clone(),
         Arc::clone(clock),
-    ))
+    )
+    .with_drill(drill))
+}
+
+/// The volumes of the applications, in `data_dir/volumes`.
+fn storage_of(config: &HostrixConfig) -> hostrix_storage::Storage {
+    hostrix_storage::Storage::new(
+        config.paths.data_dir.join("volumes"),
+        config.storage.volume_quota_mib * 1024 * 1024,
+    )
+    .owned_by(10001, 10001)
+}
+
+/// `--list-backups`, `--backup-now` and `--restore-backup`, `hostrixd`
+/// stopped.
+fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> ExitCode {
+    if !config.backups.is_configured() {
+        tracing::error!("no backup destination is configured ([backups] dir or s3)");
+        return ExitCode::from(2);
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
+    let done = runtime.block_on(async {
+        let backups = backups(
+            config,
+            storage_of(config),
+            Arc::new(hostrix_snapshot::NoFreezer),
+            &EventBus::new(16, 16),
+            &clock,
+        )?;
+        if now {
+            let database = Arc::new(Database::open(database_options(config))?);
+            let made = backups.run(&database).await;
+            database.close()?;
+            let report = made?;
+            let drill = backups
+                .drill(&report.name, &|dir: &std::path::Path| {
+                    let mut options = database_options(config);
+                    options.dir = dir.to_path_buf();
+                    options.backup = None;
+                    options
+                })
+                .await?;
+            println!("{}", report.name);
+            tracing::info!(
+                backup = %report.name,
+                bytes = report.bytes,
+                apps = drill.apps,
+                volumes = drill.volumes,
+                "backup made and proved to restore"
+            );
+            return HostrixResult::Ok(());
+        }
+        match restore {
+            None => {
+                for stored in backups.list().await? {
+                    println!("{}\t{} MiB", stored.name, stored.bytes / (1024 * 1024));
+                }
+            }
+            Some(name) => {
+                let restored = backups.restore_full(name, database_options(config)).await?;
+                tracing::info!(
+                    backup = %restored.name,
+                    volumes = restored.volumes,
+                    "server restored: start hostrixd"
+                );
+            }
+        }
+        HostrixResult::Ok(())
+    });
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "the backup command failed");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Checks the volumes against their quota every ten minutes (an alert
@@ -642,11 +749,7 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
     api_state.secrets = Some(secrets.clone());
     // The persistent volumes: folders of the server, given to the user of
     // the containers (10001).
-    let storage = hostrix_storage::Storage::new(
-        config.paths.data_dir.join("volumes"),
-        config.storage.volume_quota_mib * 1024 * 1024,
-    )
-    .owned_by(10001, 10001);
+    let storage = storage_of(&config);
     api_state.storage = Some(storage.clone());
     // The domains: verified by the DNS of the system, sub-domains under
     // the base domain.
@@ -736,7 +839,11 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
     )?;
     // The backups of the whole server, when a destination is configured.
     if config.backups.is_configured() {
-        let backups = backups(&config, storage.clone(), &deployer, &events, &clock)?;
+        let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
+            Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
+            None => Arc::new(hostrix_snapshot::NoFreezer),
+        };
+        let backups = backups(&config, storage.clone(), freezer, &events, &clock)?;
         tokio::spawn(backups.run_every(
             Arc::clone(&database),
             std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600),

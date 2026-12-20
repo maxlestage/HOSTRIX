@@ -142,7 +142,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 15.1 `hostrix-storage` : volumes persistants par application, quotas
 - [x] 15.2 `hostrix-snapshot` : snapshots cohérents (applications et base)
 - [x] 15.3 `hostrix-backup` : sauvegardes planifiées, rétention, chiffrement, Cloudflare R2 facultatif
-- [ ] 15.4 Restauration complète testée automatiquement
+- [x] 15.4 Restauration complète testée automatiquement
 
 ### Phase 16 · Monitoring, Logs et Alertes
 - [ ] 16.1 `hostrix-logs` : collecte, rotation, recherche, flux en direct
