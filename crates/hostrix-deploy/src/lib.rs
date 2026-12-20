@@ -33,8 +33,9 @@
 //! it ends (succeeded, skipped with the reason, or failed with the error),
 //! with its duration; the [`Deployed`] report lists them all. A failure
 //! stops the deployment, says why, and leaves the previous release running.
+//! [`Deployer::rollback`] goes back to an earlier release in one action.
 //! [`Deployer::follow`] deploys every push the webhook marks as to deploy,
-//! and every switch of mode.
+//! every switch of mode and every rollback asked for.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -302,25 +303,35 @@ impl Deployer {
         let result = self
             .run(&mut tracker, environment.id, &deployment.commit)
             .await;
+        self.conclude(tracker, result).await
+    }
+
+    /// Step 19 and the end: the deployment recorded, the event published.
+    async fn conclude(
+        &self,
+        mut tracker: Tracker<'_>,
+        result: HostrixResult<(ReleaseId, Vec<InstanceId>, String)>,
+    ) -> HostrixResult<Deployed> {
+        let (app, deployment) = (tracker.app, tracker.deployment);
         match result {
             Ok((release, instances, url)) => {
                 // 19. Record the result.
                 tracker.begin().await?;
                 self.stores
                     .deployments()
-                    .finish(deployment.id, RunStatus::Succeeded, Some(release), None)
+                    .finish(deployment, RunStatus::Succeeded, Some(release), None)
                     .await?;
                 tracker.done();
                 self.publish(
                     app,
                     EventKind::DeploymentSucceeded {
-                        deployment: deployment.id,
+                        deployment,
                         release,
                     },
                 );
                 tracing::info!(%app, %url, "deployed");
                 Ok(Deployed {
-                    deployment: deployment.id,
+                    deployment,
                     release,
                     instance: instances[0],
                     instances,
@@ -333,13 +344,13 @@ impl Deployer {
                 let reason = error.to_string();
                 self.stores
                     .deployments()
-                    .finish(deployment.id, RunStatus::Failed, None, Some(&reason))
+                    .finish(deployment, RunStatus::Failed, None, Some(&reason))
                     .await
                     .ok();
                 self.publish(
                     app,
                     EventKind::DeploymentFailed {
-                        deployment: deployment.id,
+                        deployment,
                         error: reason,
                     },
                 );
@@ -664,9 +675,43 @@ impl Deployer {
         ));
         t.done();
 
+        let started = self
+            .put_in_service(t, environment, &release, &frozen)
+            .await?;
+        let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
+
+        // 18. Clean up.
+        t.begin().await?;
+        let mut in_use = vec![build.id];
+        if let Some(previous) = previous_release {
+            in_use.push(self.stores.releases().get(previous).await?.build);
+        }
+        let cleaned = self.artifacts.cleanup(app, ARTIFACTS_KEPT, &in_use).await?;
+        if let Some(cache) = &self.toolbox.build_cache {
+            let _ = cache.forget(app, &cleaned.removed);
+        }
+        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        t.done();
+
+        let url = format!("http://127.0.0.1:{}", started[0].1);
+        Ok((release.id, new, url))
+    }
+
+    /// Steps 12 to 17: the instances of `release` started from its frozen
+    /// configuration, checked, given the traffic, the previous ones drained
+    /// and stopped, and the release made current. A failure stops the new
+    /// instances and leaves the previous ones serving.
+    async fn put_in_service(
+        &self,
+        t: &mut Tracker<'_>,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        frozen: &ReleaseConfig,
+    ) -> HostrixResult<Vec<(InstanceId, u16)>> {
+        let app = t.app;
         // 12. Reserve a port for each instance.
         t.begin().await?;
-        let count = usize::from(plan.instances.max(1));
+        let count = usize::from(frozen.instances.max(1));
         let mut started: Vec<(InstanceId, u16)> = Vec::with_capacity(count);
         for _ in 0..count {
             let instance = InstanceId::new();
@@ -711,7 +756,7 @@ impl Deployer {
 
         // 14. Check the health of every new instance.
         t.begin().await?;
-        let policy = match &plan.health {
+        let policy = match &frozen.health {
             Some(health) => Policy::from(health),
             None => Policy::http_root(self.default_grace),
         };
@@ -802,21 +847,118 @@ impl Deployer {
             .await?;
         t.done();
 
-        // 18. Clean up.
+        Ok(started)
+    }
+
+    /// Goes back to an earlier release of `app` (version `to`, or the one
+    /// before the current), started again from its frozen configuration,
+    /// with no build: the 19 steps, those a rollback does not need marked
+    /// skipped.
+    pub async fn rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
+        let environment = self.stores.environments().production(app).await?;
+        let (release, frozen) = hostrix_rollback::target(&self.stores, environment.id, to).await?;
+        let deployment = self
+            .stores
+            .deployments()
+            .create(environment.id, &frozen.commit, Trigger::Rollback, None)
+            .await?;
+        self.publish(
+            app,
+            EventKind::DeploymentQueued {
+                deployment: deployment.id,
+                commit: deployment.commit.clone(),
+            },
+        );
+        let mut tracker = Tracker {
+            deployer: self,
+            deployment: deployment.id,
+            app,
+            next: 0,
+            running: None,
+            records: Vec::new(),
+        };
+        let result = self
+            .go_back(&mut tracker, environment.id, &release, &frozen)
+            .await;
+        self.conclude(tracker, result).await
+    }
+
+    async fn go_back(
+        &self,
+        t: &mut Tracker<'_>,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        frozen: &ReleaseConfig,
+    ) -> HostrixResult<(ReleaseId, Vec<InstanceId>, String)> {
+        let app = t.app;
+        // 1. Wait for its turn.
         t.begin().await?;
-        let mut in_use = vec![build.id];
-        if let Some(previous) = previous_release {
-            in_use.push(self.stores.releases().get(previous).await?.build);
-        }
-        let cleaned = self.artifacts.cleanup(app, ARTIFACTS_KEPT, &in_use).await?;
-        if let Some(cache) = &self.toolbox.build_cache {
-            let _ = cache.forget(app, &cleaned.removed);
-        }
-        let _ = tokio::fs::remove_dir_all(&workspace).await;
+        let turn = self.turn_of(app);
+        let _turn = turn.lock().await;
         t.done();
 
-        let url = format!("http://127.0.0.1:{}", started[0].1);
-        Ok((release.id, new, url))
+        // 2 to 9: nothing to fetch, analyze or build.
+        for _ in 2..=9 {
+            t.begin().await?;
+            t.skip(format!(
+                "going back to v{}: nothing to build",
+                release.version
+            ));
+        }
+
+        // 10. Verify the artifact: still there, still the same.
+        t.begin().await?;
+        match frozen.mode {
+            ExecutionMode::Native => {
+                let stored = self
+                    .artifacts
+                    .get(app, frozen.artifact.build)
+                    .await
+                    .map_err(|_| {
+                        HostrixError::Conflict(format!(
+                            "the artifact of v{} was cleaned up: it cannot be started again",
+                            release.version
+                        ))
+                    })?;
+                self.artifacts.verify(&stored).await?;
+            }
+            ExecutionMode::Container => {
+                let engine = self.engine.as_ref().ok_or_else(|| {
+                    HostrixError::Unavailable(
+                        "no container engine is configured on this server".into(),
+                    )
+                })?;
+                if !engine.has_image(&frozen.artifact.location).await? {
+                    return Err(HostrixError::Conflict(format!(
+                        "the image of v{} is gone: it cannot be started again",
+                        release.version
+                    )));
+                }
+            }
+        }
+        t.done();
+
+        // 11. The release exists: frozen when it was made.
+        t.begin().await?;
+        t.skip(format!(
+            "v{} runs again as it was frozen (sha256 {})",
+            release.version,
+            frozen.digest()
+        ));
+
+        // 12 to 17.
+        let started = self.put_in_service(t, environment, release, frozen).await?;
+
+        // 18. Clean up: nothing was made.
+        t.begin().await?;
+        t.skip("nothing was built");
+
+        let new = started.iter().map(|(instance, _)| *instance).collect();
+        Ok((
+            release.id,
+            new,
+            format!("http://127.0.0.1:{}", started[0].1),
+        ))
     }
 
     /// Deploys again, in the mode now set for `app`, the commit running in
@@ -866,10 +1008,19 @@ impl Deployer {
         let mut subscription = bus.subscribe(
             Filter::all()
                 .kind("git_pushed")
-                .kind("mode_switch_requested"),
+                .kind("mode_switch_requested")
+                .kind("rollback_requested"),
         );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
+                if let (Some(app), EventKind::RollbackRequested { to_version }) =
+                    (event.app, &event.kind)
+                {
+                    if let Err(error) = self.rollback(app, *to_version).await {
+                        tracing::warn!(%app, %error, "the rollback failed");
+                    }
+                    continue;
+                }
                 if let (Some(app), EventKind::ModeSwitchRequested { previous, .. }) =
                     (event.app, &event.kind)
                 {

@@ -10,6 +10,9 @@
 //! - `GET /v1/apps/:id/releases?limit=`: its releases in production, the
 //!   newest first, the current one marked, each with its frozen
 //!   configuration and its digest;
+//! - `POST /v1/apps/:id/rollback` `{version?}`: goes back to an earlier
+//!   release (the one before the current by default), started again from
+//!   its frozen configuration;
 //! - `POST /v1/apps/:id/mode` `{mode}`: switches it to `native`,
 //!   `container` or back to the choice of HOSTRIX (`null`), and deploys
 //!   the running commit again in that mode, keeping its configuration;
@@ -416,6 +419,58 @@ async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::Release
     ))
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RollbackBody {
+    version: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+struct RollingBack {
+    to_version: i64,
+    release: ReleaseId,
+    commit: String,
+}
+
+async fn rollback(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let input: RollbackBody = if req.bytes().await.map(|b| b.is_empty()).unwrap_or(true) {
+        RollbackBody::default()
+    } else {
+        body(&req).await?
+    };
+    let state = state(&req);
+    let environment = state.stores.environments().production(app.id).await?;
+    // Checked here, so a mistake is answered at once.
+    let (release, frozen) =
+        hostrix_rollback::target(&state.stores, environment.id, input.version).await?;
+    state.events.publish(Event::new(
+        state.stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::RollbackRequested {
+            to_version: Some(release.version),
+        },
+    ));
+    audit(
+        &req,
+        who.user.id,
+        "app.rollback",
+        &app,
+        serde_json::json!({ "to_version": release.version, "commit": frozen.commit }),
+    )
+    .await;
+    Ok((
+        202,
+        Json(RollingBack {
+            to_version: release.version,
+            release: release.id,
+            commit: frozen.commit,
+        }),
+    )
+        .into_response())
+}
+
 /// Adds the routes of the applications.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps", list_apps)
@@ -432,6 +487,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/mode"));
     app.get("/v1/apps/:id/releases", list_releases)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/releases"));
+    app.post("/v1/apps/:id/rollback", rollback)
+        .doc(crate::openapi::operation("POST", "/v1/apps/:id/rollback"));
     app.post("/v1/apps/:id/mode", switch_mode)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/mode"));
 }

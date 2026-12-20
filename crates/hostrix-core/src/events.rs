@@ -128,6 +128,11 @@ pub enum EventKind {
         /// The mode before, restored when the switch fails.
         previous: Option<crate::model::ExecutionMode>,
     },
+    /// A person asked to go back to an earlier release.
+    RollbackRequested {
+        /// The version to go back to (`None`: the one before the current).
+        to_version: Option<i64>,
+    },
     /// A line written by a build.
     BuildLog {
         /// The build.
@@ -207,7 +212,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 16] = [
+    pub const NAMES: [&'static str; 17] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -216,6 +221,7 @@ impl EventKind {
         "deployment_failed",
         "build_step",
         "mode_switch_requested",
+        "rollback_requested",
         "build_log",
         "instance_changed",
         "certificate_issued",
@@ -237,6 +243,7 @@ impl EventKind {
             EventKind::DeploymentFailed { .. } => "deployment_failed",
             EventKind::BuildStep { .. } => "build_step",
             EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
+            EventKind::RollbackRequested { .. } => "rollback_requested",
             EventKind::BuildLog { .. } => "build_log",
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::CertificateIssued { .. } => "certificate_issued",
@@ -325,6 +332,9 @@ mod tests {
             EventKind::ModeSwitchRequested {
                 mode: Some(crate::model::ExecutionMode::Container),
                 previous: None,
+            },
+            EventKind::RollbackRequested {
+                to_version: Some(3),
             },
             EventKind::BuildLog {
                 build: BuildId::new(),

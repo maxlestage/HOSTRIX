@@ -6,10 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-rollback: Rollback strategy and execution"
+description = "HOSTRIX rollback: back to an earlier release, started again from its frozen configuration"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-release = { workspace = true }
+
+[dev-dependencies]
+hostrix-manifest = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true
