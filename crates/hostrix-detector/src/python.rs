@@ -19,7 +19,7 @@ use std::path::Path;
 use hostrix_core::model::{Detection, Stack};
 use hostrix_core::prelude::HostrixResult;
 
-use crate::{Finding, Hints, read_text};
+use crate::{Finding, Hints, procfile_web, read_text};
 
 /// A Python packaging tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,16 +280,6 @@ fn python_version(
         )));
     }
     Ok(None)
-}
-
-/// The command of the `web:` process of a `Procfile`.
-pub(crate) fn procfile_web(dir: &Path) -> HostrixResult<Option<String>> {
-    Ok(read_text(dir, "Procfile")?.and_then(|text| {
-        text.lines()
-            .find_map(|line| line.trim().strip_prefix("web:"))
-            .map(|command| command.trim().to_owned())
-            .filter(|command| !command.is_empty())
-    }))
 }
 
 /// Looks at the project in `dir`.

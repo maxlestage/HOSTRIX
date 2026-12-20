@@ -10,7 +10,12 @@
 //!
 //! - [`rust`]: `Cargo.toml`, workspaces, the binary to launch;
 //! - [`node`]: `package.json`, the package manager, the framework;
-//! - [`python`]: pip, Poetry, uv, Pipenv; Django, FastAPI, Flask….
+//! - [`python`]: pip, Poetry, uv, Pipenv; Django, FastAPI, Flask…;
+//! - [`go`]: `go.mod`, the program under `cmd/`;
+//! - [`php`]: Composer, Laravel, Symfony;
+//! - [`ruby`]: Bundler, Rails, Rack;
+//! - [`java`]: Maven, Gradle, Spring Boot, Quarkus, Micronaut;
+//! - [`dotnet`]: `.csproj`, ASP.NET Core.
 
 use std::path::Path;
 
@@ -19,8 +24,13 @@ use hostrix_core::ports::Detector;
 use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
+pub mod dotnet;
+pub mod go;
+pub mod java;
 pub mod node;
+pub mod php;
 pub mod python;
+pub mod ruby;
 pub mod rust;
 
 /// How to build and run what was detected.
@@ -62,34 +72,54 @@ pub(crate) fn read_text(dir: &Path, name: &str) -> HostrixResult<Option<String>>
     Ok(String::from_utf8(std::fs::read(path)?).ok())
 }
 
-/// The Rust detector, through the port of the core.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RustDetector;
-
-impl Detector for RustDetector {
-    fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
-        Ok(rust::detect(dir)?.map(|finding| finding.detection))
-    }
+/// The files directly in `dir` whose name ends with `suffix`, sorted.
+pub(crate) fn files_ending(dir: &Path, suffix: &str) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(suffix))
+        .collect();
+    found.sort();
+    found
 }
 
-/// The Node.js detector, through the port of the core.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NodeDetector;
-
-impl Detector for NodeDetector {
-    fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
-        Ok(node::detect(dir)?.map(|finding| finding.detection))
-    }
+/// The command of the `web:` process of a `Procfile`.
+pub(crate) fn procfile_web(dir: &Path) -> HostrixResult<Option<String>> {
+    Ok(read_text(dir, "Procfile")?.and_then(|text| {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix("web:"))
+            .map(|command| command.trim().to_owned())
+            .filter(|command| !command.is_empty())
+    }))
 }
 
-/// The Python detector, through the port of the core.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PythonDetector;
+/// Detectors usable through the port of the core.
+macro_rules! detectors {
+    ($($name:ident => $module:ident, $label:literal;)*) => {$(
+        #[doc = concat!("The ", $label, " detector, through the port of the core.")]
+        #[derive(Debug, Clone, Copy, Default)]
+        pub struct $name;
 
-impl Detector for PythonDetector {
-    fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
-        Ok(python::detect(dir)?.map(|finding| finding.detection))
-    }
+        impl Detector for $name {
+            fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>> {
+                Ok($module::detect(dir)?.map(|finding| finding.detection))
+            }
+        }
+    )*};
+}
+
+detectors! {
+    RustDetector => rust, "Rust";
+    NodeDetector => node, "Node.js";
+    PythonDetector => python, "Python";
+    GoDetector => go, "Go";
+    PhpDetector => php, "PHP";
+    RubyDetector => ruby, "Ruby";
+    JavaDetector => java, "Java";
+    DotnetDetector => dotnet, ".NET";
 }
 
 #[cfg(test)]

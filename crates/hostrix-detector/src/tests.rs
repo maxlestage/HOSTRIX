@@ -589,3 +589,379 @@ mod python {
         assert!(PythonDetector.detect(&dir).unwrap().is_none());
     }
 }
+
+mod go {
+    use super::*;
+
+    fn go(dir: &Path) -> Finding {
+        crate::go::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_program_at_the_root() {
+        let (_tmp, dir) = project(
+            "svc",
+            &[
+                (
+                    "go.mod",
+                    "module github.com/acme/shop\n\ngo 1.24\n\ntoolchain go1.25.3\n\nrequire github.com/gin-gonic/gin v1.11.0\n",
+                ),
+                (
+                    "main.go",
+                    "// Package main.\npackage main\n\nfunc main() {}\n",
+                ),
+                ("main_test.go", "package main_test\n"),
+            ],
+        );
+        let found = go(&dir);
+        assert_eq!(found.detection.stack, Stack::Go);
+        assert_eq!(found.detection.framework.as_deref(), Some("gin"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o bin/shop .")
+        );
+        assert_eq!(found.hints.run.as_deref(), Some("./bin/shop"));
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("1.25.3"));
+    }
+
+    #[test]
+    fn a_program_under_cmd() {
+        let main = "package main\nfunc main() {}\n";
+        let (_tmp, dir) = project(
+            "api",
+            &[
+                ("go.mod", "module example.com/api\n\ngo 1.23\n"),
+                ("cmd/api/main.go", main),
+                ("cmd/migrate/main.go", main),
+                ("internal/db/db.go", "package db\n"),
+            ],
+        );
+        let found = go(&dir);
+        assert_eq!(found.hints.run.as_deref(), Some("./bin/api"));
+        assert!(
+            found
+                .hints
+                .build
+                .as_deref()
+                .unwrap()
+                .ends_with("-o bin/api ./cmd/api")
+        );
+        assert_eq!(found.detection.confidence, 75);
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("1.23"));
+
+        let (_tmp, dir) = project(
+            "tools",
+            &[
+                ("go.mod", "module example.com/x\n"),
+                ("cmd/a/main.go", main),
+                ("cmd/b/main.go", main),
+            ],
+        );
+        let found = go(&dir);
+        assert_eq!(found.hints.run, None);
+        assert!(
+            found
+                .detection
+                .reasons
+                .iter()
+                .any(|r| r.contains("cmd/a, cmd/b"))
+        );
+
+        let (_tmp, dir) = project(
+            "lib",
+            &[
+                ("go.mod", "module example.com/lib\n"),
+                ("lib.go", "package lib\n"),
+            ],
+        );
+        assert_eq!(go(&dir).detection.confidence, 40);
+    }
+}
+
+mod php {
+    use super::*;
+
+    fn php(dir: &Path) -> Finding {
+        crate::php::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_laravel_application() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                (
+                    "composer.json",
+                    r#"{"require":{"php":"^8.3","laravel/framework":"^12.0","laravel/octane":"^2.6"}}"#,
+                ),
+                ("composer.lock", "{}"),
+                ("artisan", ""),
+                ("package.json", "{}"),
+                ("public/index.php", ""),
+            ],
+        );
+        let found = php(&dir);
+        assert_eq!(found.detection.stack, Stack::Php);
+        assert_eq!(found.detection.framework.as_deref(), Some("laravel"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some(
+                "composer install --no-dev --optimize-autoloader --no-interaction && npm ci && npm run build"
+            )
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("php artisan octane:start --host=0.0.0.0 --port=$PORT")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("^8.3"));
+    }
+
+    #[test]
+    fn plain_php_is_served_from_its_public_directory() {
+        let (_tmp, dir) = project(
+            "site",
+            &[
+                (
+                    "composer.json",
+                    r#"{"require":{"slim/slim":"^4"},"config":{"platform":{"php":"8.4.1"}}}"#,
+                ),
+                ("public/index.php", ""),
+            ],
+        );
+        let found = php(&dir);
+        assert_eq!(found.detection.framework.as_deref(), Some("slim"));
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("php -S 0.0.0.0:$PORT -t public")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("8.4.1"));
+
+        let (_tmp, dir) = project("old", &[("index.php", "<?php echo 1;")]);
+        let found = php(&dir);
+        assert_eq!(found.hints.build, None);
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("php -S 0.0.0.0:$PORT -t .")
+        );
+        assert_eq!(found.detection.confidence, 60);
+    }
+}
+
+mod ruby {
+    use super::*;
+
+    fn ruby(dir: &Path) -> Finding {
+        crate::ruby::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_rails_application_with_puma() {
+        let (_tmp, dir) = project(
+            "blog",
+            &[
+                (
+                    "Gemfile",
+                    "source \"https://rubygems.org\"\nruby \"3.4.1\"\ngem \"rails\", \"~> 8.0\"\ngem 'puma', '>= 6'\n",
+                ),
+                ("Gemfile.lock", ""),
+                ("config/application.rb", ""),
+                ("config/puma.rb", ""),
+            ],
+        );
+        let found = ruby(&dir);
+        assert_eq!(found.detection.stack, Stack::Ruby);
+        assert_eq!(found.detection.framework.as_deref(), Some("rails"));
+        assert!(
+            found
+                .hints
+                .build
+                .as_deref()
+                .unwrap()
+                .ends_with("rails assets:precompile")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("bundle exec puma -C config/puma.rb")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("3.4.1"));
+    }
+
+    #[test]
+    fn a_rack_application_or_a_procfile() {
+        let (_tmp, dir) = project(
+            "api",
+            &[
+                ("Gemfile", "gem 'sinatra'\n"),
+                ("config.ru", ""),
+                (".ruby-version", "ruby-3.3.6\n"),
+            ],
+        );
+        let found = ruby(&dir);
+        assert_eq!(found.detection.framework.as_deref(), Some("sinatra"));
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("bundle exec rackup -o 0.0.0.0 -p $PORT")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("3.3.6"));
+
+        let (_tmp, dir) = project(
+            "worker",
+            &[
+                ("Gemfile", "gem 'sidekiq'\n"),
+                ("Procfile", "web: bundle exec ruby server.rb\n"),
+            ],
+        );
+        assert_eq!(
+            ruby(&dir).hints.run.as_deref(),
+            Some("bundle exec ruby server.rb")
+        );
+    }
+}
+
+mod java {
+    use super::*;
+
+    fn java(dir: &Path) -> Finding {
+        crate::java::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_spring_boot_application_with_maven() {
+        let (_tmp, dir) = project(
+            "api",
+            &[
+                (
+                    "pom.xml",
+                    "<project><parent><groupId>org.springframework.boot</groupId></parent>\n<properties><java.version>21</java.version></properties></project>",
+                ),
+                ("mvnw", ""),
+            ],
+        );
+        let found = java(&dir);
+        assert_eq!(found.detection.stack, Stack::Java);
+        assert_eq!(found.detection.framework.as_deref(), Some("spring-boot"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("./mvnw -B -DskipTests package")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("java -jar target/*.jar --server.port=$PORT")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("21"));
+    }
+
+    #[test]
+    fn gradle_projects() {
+        let (_tmp, dir) = project(
+            "svc",
+            &[
+                (
+                    "build.gradle.kts",
+                    "plugins { id(\"org.springframework.boot\") version \"3.5.0\" }\njava { toolchain { languageVersion = JavaLanguageVersion.of(25) } }\n",
+                ),
+                ("gradlew", ""),
+            ],
+        );
+        let found = java(&dir);
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("./gradlew --no-daemon bootJar")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("25"));
+
+        let (_tmp, dir) = project(
+            "q",
+            &[(
+                "build.gradle",
+                "dependencies { implementation 'io.quarkus:quarkus-rest' }\nsourceCompatibility = '17'\n",
+            )],
+        );
+        let found = java(&dir);
+        assert_eq!(found.detection.framework.as_deref(), Some("quarkus"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("gradle --no-daemon build -x test")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("java -Dquarkus.http.port=$PORT -jar build/quarkus-app/quarkus-run.jar")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("17"));
+    }
+}
+
+mod dotnet {
+    use super::*;
+
+    fn dotnet(dir: &Path) -> Finding {
+        crate::dotnet::detect(dir).unwrap().unwrap()
+    }
+
+    #[test]
+    fn the_web_project_is_published_and_started() {
+        let (_tmp, dir) = project(
+            "shop",
+            &[
+                ("Shop.sln", ""),
+                (
+                    "src/Shop.Api/Shop.Api.csproj",
+                    "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>ShopApi</AssemblyName></PropertyGroup></Project>",
+                ),
+                (
+                    "src/Shop.Core/Shop.Core.csproj",
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+                ),
+            ],
+        );
+        let found = dotnet(&dir);
+        assert_eq!(found.detection.stack, Stack::Dotnet);
+        assert_eq!(found.detection.framework.as_deref(), Some("aspnetcore"));
+        assert_eq!(
+            found.hints.build.as_deref(),
+            Some("dotnet publish \"src/Shop.Api/Shop.Api.csproj\" -c Release -o out")
+        );
+        assert_eq!(
+            found.hints.run.as_deref(),
+            Some("dotnet out/ShopApi.dll --urls http://0.0.0.0:$PORT")
+        );
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("10.0"));
+    }
+
+    #[test]
+    fn a_single_console_project_and_global_json() {
+        let (_tmp, dir) = project(
+            "worker",
+            &[
+                (
+                    "Worker.fsproj",
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup></Project>",
+                ),
+                ("global.json", r#"{"sdk":{"version":"9.0.300"}}"#),
+            ],
+        );
+        let found = dotnet(&dir);
+        assert_eq!(found.detection.framework, None);
+        assert_eq!(found.hints.run.as_deref(), Some("dotnet out/Worker.dll"));
+        assert_eq!(found.hints.runtime_version.as_deref(), Some("9.0.300"));
+        assert_eq!(found.detection.confidence, 75);
+    }
+}
+
+#[test]
+fn each_detector_keeps_to_its_own_files() {
+    let (_tmp, dir) = project("readme", &[("README.md", "# hello")]);
+    let detectors: [&dyn Detector; 8] = [
+        &RustDetector,
+        &NodeDetector,
+        &PythonDetector,
+        &GoDetector,
+        &PhpDetector,
+        &RubyDetector,
+        &JavaDetector,
+        &DotnetDetector,
+    ];
+    for (n, detector) in detectors.into_iter().enumerate() {
+        assert!(detector.detect(&dir).unwrap().is_none(), "detector {n}");
+    }
+}
