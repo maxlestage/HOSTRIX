@@ -75,6 +75,9 @@ toml = "1.2.3"
 # Async runtime
 tokio = { version = "1.54.2", features = ["full"] }
 tokio-tungstenite = "0.30.0"
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+base64 = "0.23.1"
+reqwest = { version = "0.13.5", features = ["json"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 async-trait = "0.1.92"
 
@@ -118,6 +121,16 @@ unwrap_used = "warn"
 expect_used = "warn"
 dbg_macro = "warn"
 todo = "warn"
+
+# RSA keys made by the tests: the big-number crates are slow unoptimised.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.crypto-primes]
+opt-level = 3
+
+[profile.dev.package.rsa]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

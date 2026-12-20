@@ -125,6 +125,50 @@ pub enum EventKind {
         /// The snapshot saved.
         snapshot: SnapshotId,
     },
+    /// Commits or a tag were pushed to a repository.
+    GitPushed {
+        /// The repository (`owner/name`).
+        repository: String,
+        /// The branch, when it is one.
+        branch: Option<String>,
+        /// The tag, when it is one.
+        tag: Option<String>,
+        /// The commit at the tip.
+        commit: String,
+        /// Who pushed.
+        pusher: String,
+        /// The first line of the message of the tip commit.
+        message: Option<String>,
+        /// Whether this push deploys the application: its branch, with
+        /// deployments on push.
+        deploy: bool,
+    },
+    /// A pull request was opened, updated, closed…
+    PullRequestChanged {
+        /// The repository.
+        repository: String,
+        /// Its number.
+        number: u64,
+        /// What happened (`opened`, `synchronize`, `closed`…).
+        action: String,
+        /// The branch proposed.
+        head_branch: String,
+        /// Its last commit.
+        head_commit: String,
+        /// Merged when closed.
+        merged: bool,
+        /// It comes from a fork: its code is not trusted.
+        from_fork: bool,
+    },
+    /// A release was published.
+    ReleasePublished {
+        /// The repository.
+        repository: String,
+        /// Its tag.
+        tag: String,
+        /// A pre-release.
+        prerelease: bool,
+    },
     /// Something needs attention.
     Alert {
         /// How serious it is.
@@ -136,7 +180,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 11] = [
+    pub const NAMES: [&'static str; 14] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -147,6 +191,9 @@ impl EventKind {
         "instance_changed",
         "certificate_issued",
         "backup_completed",
+        "git_pushed",
+        "pull_request_changed",
+        "release_published",
         "alert",
     ];
 
@@ -163,6 +210,9 @@ impl EventKind {
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::CertificateIssued { .. } => "certificate_issued",
             EventKind::BackupCompleted { .. } => "backup_completed",
+            EventKind::GitPushed { .. } => "git_pushed",
+            EventKind::PullRequestChanged { .. } => "pull_request_changed",
+            EventKind::ReleasePublished { .. } => "release_published",
             EventKind::Alert { .. } => "alert",
         }
     }
@@ -243,6 +293,29 @@ mod tests {
             EventKind::CertificateIssued { domain: "d".into() },
             EventKind::BackupCompleted {
                 snapshot: SnapshotId::new(),
+            },
+            EventKind::GitPushed {
+                repository: "max/shop".into(),
+                branch: Some("main".into()),
+                tag: None,
+                commit: "c".into(),
+                pusher: "max".into(),
+                message: None,
+                deploy: true,
+            },
+            EventKind::PullRequestChanged {
+                repository: "max/shop".into(),
+                number: 1,
+                action: "opened".into(),
+                head_branch: "f".into(),
+                head_commit: "c".into(),
+                merged: false,
+                from_fork: false,
+            },
+            EventKind::ReleasePublished {
+                repository: "max/shop".into(),
+                tag: "v1".into(),
+                prerelease: false,
             },
             EventKind::Alert {
                 severity: Severity::Info,

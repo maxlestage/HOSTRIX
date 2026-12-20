@@ -24,6 +24,7 @@ use hostrix_database::audit::{Actor, AuditHead, NewEntry};
 use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
+use hostrix_github::{AppKey, CheckReporter, DeploymentTarget, Deployments, GitHubApp};
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
 use tokio::sync::watch;
@@ -70,6 +71,11 @@ fn main() -> ExitCode {
         }
     };
     if cli.check_config {
+        // A key that cannot be read is a configuration error too.
+        if let Err(e) = github_key(&config) {
+            eprintln!("hostrixd: {e}");
+            return ExitCode::from(2);
+        }
         println!(
             "hostrixd: the configuration{} is valid",
             path.map(|p| format!(" {}", p.display()))
@@ -219,6 +225,100 @@ fn write_audit_head(config: &HostrixConfig, head: &AuditHead) -> HostrixResult<(
     Ok(())
 }
 
+/// The deployments, as the database knows them, for GitHub.
+struct DbDeployments {
+    stores: Stores,
+    public_url: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl Deployments for DbDeployments {
+    async fn target(&self, id: DeploymentId) -> HostrixResult<Option<DeploymentTarget>> {
+        let deployment = self.stores.deployments().get(id).await?;
+        let app = self.stores.apps().get(deployment.app).await?;
+        let Some(repository) = app.repository else {
+            return Ok(None);
+        };
+        let environment = self
+            .stores
+            .environments()
+            .get(deployment.environment)
+            .await?;
+        let details_url = self.public_url.as_ref().map(|url| {
+            format!(
+                "{}/apps/{}/deployments/{id}",
+                url.trim_end_matches('/'),
+                app.name
+            )
+        });
+        Ok(Some(DeploymentTarget {
+            repository,
+            commit: deployment.commit,
+            app: app.name,
+            environment: environment.name,
+            details_url,
+        }))
+    }
+}
+
+/// Every day at 04:17 UTC.
+const CLEANUP_SCHEDULE: &str = "17 4 * * *";
+/// How long a webhook delivery is remembered against replays.
+const DELIVERIES_KEPT_DAYS: i64 = 30;
+
+/// Forgets what is no longer needed: old webhook deliveries, sessions that
+/// ended or expired a while ago.
+struct Cleanup {
+    stores: Stores,
+}
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for Cleanup {
+    async fn run(&self) -> HostrixResult<()> {
+        let now = self.stores.now();
+        let deliveries = self
+            .stores
+            .deliveries()
+            .purge(now - chrono::Duration::days(DELIVERIES_KEPT_DAYS))
+            .await?;
+        let sessions = self
+            .stores
+            .sessions()
+            .purge(now - chrono::Duration::days(1))
+            .await?;
+        tracing::info!(deliveries, sessions, "cleanup done");
+        Ok(())
+    }
+}
+
+/// The private key of the GitHub App, when the App is configured.
+fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
+    match (&config.github.app_id, &config.github.private_key_path) {
+        (Some(id), Some(path)) if config.github.is_configured() => {
+            Ok(Some((*id, AppKey::from_file(path)?)))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The GitHub App, when it is configured. GitHub is asked in the background
+/// whether the App and its key are right: HOSTRIX starts without it.
+fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Option<GitHubApp>> {
+    let Some((id, key)) = github_key(config)? else {
+        tracing::info!("no GitHub App configured: deployments on push are off");
+        return Ok(None);
+    };
+    let app = GitHubApp::https(id, key, clock)?;
+    let check = app.clone();
+    tokio::spawn(async move {
+        match check.app().await {
+            Ok(info) => tracing::info!(app = %info.slug, "GitHub App ready"),
+            Err(e) => tracing::warn!(error = %e, "the GitHub App does not answer as expected"),
+        }
+    });
+    Ok(Some(app))
+}
+
 async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let paths = &config.paths;
     for dir in [
@@ -256,6 +356,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
                 .details(serde_json::json!({ "version": hostrix_core::version() })),
         )
         .await?;
+    let github = github_app(&config, Arc::clone(&clock))?;
     let events = EventBus::new(1024, 10_000);
     // The tasks are kept in memory until the nuage store (phase 2).
     let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
@@ -263,6 +364,13 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         .build();
     let resumed = tasks.start()?;
     let scheduler = Arc::new(Scheduler::new(Arc::clone(&clock)));
+    scheduler.add(
+        "cleanup",
+        CLEANUP_SCHEDULE,
+        Cleanup {
+            stores: stores.clone(),
+        },
+    )?;
     let (stop, stopped) = watch::channel(false);
     let mut api_stopped = stopped.clone();
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped));
@@ -275,6 +383,22 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     );
     api_state.trust_proxy = config.api.trust_proxy;
     api_state.events = Arc::clone(&events);
+    if let Some(github) = &github {
+        let source = Arc::new(DbDeployments {
+            stores: stores.clone(),
+            public_url: config.api.public_url.clone(),
+        });
+        let reporter = Arc::new(CheckReporter::new(
+            github.clone(),
+            source,
+            Arc::clone(&clock),
+        ));
+        tokio::spawn(reporter.follow(&events));
+    }
+    api_state.github = github;
+    if config.github.is_configured() {
+        api_state.webhook_secret = config.github.webhook_secret.clone();
+    }
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     let api = tokio::spawn(server.with_graceful_shutdown(async move {
@@ -345,5 +469,64 @@ async fn shutdown_signal() -> HostrixResult<&'static str> {
             .await
             .map(|()| "Ctrl-C")
             .context("listening for Ctrl-C")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hostrix_core::clock::ManualClock;
+    use hostrix_database::models::Trigger;
+    use hostrix_database::stores::NewApp;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn github_learns_the_repository_and_commit_of_a_deployment() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        options.sync = false;
+        let db = Database::open(options).unwrap();
+        hostrix_database::migrations::migrate(&db).await.unwrap();
+        let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+        let shop = stores
+            .apps()
+            .create(NewApp::new("shop").repository("max/shop"))
+            .await
+            .unwrap();
+        let local = stores.apps().create(NewApp::new("local")).await.unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let deploy = |app: AppId| {
+            let stores = stores.clone();
+            async move {
+                let env = stores.environments().production(app).await.unwrap();
+                stores
+                    .deployments()
+                    .create(env.id, commit, Trigger::Push, None)
+                    .await
+                    .unwrap()
+            }
+        };
+        let source = DbDeployments {
+            stores: stores.clone(),
+            public_url: Some("https://hostrix.example.com/".into()),
+        };
+        let shown = deploy(shop.id).await;
+        let target = source.target(shown.id).await.unwrap().unwrap();
+        assert_eq!(target.repository, "max/shop");
+        assert_eq!(target.commit, commit);
+        assert_eq!(
+            (target.app.as_str(), target.environment.as_str()),
+            ("shop", "production")
+        );
+        assert_eq!(
+            target.details_url.unwrap(),
+            format!(
+                "https://hostrix.example.com/apps/shop/deployments/{}",
+                shown.id
+            )
+        );
+        // An application without a repository is not shown on GitHub.
+        let hidden = deploy(local.id).await;
+        assert!(source.target(hidden.id).await.unwrap().is_none());
     }
 }

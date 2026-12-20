@@ -339,6 +339,23 @@ pub struct RecoveryCode {
     pub used_at: Option<DateTime<Utc>>,
 }
 
+/// A webhook delivery already received: the same delivery is never handled
+/// twice, even after a restart.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "webhook_deliveries")]
+pub struct WebhookDelivery {
+    /// Its identifier, given by the sender (`X-GitHub-Delivery`).
+    #[memoire(primary_key)]
+    pub id: String,
+    /// Who sent it (`github`).
+    pub source: String,
+    /// What it is about (`push`).
+    pub event: String,
+    /// When it was received.
+    #[memoire(index)]
+    pub received_at: DateTime<Utc>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

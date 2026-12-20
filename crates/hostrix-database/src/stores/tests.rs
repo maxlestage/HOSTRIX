@@ -509,3 +509,34 @@ async fn concurrent_releases_get_distinct_versions() {
     versions.sort_unstable();
     assert_eq!(versions, [1, 2, 3, 4, 5, 6]);
 }
+
+#[tokio::test]
+async fn a_webhook_delivery_is_received_once() {
+    let (_dir, clock, s) = stores().await;
+    let id = "72d3162e-cc78-11e3-81ab-4c9367dc0958";
+    assert!(s.deliveries().record("github", id, "push").await.unwrap());
+    assert!(!s.deliveries().record("github", id, "push").await.unwrap());
+    let kept = s.deliveries().get(id).await.unwrap().unwrap();
+    assert_eq!(
+        (kept.source.as_str(), kept.event.as_str()),
+        ("github", "push")
+    );
+    assert!(s.deliveries().get("other").await.unwrap().is_none());
+
+    clock.advance(std::time::Duration::from_secs(3600));
+    assert!(
+        s.deliveries()
+            .record("github", "second", "ping")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        s.deliveries()
+            .purge(clock.now() - chrono::Duration::minutes(30))
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(s.deliveries().get(id).await.unwrap().is_none());
+    assert!(s.deliveries().get("second").await.unwrap().is_some());
+}

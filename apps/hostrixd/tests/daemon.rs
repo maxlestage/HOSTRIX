@@ -33,6 +33,40 @@ fn checks_the_example_configuration() {
 }
 
 #[test]
+fn checks_the_key_of_the_github_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hostrix.toml");
+    let key = dir.path().join("github.pem");
+    std::fs::write(
+        &file,
+        format!(
+            "[github]\napp_id = 1\nprivate_key_path = {:?}\nwebhook_secret = \"s3cr3t\"\n",
+            key.display().to_string()
+        ),
+    )
+    .unwrap();
+    let check = || {
+        hostrixd()
+            .args(["--check-config", "--config"])
+            .arg(&file)
+            .output()
+            .unwrap()
+    };
+    let out = check();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("github.pem"), "{err}");
+    std::fs::write(&key, "not a key").unwrap();
+    let out = check();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("private key of the GitHub App is not valid"),
+        "{err}"
+    );
+}
+
+#[test]
 fn explains_a_wrong_configuration() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("hostrix.toml");
