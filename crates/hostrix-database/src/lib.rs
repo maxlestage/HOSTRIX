@@ -232,6 +232,18 @@ impl Database {
             .map_err(|e| db_error(e).context("backing up the database"))
     }
 
+    /// Writes a complete copy of the database to `dir` (a snapshot of it,
+    /// restorable by itself with [`Database::restore`]), besides the
+    /// backup. Answers the position of the copy in the log.
+    pub async fn copy_to_dir(&self, dir: &Path) -> HostrixResult<u64> {
+        let engine = Arc::clone(self.db.engine());
+        let place = DirectoryStore::new(dir);
+        tokio::task::spawn_blocking(move || engine.copy_to(&place))
+            .await
+            .map_err(|e| HostrixError::other(format!("the copy stopped: {e}")))?
+            .map_err(|e| db_error(e).context("copying the database"))
+    }
+
     /// Where the backup is.
     pub fn backup_report(&self) -> BackupReport {
         let s = self.db.engine().backup_status();
