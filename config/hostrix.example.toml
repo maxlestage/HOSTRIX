@@ -1,0 +1,38 @@
+# The configuration of hostrixd: /etc/hostrix/hostrix.toml.
+# Every setting has a default: an empty file works. Each one can also be given
+# by a variable: HOSTRIX_SECTION__KEY (HOSTRIX_API__LISTEN=127.0.0.1:7070).
+
+[paths]
+# Where HOSTRIX keeps its database, repositories, builds, artifacts, logs and backups.
+data_dir = "/var/lib/hostrix"
+
+[api]
+# The API and the dashboard listen locally; the proxy publishes them.
+listen = "127.0.0.1:7070"
+# public_url = "https://hostrix.example.com"
+
+[proxy]
+http_port = 80
+https_port = 443
+# The e-mail address given to Let's Encrypt.
+# acme_email = "admin@example.com"
+# The ports given to the applications, one per instance.
+app_port_start = 41000
+app_port_end = 41999
+
+[builds]
+max_parallel = 2
+timeout_secs = 1800
+memory_mib = 4096
+
+[log]
+# info, debug, or per crate: "hostrix_deploy=debug,info".
+level = "info"
+# text or json
+format = "text"
+
+[github]
+# The GitHub App HOSTRIX acts as (all three together).
+# app_id = 123456
+# private_key_path = "/etc/hostrix/github-app.pem"
+# webhook_secret = "…"  (better: HOSTRIX_GITHUB__WEBHOOK_SECRET)

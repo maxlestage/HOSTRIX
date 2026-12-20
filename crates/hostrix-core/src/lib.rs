@@ -13,6 +13,7 @@ pub mod id;
 pub mod model;
 pub mod ports;
 pub mod prelude;
+pub mod secret;
 
 pub use error::{ErrorKind, HostrixError, HostrixResult, ResultExt};
 

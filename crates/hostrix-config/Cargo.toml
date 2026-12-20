@@ -6,10 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-config: Configuration loading, validation and hot-reload"
+description = "HOSTRIX configuration: hostrix.toml and HOSTRIX_* variables, with defaults and validation"
 
 [dependencies]
 hostrix-core = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

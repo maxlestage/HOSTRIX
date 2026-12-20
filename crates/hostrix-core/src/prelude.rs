@@ -14,3 +14,4 @@ pub use crate::model::{
 pub use crate::ports::{
     Builder, Detector, HealthChecker, LogSink, NullLogs, Proxy, Runtime, SourceFetcher,
 };
+pub use crate::secret::Secret;
