@@ -94,7 +94,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 ## Version 0.5 — Native Runtime (premier déploiement complet)
 
 ### Phase 9 · Native Runtime
-- [ ] 9.1 `hostrix-runtime` : interface commune de lancement, arrêt, état
+- [x] 9.1 `hostrix-runtime` : interface commune de lancement, arrêt, état
 - [ ] 9.2 `hostrix-native` : lancement d'un binaire ou d'une commande avec ses variables
 - [ ] 9.3 `hostrix-process` : groupes de processus, signaux, ports attribués automatiquement
 - [ ] 9.4 Unités systemd générées (simulées dans les tests)

@@ -5,7 +5,6 @@
 
 use clap::Parser;
 use hostrix_core::HostrixResult;
-use hostrix_runtime::status as runtime_status;
 
 #[derive(Parser, Debug)]
 #[command(name = "hostrix-agent", about = "Hostrix node agent", version)]
@@ -28,7 +27,7 @@ async fn main() -> HostrixResult<()> {
     tracing::info!(
         agent = "starting",
         node = %cli.node,
-        runtime = %runtime_status().unwrap_or("unknown"),
+        version = %hostrix_core::version(),
     );
     Ok(())
 }
