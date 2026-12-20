@@ -148,6 +148,7 @@ struct Api {
     networks: Vec<String>,
     created: Vec<Value>,
     running: bool,
+    built: Vec<(String, Vec<String>)>,
 }
 
 /// One HTTP/1.1 response.
@@ -222,6 +223,19 @@ fn answer(api: &Mutex<Api>, method: &str, target: &str, body: &[u8]) -> String {
             })
             .to_string(),
         ),
+        ("POST", "build") => {
+            let mut files = Vec::new();
+            let mut archive = tar::Archive::new(body);
+            for entry in archive.entries().unwrap() {
+                files.push(entry.unwrap().path().unwrap().to_string_lossy().into_owned());
+            }
+            let dockerfile = query.split('&').find_map(|p| p.strip_prefix("dockerfile=")).unwrap_or_default();
+            api.built.push((dockerfile.to_owned(), files));
+            response(
+                "200 OK",
+                "{\"stream\":\"Step 1/2 : FROM busybox\\n\"}\n{\"stream\":\"Successfully built 1234\\n\"}\n",
+            )
+        }
         ("DELETE", "containers/c0ffee") => response("204 No Content", ""),
         ("DELETE", _) => response("404 Not Found", "{\"message\":\"No such container\"}"),
         ("GET", "containers/json") => response(
@@ -374,4 +388,232 @@ fn an_absent_engine_is_said_clearly() {
         error.to_string().contains("/nonexistent/docker.sock"),
         "{error}"
     );
+}
+
+mod images {
+    use std::path::Path;
+
+    use hostrix_core::model::Stack;
+    use hostrix_dependency::{Runtime, RuntimeRequest};
+    use hostrix_manifest::plan_for;
+
+    use super::*;
+    use crate::image::*;
+
+    fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        dir
+    }
+
+    fn requests(dir: &Path, stack: Stack) -> Vec<RuntimeRequest> {
+        hostrix_dependency::requests(dir, stack).unwrap()
+    }
+
+    #[test]
+    fn a_dockerfile_is_written_from_the_plan() {
+        let dir = project(&[
+            (
+                "package.json",
+                r#"{"scripts":{"build":"tsc","start":"node dist/index.js"},"engines":{"node":"22.12.0"}}"#,
+            ),
+            ("package-lock.json", "{}"),
+        ]);
+        let plan = plan_for(dir.path()).unwrap();
+        let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
+        assert!(
+            text.contains("FROM docker.io/library/node:22.12.0-slim\n"),
+            "{text}"
+        );
+        assert!(text.contains("RUN npm ci && npm run build\n"));
+        assert!(text.contains("ENV PORT=8080 HOST=0.0.0.0\n"));
+        assert!(
+            text.contains("CMD [\"/bin/sh\", \"-c\", \"npm run start\"]"),
+            "{text}"
+        );
+
+        let dir = project(&[(
+            "hostrix.toml",
+            "[app]\nstack = \"python\"\n[run]\ncommand = \"python app.py --name \\\"x\\\"\"\nport = 5000\n",
+        )]);
+        let plan = plan_for(dir.path()).unwrap();
+        let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
+        assert!(
+            text.contains("FROM docker.io/library/python:slim"),
+            "the newest without a pin: {text}"
+        );
+        assert!(text.contains("ENV PORT=5000 HOST=0.0.0.0 PYTHONUNBUFFERED=1"));
+        assert!(
+            text.contains(r#""python app.py --name \"x\""]"#),
+            "quotes survive: {text}"
+        );
+    }
+
+    #[test]
+    fn static_sites_are_served_by_a_tiny_server() {
+        let dir = project(&[("index.html", "<h1>hi</h1>")]);
+        let plan = plan_for(dir.path()).unwrap();
+        let text = generate(&plan, &[]).unwrap();
+        assert!(
+            text.contains("FROM docker.io/library/busybox:stable\nCOPY . /www"),
+            "{text}"
+        );
+        assert!(text.contains("httpd -f -p"));
+
+        let dir = project(&[(
+            "package.json",
+            r#"{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7"}}"#,
+        )]);
+        let plan = plan_for(dir.path()).unwrap();
+        let text = generate(&plan, &requests(dir.path(), plan.stack)).unwrap();
+        assert!(text.contains("AS build"), "{text}");
+        assert!(text.contains("COPY --from=build /app/dist /www"));
+    }
+
+    #[test]
+    fn what_has_no_image_is_said() {
+        let dir = project(&[("app.ry", "")]);
+        let plan = plan_for(dir.path()).unwrap();
+        let error = generate(&plan, &requests(dir.path(), plan.stack)).unwrap_err();
+        assert!(error.to_string().contains("add a Dockerfile"), "{error}");
+    }
+
+    #[test]
+    fn the_context_leaves_out_git_and_dockerignore() {
+        let dir = project(&[
+            ("Dockerfile", "FROM scratch"),
+            ("src/main.rs", ""),
+            ("target/debug/big", "x"),
+            (".git/HEAD", ""),
+            ("logs/a.log", ""),
+            ("logs/keep.log", ""),
+            ("secret.env", ""),
+            ("docs/notes.md", ""),
+            (
+                ".dockerignore",
+                "# build output\ntarget/\n**/*.log\n!logs/keep.log\n*.env\n",
+            ),
+        ]);
+        let tar = context(dir.path(), Some((GENERATED, "FROM x"))).unwrap();
+        let mut archive = tar::Archive::new(tar.as_slice());
+        let files: Vec<String> = archive
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+            .collect();
+        for kept in [
+            "Dockerfile",
+            "src/main.rs",
+            "logs/keep.log",
+            "docs/notes.md",
+            ".dockerignore",
+            GENERATED,
+        ] {
+            assert!(
+                files.iter().any(|f| f == kept),
+                "{kept} missing in {files:?}"
+            );
+        }
+        for left in ["target/debug/big", ".git/HEAD", "logs/a.log", "secret.env"] {
+            assert!(
+                !files.iter().any(|f| f == left),
+                "{left} should be left out"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_project_s_own_dockerfile_wins() {
+        let engine = MemoryEngine::new();
+        let dir = project(&[("Dockerfile", "FROM busybox"), ("index.html", "")]);
+        let plan = plan_for(dir.path()).unwrap();
+        build(
+            engine.as_ref(),
+            dir.path(),
+            &plan,
+            &[],
+            "hostrix/a:1",
+            &NullLogs,
+        )
+        .await
+        .unwrap();
+        let generated = project(&[
+            (
+                "hostrix.toml",
+                "[app]\nstack = \"go\"\n[build]\ncommand = \"go build -o server .\"\n[run]\ncommand = \"./server\"\n",
+            ),
+            ("main.go", ""),
+        ]);
+        let plan = plan_for(generated.path()).unwrap();
+        let requests = vec![RuntimeRequest {
+            runtime: Runtime::Go,
+            requirement: "1.25.3".parse().unwrap(),
+            source: "test".into(),
+        }];
+        build(
+            engine.as_ref(),
+            generated.path(),
+            &plan,
+            &requests,
+            "hostrix/b:1",
+            &NullLogs,
+        )
+        .await
+        .unwrap();
+        let builds = engine.builds();
+        assert_eq!(builds[0].1, "Dockerfile");
+        assert_eq!(builds[1].1, GENERATED);
+        assert!(builds[1].2.contains(&"main.go".to_owned()));
+        assert!(
+            engine.has_image("hostrix/b:1").await.unwrap(),
+            "the image exists once built"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_image_is_built_through_the_docker_api() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("docker.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let api = Arc::new(Mutex::new(Api::default()));
+        tokio::spawn(serve(listener, Arc::clone(&api)));
+        let engine = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
+
+        let app = project(&[("index.html", "<h1>hi</h1>")]);
+        let plan = plan_for(app.path()).unwrap();
+        let logs = Lines::default();
+        let tag = tag(AppId::new(), BuildId::new());
+        build(&engine, app.path(), &plan, &[], &tag, &logs)
+            .await
+            .unwrap();
+        let built = api.lock().unwrap().built.clone();
+        assert_eq!(built[0].0, GENERATED);
+        assert!(
+            built[0].1.contains(&"index.html".to_owned())
+                && built[0].1.contains(&GENERATED.to_owned())
+        );
+        let lines = logs.0.lock().unwrap().clone();
+        assert!(
+            lines.contains(&"Successfully built 1234".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("FROM docker.io/library/busybox:stable"))
+        );
+    }
+
+    #[derive(Debug, Default)]
+    struct Lines(Mutex<Vec<String>>);
+
+    impl LogSink for Lines {
+        fn line(&self, line: &str) {
+            self.0.lock().unwrap().push(line.to_owned());
+        }
+    }
 }

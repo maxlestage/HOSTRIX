@@ -1,0 +1,275 @@
+//! Building images: from the project's own `Dockerfile` (or
+//! `Containerfile`), or from one HOSTRIX writes from the plan.
+//!
+//! - [`context`] packs the project into the tar the engine builds from,
+//!   leaving out `.git` and what `.dockerignore` lists;
+//! - [`generate`] writes a Dockerfile from the plan: the official image of
+//!   the runtime at the version the project asks for, the build command,
+//!   the start command; plain files are served by a tiny web server;
+//! - [`build`] chooses the Dockerfile, sends the context to the engine
+//!   and follows the build in the log; the image is tagged
+//!   `hostrix/<app>:<build>`.
+
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::Path;
+
+use hostrix_core::id::{AppId, BuildId};
+use hostrix_core::model::Stack;
+use hostrix_core::ports::LogSink;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_dependency::RuntimeRequest;
+use hostrix_dependency::choice::image_for;
+use hostrix_manifest::Plan;
+
+use crate::ContainerEngine;
+
+/// The name the generated Dockerfile takes in the context.
+pub const GENERATED: &str = "Dockerfile.hostrix";
+/// The port generated images listen on, unless the plan fixes one.
+pub const DEFAULT_PORT: u16 = 8080;
+
+/// The tag of the image of `build` of `app`.
+pub fn tag(app: AppId, build: BuildId) -> String {
+    format!("hostrix/{app}:{build}")
+}
+
+/// One rule of `.dockerignore`.
+#[derive(Debug, Clone)]
+struct Rule {
+    pattern: String,
+    negated: bool,
+}
+
+/// Whether `pattern` (with `*` and `?`, `**` across folders) matches
+/// `path` or one of its parent folders.
+fn matches(pattern: &str, path: &str) -> bool {
+    fn glob(pattern: &[u8], text: &[u8]) -> bool {
+        match (pattern.first(), text.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) if pattern.get(1) == Some(&b'*') => {
+                let rest = pattern[2..].strip_prefix(b"/").unwrap_or(&pattern[2..]);
+                (0..=text.len()).any(|i| glob(rest, &text[i..]))
+            }
+            (Some(b'*'), _) => (0..=text.len())
+                .take_while(|&i| i == 0 || text[i - 1] != b'/')
+                .any(|i| glob(&pattern[1..], &text[i..])),
+            (Some(b'?'), Some(c)) if *c != b'/' => glob(&pattern[1..], &text[1..]),
+            (Some(p), Some(c)) if p == c => glob(&pattern[1..], &text[1..]),
+            _ => false,
+        }
+    }
+    let pattern = pattern
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .trim_end_matches('/');
+    let mut prefix = String::new();
+    for part in path.split('/') {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        if glob(pattern.as_bytes(), prefix.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn rules(dir: &Path) -> Vec<Rule> {
+    std::fs::read_to_string(dir.join(".dockerignore"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| match l.strip_prefix('!') {
+            Some(rest) => Rule {
+                pattern: rest.trim().to_owned(),
+                negated: true,
+            },
+            None => Rule {
+                pattern: l.to_owned(),
+                negated: false,
+            },
+        })
+        .collect()
+}
+
+fn ignored(rules: &[Rule], path: &str) -> bool {
+    if path == ".git" || path.starts_with(".git/") {
+        return true;
+    }
+    // The last matching rule decides, as Docker does.
+    rules
+        .iter()
+        .rev()
+        .find(|rule| matches(&rule.pattern, path))
+        .is_some_and(|rule| !rule.negated)
+}
+
+/// The build context of the project in `dir`, as a tar; `extra` adds a
+/// file (the generated Dockerfile).
+pub fn context(dir: &Path, extra: Option<(&str, &str)>) -> HostrixResult<Vec<u8>> {
+    let rules = rules(dir);
+    let mut tar = tar::Builder::new(Vec::new());
+    tar.follow_symlinks(false);
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let mut entries: Vec<_> = std::fs::read_dir(&folder)?.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(dir)
+                .map_err(|e| HostrixError::other(e.to_string()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if ignored(&rules, &relative) {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                tar.append_dir(&relative, &path)?;
+                pending.push(path);
+            } else {
+                tar.append_path_with_name(&path, &relative)?;
+            }
+        }
+    }
+    if let Some((name, content)) = extra {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, name, content.as_bytes())?;
+    }
+    let mut bytes = tar.into_inner()?;
+    bytes.flush()?;
+    Ok(bytes)
+}
+
+/// The exact version a request names, for an image tag.
+fn exact(request: &RuntimeRequest) -> Option<String> {
+    request
+        .requirement
+        .to_string()
+        .parse::<hostrix_dependency::Version>()
+        .ok()
+        .map(|v| v.to_string())
+}
+
+/// A shell command as an exec-form JSON array, for `CMD`.
+fn exec_form(command: &str) -> String {
+    let quoted = serde_json::to_string(command).unwrap_or_else(|_| "\"\"".to_owned());
+    format!("[\"/bin/sh\", \"-c\", {quoted}]")
+}
+
+/// A Dockerfile for `plan`, with the runtimes of `requests`.
+pub fn generate(plan: &Plan, requests: &[RuntimeRequest]) -> HostrixResult<String> {
+    let port = plan.port.unwrap_or(DEFAULT_PORT);
+    let mut text = String::from("# Written by HOSTRIX from the plan of the application.\n");
+    if plan.serve_static {
+        let output = plan.output.clone().unwrap_or_else(|| ".".to_owned());
+        match &plan.build {
+            Some(build) => {
+                let builder = requests
+                    .first()
+                    .and_then(|r| image_for(r.runtime, exact(r).as_deref()))
+                    .unwrap_or_else(|| "docker.io/library/node:lts-slim".to_owned());
+                let _ = writeln!(
+                    text,
+                    "FROM {builder} AS build\nWORKDIR /app\nCOPY . .\nRUN {build}\n"
+                );
+                let _ = writeln!(
+                    text,
+                    "FROM docker.io/library/busybox:stable\nCOPY --from=build /app/{output} /www"
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    text,
+                    "FROM docker.io/library/busybox:stable\nCOPY {output} /www"
+                );
+            }
+        }
+        let _ = writeln!(text, "ENV PORT={port}\nEXPOSE {port}");
+        let _ = writeln!(
+            text,
+            "CMD {}",
+            exec_form("exec httpd -f -p \"$PORT\" -h /www")
+        );
+        return Ok(text);
+    }
+    let run = plan.run.as_deref().ok_or_else(|| {
+        HostrixError::invalid(
+            "nothing says how to start the application: set run.command in hostrix.toml",
+        )
+    })?;
+    let request = requests.first().ok_or_else(|| {
+        HostrixError::invalid(format!(
+            "no runtime known for {}: add a Dockerfile",
+            plan.stack.label()
+        ))
+    })?;
+    let image = image_for(request.runtime, exact(request).as_deref()).ok_or_else(|| {
+        HostrixError::NotImplemented(format!(
+            "no official image for {}: add a Dockerfile, or run it natively",
+            request.runtime
+        ))
+    })?;
+    let _ = writeln!(text, "FROM {image}");
+    let _ = writeln!(text, "WORKDIR /app");
+    let _ = writeln!(text, "COPY . .");
+    if let Some(build) = &plan.build {
+        let _ = writeln!(text, "RUN {build}");
+    }
+    let mut env = vec![format!("PORT={port}"), "HOST=0.0.0.0".to_owned()];
+    if plan.stack == Stack::Python {
+        env.push("PYTHONUNBUFFERED=1".to_owned());
+    }
+    let _ = writeln!(text, "ENV {}", env.join(" "));
+    let _ = writeln!(text, "EXPOSE {port}");
+    let _ = writeln!(text, "CMD {}", exec_form(run));
+    Ok(text)
+}
+
+/// The Dockerfile of the project in `dir`, when it has one.
+pub fn own_dockerfile(dir: &Path) -> Option<&'static str> {
+    ["Dockerfile", "Containerfile"]
+        .into_iter()
+        .find(|name| dir.join(name).is_file())
+}
+
+/// Builds the image of the project in `dir` and tags it `image`: from its
+/// own Dockerfile, else from one generated from `plan` and `requests`.
+pub async fn build(
+    engine: &dyn ContainerEngine,
+    dir: &Path,
+    plan: &Plan,
+    requests: &[RuntimeRequest],
+    image: &str,
+    logs: &dyn LogSink,
+) -> HostrixResult<()> {
+    let (dockerfile, generated) = match own_dockerfile(dir) {
+        Some(name) => {
+            logs.line(&format!("building from the project's {name}"));
+            (name.to_owned(), None)
+        }
+        None => {
+            let text = generate(plan, requests)?;
+            logs.line("building from a Dockerfile written by HOSTRIX:");
+            for line in text.lines() {
+                logs.line(&format!("  {line}"));
+            }
+            (GENERATED.to_owned(), Some(text))
+        }
+    };
+    let dir = dir.to_path_buf();
+    let tar = tokio::task::spawn_blocking(move || {
+        context(&dir, generated.as_deref().map(|text| (GENERATED, text)))
+    })
+    .await
+    .map_err(|e| HostrixError::other(e.to_string()))??;
+    logs.line(&format!("sending a context of {} KiB", tar.len() / 1024));
+    engine.build(tar, &dockerfile, image, logs).await
+}

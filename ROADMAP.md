@@ -104,7 +104,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 10 · Container Runtime
 - [x] 10.1 `hostrix-container` : API Docker par socket (sans CLI), images, conteneurs, réseaux
-- [ ] 10.2 Build d'images depuis un Dockerfile ou généré
+- [x] 10.2 Build d'images depuis un Dockerfile ou généré
 - [ ] 10.3 Limites de ressources, volumes, utilisateur non root
 
 ### Phase 11 · Hybrid Execution Selector

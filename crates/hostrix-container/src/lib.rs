@@ -7,6 +7,8 @@
 //!   [`DockerEngine`] speaks to Docker (or Podman's compatible socket)
 //!   with bollard; [`MemoryEngine`] only pretends, for tests and the
 //!   simulated platform;
+//! - [`image`] builds images from a Dockerfile, the project's or one
+//!   written from the plan;
 //! - [`ContainerRuntime`] runs instances as containers behind the
 //!   [`Runtime`] port of the core: the image of the artifact, the variables
 //!   of the release and `PORT`, the port published on `127.0.0.1` only, the
@@ -33,6 +35,8 @@ use hostrix_core::model::{InstanceSpec, InstanceState, InstanceStatus};
 use hostrix_core::ports::{LogSink, Runtime};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
+
+pub mod image;
 
 /// The default socket of the Docker Engine.
 pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
@@ -119,6 +123,15 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo>;
     /// The containers carrying the label `key=value`.
     async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>>;
+    /// Builds the image `tag` from the tar `context`, with its `dockerfile`,
+    /// writing the output of the build to `logs`.
+    async fn build(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()>;
 }
 
 /// `nginx:1.29` → (`nginx`, `1.29`); `ghcr.io/a/b@sha256:…` kept whole.
@@ -384,6 +397,39 @@ impl ContainerEngine for DockerEngine {
             })
             .collect())
     }
+
+    async fn build(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        let options = bollard::query_parameters::BuildImageOptionsBuilder::default()
+            .dockerfile(dockerfile)
+            .t(tag)
+            .rm(true)
+            .forcerm(true)
+            .build();
+        let mut progress =
+            self.docker
+                .build_image(options, None, Some(bollard::body_full(context.into())));
+        while let Some(step) = progress.next().await {
+            let step = step.map_err(|e| docker_error(tag, e))?;
+            if let Some(detail) = step.error_detail {
+                return Err(HostrixError::invalid(format!(
+                    "the image build failed: {}",
+                    detail.message.unwrap_or_default()
+                )));
+            }
+            if let Some(text) = step.stream {
+                for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                    logs.line(line);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// An engine that only pretends.
@@ -399,6 +445,7 @@ struct MemoryState {
     containers: BTreeMap<String, (ContainerSpec, ContainerInfo)>,
     next: u32,
     pulls: Vec<String>,
+    builds: Vec<(String, String, Vec<String>)>,
 }
 
 impl MemoryEngine {
@@ -414,6 +461,12 @@ impl MemoryEngine {
     /// Pretends `image` is on the server.
     pub fn add_image(&self, image: &str) {
         self.lock().images.push(image.to_owned());
+    }
+
+    /// The images built: their tag, their Dockerfile and the files of their
+    /// context.
+    pub fn builds(&self) -> Vec<(String, String, Vec<String>)> {
+        self.lock().builds.clone()
     }
 
     /// The images pulled, in order.
@@ -531,6 +584,32 @@ impl ContainerEngine for MemoryEngine {
             .get(id)
             .map(|(_, info)| info.clone())
             .ok_or_else(|| HostrixError::not_found("container", id))
+    }
+
+    async fn build(
+        &self,
+        context: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<()> {
+        let mut archive = tar::Archive::new(context.as_slice());
+        let mut files = Vec::new();
+        for entry in archive.entries()? {
+            files.push(entry?.path()?.to_string_lossy().into_owned());
+        }
+        if !files.iter().any(|f| f == dockerfile) {
+            return Err(HostrixError::invalid(format!(
+                "the context has no {dockerfile}"
+            )));
+        }
+        logs.line(&format!("Successfully tagged {tag}"));
+        let mut state = self.lock();
+        state.images.push(tag.to_owned());
+        state
+            .builds
+            .push((tag.to_owned(), dockerfile.to_owned(), files));
+        Ok(())
     }
 
     async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>> {
