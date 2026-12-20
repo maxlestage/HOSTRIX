@@ -10,6 +10,13 @@ description = "HOSTRIX dependencies: the runtimes a project needs and the versio
 
 [dependencies]
 hostrix-core = { workspace = true }
+async-trait = { workspace = true }
+flate2 = { workspace = true }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

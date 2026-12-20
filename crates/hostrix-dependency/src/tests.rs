@@ -356,3 +356,348 @@ fn a_bad_pin_says_where_it_is() {
     let error = requests(dir.path(), Stack::Python).unwrap_err().to_string();
     assert!(error.contains(".python-version"), "{error}");
 }
+
+mod install {
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use hostrix_core::ErrorKind;
+    use hostrix_core::prelude::{HostrixError, HostrixResult};
+    use sha2::{Digest, Sha256};
+
+    use crate::install::*;
+    use crate::{Runtime, RuntimeRequest, Version};
+
+    /// A network serving fixed bodies, counting the downloads.
+    #[derive(Debug, Default)]
+    struct FakeNet {
+        bodies: Mutex<HashMap<String, Vec<u8>>>,
+        downloads: AtomicUsize,
+        offline: std::sync::atomic::AtomicBool,
+    }
+
+    impl FakeNet {
+        fn serve(&self, url: &str, body: impl Into<Vec<u8>>) {
+            self.bodies
+                .lock()
+                .unwrap()
+                .insert(url.to_owned(), body.into());
+        }
+
+        fn body(&self, url: &str) -> HostrixResult<Vec<u8>> {
+            if self.offline.load(Ordering::SeqCst) {
+                return Err(HostrixError::Unavailable("offline".into()));
+            }
+            self.bodies
+                .lock()
+                .unwrap()
+                .get(url)
+                .cloned()
+                .ok_or_else(|| HostrixError::not_found("download", url))
+        }
+    }
+
+    #[async_trait]
+    impl Fetch for FakeNet {
+        async fn text(&self, url: &str) -> HostrixResult<String> {
+            Ok(String::from_utf8(self.body(url)?).unwrap())
+        }
+
+        async fn download(&self, url: &str, dest: &Path) -> HostrixResult<()> {
+            self.downloads.fetch_add(1, Ordering::SeqCst);
+            std::fs::write(dest, self.body(url)?)?;
+            Ok(())
+        }
+    }
+
+    /// A `.tar.gz` with `top/` holding `files` (path, content) and `links`
+    /// (path, target).
+    fn archive(top: &str, files: &[(&str, &str)], links: &[(&str, &str)]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (path, content) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            tar.append_data(&mut header, format!("{top}/{path}"), content.as_bytes())
+                .unwrap();
+        }
+        for (path, target) in links {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            tar.append_link(&mut header, format!("{top}/{path}"), target)
+                .unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    fn sha256(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn request(runtime: Runtime, text: &str) -> RuntimeRequest {
+        RuntimeRequest {
+            runtime,
+            requirement: text.parse().unwrap(),
+            source: "test".into(),
+        }
+    }
+
+    const NODE_INDEX: &str = r#"[
+        {"version":"v23.3.0","files":["linux-x64","osx-arm64-tar"],"lts":false},
+        {"version":"v22.12.0","files":["linux-x64","linux-arm64"],"lts":"Jod"},
+        {"version":"v22.11.0","files":["linux-x64"],"lts":"Jod"},
+        {"version":"v20.18.1","files":["win-x64-zip"],"lts":"Iron"}
+    ]"#;
+
+    fn node_world() -> (Arc<FakeNet>, Vec<u8>) {
+        let net = Arc::new(FakeNet::default());
+        let tarball = archive(
+            "node-v22.12.0-linux-x64",
+            &[
+                ("bin/node", "#!/bin/sh\necho v22.12.0\n"),
+                ("lib/node_modules/npm/bin/npm-cli.js", ""),
+            ],
+            &[("bin/npm", "../lib/node_modules/npm/bin/npm-cli.js")],
+        );
+        let base = "https://nodejs.org/dist";
+        net.serve(&format!("{base}/index.json"), NODE_INDEX);
+        net.serve(
+            &format!("{base}/v22.12.0/SHASUMS256.txt"),
+            format!(
+                "{}  node-v22.12.0-darwin-arm64.tar.gz\n{}  node-v22.12.0-linux-x64.tar.gz\n",
+                "0".repeat(64),
+                sha256(&tarball)
+            ),
+        );
+        net.serve(
+            &format!("{base}/v22.12.0/node-v22.12.0-linux-x64.tar.gz"),
+            tarball.clone(),
+        );
+        (net, tarball)
+    }
+
+    fn installer(root: &Path, net: &Arc<FakeNet>) -> Installer {
+        Installer::new(root, net.clone())
+            .for_platform(Platform::LINUX_X64)
+            .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
+    }
+
+    #[tokio::test]
+    async fn node_is_installed_from_its_index_and_reused() {
+        let (net, _) = node_world();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net);
+
+        let node = installer
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap();
+        assert_eq!(node.version, Version::new(22, 12, 0));
+        assert_eq!(node.home, dir.path().join("node/22.12.0"));
+        assert_eq!(
+            std::fs::read_to_string(node.bin.join("node")).unwrap(),
+            "#!/bin/sh\necho v22.12.0\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(node.bin.join("node"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0o111, "executable");
+            assert!(
+                std::fs::symlink_metadata(node.bin.join("npm"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
+        assert_eq!(
+            installer.installed(Runtime::Node),
+            [Version::new(22, 12, 0)]
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("node"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no download or partial directory left"
+        );
+
+        let again = installer
+            .install(&request(Runtime::Node, "22.12.0"))
+            .await
+            .unwrap();
+        assert_eq!(again, node);
+        assert_eq!(net.downloads.load(Ordering::SeqCst), 1, "reused");
+    }
+
+    #[tokio::test]
+    async fn two_builds_download_once() {
+        let (net, _) = node_world();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net);
+        let (lts, caret) = (
+            request(Runtime::Node, "lts"),
+            request(Runtime::Node, "^22.12"),
+        );
+        let (a, b) = tokio::join!(installer.install(&lts), installer.install(&caret));
+        assert_eq!(a.unwrap(), b.unwrap());
+        assert_eq!(net.downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_checksum_installs_nothing() {
+        let (net, _) = node_world();
+        net.serve(
+            "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.gz",
+            archive("node", &[("bin/node", "tampered")], &[]),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net);
+        let error = installer
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("checksum"), "{error}");
+        assert!(installer.installed(Runtime::Node).is_empty());
+        let entries: Vec<_> = std::fs::read_dir(dir.path().join("node"))
+            .unwrap()
+            .collect();
+        assert!(entries.is_empty(), "nothing left behind");
+    }
+
+    #[tokio::test]
+    async fn unknown_versions_and_runtimes() {
+        let (net, _) = node_world();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net);
+        let error = installer
+            .install(&request(Runtime::Node, ">=30"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert!(error.to_string().contains(">=30"), "{error}");
+        let error = installer
+            .install(&request(Runtime::Ruby, "3.4"))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("does not install ruby"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_an_installed_version_that_fits_is_used() {
+        let (net, _) = node_world();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net);
+        installer
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap();
+        net.offline.store(true, Ordering::SeqCst);
+        let node = installer
+            .install(&request(Runtime::Node, ">=20"))
+            .await
+            .unwrap();
+        assert_eq!(node.version, Version::new(22, 12, 0));
+        assert!(
+            installer
+                .install(&request(Runtime::Node, "23"))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn go_releases_carry_their_checksums() {
+        let net = Arc::new(FakeNet::default());
+        let tarball = archive("go", &[("bin/go", "go"), ("VERSION", "go1.25.3")], &[]);
+        net.serve(
+            "https://go.dev/dl/?mode=json&include=all",
+            format!(
+                r#"[{{"version":"go1.26rc1","stable":false,"files":[]}},
+                   {{"version":"go1.25.3","stable":true,"files":[
+                     {{"filename":"go1.25.3.src.tar.gz","os":"","arch":"","kind":"source","sha256":"x"}},
+                     {{"filename":"go1.25.3.linux-amd64.tar.gz","os":"linux","arch":"amd64","kind":"archive","sha256":"{}"}}]}}]"#,
+                sha256(&tarball)
+            ),
+        );
+        net.serve("https://go.dev/dl/go1.25.3.linux-amd64.tar.gz", tarball);
+        let dir = tempfile::tempdir().unwrap();
+        let installer = Installer::new(dir.path(), net.clone())
+            .for_platform(Platform::LINUX_X64)
+            .with_source(Runtime::Go, Arc::new(GoReleases::default()));
+        let go = installer
+            .install(&request(Runtime::Go, ">=1.24"))
+            .await
+            .unwrap();
+        assert_eq!(go.version, Version::new(1, 25, 3));
+        assert_eq!(
+            std::fs::read_to_string(go.home.join("VERSION")).unwrap(),
+            "go1.25.3"
+        );
+    }
+
+    #[test]
+    fn archives_cannot_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: Vec<u8>| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let escaping_link = write(
+            "link.tar.gz",
+            archive("top", &[], &[("bin/evil", "../../../etc/passwd")]),
+        );
+        let error = extract(&escaping_link, &dir.path().join("a")).unwrap_err();
+        assert!(error.to_string().contains("points outside"), "{error}");
+        let absolute = write(
+            "abs.tar.gz",
+            archive("top", &[], &[("bin/evil", "/etc/passwd")]),
+        );
+        assert!(extract(&absolute, &dir.path().join("b")).is_err());
+        let fine = write(
+            "ok.tar.gz",
+            archive("top", &[("lib/x", "1")], &[("bin/x", "../lib/x")]),
+        );
+        extract(&fine, &dir.path().join("c")).unwrap();
+        assert!(dir.path().join("c/lib/x").is_file());
+    }
+
+    #[tokio::test]
+    async fn fixed_releases_simulate_an_index() {
+        let net = Arc::new(FakeNet::default());
+        let tarball = archive("python", &[("bin/python3", "py")], &[]);
+        net.serve("https://example.com/python-3.13.1.tar.gz", tarball.clone());
+        let source = FixedReleases(vec![Release {
+            version: Version::new(3, 13, 1),
+            url: "https://example.com/python-3.13.1.tar.gz".into(),
+            sha256: Some(sha256(&tarball).to_uppercase()),
+            checksums_url: None,
+        }]);
+        let dir = tempfile::tempdir().unwrap();
+        let installer =
+            Installer::new(dir.path(), net).with_source(Runtime::Python, Arc::new(source));
+        let python = installer
+            .install(&request(Runtime::Python, "3.13"))
+            .await
+            .unwrap();
+        assert!(python.bin.join("python3").is_file());
+    }
+}

@@ -18,6 +18,9 @@
 //! | Java | `.java-version`, `system.properties`, `java.version` of `pom.xml` |
 //! | .NET | `global.json`, the `TargetFramework` of the project |
 //!
+//! [`install::Installer`] then puts the version in place, its checksum
+//! verified before anything is extracted.
+//!
 //! Without a pin, the newest stable version is used (the newest LTS for
 //! Node.js, Java and .NET). [`version::Requirement`] reads the constraint
 //! in the syntax of each ecosystem and chooses among the versions
@@ -32,8 +35,10 @@ use hostrix_core::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod install;
 pub mod version;
 
+pub use install::{Installed, Installer};
 pub use version::{Requirement, Version};
 
 /// A runtime or toolchain a project is built or run with.
