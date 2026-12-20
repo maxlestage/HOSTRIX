@@ -1,17 +1,700 @@
 //! # Hostrix hostrix-container
 //!
-//! Container runtime abstraction
+//! Containers, through the API of the Docker Engine on its Unix socket
+//! (no `docker` command): images, containers and networks.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - [`ContainerEngine`] is what HOSTRIX needs from an engine;
+//!   [`DockerEngine`] speaks to Docker (or Podman's compatible socket)
+//!   with bollard; [`MemoryEngine`] only pretends, for tests and the
+//!   simulated platform;
+//! - [`ContainerRuntime`] runs instances as containers behind the
+//!   [`Runtime`] port of the core: the image of the artifact, the variables
+//!   of the release and `PORT`, the port published on `127.0.0.1` only, the
+//!   network of HOSTRIX, labels naming the application, the instance and
+//!   the release, restarted when it fails, stopped gracefully then removed.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-container";
+use async_trait::async_trait;
+use bollard::Docker;
+use bollard::models::{
+    ContainerCreateBody, HostConfig, NetworkCreateRequest, PortBinding, RestartPolicy,
+    RestartPolicyNameEnum,
+};
+use bollard::query_parameters::{
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
+    ListNetworksOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+};
+use futures_util::StreamExt as _;
+use hostrix_core::clock::Clock;
+use hostrix_core::id::InstanceId;
+use hostrix_core::model::{InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_core::ports::{LogSink, Runtime};
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use serde::{Deserialize, Serialize};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The default socket of the Docker Engine.
+pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
+/// The network every container of HOSTRIX joins.
+pub const NETWORK: &str = "hostrix";
+/// The label naming the application of a container.
+pub const LABEL_APP: &str = "dev.hostrix.app";
+/// The label naming the instance of a container.
+pub const LABEL_INSTANCE: &str = "dev.hostrix.instance";
+/// The label naming the release of a container.
+pub const LABEL_RELEASE: &str = "dev.hostrix.release";
+
+/// What the engine is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineInfo {
+    /// Its version (`28.1.1`).
+    pub version: String,
+    /// The version of its API (`1.49`).
+    pub api_version: String,
+    /// `linux`.
+    pub os: String,
+    /// `amd64`, `arm64`.
+    pub arch: String,
 }
+
+/// A container to create.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContainerSpec {
+    /// Its name.
+    pub name: String,
+    /// Its image.
+    pub image: String,
+    /// The command, when the image's default is not wanted.
+    pub command: Option<Vec<String>>,
+    /// Its variables.
+    pub env: BTreeMap<String, String>,
+    /// The port published on `127.0.0.1`, the same inside.
+    pub port: Option<u16>,
+    /// Its labels.
+    pub labels: BTreeMap<String, String>,
+    /// The network it joins.
+    pub network: Option<String>,
+    /// Whether the engine starts it again when it fails.
+    pub restart_on_failure: bool,
+}
+
+/// What the engine says about a container.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerInfo {
+    /// Its identifier.
+    pub id: String,
+    /// Whether it runs.
+    pub running: bool,
+    /// Whether the engine is restarting it.
+    pub restarting: bool,
+    /// Its exit code, once it ended.
+    pub exit_code: Option<i64>,
+    /// How many times the engine restarted it.
+    pub restarts: u32,
+    /// Its labels.
+    pub labels: BTreeMap<String, String>,
+}
+
+/// What HOSTRIX needs from a container engine.
+#[async_trait]
+pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
+    /// What the engine is (and whether it answers).
+    async fn info(&self) -> HostrixResult<EngineInfo>;
+    /// Whether the image is on the server.
+    async fn has_image(&self, image: &str) -> HostrixResult<bool>;
+    /// Pulls the image from its registry.
+    async fn pull(&self, image: &str) -> HostrixResult<()>;
+    /// The network `name`, created when missing; its identifier.
+    async fn ensure_network(&self, name: &str) -> HostrixResult<String>;
+    /// Creates a container; its identifier.
+    async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String>;
+    /// Starts a container.
+    async fn start(&self, id: &str) -> HostrixResult<()>;
+    /// Stops a container: `SIGTERM`, then `SIGKILL` after `grace_secs`.
+    async fn stop(&self, id: &str, grace_secs: u32) -> HostrixResult<()>;
+    /// Removes a container (stopped or not); answers whether it was there.
+    async fn remove(&self, id: &str) -> HostrixResult<bool>;
+    /// What the engine says about a container.
+    async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo>;
+    /// The containers carrying the label `key=value`.
+    async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>>;
+}
+
+/// `nginx:1.29` → (`nginx`, `1.29`); `ghcr.io/a/b@sha256:…` kept whole.
+pub fn split_image(image: &str) -> (&str, &str) {
+    if image.contains('@') {
+        return (image, "");
+    }
+    // A `:` after the last `/` is the tag (a registry port comes before).
+    match image.rsplit_once(':') {
+        Some((name, tag)) if !tag.contains('/') => (name, tag),
+        _ => (image, "latest"),
+    }
+}
+
+fn docker_error(what: &str, error: bollard::errors::Error) -> HostrixError {
+    match error {
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 404,
+            message,
+        } => HostrixError::not_found("container engine object", format!("{what}: {message}")),
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 409,
+            message,
+        } => HostrixError::Conflict(format!("{what}: {message}")),
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 400,
+            message,
+        } => HostrixError::invalid(format!("{what}: {message}")),
+        other => HostrixError::Unavailable(format!("{what}: {other}")),
+    }
+}
+
+/// The Docker Engine, through its socket.
+#[derive(Debug, Clone)]
+pub struct DockerEngine {
+    docker: Docker,
+}
+
+impl DockerEngine {
+    /// Connects to the engine listening on the Unix socket `path`.
+    pub fn connect(path: &str) -> HostrixResult<Self> {
+        let docker =
+            Docker::connect_with_unix(path, 120, bollard::API_DEFAULT_VERSION).map_err(|e| {
+                HostrixError::Unavailable(format!(
+                    "cannot reach the container engine at {path}: {e}"
+                ))
+            })?;
+        Ok(DockerEngine { docker })
+    }
+}
+
+fn labels_of(labels: Option<HashMap<String, String>>) -> BTreeMap<String, String> {
+    labels.unwrap_or_default().into_iter().collect()
+}
+
+#[async_trait]
+impl ContainerEngine for DockerEngine {
+    async fn info(&self) -> HostrixResult<EngineInfo> {
+        let version = self
+            .docker
+            .version()
+            .await
+            .map_err(|e| docker_error("version", e))?;
+        Ok(EngineInfo {
+            version: version.version.unwrap_or_default(),
+            api_version: version.api_version.unwrap_or_default(),
+            os: version.os.unwrap_or_default(),
+            arch: version.arch.unwrap_or_default(),
+        })
+    }
+
+    async fn has_image(&self, image: &str) -> HostrixResult<bool> {
+        match self
+            .docker
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(false),
+            Err(e) => Err(docker_error(image, e)),
+        }
+    }
+
+    async fn pull(&self, image: &str) -> HostrixResult<()> {
+        let (name, tag) = split_image(image);
+        let mut options = CreateImageOptionsBuilder::default().from_image(name);
+        if !tag.is_empty() {
+            options = options.tag(tag);
+        }
+        let mut progress = self.docker.create_image(Some(options.build()), None, None);
+        while let Some(step) = progress.next().await {
+            let step = step.map_err(|e| docker_error(image, e))?;
+            if let Some(detail) = step.error_detail {
+                return Err(HostrixError::Unavailable(format!(
+                    "pulling {image}: {}",
+                    detail.message.unwrap_or_default()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn ensure_network(&self, name: &str) -> HostrixResult<String> {
+        let filters = HashMap::from([("name", vec![name])]);
+        let found = self
+            .docker
+            .list_networks(Some(
+                ListNetworksOptionsBuilder::default()
+                    .filters(&filters)
+                    .build(),
+            ))
+            .await
+            .map_err(|e| docker_error("networks", e))?;
+        if let Some(network) = found.into_iter().find(|n| n.name.as_deref() == Some(name)) {
+            return Ok(network.id.unwrap_or_default());
+        }
+        let created = self
+            .docker
+            .create_network(NetworkCreateRequest {
+                name: name.to_owned(),
+                driver: Some("bridge".to_owned()),
+                labels: Some(HashMap::from([(
+                    "dev.hostrix".to_owned(),
+                    "true".to_owned(),
+                )])),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| docker_error(name, e))?;
+        Ok(created.id)
+    }
+
+    async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String> {
+        let port_bindings = spec.port.map(|port| {
+            HashMap::from([(
+                format!("{port}/tcp"),
+                Some(vec![PortBinding {
+                    host_ip: Some("127.0.0.1".to_owned()),
+                    host_port: Some(port.to_string()),
+                }]),
+            )])
+        });
+        let body = ContainerCreateBody {
+            image: Some(spec.image.clone()),
+            cmd: spec.command.clone(),
+            env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
+            exposed_ports: spec.port.map(|port| vec![format!("{port}/tcp")]),
+            labels: Some(spec.labels.clone().into_iter().collect()),
+            host_config: Some(HostConfig {
+                port_bindings,
+                network_mode: spec.network.clone(),
+                restart_policy: Some(RestartPolicy {
+                    name: Some(if spec.restart_on_failure {
+                        RestartPolicyNameEnum::ON_FAILURE
+                    } else {
+                        RestartPolicyNameEnum::NO
+                    }),
+                    maximum_retry_count: spec.restart_on_failure.then_some(5),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::default()
+            .name(&spec.name)
+            .build();
+        let created = self
+            .docker
+            .create_container(Some(options), body)
+            .await
+            .map_err(|e| docker_error(&spec.name, e))?;
+        Ok(created.id)
+    }
+
+    async fn start(&self, id: &str) -> HostrixResult<()> {
+        // Already started counts as started.
+        self.docker
+            .start_container(id, None::<bollard::query_parameters::StartContainerOptions>)
+            .await
+            .map(|_| ())
+            .map_err(|e| docker_error(id, e))
+    }
+
+    async fn stop(&self, id: &str, grace_secs: u32) -> HostrixResult<()> {
+        let grace = i32::try_from(grace_secs).unwrap_or(i32::MAX);
+        let options = StopContainerOptionsBuilder::default().t(grace).build();
+        // Already stopped counts as stopped.
+        self.docker
+            .stop_container(id, Some(options))
+            .await
+            .map(|_| ())
+            .map_err(|e| docker_error(id, e))
+    }
+
+    async fn remove(&self, id: &str) -> HostrixResult<bool> {
+        let options = RemoveContainerOptionsBuilder::default()
+            .force(true)
+            .v(true)
+            .build();
+        match self.docker.remove_container(id, Some(options)).await {
+            Ok(()) => Ok(true),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(false),
+            Err(e) => Err(docker_error(id, e)),
+        }
+    }
+
+    async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo> {
+        let found = self
+            .docker
+            .inspect_container(
+                id,
+                None::<bollard::query_parameters::InspectContainerOptions>,
+            )
+            .await
+            .map_err(|e| docker_error(id, e))?;
+        let state = found.state.unwrap_or_default();
+        Ok(ContainerInfo {
+            id: found.id.unwrap_or_else(|| id.to_owned()),
+            running: state.running.unwrap_or(false),
+            restarting: state.restarting.unwrap_or(false),
+            exit_code: (!state.running.unwrap_or(false))
+                .then_some(state.exit_code)
+                .flatten(),
+            restarts: u32::try_from(found.restart_count.unwrap_or(0)).unwrap_or(0),
+            labels: labels_of(found.config.and_then(|c| c.labels)),
+        })
+    }
+
+    async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>> {
+        let label = format!("{key}={value}");
+        let filters = HashMap::from([("label", vec![label.as_str()])]);
+        let options = ListContainersOptionsBuilder::default()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let found = self
+            .docker
+            .list_containers(Some(options))
+            .await
+            .map_err(|e| docker_error("containers", e))?;
+        Ok(found
+            .into_iter()
+            .map(|c| {
+                let running = c
+                    .state
+                    .map(|s| format!("{s:?}").eq_ignore_ascii_case("running"))
+                    .unwrap_or(false);
+                ContainerInfo {
+                    id: c.id.unwrap_or_default(),
+                    running,
+                    restarting: false,
+                    exit_code: None,
+                    restarts: 0,
+                    labels: labels_of(c.labels),
+                }
+            })
+            .collect())
+    }
+}
+
+/// An engine that only pretends.
+#[derive(Debug, Default)]
+pub struct MemoryEngine {
+    state: Mutex<MemoryState>,
+}
+
+#[derive(Debug, Default)]
+struct MemoryState {
+    images: Vec<String>,
+    networks: BTreeMap<String, String>,
+    containers: BTreeMap<String, (ContainerSpec, ContainerInfo)>,
+    next: u32,
+    pulls: Vec<String>,
+}
+
+impl MemoryEngine {
+    /// An engine holding no image.
+    pub fn new() -> Arc<Self> {
+        Arc::new(MemoryEngine::default())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Pretends `image` is on the server.
+    pub fn add_image(&self, image: &str) {
+        self.lock().images.push(image.to_owned());
+    }
+
+    /// The images pulled, in order.
+    pub fn pulls(&self) -> Vec<String> {
+        self.lock().pulls.clone()
+    }
+
+    /// The spec a container was created with.
+    pub fn spec_of(&self, id: &str) -> Option<ContainerSpec> {
+        self.lock().containers.get(id).map(|(spec, _)| spec.clone())
+    }
+
+    /// Pretends the container exited with `code`.
+    pub fn exit(&self, id: &str, code: i64) {
+        if let Some((_, info)) = self.lock().containers.get_mut(id) {
+            info.running = false;
+            info.exit_code = Some(code);
+        }
+    }
+
+    /// How many containers exist.
+    pub fn containers(&self) -> usize {
+        self.lock().containers.len()
+    }
+}
+
+#[async_trait]
+impl ContainerEngine for MemoryEngine {
+    async fn info(&self) -> HostrixResult<EngineInfo> {
+        Ok(EngineInfo {
+            version: "simulated".into(),
+            api_version: "1.51".into(),
+            os: "linux".into(),
+            arch: "amd64".into(),
+        })
+    }
+
+    async fn has_image(&self, image: &str) -> HostrixResult<bool> {
+        Ok(self.lock().images.iter().any(|i| i == image))
+    }
+
+    async fn pull(&self, image: &str) -> HostrixResult<()> {
+        let mut state = self.lock();
+        state.pulls.push(image.to_owned());
+        state.images.push(image.to_owned());
+        Ok(())
+    }
+
+    async fn ensure_network(&self, name: &str) -> HostrixResult<String> {
+        let mut state = self.lock();
+        let next = state.networks.len() + 1;
+        Ok(state
+            .networks
+            .entry(name.to_owned())
+            .or_insert_with(|| format!("net{next}"))
+            .clone())
+    }
+
+    async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String> {
+        let mut state = self.lock();
+        if !state.images.contains(&spec.image) {
+            return Err(HostrixError::not_found("image", &spec.image));
+        }
+        if state.containers.values().any(|(s, _)| s.name == spec.name) {
+            return Err(HostrixError::Conflict(format!(
+                "the name {} is taken",
+                spec.name
+            )));
+        }
+        state.next += 1;
+        let id = format!("c{:063}", state.next);
+        let info = ContainerInfo {
+            id: id.clone(),
+            running: false,
+            restarting: false,
+            exit_code: None,
+            restarts: 0,
+            labels: spec.labels.clone(),
+        };
+        state.containers.insert(id.clone(), (spec.clone(), info));
+        Ok(id)
+    }
+
+    async fn start(&self, id: &str) -> HostrixResult<()> {
+        let mut state = self.lock();
+        let (_, info) = state
+            .containers
+            .get_mut(id)
+            .ok_or_else(|| HostrixError::not_found("container", id))?;
+        info.running = true;
+        info.exit_code = None;
+        Ok(())
+    }
+
+    async fn stop(&self, id: &str, _grace_secs: u32) -> HostrixResult<()> {
+        let mut state = self.lock();
+        let (_, info) = state
+            .containers
+            .get_mut(id)
+            .ok_or_else(|| HostrixError::not_found("container", id))?;
+        if info.running {
+            info.running = false;
+            info.exit_code = Some(0);
+        }
+        Ok(())
+    }
+
+    async fn remove(&self, id: &str) -> HostrixResult<bool> {
+        Ok(self.lock().containers.remove(id).is_some())
+    }
+
+    async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo> {
+        self.lock()
+            .containers
+            .get(id)
+            .map(|(_, info)| info.clone())
+            .ok_or_else(|| HostrixError::not_found("container", id))
+    }
+
+    async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>> {
+        Ok(self
+            .lock()
+            .containers
+            .values()
+            .filter(|(_, info)| info.labels.get(key).is_some_and(|v| v == value))
+            .map(|(_, info)| info.clone())
+            .collect())
+    }
+}
+
+/// The name of the container of `instance`.
+pub fn container_name(instance: InstanceId) -> String {
+    format!("hostrix-{instance}")
+}
+
+/// Runs instances as containers.
+#[derive(Clone)]
+pub struct ContainerRuntime {
+    engine: Arc<dyn ContainerEngine>,
+    clock: Arc<dyn Clock>,
+    ids: Arc<Mutex<HashMap<InstanceId, String>>>,
+}
+
+impl std::fmt::Debug for ContainerRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContainerRuntime")
+            .field("engine", &self.engine)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ContainerRuntime {
+    /// Runs containers on `engine`.
+    pub fn new(engine: Arc<dyn ContainerEngine>, clock: Arc<dyn Clock>) -> Self {
+        ContainerRuntime {
+            engine,
+            clock,
+            ids: Arc::default(),
+        }
+    }
+
+    fn id_of(&self, instance: InstanceId) -> String {
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&instance)
+            .cloned()
+            .unwrap_or_else(|| container_name(instance))
+    }
+
+    async fn status_of(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {
+        let id = self.id_of(instance);
+        let state = match self.engine.inspect(&id).await {
+            Ok(info) => {
+                let state = if info.running || info.restarting {
+                    InstanceState::Starting
+                } else {
+                    match info.exit_code {
+                        Some(0) | None => InstanceState::Stopped,
+                        Some(_) => InstanceState::Crashed,
+                    }
+                };
+                return Ok(InstanceStatus {
+                    instance,
+                    state,
+                    handle: Some(info.id),
+                    since: self.clock.now(),
+                    restarts: info.restarts,
+                });
+            }
+            // Removed: stopped and gone.
+            Err(e) if e.kind() == hostrix_core::ErrorKind::NotFound => InstanceState::Stopped,
+            Err(e) => return Err(e),
+        };
+        Ok(InstanceStatus {
+            instance,
+            state,
+            handle: None,
+            since: self.clock.now(),
+            restarts: 0,
+        })
+    }
+}
+
+#[async_trait]
+impl Runtime for ContainerRuntime {
+    async fn start(
+        &self,
+        spec: &InstanceSpec,
+        logs: &dyn LogSink,
+    ) -> HostrixResult<InstanceStatus> {
+        let image = spec.artifact.location.clone();
+        if !self.engine.has_image(&image).await? {
+            logs.line(&format!("pulling {image}"));
+            self.engine.pull(&image).await?;
+        }
+        self.engine.ensure_network(NETWORK).await?;
+        let name = container_name(spec.instance);
+        // A container left by a crash of HOSTRIX would hold the name.
+        self.engine.remove(&name).await?;
+        let mut env = spec.env.clone();
+        env.insert("PORT".into(), spec.port.to_string());
+        env.entry("HOST".into())
+            .or_insert_with(|| "0.0.0.0".to_owned());
+        let container = ContainerSpec {
+            name: name.clone(),
+            image,
+            command: spec
+                .artifact
+                .start_command
+                .as_ref()
+                .map(|command| vec!["/bin/sh".to_owned(), "-c".to_owned(), command.clone()]),
+            env,
+            port: Some(spec.port),
+            labels: BTreeMap::from([
+                (LABEL_APP.to_owned(), spec.app.to_string()),
+                (LABEL_INSTANCE.to_owned(), spec.instance.to_string()),
+                (LABEL_RELEASE.to_owned(), spec.release.to_string()),
+            ]),
+            network: Some(NETWORK.to_owned()),
+            restart_on_failure: true,
+        };
+        let id = self.engine.create(&container).await?;
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(spec.instance, id.clone());
+        if let Err(error) = self.engine.start(&id).await {
+            let _ = self.engine.remove(&id).await;
+            return Err(error);
+        }
+        logs.line(&format!(
+            "started the container {name} on port {}",
+            spec.port
+        ));
+        self.status_of(spec.instance).await
+    }
+
+    async fn stop(&self, instance: InstanceId, grace_secs: u32) -> HostrixResult<InstanceStatus> {
+        let id = self.id_of(instance);
+        self.engine.stop(&id, grace_secs).await?;
+        let status = self.status_of(instance).await?;
+        self.engine.remove(&id).await?;
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&instance);
+        Ok(InstanceStatus {
+            state: if status.state == InstanceState::Crashed {
+                InstanceState::Crashed
+            } else {
+                InstanceState::Stopped
+            },
+            ..status
+        })
+    }
+
+    async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {
+        self.status_of(instance).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

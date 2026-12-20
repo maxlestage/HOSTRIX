@@ -84,6 +84,7 @@ rsa = { version = "0.10.0", features = ["pkcs1v15"] }
 base64 = "0.23.1"
 reqwest = { version = "0.13.5", features = ["json"] }
 flate2 = "1.1.11"
+bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 tar = "0.4.47"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 async-trait = "0.1.92"
