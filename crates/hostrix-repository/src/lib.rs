@@ -13,6 +13,10 @@
 //!   for a while, then the least recently used ones while the cache is over
 //!   its size. A repository being fetched is never removed.
 //!
+//! Private repositories are fetched with a token that [`Credentials`] hands
+//! out per repository: with the GitHub App, a short-lived installation
+//! token.
+//!
 //! The locks live in the process: one `hostrixd` owns the cache.
 
 use std::collections::HashMap;
@@ -24,7 +28,9 @@ use hostrix_core::ErrorKind;
 use hostrix_core::clock::{Clock, Timestamp};
 use hostrix_core::model::Checkout;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_core::secret::Secret;
 use hostrix_git::{FetchRequest, Git};
+use hostrix_github::GitHubApp;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 /// The file, inside a cached repository, holding when a build last used it.
@@ -72,6 +78,22 @@ pub struct CleanupReport {
     pub remaining_bytes: u64,
 }
 
+/// Hands out the token to fetch a repository with.
+#[async_trait::async_trait]
+pub trait Credentials: Send + Sync + std::fmt::Debug {
+    /// The token for `repository` (`owner/name`), `None` to fetch without.
+    async fn token_for(&self, repository: &str) -> HostrixResult<Option<Secret<String>>>;
+}
+
+/// The App's installation token, for the repositories where it is
+/// installed.
+#[async_trait::async_trait]
+impl Credentials for GitHubApp {
+    async fn token_for(&self, repository: &str) -> HostrixResult<Option<Secret<String>>> {
+        self.clone_token(repository).await
+    }
+}
+
 type Locks = Mutex<HashMap<String, Arc<AsyncMutex<()>>>>;
 
 /// The repositories kept on disk, under one directory.
@@ -81,6 +103,7 @@ pub struct RepositoryCache {
     root: PathBuf,
     clock: Arc<dyn Clock>,
     locks: Arc<Locks>,
+    credentials: Option<Arc<dyn Credentials>>,
 }
 
 impl RepositoryCache {
@@ -92,7 +115,15 @@ impl RepositoryCache {
             root,
             clock,
             locks: Arc::default(),
+            credentials: None,
         }
+    }
+
+    /// The same cache, fetching with the tokens of `credentials` when a
+    /// request brings none.
+    pub fn with_credentials(mut self, credentials: Arc<dyn Credentials>) -> Self {
+        self.credentials = Some(credentials);
+        self
     }
 
     /// Where the repositories are.
@@ -128,6 +159,12 @@ impl RepositoryCache {
     ) -> HostrixResult<Checkout> {
         let dest = dest.into();
         let repo_dir = self.git.repo_dir(repository)?;
+        let mut request = request;
+        if request.token.is_none()
+            && let Some(credentials) = &self.credentials
+        {
+            request.token = credentials.token_for(repository).await?;
+        }
         let _guard = self.lock(repository).await?;
         let checkout = match self.git.checkout(repository, request.clone(), &dest).await {
             Err(error)

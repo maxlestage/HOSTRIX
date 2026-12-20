@@ -251,3 +251,64 @@ async fn repositories_can_be_removed_and_listed() {
     assert!(cache.remove("../etc").await.is_err());
     assert!(cache.list().await.unwrap().is_empty());
 }
+
+/// Hands out `ghs_<repository>` and remembers who asked.
+#[derive(Debug, Default)]
+struct Tokens(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl Credentials for Tokens {
+    async fn token_for(&self, repository: &str) -> HostrixResult<Option<Secret<String>>> {
+        self.0.lock().unwrap().push(repository.to_owned());
+        Ok(Some(Secret::new(format!("ghs_{repository}"))))
+    }
+}
+
+#[tokio::test]
+async fn private_repositories_are_fetched_with_a_token() {
+    let origin = origin();
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = Arc::new(Tokens::default());
+    let (cache, _) = cache(dir.path());
+    let cache = cache.with_credentials(tokens.clone());
+
+    // A file:// remote ignores credentials; what matters is who was asked.
+    let request = FetchRequest::branch(&origin.url, "main");
+    cache
+        .checkout("acme/private", request, dir.path().join("b1"))
+        .await
+        .unwrap();
+    let own = FetchRequest::branch(&origin.url, "main").with_token(Secret::new("mine".into()));
+    cache
+        .checkout("acme/other", own, dir.path().join("b2"))
+        .await
+        .unwrap();
+    assert_eq!(
+        *tokens.0.lock().unwrap(),
+        ["acme/private"],
+        "a request with its own token keeps it"
+    );
+}
+
+#[tokio::test]
+async fn the_github_app_hands_out_the_tokens() {
+    use hostrix_github::testing::{FakeGitHub, answer, app, issuing};
+
+    let clock = ManualClock::default();
+    let issued = issuing(clock.clone());
+    let github = FakeGitHub::new(move |req, n| match req.path.as_str() {
+        "/repos/acme/private/installation" => answer(200, serde_json::json!({ "id": 9 })),
+        p if p.ends_with("/access_tokens") => issued.answer_to(req, n),
+        _ => answer(404, serde_json::json!({ "message": "Not Found" })),
+    });
+    let credentials: Arc<dyn Credentials> = Arc::new(app(github, &clock));
+    let token = credentials.token_for("acme/private").await.unwrap();
+    assert!(token.unwrap().expose().starts_with("ghs_"));
+    assert!(
+        credentials
+            .token_for("acme/public")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

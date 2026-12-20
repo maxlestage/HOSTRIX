@@ -42,7 +42,7 @@ use serde_json::Value;
 
 pub use checks::{CheckReporter, DeploymentTarget, Deployments};
 pub use jwt::{AppKey, Claims};
-pub use repos::{Reachable, Repository};
+pub use repos::{Reachable, Repository, clone_url};
 pub use transport::{
     ApiRequest, ApiResponse, GITHUB_API, HttpTransport, Method, REST_API_VERSION, Transport,
     api_error,

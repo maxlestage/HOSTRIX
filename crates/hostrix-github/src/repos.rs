@@ -92,4 +92,20 @@ impl GitHubApp {
             repository: decode(answer.body, "the repository")?,
         })
     }
+
+    /// A token to fetch `full_name` with git (read access to its contents),
+    /// or `None` when the App is not installed there: a public repository
+    /// is fetched without one.
+    pub async fn clone_token(&self, full_name: &str) -> HostrixResult<Option<Secret<String>>> {
+        match self.installation_for(full_name).await {
+            Ok(installation) => Ok(Some(self.installation_token(installation).await?.token)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Where git fetches `full_name` (`owner/name`) from on GitHub.
+pub fn clone_url(full_name: &str) -> String {
+    format!("https://github.com/{full_name}.git")
 }

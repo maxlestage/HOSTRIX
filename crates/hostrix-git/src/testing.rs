@@ -88,3 +88,48 @@ impl Origin {
         commit
     }
 }
+
+/// A repository with a submodule `vendor/lib` (by a relative URL), which
+/// has a submodule `deep` of its own.
+pub struct Superproject {
+    _dir: tempfile::TempDir,
+    /// Where to fetch it: a `file://` URL.
+    pub url: String,
+    /// The commit of the superproject.
+    pub commit: String,
+    /// The commit `vendor/lib` is pinned at (not the tip of `lib`).
+    pub lib_commit: String,
+}
+
+/// Makes a [`Superproject`] in a temporary directory.
+pub fn superproject() -> Superproject {
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str, file: &str| {
+        let work = dir.path().join(name);
+        std::fs::create_dir(&work).unwrap();
+        git(&work, &["init", "-q"]);
+        std::fs::write(work.join(file), format!("{name}\n")).unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", name]);
+        work
+    };
+    let deep = make("deep", "DEEP");
+    let lib = make("lib", "LIB");
+    git(&lib, &["submodule", "add", "-q", "../deep", "deep"]);
+    git(&lib, &["commit", "-q", "-m", "deep"]);
+    let lib_commit = git(&lib, &["rev-parse", "HEAD"]);
+    let app = make("app", "APP");
+    git(&app, &["submodule", "add", "-q", "../lib", "vendor/lib"]);
+    git(&app, &["commit", "-q", "-m", "lib"]);
+    let commit = git(&app, &["rev-parse", "HEAD"]);
+    // The tip of lib moves on: the pinned commit is what counts.
+    std::fs::write(lib.join("LIB"), "newer\n").unwrap();
+    git(&lib, &["commit", "-q", "-am", "newer"]);
+    drop(deep);
+    Superproject {
+        url: format!("file://{}", app.display()),
+        _dir: dir,
+        commit,
+        lib_commit,
+    }
+}

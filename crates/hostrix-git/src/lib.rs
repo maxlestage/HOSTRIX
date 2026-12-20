@@ -42,6 +42,11 @@ pub struct FetchRequest {
     pub depth: Option<NonZeroU32>,
     /// A token for private repositories, sent as HTTP credentials.
     pub token: Option<Secret<String>>,
+    /// Whether the submodules are fetched and written too (yes by default).
+    pub submodules: bool,
+    /// Whether Git LFS files are downloaded in place of their pointers
+    /// (no by default).
+    pub lfs: bool,
 }
 
 impl FetchRequest {
@@ -53,6 +58,8 @@ impl FetchRequest {
             commit: None,
             depth: NonZeroU32::new(1),
             token: None,
+            submodules: true,
+            lfs: false,
         }
     }
 
@@ -64,6 +71,8 @@ impl FetchRequest {
             commit: Some(commit.into()),
             depth: NonZeroU32::new(1),
             token: None,
+            submodules: true,
+            lfs: false,
         }
     }
 
@@ -76,6 +85,18 @@ impl FetchRequest {
     /// The same request with `depth` commits of history (`0`: all of it).
     pub fn with_depth(mut self, depth: u32) -> Self {
         self.depth = NonZeroU32::new(depth);
+        self
+    }
+
+    /// The same request, leaving the submodules out.
+    pub fn without_submodules(mut self) -> Self {
+        self.submodules = false;
+        self
+    }
+
+    /// The same request, downloading the Git LFS files.
+    pub fn with_lfs(mut self) -> Self {
+        self.lfs = true;
         self
     }
 
@@ -129,7 +150,7 @@ fn check_branch(branch: &str) -> HostrixResult<()> {
     }
 }
 
-fn check_commit(commit: &str) -> HostrixResult<()> {
+pub(crate) fn check_commit(commit: &str) -> HostrixResult<()> {
     let hex = commit
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
@@ -142,7 +163,7 @@ fn check_commit(commit: &str) -> HostrixResult<()> {
     }
 }
 
-fn failed(what: &str, e: impl std::fmt::Display) -> HostrixError {
+pub(crate) fn failed(what: &str, e: impl std::fmt::Display) -> HostrixError {
     HostrixError::Unavailable(format!("{what}: {e}"))
 }
 
@@ -383,12 +404,23 @@ impl Git {
         let repo_dir = self.repo_dir(repository)?;
         let dest = dest.into();
         let repository = repository.to_owned();
-        tokio::task::spawn_blocking(move || {
+        let (url, token, lfs) = (request.url.clone(), request.token.clone(), request.lfs);
+        let checkout = tokio::task::spawn_blocking(move || {
             let interrupt = AtomicBool::new(false);
             let fetched = fetch(&repo_dir, &request, &interrupt)?;
-            let files = checkout(&repo_dir, &fetched.commit, &dest, &interrupt)?;
+            let files = if request.submodules {
+                submodules::checkout_recursive(
+                    &repo_dir,
+                    &request,
+                    &fetched.commit,
+                    &dest,
+                    &interrupt,
+                )?
+            } else {
+                checkout(&repo_dir, &fetched.commit, &dest, &interrupt)?
+            };
             tracing::info!(%repository, commit = %fetched.commit, files, "checked out");
-            Ok(Checkout {
+            HostrixResult::Ok(Checkout {
                 path: dest,
                 repository,
                 commit: fetched.commit,
@@ -396,10 +428,21 @@ impl Git {
             })
         })
         .await
-        .map_err(|e| HostrixError::other(format!("the git task failed: {e}")))?
+        .map_err(|e| HostrixError::other(format!("the git task failed: {e}")))??;
+        if lfs {
+            let client = reqwest::Client::builder()
+                .user_agent(concat!("HOSTRIX/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|e| HostrixError::other(format!("cannot make the HTTP client: {e}")))?;
+            let files = lfs::download(&client, &url, token.as_ref(), &checkout.path).await?;
+            tracing::info!(repository = %checkout.repository, files, "LFS files downloaded");
+        }
+        Ok(checkout)
     }
 }
 
+pub mod lfs;
+pub mod submodules;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
