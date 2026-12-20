@@ -1,17 +1,326 @@
 //! # Hostrix hostrix-manifest
 //!
-//! Project manifest parsing and validation
+//! The `hostrix.toml` an application may keep at the root of its
+//! repository, to say what detection cannot guess or to override it. Every
+//! part is optional: a repository without the file is deployed from what
+//! is detected alone.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! ```toml
+//! [app]
+//! stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+//! mode = "native"           # or "container"
+//! root = "services/api"     # where the project is, in a monorepo
+//!
+//! [build]
+//! command = "cargo build --release --locked"
+//! output = "target/release/api"
+//! memory_mib = 4096
+//! timeout_secs = 1800
+//! env = { RUSTFLAGS = "-C target-cpu=native" }
+//!
+//! [run]
+//! command = "./target/release/api --port $PORT"
+//! port = 8080
+//! instances = 2
+//! memory_mib = 512
+//!
+//! [health]
+//! path = "/health"
+//! interval_secs = 10
+//! timeout_secs = 3
+//! grace_secs = 30
+//!
+//! [deploy]
+//! branch = "main"
+//! auto = true
+//!
+//! [env]                     # plain settings; secrets go in the dashboard
+//! RUST_LOG = "info"
+//! ```
+//!
+//! Unknown keys are errors (a typo must not be silently ignored), and every
+//! problem is reported at once, with where it is.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-manifest";
+use hostrix_core::model::{ExecutionMode, Stack};
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use serde::{Deserialize, Serialize};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The name of the file, at the root of the repository.
+pub const FILE_NAME: &str = "hostrix.toml";
+/// A manifest larger than this is refused.
+pub const MAX_BYTES: usize = 64 * 1024;
+/// The most instances a manifest may ask for.
+pub const MAX_INSTANCES: u16 = 32;
+/// The longest command.
+pub const MAX_COMMAND: usize = 4096;
+/// Variables HOSTRIX sets itself.
+pub const RESERVED_VARIABLES: &[&str] = &["PORT", "HOST"];
+
+/// The `hostrix.toml` of an application.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Manifest {
+    /// What the application is.
+    pub app: AppSection,
+    /// How it is built.
+    pub build: BuildSection,
+    /// How it runs.
+    pub run: RunSection,
+    /// How its health is checked.
+    pub health: HealthSection,
+    /// When it is deployed.
+    pub deploy: DeploySection,
+    /// Plain environment variables, for the build and the run.
+    pub env: BTreeMap<String, String>,
 }
+
+/// `[app]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppSection {
+    /// The technology, when detection should not decide.
+    pub stack: Option<Stack>,
+    /// Native process or container.
+    pub mode: Option<ExecutionMode>,
+    /// The directory of the project, relative to the repository.
+    pub root: Option<String>,
+}
+
+/// `[build]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildSection {
+    /// The build command, run by a shell in the project directory.
+    pub command: Option<String>,
+    /// What the build produces (a file or a directory), relative to the project.
+    pub output: Option<String>,
+    /// The memory of the build, in mebibytes.
+    pub memory_mib: Option<u32>,
+    /// How long the build may take, in seconds.
+    pub timeout_secs: Option<u32>,
+    /// Plain variables for the build only.
+    pub env: BTreeMap<String, String>,
+}
+
+/// `[run]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunSection {
+    /// The command that starts the application.
+    pub command: Option<String>,
+    /// The port it listens on, when it does not read `$PORT`.
+    pub port: Option<u16>,
+    /// How many instances run.
+    pub instances: Option<u16>,
+    /// The memory of an instance, in mebibytes.
+    pub memory_mib: Option<u32>,
+    /// Thousandths of a CPU for an instance (1000 = one CPU).
+    pub cpu_millis: Option<u32>,
+}
+
+/// `[health]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HealthSection {
+    /// The HTTP path answering 2xx when the application is well.
+    pub path: Option<String>,
+    /// Seconds between two checks.
+    pub interval_secs: Option<u32>,
+    /// Seconds a check may take.
+    pub timeout_secs: Option<u32>,
+    /// Seconds a new instance has to become healthy.
+    pub grace_secs: Option<u32>,
+}
+
+/// `[deploy]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeploySection {
+    /// The branch deployed.
+    pub branch: Option<String>,
+    /// Whether a push to that branch deploys.
+    pub auto: Option<bool>,
+}
+
+impl Manifest {
+    /// Reads a manifest from its text, checking everything.
+    pub fn parse(text: &str) -> HostrixResult<Self> {
+        if text.len() > MAX_BYTES {
+            return Err(HostrixError::invalid(format!(
+                "{FILE_NAME} is larger than {} KiB",
+                MAX_BYTES / 1024
+            )));
+        }
+        let manifest: Manifest = toml::from_str(text).map_err(|e| {
+            HostrixError::invalid(format!("{FILE_NAME}: {}", e.to_string().trim_end()))
+        })?;
+        let problems = manifest.problems();
+        if problems.is_empty() {
+            Ok(manifest)
+        } else {
+            Err(HostrixError::invalid(format!(
+                "{FILE_NAME}:\n- {}",
+                problems.join("\n- ")
+            )))
+        }
+    }
+
+    /// Reads `hostrix.toml` at the root of the checkout in `dir`; `None`
+    /// when there is none.
+    pub fn read(dir: &Path) -> HostrixResult<Option<Self>> {
+        let path = dir.join(FILE_NAME);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if !meta.is_file() {
+            return Err(HostrixError::invalid(format!(
+                "{FILE_NAME} must be a plain file (not a link or a directory)"
+            )));
+        }
+        if meta.len() > MAX_BYTES as u64 {
+            return Err(HostrixError::invalid(format!(
+                "{FILE_NAME} is larger than {} KiB",
+                MAX_BYTES / 1024
+            )));
+        }
+        Self::from_bytes(&std::fs::read(&path)?).map(Some)
+    }
+
+    /// Reads a manifest from the bytes of the file.
+    pub fn from_bytes(bytes: &[u8]) -> HostrixResult<Self> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| HostrixError::invalid(format!("{FILE_NAME} is not UTF-8 text")))?;
+        Self::parse(text)
+    }
+
+    /// Every problem of the manifest, at once.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(root) = &self.app.root {
+            check_relative("app.root", root, &mut out);
+        }
+        if let Some(output) = &self.build.output {
+            check_relative("build.output", output, &mut out);
+        }
+        for (name, command) in [
+            ("build.command", &self.build.command),
+            ("run.command", &self.run.command),
+        ] {
+            if let Some(command) = command {
+                if command.trim().is_empty() {
+                    out.push(format!("{name} is empty"));
+                } else if command.len() > MAX_COMMAND {
+                    out.push(format!("{name} is longer than {MAX_COMMAND} characters"));
+                } else if command.contains('\0') {
+                    out.push(format!("{name} contains a NUL character"));
+                }
+            }
+        }
+        if let Some(port) = self.run.port
+            && port < 1024
+        {
+            out.push(format!(
+                "run.port ({port}) must be 1024 or above: applications do not run as root"
+            ));
+        }
+        if let Some(instances) = self.run.instances
+            && !(1..=MAX_INSTANCES).contains(&instances)
+        {
+            out.push(format!(
+                "run.instances ({instances}) must be between 1 and {MAX_INSTANCES}"
+            ));
+        }
+        for (name, value, min) in [
+            ("build.memory_mib", self.build.memory_mib, 64),
+            ("run.memory_mib", self.run.memory_mib, 16),
+            ("run.cpu_millis", self.run.cpu_millis, 10),
+            ("build.timeout_secs", self.build.timeout_secs, 10),
+            ("health.interval_secs", self.health.interval_secs, 1),
+            ("health.timeout_secs", self.health.timeout_secs, 1),
+        ] {
+            if let Some(value) = value
+                && value < min
+            {
+                out.push(format!("{name} ({value}) must be at least {min}"));
+            }
+        }
+        if let (Some(timeout), Some(interval)) =
+            (self.health.timeout_secs, self.health.interval_secs)
+            && timeout > interval
+        {
+            out.push(format!(
+                "health.timeout_secs ({timeout}) must not be longer than health.interval_secs ({interval})"
+            ));
+        }
+        if let Some(path) = &self.health.path
+            && (!path.starts_with('/') || path.contains(char::is_whitespace) || path.contains('#'))
+        {
+            out.push(format!(
+                "health.path ({path:?}) must be a path starting with /, like \"/health\""
+            ));
+        }
+        if let Some(branch) = &self.deploy.branch {
+            let valid = !branch.is_empty()
+                && !branch.starts_with('-')
+                && !branch.starts_with('/')
+                && !branch.ends_with('/')
+                && !branch.ends_with(".lock")
+                && !branch.contains("..")
+                && !branch.contains("//")
+                && !branch.contains("@{")
+                && !branch
+                    .chars()
+                    .any(|c| c.is_control() || " ~^:?*[\\".contains(c));
+            if !valid {
+                out.push(format!(
+                    "deploy.branch ({branch:?}) is not a valid branch name"
+                ));
+            }
+        }
+        for (section, env) in [("env", &self.env), ("build.env", &self.build.env)] {
+            for name in env.keys() {
+                check_variable(section, name, &mut out);
+            }
+        }
+        out
+    }
+}
+
+/// A path inside the repository: relative, without `..`.
+fn check_relative(name: &str, path: &str, out: &mut Vec<String>) {
+    let inside = !path.trim().is_empty()
+        && !path.contains('\\')
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if !inside {
+        out.push(format!(
+            "{name} ({path:?}) must be a relative path inside the repository"
+        ));
+    }
+}
+
+/// A variable name: letters, digits and `_`, not starting with a digit,
+/// not one HOSTRIX sets.
+fn check_variable(section: &str, name: &str, out: &mut Vec<String>) {
+    let valid = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        out.push(format!(
+            "{section}.{name} is not a valid variable name (letters, digits and _)"
+        ));
+    } else if RESERVED_VARIABLES.contains(&name) || name.starts_with("HOSTRIX_") {
+        out.push(format!("{section}.{name} is set by HOSTRIX itself"));
+    }
+}
+
+#[cfg(test)]
+mod tests;

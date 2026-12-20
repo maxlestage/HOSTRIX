@@ -358,6 +358,45 @@ pub fn checkout(
     Ok(outcome.files_updated)
 }
 
+/// Reads the file at `path` (relative, `/` separated) in `commit`, already
+/// in the repository at `repo_dir`, without writing anything; `None` when
+/// the commit has no such plain file (a link is not followed).
+pub fn read_file(
+    repo_dir: &Path,
+    commit: &str,
+    path: &str,
+    max_bytes: usize,
+) -> HostrixResult<Option<Vec<u8>>> {
+    check_commit(commit)?;
+    let repo = gix::open_opts(repo_dir, gix::open::Options::isolated())
+        .map_err(|e| failed("cannot open the repository", e))?;
+    let id = gix::ObjectId::from_hex(commit.as_bytes())
+        .map_err(|_| HostrixError::invalid(format!("{commit:?} is not a commit hash")))?;
+    let tree = repo
+        .find_commit(id)
+        .map_err(|_| HostrixError::not_found("commit", commit))?
+        .tree()
+        .map_err(|e| failed("cannot read the commit", e))?;
+    let Some(entry) = tree
+        .lookup_entry_by_path(path)
+        .map_err(|e| failed("cannot read the tree", e))?
+    else {
+        return Ok(None);
+    };
+    if !entry.mode().is_blob() {
+        return Ok(None);
+    }
+    let object = entry
+        .object()
+        .map_err(|e| failed(&format!("cannot read {path}"), e))?;
+    if object.data.len() > max_bytes {
+        return Err(HostrixError::invalid(format!(
+            "{path} is larger than {max_bytes} bytes"
+        )));
+    }
+    Ok(Some(object.data.clone()))
+}
+
 /// Fetching and checking out from async code.
 #[derive(Debug, Clone)]
 pub struct Git {

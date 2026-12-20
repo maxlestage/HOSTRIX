@@ -31,6 +31,7 @@ use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_core::secret::Secret;
 use hostrix_git::{FetchRequest, Git};
 use hostrix_github::GitHubApp;
+use hostrix_manifest::Manifest;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 /// The file, inside a cached repository, holding when a build last used it.
@@ -183,6 +184,32 @@ impl RepositoryCache {
         };
         self.mark_used(&repo_dir).await?;
         Ok(checkout)
+    }
+
+    /// The `hostrix.toml` of `commit`, fetched before into the cache of
+    /// `repository`; `None` when the commit has none.
+    pub async fn manifest(
+        &self,
+        repository: &str,
+        commit: &str,
+    ) -> HostrixResult<Option<Manifest>> {
+        let repo_dir = self.git.repo_dir(repository)?;
+        let _guard = self.lock(repository).await?;
+        if !repo_dir.exists() {
+            return Err(HostrixError::not_found("cached repository", repository));
+        }
+        let commit = commit.to_owned();
+        let bytes = tokio::task::spawn_blocking(move || {
+            hostrix_git::read_file(
+                &repo_dir,
+                &commit,
+                hostrix_manifest::FILE_NAME,
+                hostrix_manifest::MAX_BYTES,
+            )
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("reading the manifest failed: {e}")))??;
+        bytes.map(|bytes| Manifest::from_bytes(&bytes)).transpose()
     }
 
     async fn mark_used(&self, repo_dir: &Path) -> HostrixResult<()> {

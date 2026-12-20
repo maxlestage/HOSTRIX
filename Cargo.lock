@@ -2221,6 +2221,9 @@ name = "hostrix-manifest"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "serde",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -2304,6 +2307,7 @@ dependencies = [
  "hostrix-core",
  "hostrix-git",
  "hostrix-github",
+ "hostrix-manifest",
  "serde_json",
  "tempfile",
  "tokio",

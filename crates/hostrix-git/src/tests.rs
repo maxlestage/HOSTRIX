@@ -533,3 +533,43 @@ mod lfs {
         assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
     }
 }
+
+#[test]
+fn a_file_is_read_without_a_checkout() {
+    let mut origin = origin();
+    let first = origin.commits[0].clone();
+    let latest = origin.commit("hostrix.toml", "[run]\nport = 3000\n");
+    let cache = tempfile::tempdir().unwrap();
+    let repo = cache.path().join("app.git");
+    let stop = AtomicBool::new(false);
+    fetch(
+        &repo,
+        &FetchRequest::branch(&origin.url, "main").with_depth(0),
+        &stop,
+    )
+    .unwrap();
+
+    let text = read_file(&repo, &latest, "hostrix.toml", 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(text, b"[run]\nport = 3000\n");
+    assert_eq!(
+        read_file(&repo, &latest, "src/main.rs", 1024)
+            .unwrap()
+            .unwrap(),
+        b"fn main() { /* 3 */ }\n"
+    );
+    assert_eq!(
+        read_file(&repo, &first, "hostrix.toml", 1024).unwrap(),
+        None
+    );
+    assert_eq!(
+        read_file(&repo, &latest, "src", 1024).unwrap(),
+        None,
+        "a directory"
+    );
+    assert!(
+        read_file(&repo, &latest, "hostrix.toml", 4).is_err(),
+        "too large"
+    );
+}
