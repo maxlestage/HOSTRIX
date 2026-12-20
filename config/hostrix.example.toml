@@ -78,6 +78,31 @@ keep = 7
 # access_key_id = "…"
 # secret_access_key = "…"   # or HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY
 
+[alerts]
+# What happens (the alerts of the monitor, of the backups, the deployments
+# that fail…) is told to these channels; with no rule, warnings and
+# critical go to all of them. The same is not sent again within the cooldown.
+server_name = "hostrix"
+cooldown_minutes = 15
+# [alerts.smtp]
+# host = "smtp.example.com"
+# port = 587
+# security = "starttls"      # or tls (465), none (a relay on this server)
+# username = "hostrix@example.com"
+# password = "…"              # or HOSTRIX_ALERTS__SMTP__PASSWORD
+# from = "HOSTRIX <hostrix@example.com>"
+# [[alerts.channels]]
+# name = "ops"
+# kind = "email"
+# to = ["ops@example.com"]
+# [[alerts.channels]]
+# name = "chat"
+# kind = "slack"             # or discord, or webhook (JSON signed with `secret`)
+# url = "https://hooks.slack.com/services/…"
+# [[alerts.rules]]
+# min_severity = "critical"
+# channels = ["ops"]
+
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.
 # A repository no build has used for this many days is removed (every night).

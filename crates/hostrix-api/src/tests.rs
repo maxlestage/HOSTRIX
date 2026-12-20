@@ -2679,3 +2679,67 @@ async fn the_state_of_the_server_in_one_report() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn alerts_are_listed_and_tested() {
+    #[derive(Debug)]
+    struct Quiet;
+    #[async_trait::async_trait]
+    impl hostrix_alerts::Channel for Quiet {
+        fn name(&self) -> &str {
+            "ops"
+        }
+        async fn send(&self, _n: &hostrix_alerts::Notification) -> HostrixResult<()> {
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    state.alerts = Some(Arc::new(
+        hostrix_alerts::Alerter::new(
+            "vps-1",
+            vec![Arc::new(Quiet)],
+            vec![],
+            std::time::Duration::ZERO,
+        )
+        .unwrap(),
+    ));
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let tested: Value = client
+        .post("/v1/alerts/test")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(tested[0]["channel"], "ops");
+    assert_eq!(tested[0]["error"], Value::Null);
+    assert_eq!(tested[0]["notification"]["server"], "vps-1");
+    let listed: Value = client
+        .get("/v1/alerts")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(listed["channels"][0], "ops");
+    assert_eq!(listed["deliveries"].as_array().unwrap().len(), 1);
+    let res = TestClient::new(app(ApiState::new(stores.clone())))
+        .get("/v1/alerts")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 503);
+}

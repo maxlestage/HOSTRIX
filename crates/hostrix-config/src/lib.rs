@@ -46,6 +46,8 @@ pub struct HostrixConfig {
     pub storage: StorageSettings,
     /// The backups of the whole server (database and volumes).
     pub backups: BackupsSettings,
+    /// Who is told what happens, and how.
+    pub alerts: AlertsSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The journal.
@@ -255,6 +257,97 @@ impl Default for Deployments {
             auto_rollback: true,
         }
     }
+}
+
+/// Who is told what happens, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AlertsSettings {
+    /// The name of this server in the notifications.
+    pub server_name: String,
+    /// The same notification is not sent again within these minutes.
+    pub cooldown_minutes: u32,
+    /// The SMTP server of the e-mail channels.
+    pub smtp: Option<SmtpSettings>,
+    /// The channels.
+    pub channels: Vec<ChannelSettings>,
+    /// The rules; none: warnings and critical to every channel.
+    pub rules: Vec<RuleSettings>,
+}
+
+impl Default for AlertsSettings {
+    fn default() -> Self {
+        Self {
+            server_name: "hostrix".to_owned(),
+            cooldown_minutes: 15,
+            smtp: None,
+            channels: Vec::new(),
+            rules: Vec::new(),
+        }
+    }
+}
+
+/// An SMTP server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmtpSettings {
+    /// Its host.
+    pub host: String,
+    /// Its port (587 by default).
+    #[serde(default = "smtp_port")]
+    pub port: u16,
+    /// `starttls` (default), `tls` or `none` (a relay on this server only).
+    #[serde(default = "starttls")]
+    pub security: String,
+    /// The account.
+    #[serde(default)]
+    pub username: Option<String>,
+    /// Its password.
+    #[serde(default)]
+    pub password: Option<Secret<String>>,
+    /// Who the e-mails come from (`HOSTRIX <hostrix@example.com>`).
+    pub from: String,
+}
+
+fn smtp_port() -> u16 {
+    587
+}
+
+fn starttls() -> String {
+    "starttls".to_owned()
+}
+
+/// A channel of notifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelSettings {
+    /// Its name, as rules call it.
+    pub name: String,
+    /// `email`, `webhook`, `slack` or `discord`.
+    pub kind: String,
+    /// The addresses of an e-mail channel.
+    #[serde(default)]
+    pub to: Vec<String>,
+    /// The address of a webhook.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The secret signing the JSON of a webhook.
+    #[serde(default)]
+    pub secret: Option<Secret<String>>,
+}
+
+/// Who is told what.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleSettings {
+    /// `info`, `warning` or `critical`.
+    pub min_severity: String,
+    /// For these applications; none: all.
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// To these channels; none: all.
+    #[serde(default)]
+    pub channels: Vec<String>,
 }
 
 /// The backups of the server: snapshots packed, encrypted with the key in
@@ -534,6 +627,59 @@ impl HostrixConfig {
         ] {
             if value == 0 {
                 out.push(format!("{name} must be at least 1"));
+            }
+        }
+        let a = &self.alerts;
+        for channel in &a.channels {
+            match channel.kind.as_str() {
+                "email" => {
+                    if a.smtp.is_none() {
+                        out.push(format!(
+                            "alerts channel {}: e-mails need [alerts.smtp]",
+                            channel.name
+                        ));
+                    }
+                    if channel.to.is_empty() {
+                        out.push(format!("alerts channel {}: nobody in `to`", channel.name));
+                    }
+                }
+                "webhook" | "slack" | "discord" => {
+                    if !channel
+                        .url
+                        .as_deref()
+                        .is_some_and(|u| u.starts_with("https://") || u.starts_with("http://"))
+                    {
+                        out.push(format!(
+                            "alerts channel {}: `url` must be an http(s) address",
+                            channel.name
+                        ));
+                    }
+                }
+                other => out.push(format!(
+                    "alerts channel {}: `{other}` is not email, webhook, slack or discord",
+                    channel.name
+                )),
+            }
+        }
+        if let Some(smtp) = &a.smtp
+            && !matches!(smtp.security.as_str(), "starttls" | "tls" | "none")
+        {
+            out.push(format!(
+                "alerts.smtp.security: `{}` is not starttls, tls or none",
+                smtp.security
+            ));
+        }
+        for rule in &a.rules {
+            if !matches!(rule.min_severity.as_str(), "info" | "warning" | "critical") {
+                out.push(format!(
+                    "alerts rule: `{}` is not info, warning or critical",
+                    rule.min_severity
+                ));
+            }
+            for name in &rule.channels {
+                if !a.channels.iter().any(|c| c.name == *name) {
+                    out.push(format!("alerts rule: no channel is named `{name}`"));
+                }
             }
         }
         let b = &self.backups;
@@ -889,6 +1035,22 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("4 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn the_alerts_are_checked() {
+        let config = HostrixConfig::from_toml_str(
+            "[alerts]\nserver_name = \"vps-1\"\n[alerts.smtp]\nhost = \"smtp.example.com\"\nfrom = \"hostrix@example.com\"\npassword = \"pw\"\n[[alerts.channels]]\nname = \"ops\"\nkind = \"email\"\nto = [\"ops@example.com\"]\n[[alerts.channels]]\nname = \"chat\"\nkind = \"slack\"\nurl = \"https://hooks.slack.com/x\"\n[[alerts.rules]]\nmin_severity = \"critical\"\nchannels = [\"ops\"]",
+        )
+        .unwrap();
+        assert_eq!(config.alerts.smtp.as_ref().unwrap().port, 587);
+        assert_eq!(config.alerts.channels.len(), 2);
+        let err = HostrixConfig::from_toml_str(
+            "[[alerts.channels]]\nname = \"a\"\nkind = \"email\"\n[[alerts.channels]]\nname = \"b\"\nkind = \"sms\"\n[[alerts.rules]]\nmin_severity = \"loud\"\nchannels = [\"c\"]",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("5 problem(s)"), "{err}");
     }
 
     #[test]

@@ -6,10 +6,30 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-alerts: Alerting rules and dispatch"
+description = "HOSTRIX alerts: rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-events = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+hmac = { workspace = true }
+lettre = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

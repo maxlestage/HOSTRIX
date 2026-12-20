@@ -271,6 +271,26 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Delivery",
+        object(
+            &["at", "channel", "notification", "error"],
+            json!({
+                "at": { "type": "string", "format": "date-time" },
+                "channel": { "type": "string" },
+                "notification": object(&["at", "severity", "title", "message", "app", "app_name", "server"], json!({
+                    "at": { "type": "string", "format": "date-time" },
+                    "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+                    "title": { "type": "string" },
+                    "message": { "type": "string" },
+                    "app": { "type": ["string", "null"] },
+                    "app_name": { "type": ["string", "null"] },
+                    "server": { "type": "string" }
+                })),
+                "error": { "type": ["string", "null"], "description": "Why it failed, after three tries." }
+            }),
+        ),
+    )
+    .schema(
         "Status",
         object(
             &["at", "level", "checks"],
@@ -864,6 +884,30 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server manages no domains", schema("Problem")),
             ))
             .response(204, "Removed"),
+        ),
+        ("GET", "/v1/alerts") => ok(
+            op.summary("The channels of the alerts and the last deliveries")
+                .description(
+                    "The newest first (200 kept), each with why it failed if it did. Answers 503 \
+                     when no channel is configured.",
+                )
+                .tag("system")
+                .operation_id("listAlerts")
+                .response_json(503, "No alert channel is configured", schema("Problem")),
+            "The channels and the deliveries",
+            object(&["channels", "deliveries"], json!({
+                "channels": { "type": "array", "items": { "type": "string" } },
+                "deliveries": list_of("Delivery")
+            })),
+        ),
+        ("POST", "/v1/alerts/test") => ok(
+            op.summary("Sends a test to every alert channel")
+                .description("Rules and cooldown aside; answers how each channel took it.")
+                .tag("system")
+                .operation_id("testAlerts")
+                .response_json(503, "No alert channel is configured", schema("Problem")),
+            "One delivery per channel",
+            list_of("Delivery"),
         ),
         ("GET", "/v1/status") => ok(
             op.summary("The state of the whole server")
