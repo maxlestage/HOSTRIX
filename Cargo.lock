@@ -2081,7 +2081,11 @@ dependencies = [
 name = "hostrix-build-isolation"
 version = "0.1.0"
 dependencies = [
+ "hostrix-build",
  "hostrix-core",
+ "serde",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

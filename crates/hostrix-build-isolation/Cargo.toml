@@ -6,10 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-build-isolation: Sandboxed/isolated build execution"
+description = "HOSTRIX build isolation: a dedicated user, a disposable folder, CPU, memory and process limits (cgroups v2)"
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-build = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

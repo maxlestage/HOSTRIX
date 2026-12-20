@@ -13,7 +13,7 @@ pub mod command;
 pub mod log;
 pub mod pipeline;
 
-pub use command::CommandStep;
+pub use command::{CommandStep, Isolation};
 pub use log::BuildLog;
 pub use pipeline::{
     BuildReport, BuildStatus, Cancel, Pipeline, Step, StepContext, StepOutcome, StepReport,
