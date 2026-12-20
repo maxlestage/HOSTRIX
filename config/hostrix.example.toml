@@ -30,6 +30,11 @@ max_parallel = 2
 timeout_secs = 1800
 memory_mib = 4096
 
+[deployments]
+# A release that crashes in a loop once live (5 crashes in 5 minutes) is
+# replaced by the last release that went live.
+auto_rollback = true
+
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.
 # A repository no build has used for this many days is removed (every night).

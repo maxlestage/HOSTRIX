@@ -47,7 +47,7 @@ use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepCo
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
+use hostrix_core::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
 use hostrix_core::model::{Artifact, ExecutionMode, Route};
 use hostrix_core::ports::{LogSink, NullLogs, Proxy};
@@ -142,6 +142,9 @@ pub struct Deployer {
     pub secrets: Option<Vault>,
     /// Restarts the instances that crash, once they are live.
     pub supervisor: Option<Supervisor>,
+    /// Whether a release that crashes in a loop is replaced by the last
+    /// one that went live.
+    pub auto_rollback: bool,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -838,6 +841,20 @@ impl Deployer {
         // answered (the drain period).
         t.begin().await?;
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
+        // Those that died before (a crash loop): their port and their
+        // supervision go.
+        for dead in self
+            .instances
+            .of_app(app)
+            .into_iter()
+            .filter(|old| !new.contains(&old.id) && !is_alive(old.status.state))
+        {
+            if let Some(supervisor) = &self.supervisor {
+                supervisor.unwatch(dead.id);
+            }
+            self.ports.release(dead.id);
+            let _ = self.instances.forget(dead.id);
+        }
         let previous: Vec<_> = self
             .instances
             .of_app(app)
@@ -893,10 +910,79 @@ impl Deployer {
     pub async fn rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
         let environment = self.stores.environments().production(app).await?;
         let (release, frozen) = hostrix_rollback::target(&self.stores, environment.id, to).await?;
+        self.back_to(app, environment.id, &release, &frozen).await
+    }
+
+    /// The current release of `app` crashes in a loop (`instance` gave up):
+    /// goes back to the last release that went live, automatically. `None`
+    /// when there is nothing to do: the automatic rollback is off, the
+    /// instance belongs to an older release, or nothing healthy is older
+    /// (then an alert says so).
+    pub async fn heal(&self, app: AppId, instance: InstanceId) -> HostrixResult<Option<Deployed>> {
+        if !self.auto_rollback {
+            return Ok(None);
+        }
+        let environment = self.stores.environments().production(app).await?;
+        let Some(current) = environment.current_release else {
+            return Ok(None);
+        };
+        if self.instances.get(instance)?.release != current {
+            return Ok(None);
+        }
+        let failing = self.stores.releases().get(current).await?.version;
+        let (release, frozen) =
+            match hostrix_rollback::last_healthy(&self.stores, environment.id).await {
+                Ok(found) => found,
+                Err(error) => {
+                    self.alert(
+                        app,
+                        Severity::Critical,
+                        format!("v{failing} crashes in a loop and cannot be rolled back: {error}"),
+                    );
+                    return Ok(None);
+                }
+            };
+        tracing::warn!(%app, from = failing, to = release.version, "crash loop: automatic rollback");
+        self.alert(
+            app,
+            Severity::Warning,
+            format!(
+                "v{failing} crashes in a loop: back to v{}, the last release that went live",
+                release.version
+            ),
+        );
+        match self.back_to(app, environment.id, &release, &frozen).await {
+            Ok(deployed) => Ok(Some(deployed)),
+            Err(error) => {
+                self.alert(
+                    app,
+                    Severity::Critical,
+                    format!(
+                        "the automatic rollback to v{} failed: {error}",
+                        release.version
+                    ),
+                );
+                Err(error)
+            }
+        }
+    }
+
+    fn alert(&self, app: AppId, severity: Severity, message: String) {
+        self.publish(app, EventKind::Alert { severity, message });
+    }
+
+    /// Starts `release` again in place of the current one: a rollback.
+    async fn back_to(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        frozen: &ReleaseConfig,
+    ) -> HostrixResult<Deployed> {
         let deployment = self
             .stores
             .deployments()
-            .create(environment.id, &frozen.commit, Trigger::Rollback, None)
+            .create(environment, &frozen.commit, Trigger::Rollback, None)
             .await?;
         self.publish(
             app,
@@ -914,7 +1000,7 @@ impl Deployer {
             records: Vec::new(),
         };
         let result = self
-            .go_back(&mut tracker, environment.id, &release, &frozen)
+            .go_back(&mut tracker, environment, release, frozen)
             .await;
         self.conclude(tracker, result).await
     }
@@ -1095,10 +1181,23 @@ impl Deployer {
             Filter::all()
                 .kind("git_pushed")
                 .kind("mode_switch_requested")
-                .kind("rollback_requested"),
+                .kind("rollback_requested")
+                .kind("crash_loop"),
         );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
+                if let (Some(app), EventKind::CrashLoop { instance, .. }) = (event.app, &event.kind)
+                {
+                    // Not in the way of the next events.
+                    let deployer = self.clone();
+                    let instance = *instance;
+                    tokio::spawn(async move {
+                        if let Err(error) = deployer.heal(app, instance).await {
+                            tracing::warn!(%app, %error, "the automatic rollback failed");
+                        }
+                    });
+                    continue;
+                }
                 if let (Some(app), EventKind::RollbackRequested { to_version }) =
                     (event.app, &event.kind)
                 {

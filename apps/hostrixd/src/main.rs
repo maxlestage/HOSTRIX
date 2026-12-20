@@ -381,6 +381,7 @@ fn deployer(
         drain: std::time::Duration::from_secs(5),
         secrets: Some(secrets),
         supervisor: Some(supervisor),
+        auto_rollback: config.deployments.auto_rollback,
     })
 }
 

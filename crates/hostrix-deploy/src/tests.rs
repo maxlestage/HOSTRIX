@@ -65,6 +65,11 @@ struct World {
 }
 
 async fn world() -> World {
+    world_with(|_| {}).await
+}
+
+/// A world whose deployer is set up by `setup` before it follows events.
+async fn world_with(setup: impl FnOnce(&mut Deployer)) -> World {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut options = DatabaseOptions::new(root.join("db"), root.join("key"));
@@ -97,7 +102,7 @@ async fn world() -> World {
     let native = NativeRuntime::new(root.join("instance-logs"), Arc::clone(&clock));
     let instances = Instances::new(Arc::new(native), bus.clone(), Arc::clone(&clock));
     let url = origin.url.clone();
-    let deployer = Deployer {
+    let mut deployer = Deployer {
         stores: stores.clone(),
         repositories: RepositoryCache::new(root.join("repos"), Arc::clone(&clock)),
         url_of: Arc::new(move |_repository: &str| url.clone()),
@@ -121,8 +126,10 @@ async fn world() -> World {
         turns: Arc::default(),
         secrets: None,
         supervisor: None,
+        auto_rollback: true,
         drain: std::time::Duration::from_millis(200),
     };
+    setup(&mut deployer);
     deployer.clone().follow(&bus);
     World {
         deployer,
@@ -540,6 +547,7 @@ mod modes {
             turns: Arc::default(),
             secrets: None,
             supervisor: None,
+            auto_rollback: true,
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -1367,6 +1375,141 @@ async fn a_live_instance_that_dies_is_started_again() {
         world.instances.get(instance.id).unwrap().status.state,
         InstanceState::Stopped
     );
+
+    supervisor.unwatch_app(world.app);
+    stop.send_replace(true);
+    supervising.await.unwrap();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_release_that_crashes_in_a_loop_gives_way_to_the_last_healthy_one() {
+    let mut world = world_with(|d| {
+        d.supervisor = Some(hostrix_supervisor::Supervisor::new(
+            d.instances.clone(),
+            Arc::clone(&d.events),
+            Arc::new(SystemClock),
+            Arc::new(hostrix_core::ports::NullLogs),
+            hostrix_supervisor::Policy {
+                initial_delay: Duration::from_millis(20),
+                max_delay: Duration::from_millis(40),
+                loop_crashes: 3,
+                check_every: Duration::from_millis(10),
+                ..hostrix_supervisor::Policy::default()
+            },
+        ));
+    })
+    .await;
+    let deployer = world.deployer.clone();
+    let supervisor = deployer.supervisor.clone().unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let supervising = tokio::spawn(supervisor.clone().run(stopped));
+
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+
+    // v2 passes its health checks, then dies a little later, every time.
+    world.origin.commit("VERSION", "2");
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace(
+            "command = \"exec python3",
+            "command = \"(sleep 1.5; kill $$) & exec python3",
+        ),
+    );
+    let second = world.origin.commits.last().unwrap().clone();
+    let v2 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_ne!(v2.release, v1.release);
+
+    // The supervisor gives up on it; the platform goes back to v1 alone.
+    let mut current = None;
+    for _ in 0..600 {
+        current = world
+            .stores
+            .environments()
+            .production(world.app)
+            .await
+            .unwrap()
+            .current_release;
+        if current == Some(v1.release) && live(&world).len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(current, Some(v1.release), "back to v1");
+    let looped = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("crash_loop"));
+    assert!(matches!(
+        looped[0].kind,
+        EventKind::CrashLoop { instance, crashes: 3, .. } if instance == v2.instance
+    ));
+    let running = live(&world);
+    assert!(
+        get(running[0].port, "/built.txt")
+            .await
+            .contains("built from 1")
+    );
+    let last = &world
+        .stores
+        .deployments()
+        .recent(world.app, 1)
+        .await
+        .unwrap()[0];
+    assert_eq!(
+        (last.trigger, last.status),
+        (Trigger::Rollback, RunStatus::Succeeded)
+    );
+    // The crashed instance of v2 is gone, with its port and supervision;
+    // v1 is supervised.
+    assert!(world.instances.get(v2.instance).is_err());
+    assert!(supervisor.get(v2.instance).is_none());
+    assert!(supervisor.get(running[0].id).is_some());
+    let alerts: Vec<String> = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("alert"))
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Alert { message, .. } => Some(message.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        alerts
+            .iter()
+            .any(|m| m.contains("v2 crashes in a loop: back to v1")),
+        "{alerts:?}"
+    );
+
+    // Nothing older than v1 went live: an alert, and v1 stays.
+    assert!(
+        deployer
+            .heal(world.app, running[0].id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let alerts = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("alert"));
+    assert!(alerts.iter().any(|e| matches!(
+        &e.kind,
+        EventKind::Alert { severity: Severity::Critical, message } if message.contains("cannot be rolled back")
+    )));
+    // Off: nothing at all.
+    let mut off = deployer.clone();
+    off.auto_rollback = false;
+    assert!(off.heal(world.app, running[0].id).await.unwrap().is_none());
 
     supervisor.unwatch_app(world.app);
     stop.send_replace(true);
