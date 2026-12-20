@@ -5,8 +5,8 @@
 //! `src/main.rs`, `src/bin/`), and chooses the one to launch:
 //!
 //! 1. the only binary, when there is one;
-//! 2. `package.metadata.hostrix.bin`, or the `default-run` of the root
-//!    package;
+//! 2. `workspace.metadata.hostrix.bin` or `package.metadata.hostrix.bin`,
+//!    else the `default-run` of the root package;
 //! 3. the binary named like the root package or the directory.
 //!
 //! Otherwise the choice is left to the manifest (`run.command`), and the
@@ -266,8 +266,15 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         .unwrap_or_default();
 
     let named = |name: &str| binaries.iter().find(|b| b.name == name).cloned();
+    let workspace_bin = manifest
+        .get("workspace")
+        .and_then(|w| w.get("metadata"))
+        .and_then(|m| m.get("hostrix"))
+        .and_then(|h| string(h, "bin"));
     let (chosen, why, confidence) = if binaries.len() == 1 {
         (Some(binaries[0].clone()), "the only binary".to_owned(), 95)
+    } else if let Some(bin) = workspace_bin.as_deref().and_then(named) {
+        (Some(bin), "workspace.metadata.hostrix.bin".to_owned(), 95)
     } else if let Some(bin) = packages
         .iter()
         .find_map(|p| p.hostrix_bin.as_deref().and_then(named))
@@ -308,7 +315,7 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         None => {
             let names: Vec<_> = binaries.iter().map(|b| format!("`{}`", b.name)).collect();
             reasons.push(format!(
-                "several binaries ({}): choose one with run.command in hostrix.toml or package.metadata.hostrix.bin",
+                "several binaries ({}): choose one with run.command in hostrix.toml or [workspace.metadata.hostrix] bin",
                 names.join(", ")
             ));
         }

@@ -72,7 +72,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 6.3 Python (pip, Poetry, uv ; Django, FastAPI, Flask)
 - [x] 6.4 Go, PHP (Composer, Laravel), Ruby (Bundler, Rails), Java (Maven, Gradle), .NET
 - [x] 6.5 Sites statiques, Rythme et Facile, Dockerfile
-- [ ] 6.6 Score de confiance, monorepos, explication lisible du choix
+- [x] 6.6 Score de confiance, monorepos, explication lisible du choix
 - [ ] 6.7 `hostrix-manifest` : manifeste final (commande de build, de lancement, port, santé)
 
 ### Phase 7 · Dependency Manager hybride
