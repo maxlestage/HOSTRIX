@@ -1,0 +1,410 @@
+//! The tables of HOSTRIX, as Memoire models.
+//!
+//! The identifiers are the typed ones of the Core (stored as UUIDs), the times
+//! are in UTC. Secrets are not here: they live encrypted in their own store.
+
+use chrono::{DateTime, Utc};
+use hostrix_core::prelude::*;
+use memoire_orm::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// What a user may do (see `hostrix-permissions`).
+#[derive(
+    DbEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[memoire(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Reads only.
+    Viewer,
+    /// Deploys and manages the applications.
+    Developer,
+    /// Manages everything but the owner.
+    Admin,
+    /// Owns the installation.
+    Owner,
+}
+
+/// A person who signs in to HOSTRIX.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "users")]
+pub struct User {
+    /// The user.
+    #[memoire(primary_key)]
+    pub id: UserId,
+    /// The e-mail address, unique, in lower case.
+    #[memoire(unique)]
+    pub email: String,
+    /// The name shown.
+    pub name: String,
+    /// What the user may do.
+    pub role: Role,
+    /// The Argon2id hash of the password (PHC string).
+    pub password_hash: String,
+    /// The TOTP secret, encrypted, when two-factor authentication is on.
+    pub totp_secret: Option<String>,
+    /// A disabled user cannot sign in.
+    pub disabled: bool,
+    /// When the user was created.
+    pub created_at: DateTime<Utc>,
+    /// When the user was last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// An application hosted by HOSTRIX.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "apps")]
+pub struct App {
+    /// The application.
+    #[memoire(primary_key)]
+    pub id: AppId,
+    /// Its name: lower case, digits and dashes, unique (`shop`).
+    #[memoire(unique)]
+    pub name: String,
+    /// The GitHub repository (`owner/name`).
+    pub repository: Option<String>,
+    /// The branch deployed to production.
+    pub branch: String,
+    /// The technology, once detected.
+    pub stack: Option<Stack>,
+    /// How it runs, once chosen.
+    pub mode: Option<ExecutionMode>,
+    /// Deploy on each push to the branch.
+    pub auto_deploy: bool,
+    /// Who created it.
+    pub created_by: Option<UserId>,
+    /// When it was created.
+    pub created_at: DateTime<Utc>,
+    /// When it was last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// An environment of an application: production, staging, a preview.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "environments", unique(app, name))]
+pub struct Environment {
+    /// The environment.
+    #[memoire(primary_key)]
+    pub id: EnvironmentId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Its name (`production`).
+    pub name: String,
+    /// The release running, if any.
+    pub current_release: Option<ReleaseId>,
+    /// When it was created.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Where a build or a deployment is.
+#[derive(DbEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[memoire(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    /// Waiting for its turn.
+    Queued,
+    /// Running.
+    Running,
+    /// Finished well.
+    Succeeded,
+    /// Failed.
+    Failed,
+    /// Cancelled.
+    Cancelled,
+}
+
+impl RunStatus {
+    /// Whether it will not change any more.
+    pub const fn is_finished(self) -> bool {
+        matches!(
+            self,
+            RunStatus::Succeeded | RunStatus::Failed | RunStatus::Cancelled
+        )
+    }
+}
+
+/// A build of a commit.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "builds")]
+pub struct Build {
+    /// The build.
+    #[memoire(primary_key)]
+    pub id: BuildId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The commit built (40 hex digits).
+    pub commit: String,
+    /// Where it is.
+    pub status: RunStatus,
+    /// The artifact made: a directory or an image reference.
+    pub artifact: Option<String>,
+    /// The SHA-256 of the artifact.
+    pub artifact_sha256: Option<String>,
+    /// Why it failed.
+    pub error: Option<String>,
+    /// When it was asked for.
+    pub created_at: DateTime<Utc>,
+    /// When it started.
+    pub started_at: Option<DateTime<Utc>>,
+    /// When it finished.
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+/// A build with its configuration, numbered per environment (v1, v2…).
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "releases", unique(environment, version))]
+pub struct Release {
+    /// The release.
+    #[memoire(primary_key)]
+    pub id: ReleaseId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Its environment.
+    pub environment: EnvironmentId,
+    /// Its number in the environment.
+    pub version: i64,
+    /// The build it runs.
+    pub build: BuildId,
+    /// The configuration frozen with it (JSON: start command, port, health check, names of the secrets).
+    pub config: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// What started a deployment.
+#[derive(DbEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[memoire(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    /// A push to the branch.
+    Push,
+    /// Someone, from the dashboard or the API.
+    Manual,
+    /// A return to an earlier release.
+    Rollback,
+    /// The recovery engine.
+    Recovery,
+}
+
+/// A deployment of a commit to an environment.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "deployments")]
+pub struct Deployment {
+    /// The deployment.
+    #[memoire(primary_key)]
+    pub id: DeploymentId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Its environment.
+    pub environment: EnvironmentId,
+    /// The commit deployed.
+    pub commit: String,
+    /// What started it.
+    pub trigger: Trigger,
+    /// Where it is.
+    pub status: RunStatus,
+    /// The step reached (1 to 19).
+    pub step: i32,
+    /// The build used.
+    pub build: Option<BuildId>,
+    /// The release made.
+    pub release: Option<ReleaseId>,
+    /// Why it failed.
+    pub error: Option<String>,
+    /// Who started it, if someone did.
+    pub started_by: Option<UserId>,
+    /// When it was asked for.
+    pub created_at: DateTime<Utc>,
+    /// When it finished.
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+/// The state of the certificate of a domain.
+#[derive(DbEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[memoire(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum TlsStatus {
+    /// No certificate yet.
+    None,
+    /// Being issued.
+    Pending,
+    /// Valid.
+    Active,
+    /// Issuing failed.
+    Failed,
+}
+
+/// A domain name pointing to an environment.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "domains")]
+pub struct Domain {
+    /// The domain.
+    #[memoire(primary_key)]
+    pub id: DomainId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Its environment.
+    pub environment: EnvironmentId,
+    /// The host name, unique, in lower case (`shop.example.com`).
+    #[memoire(unique)]
+    pub hostname: String,
+    /// Whether its DNS points to the VPS.
+    pub verified: bool,
+    /// Its certificate.
+    pub tls: TlsStatus,
+    /// When the certificate expires.
+    pub tls_expires_at: Option<DateTime<Utc>>,
+    /// When it was added.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Creates every table that does not exist yet.
+pub async fn create_tables(db: &nuage::Embedded) -> HostrixResult<()> {
+    use crate::db_error;
+    db.create_table_if_not_exists::<User>()
+        .await
+        .map_err(db_error)?;
+    db.create_table_if_not_exists::<App>()
+        .await
+        .map_err(db_error)?;
+    db.create_table_if_not_exists::<Environment>()
+        .await
+        .map_err(db_error)?;
+    db.create_table_if_not_exists::<Build>()
+        .await
+        .map_err(db_error)?;
+    db.create_table_if_not_exists::<Release>()
+        .await
+        .map_err(db_error)?;
+    db.create_table_if_not_exists::<Deployment>()
+        .await
+        .map_err(db_error)?;
+    db.create_table_if_not_exists::<Domain>()
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Database, DatabaseOptions};
+
+    fn now() -> DateTime<Utc> {
+        Utc::now()
+    }
+
+    async fn open() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        create_tables(db.db()).await.unwrap();
+        (dir, db)
+    }
+
+    fn app(name: &str) -> App {
+        App {
+            id: AppId::new(),
+            name: name.into(),
+            repository: Some(format!("acme/{name}")),
+            branch: "main".into(),
+            stack: Some(Stack::Rust),
+            mode: None,
+            auto_deploy: true,
+            created_by: None,
+            created_at: now(),
+            updated_at: now(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_table_is_created_once() {
+        let (_dir, db) = open().await;
+        create_tables(db.db()).await.unwrap();
+        assert_eq!(
+            db.tables().await.unwrap(),
+            [
+                "apps",
+                "builds",
+                "deployments",
+                "domains",
+                "environments",
+                "releases",
+                "users"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn rows_keep_typed_ids_enums_and_uniqueness() {
+        let (_dir, db) = open().await;
+        let db = db.db();
+        let shop = app("shop");
+        shop.clone().insert(db).await.unwrap();
+        let dup = app("shop").insert(db).await.unwrap_err();
+        assert_eq!(crate::db_error(dup).kind(), ErrorKind::Conflict);
+
+        let found = App::query()
+            .filter(App::NAME.eq("shop"))
+            .first(db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, shop.id);
+        assert_eq!(found.stack, Some(Stack::Rust));
+
+        let env = Environment {
+            id: EnvironmentId::new(),
+            app: shop.id,
+            name: "production".into(),
+            current_release: None,
+            created_at: now(),
+        };
+        env.clone().insert(db).await.unwrap();
+        let deployment = Deployment {
+            id: DeploymentId::new(),
+            app: shop.id,
+            environment: env.id,
+            commit: "a".repeat(40),
+            trigger: Trigger::Push,
+            status: RunStatus::Queued,
+            step: 1,
+            build: None,
+            release: None,
+            error: None,
+            started_by: None,
+            created_at: now(),
+            finished_at: None,
+        };
+        deployment.clone().insert(db).await.unwrap();
+        let of_shop = Deployment::query()
+            .filter(Deployment::APP.eq(shop.id))
+            .filter(Deployment::STATUS.eq(RunStatus::Queued))
+            .all(db)
+            .await
+            .unwrap();
+        assert_eq!(of_shop, [deployment]);
+
+        let user = User {
+            id: UserId::new(),
+            email: "max@example.com".into(),
+            name: "Max".into(),
+            role: Role::Owner,
+            password_hash: "$argon2id$…".into(),
+            totp_secret: None,
+            disabled: false,
+            created_at: now(),
+            updated_at: now(),
+        };
+        user.clone().insert(db).await.unwrap();
+        let owner = User::find(db, user.id).await.unwrap().unwrap();
+        assert_eq!(owner.role, Role::Owner);
+        assert!(Role::Owner > Role::Admin && Role::Developer > Role::Viewer);
+    }
+}

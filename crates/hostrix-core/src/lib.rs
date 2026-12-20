@@ -8,6 +8,8 @@
 
 pub mod clock;
 pub mod config;
+#[cfg(feature = "db")]
+mod db;
 pub mod error;
 pub mod events;
 pub mod id;
