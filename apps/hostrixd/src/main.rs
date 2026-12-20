@@ -565,6 +565,7 @@ fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> E
 async fn watch_storage(
     storage: hostrix_storage::Storage,
     logs: hostrix_logs::LogStore,
+    metrics: Option<Arc<hostrix_metrics::Metrics>>,
     events: Arc<EventBus>,
     clock: SharedClock,
     mut stop: watch::Receiver<bool>,
@@ -592,6 +593,9 @@ async fn watch_storage(
                 }
                 if let Err(error) = logs.remove_app(app) {
                     tracing::warn!(%app, %error, "logs of a deleted application not removed");
+                }
+                if let Some(metrics) = &metrics {
+                    metrics.forget(app);
                 }
             }
             Next::Check => match storage.check() {
@@ -858,6 +862,23 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         ));
     }
     // Volumes over their quota are said; those of a deleted application go.
+    // What the server and its applications use, every 15 seconds.
+    let metrics = hostrix_metrics::SystemProbe::new().map(|probe| {
+        Arc::new(hostrix_metrics::Metrics::new(
+            Box::new(probe),
+            deployer.instances.clone(),
+            deployer.engine.clone(),
+            Some(storage.clone()),
+            config.paths.data_dir.clone(),
+        ))
+    });
+    match &metrics {
+        Some(metrics) => {
+            tokio::spawn(Arc::clone(metrics).run(stopped.clone()));
+        }
+        None => tracing::warn!("the system cannot be read: no metrics"),
+    }
+    api_state.metrics = metrics.clone();
     tokio::spawn(
         hostrix_logs::Collector::new(
             config.paths.logs().join("instances"),
@@ -869,6 +890,7 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
     tokio::spawn(watch_storage(
         storage.clone(),
         logs.clone(),
+        metrics,
         Arc::clone(&events),
         Arc::clone(&clock),
         stopped.clone(),

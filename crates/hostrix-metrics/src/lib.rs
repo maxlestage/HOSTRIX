@@ -1,17 +1,529 @@
 //! # Hostrix hostrix-metrics
 //!
-//! Metrics collection and exposition
+//! What the server and its applications use, measured every
+//! [`Metrics::STEP`] and kept a day:
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - **the server** ([`HostSample`]): CPU, load, memory and swap, the disk
+//!   of the data, the network in and out per second;
+//! - **each application** ([`AppSample`]): the CPU and memory of its live
+//!   instances (a native process with its children, a container from its
+//!   engine), the network of its containers, the size of its volumes.
+//!
+//! What the system says comes through the [`Probe`] port: [`SystemProbe`]
+//! reads it (`sysinfo`), the tests give their own. The history is kept in
+//! memory, a ring per series; [`Metrics::host`] and [`Metrics::app`]
+//! answer it averaged into at most [`POINTS`] points.
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-metrics";
+use chrono::{DateTime, Utc};
+use hostrix_container::ContainerEngine;
+use hostrix_core::id::{AppId, InstanceId};
+use hostrix_core::model::ExecutionMode;
+use hostrix_runtime::{Instances, is_alive};
+use hostrix_storage::Storage;
+use serde::{Deserialize, Serialize};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The most points a history answers.
+pub const POINTS: usize = 120;
+
+/// The server at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HostSample {
+    /// When.
+    pub at: DateTime<Utc>,
+    /// CPU used, in percent of all of them.
+    pub cpu_percent: f64,
+    /// Load average over 1, 5 and 15 minutes.
+    pub load: [f64; 3],
+    /// Memory used, in bytes.
+    pub memory_used: u64,
+    /// Memory in all.
+    pub memory_total: u64,
+    /// Swap used.
+    pub swap_used: u64,
+    /// Swap in all.
+    pub swap_total: u64,
+    /// The disk of the data: used.
+    pub disk_used: u64,
+    /// The disk of the data: in all.
+    pub disk_total: u64,
+    /// Bytes received per second.
+    pub net_rx_per_sec: u64,
+    /// Bytes sent per second.
+    pub net_tx_per_sec: u64,
 }
+
+/// An application at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AppSample {
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Its live instances.
+    pub instances: usize,
+    /// CPU, in percent of one CPU (200 = two busy).
+    pub cpu_percent: f64,
+    /// Memory, in bytes.
+    pub memory_bytes: u64,
+    /// Its volumes, in bytes.
+    pub disk_bytes: u64,
+    /// Bytes received per second, by its containers.
+    pub net_rx_per_sec: Option<u64>,
+    /// Bytes sent per second, by its containers.
+    pub net_tx_per_sec: Option<u64>,
+}
+
+/// A process and its children at one moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ProcessUse {
+    /// CPU, in percent of one CPU.
+    pub cpu_percent: f64,
+    /// Memory, in bytes.
+    pub memory_bytes: u64,
+}
+
+/// What the system says.
+pub trait Probe: Send {
+    /// The server now; the disk is the one holding `data`.
+    fn host(&mut self, data: &Path) -> HostSample;
+    /// Each of `pids` with its descendants.
+    fn processes(&mut self, pids: &[u32]) -> HashMap<u32, ProcessUse>;
+}
+
+/// The system, read by `sysinfo`.
+pub struct SystemProbe {
+    system: sysinfo::System,
+    disks: sysinfo::Disks,
+    networks: sysinfo::Networks,
+    last_net: Option<(Instant, u64, u64)>,
+}
+
+impl std::fmt::Debug for SystemProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SystemProbe").finish_non_exhaustive()
+    }
+}
+
+impl SystemProbe {
+    /// The system of this server, when it can be read.
+    pub fn new() -> Option<Self> {
+        Some(SystemProbe {
+            system: sysinfo::System::new().ok()?,
+            disks: sysinfo::Disks::new_with_refreshed_list().ok()?,
+            networks: sysinfo::Networks::new_with_refreshed_list().ok()?,
+            last_net: None,
+        })
+    }
+}
+
+fn per_sec(bytes: u64, elapsed: Duration) -> u64 {
+    let secs = elapsed.as_secs_f64();
+    if secs <= 0.0 {
+        return 0;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let rate = (bytes as f64 / secs) as u64;
+    rate
+}
+
+impl Probe for SystemProbe {
+    fn host(&mut self, data: &Path) -> HostSample {
+        self.system.refresh_cpu_usage();
+        self.system.refresh_memory();
+        self.disks.refresh(true);
+        self.networks.refresh(true);
+        let load = sysinfo::System::load_average().map_or([0.0; 3], |l| [l.one, l.five, l.fifteen]);
+        // The disk mounted deepest above the data.
+        let disk = self
+            .disks
+            .iter()
+            .filter(|d| data.starts_with(d.mount_point()))
+            .max_by_key(|d| d.mount_point().as_os_str().len());
+        let (disk_total, disk_used) = disk.map_or((0, 0), |d| {
+            (
+                d.total_space(),
+                d.total_space().saturating_sub(d.available_space()),
+            )
+        });
+        let (rx, tx) = self.networks.iter().fold((0u64, 0u64), |(rx, tx), (_, n)| {
+            (rx + n.total_received(), tx + n.total_transmitted())
+        });
+        let now = Instant::now();
+        let (rx_rate, tx_rate) = match self.last_net {
+            Some((at, last_rx, last_tx)) => (
+                per_sec(rx.saturating_sub(last_rx), now - at),
+                per_sec(tx.saturating_sub(last_tx), now - at),
+            ),
+            None => (0, 0),
+        };
+        self.last_net = Some((now, rx, tx));
+        HostSample {
+            at: Utc::now(),
+            cpu_percent: f64::from(self.system.global_cpu_usage()),
+            load,
+            memory_used: self.system.used_memory(),
+            memory_total: self.system.total_memory(),
+            swap_used: self.system.used_swap(),
+            swap_total: self.system.total_swap(),
+            disk_used,
+            disk_total,
+            net_rx_per_sec: rx_rate,
+            net_tx_per_sec: tx_rate,
+        }
+    }
+
+    fn processes(&mut self, pids: &[u32]) -> HashMap<u32, ProcessUse> {
+        self.system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory(),
+        );
+        let processes = self.system.processes();
+        let mut found = HashMap::new();
+        for root in pids {
+            let root_pid = sysinfo::Pid::from_u32(*root);
+            if !processes.contains_key(&root_pid) {
+                continue;
+            }
+            let mut total = ProcessUse::default();
+            for (pid, process) in processes {
+                // The process itself, or one of its descendants.
+                let mut at = Some(*pid);
+                let mut depth = 0;
+                while let Some(current) = at {
+                    if current == root_pid {
+                        total.cpu_percent += f64::from(process.cpu_usage());
+                        total.memory_bytes += process.memory();
+                        break;
+                    }
+                    at = processes.get(&current).and_then(sysinfo::Process::parent);
+                    depth += 1;
+                    if depth > 64 {
+                        break;
+                    }
+                }
+            }
+            found.insert(*root, total);
+        }
+        found
+    }
+}
+
+/// A day of samples, the oldest going.
+#[derive(Debug, Clone)]
+struct Ring<T> {
+    samples: VecDeque<T>,
+    capacity: usize,
+}
+
+impl<T: Copy> Ring<T> {
+    fn new(capacity: usize) -> Self {
+        Ring {
+            samples: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    fn push(&mut self, sample: T) {
+        if self.samples.len() == self.capacity {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+    }
+}
+
+/// A history: the last sample, and the window averaged into points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct History<T> {
+    /// The last sample.
+    pub latest: Option<T>,
+    /// The samples of the window, averaged into at most [`POINTS`] points.
+    pub points: Vec<T>,
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn mean_u64(values: impl Iterator<Item = u64>) -> u64 {
+    let (sum, n) = values.fold((0u128, 0u128), |(s, n), v| (s + u128::from(v), n + 1));
+    sum.checked_div(n).map_or(0, |m| m as u64)
+}
+
+fn mean_f64(values: impl Iterator<Item = f64>) -> f64 {
+    let (sum, n) = values.fold((0.0, 0.0), |(s, n), v| (s + v, n + 1.0));
+    if n == 0.0 { 0.0 } else { sum / n }
+}
+
+trait Average: Sized + Copy {
+    fn at(&self) -> DateTime<Utc>;
+    fn average(group: &[Self]) -> Self;
+}
+
+impl Average for HostSample {
+    fn at(&self) -> DateTime<Utc> {
+        self.at
+    }
+
+    fn average(g: &[Self]) -> Self {
+        HostSample {
+            at: g[g.len() - 1].at,
+            cpu_percent: mean_f64(g.iter().map(|s| s.cpu_percent)),
+            load: [0, 1, 2].map(|i| mean_f64(g.iter().map(|s| s.load[i]))),
+            memory_used: mean_u64(g.iter().map(|s| s.memory_used)),
+            memory_total: g[g.len() - 1].memory_total,
+            swap_used: mean_u64(g.iter().map(|s| s.swap_used)),
+            swap_total: g[g.len() - 1].swap_total,
+            disk_used: g[g.len() - 1].disk_used,
+            disk_total: g[g.len() - 1].disk_total,
+            net_rx_per_sec: mean_u64(g.iter().map(|s| s.net_rx_per_sec)),
+            net_tx_per_sec: mean_u64(g.iter().map(|s| s.net_tx_per_sec)),
+        }
+    }
+}
+
+impl Average for AppSample {
+    fn at(&self) -> DateTime<Utc> {
+        self.at
+    }
+
+    fn average(g: &[Self]) -> Self {
+        let net = |f: fn(&AppSample) -> Option<u64>| {
+            g.iter()
+                .any(|s| f(s).is_some())
+                .then(|| mean_u64(g.iter().filter_map(f)))
+        };
+        AppSample {
+            at: g[g.len() - 1].at,
+            instances: g[g.len() - 1].instances,
+            cpu_percent: mean_f64(g.iter().map(|s| s.cpu_percent)),
+            memory_bytes: mean_u64(g.iter().map(|s| s.memory_bytes)),
+            disk_bytes: g[g.len() - 1].disk_bytes,
+            net_rx_per_sec: net(|s| s.net_rx_per_sec),
+            net_tx_per_sec: net(|s| s.net_tx_per_sec),
+        }
+    }
+}
+
+fn history<T: Average>(ring: &Ring<T>, window: Duration) -> History<T> {
+    let since = Utc::now() - chrono::Duration::from_std(window).unwrap_or_default();
+    let chosen: Vec<T> = ring
+        .samples
+        .iter()
+        .filter(|s| s.at() >= since)
+        .copied()
+        .collect();
+    // Groups of nearly the same size, none of a lone sample.
+    let groups = chosen.len().min(POINTS);
+    let points = (0..groups)
+        .map(|g| T::average(&chosen[g * chosen.len() / groups..(g + 1) * chosen.len() / groups]))
+        .collect();
+    History {
+        latest: ring.samples.back().copied(),
+        points,
+    }
+}
+
+/// The measures of the server and of its applications.
+pub struct Metrics {
+    probe: Mutex<Box<dyn Probe>>,
+    instances: Instances,
+    engine: Option<Arc<dyn ContainerEngine>>,
+    storage: Option<Storage>,
+    data: PathBuf,
+    capacity: usize,
+    host: Mutex<Ring<HostSample>>,
+    apps: Mutex<HashMap<AppId, Ring<AppSample>>>,
+    last_net: Mutex<HashMap<InstanceId, (Instant, u64, u64)>>,
+}
+
+impl std::fmt::Debug for Metrics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Metrics")
+            .field("data", &self.data)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Metrics {
+    /// How often the samples are taken.
+    pub const STEP: Duration = Duration::from_secs(15);
+
+    /// Measures with `probe` the instances of `instances` (containers
+    /// through `engine`), the volumes of `storage`, the disk of `data`;
+    /// a day of samples kept.
+    pub fn new(
+        probe: Box<dyn Probe>,
+        instances: Instances,
+        engine: Option<Arc<dyn ContainerEngine>>,
+        storage: Option<Storage>,
+        data: impl Into<PathBuf>,
+    ) -> Self {
+        let capacity = usize::try_from(24 * 3600 / Self::STEP.as_secs()).unwrap_or(5760);
+        Metrics {
+            probe: Mutex::new(probe),
+            instances,
+            engine,
+            storage,
+            data: data.into(),
+            capacity,
+            host: Mutex::new(Ring::new(capacity)),
+            apps: Mutex::default(),
+            last_net: Mutex::default(),
+        }
+    }
+
+    /// Takes a sample of the server and of every application with live
+    /// instances.
+    pub async fn sample(&self) {
+        let host = self
+            .probe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .host(&self.data);
+        self.host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(host);
+
+        let mut by_app: HashMap<AppId, Vec<hostrix_runtime::Instance>> = HashMap::new();
+        for instance in self.instances.all() {
+            if is_alive(instance.status.state) {
+                by_app.entry(instance.app).or_default().push(instance);
+            }
+        }
+        let pids: Vec<u32> = by_app
+            .values()
+            .flatten()
+            .filter(|i| i.mode == ExecutionMode::Native)
+            .filter_map(|i| i.status.handle.as_deref()?.parse().ok())
+            .collect();
+        let processes = self
+            .probe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .processes(&pids);
+        let now = Utc::now();
+        for (app, instances) in by_app {
+            let mut sample = AppSample {
+                at: now,
+                instances: instances.len(),
+                cpu_percent: 0.0,
+                memory_bytes: 0,
+                disk_bytes: self
+                    .storage
+                    .as_ref()
+                    .and_then(|s| s.state(app).ok())
+                    .map_or(0, |q| q.used),
+                net_rx_per_sec: None,
+                net_tx_per_sec: None,
+            };
+            for instance in &instances {
+                let Some(handle) = instance.status.handle.as_deref() else {
+                    continue;
+                };
+                match instance.mode {
+                    ExecutionMode::Native => {
+                        if let Some(used) = handle.parse().ok().and_then(|p: u32| processes.get(&p))
+                        {
+                            sample.cpu_percent += used.cpu_percent;
+                            sample.memory_bytes += used.memory_bytes;
+                        }
+                    }
+                    ExecutionMode::Container => {
+                        let Some(engine) = &self.engine else { continue };
+                        let Ok(stats) = engine.stats(handle).await else {
+                            continue;
+                        };
+                        sample.cpu_percent += stats.cpu_percent;
+                        sample.memory_bytes += stats.memory_bytes;
+                        let (rx, tx) = self.net_rate(instance.id, stats.rx_bytes, stats.tx_bytes);
+                        sample.net_rx_per_sec = Some(sample.net_rx_per_sec.unwrap_or(0) + rx);
+                        sample.net_tx_per_sec = Some(sample.net_tx_per_sec.unwrap_or(0) + tx);
+                    }
+                }
+            }
+            self.apps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(app)
+                .or_insert_with(|| Ring::new(self.capacity))
+                .push(sample);
+        }
+    }
+
+    /// The bytes per second of an instance, from its totals.
+    fn net_rate(&self, instance: InstanceId, rx: u64, tx: u64) -> (u64, u64) {
+        let now = Instant::now();
+        let mut last = self.last_net.lock().unwrap_or_else(PoisonError::into_inner);
+        let rate = match last.get(&instance) {
+            Some((at, last_rx, last_tx)) => (
+                per_sec(rx.saturating_sub(*last_rx), now - *at),
+                per_sec(tx.saturating_sub(*last_tx), now - *at),
+            ),
+            None => (0, 0),
+        };
+        last.insert(instance, (now, rx, tx));
+        rate
+    }
+
+    /// The server over the last `window`.
+    pub fn host(&self, window: Duration) -> History<HostSample> {
+        history(
+            &self.host.lock().unwrap_or_else(PoisonError::into_inner),
+            window,
+        )
+    }
+
+    /// `app` over the last `window`.
+    pub fn app(&self, app: AppId, window: Duration) -> History<AppSample> {
+        self.apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&app)
+            .map_or(
+                History {
+                    latest: None,
+                    points: Vec::new(),
+                },
+                |ring| history(ring, window),
+            )
+    }
+
+    /// Forgets `app` (it is deleted).
+    pub fn forget(&self, app: AppId) {
+        self.apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&app);
+    }
+
+    /// Samples every [`Metrics::STEP`] until `stop` turns true.
+    pub async fn run(self: Arc<Self>, mut stop: tokio::sync::watch::Receiver<bool>) {
+        let mut tick = tokio::time::interval(Self::STEP);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let stopping = tokio::select! {
+                _ = tick.tick() => false,
+                _ = stop.wait_for(|s| *s) => true,
+            };
+            if stopping {
+                break;
+            }
+            self.sample().await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

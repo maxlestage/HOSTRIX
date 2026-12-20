@@ -146,7 +146,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 16 · Monitoring, Logs et Alertes
 - [x] 16.1 `hostrix-logs` : collecte, rotation, recherche, flux en direct
-- [ ] 16.2 `hostrix-metrics` : CPU, RAM, disque, réseau par application et pour le VPS
+- [x] 16.2 `hostrix-metrics` : CPU, RAM, disque, réseau par application et pour le VPS
 - [ ] 16.3 `hostrix-monitor` : état des applications, des certificats, des sauvegardes
 - [ ] 16.4 `hostrix-alerts` : règles d'alerte, notifications (e-mail, webhook)
 

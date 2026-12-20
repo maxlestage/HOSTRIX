@@ -309,6 +309,13 @@ impl Instances {
             .ok_or_else(|| HostrixError::not_found("instance", id))
     }
 
+    /// Every instance, alive or not.
+    pub fn all(&self) -> Vec<Instance> {
+        let mut all: Vec<Instance> = self.lock().values().map(|t| t.instance.clone()).collect();
+        all.sort_by_key(|i| (i.app, i.port));
+        all
+    }
+
     /// The instances of `app`, alive or not.
     pub fn of_app(&self, app: AppId) -> Vec<Instance> {
         let mut found: Vec<Instance> = self
