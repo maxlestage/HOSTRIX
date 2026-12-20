@@ -38,8 +38,30 @@ pub struct HostrixConfig {
     pub builds: Builds,
     /// The journal.
     pub log: Log,
+    /// The database.
+    pub database: DatabaseSettings,
     /// The GitHub App.
     pub github: GitHub,
+}
+
+/// The database (nuage, embedded and encrypted).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DatabaseSettings {
+    /// The key (64 hex digits) or passphrase (16 characters or more). Without it,
+    /// a key is made at the first start in `paths.data_dir/secrets/database.key`.
+    pub encryption_key: Option<Secret<String>>,
+    /// Mebibytes of pages kept in memory.
+    pub cache_mb: u32,
+}
+
+impl Default for DatabaseSettings {
+    fn default() -> Self {
+        Self {
+            encryption_key: None,
+            cache_mb: 64,
+        }
+    }
 }
 
 /// Where HOSTRIX keeps its data.
@@ -87,6 +109,16 @@ impl Paths {
     /// The local snapshots and backups.
     pub fn backups(&self) -> PathBuf {
         self.data_dir.join("backups")
+    }
+
+    /// The keys made by HOSTRIX (readable by its user only).
+    pub fn secrets(&self) -> PathBuf {
+        self.data_dir.join("secrets")
+    }
+
+    /// The key of the database, when none is given.
+    pub fn database_key(&self) -> PathBuf {
+        self.secrets().join("database.key")
     }
 }
 
@@ -288,6 +320,17 @@ impl HostrixConfig {
                 "proxy.acme_email is not an e-mail address (`{email}`)"
             ));
         }
+        if self.database.cache_mb < 8 {
+            out.push("database.cache_mb must be at least 8".into());
+        }
+        if let Some(key) = &self.database.encryption_key
+            && key.expose().trim().chars().count() < 16
+        {
+            out.push(
+                "database.encryption_key is too short: 64 hex digits (openssl rand -hex 32) or a passphrase of 16 characters or more"
+                    .into(),
+            );
+        }
         if self.builds.max_parallel == 0 {
             out.push("builds.max_parallel must be at least 1".into());
         }
@@ -478,6 +521,29 @@ mod tests {
         );
         assert!(!format!("{config:?}").contains("s3cr3t"));
         assert!(!config.to_toml().unwrap().contains("s3cr3t"));
+    }
+
+    #[test]
+    fn the_database_key_comes_from_the_environment() {
+        let key = "ab".repeat(32);
+        let config =
+            HostrixConfig::load_with(None, &vars(&[("HOSTRIX_DATABASE__ENCRYPTION_KEY", &key)]))
+                .unwrap();
+        assert_eq!(
+            config
+                .database
+                .encryption_key
+                .as_ref()
+                .map(|k| k.expose().as_str()),
+            Some(key.as_str())
+        );
+        let short =
+            HostrixConfig::load_with(None, &vars(&[("HOSTRIX_DATABASE__ENCRYPTION_KEY", "abc")]));
+        assert!(short.unwrap_err().to_string().contains("too short"));
+        assert_eq!(
+            HostrixConfig::default().paths.database_key(),
+            PathBuf::from("/var/lib/hostrix/secrets/database.key")
+        );
     }
 
     #[test]

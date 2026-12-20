@@ -16,6 +16,7 @@ use std::sync::Arc;
 use clap::Parser;
 use hostrix_config::{HostrixConfig, LogFormat};
 use hostrix_core::prelude::*;
+use hostrix_database::{Database, DatabaseOptions};
 use hostrix_events::EventBus;
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
@@ -112,9 +113,15 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         paths.artifacts(),
         paths.logs(),
         paths.backups(),
+        paths.secrets(),
     ] {
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     }
+
+    let mut db_options = DatabaseOptions::new(paths.database(), paths.database_key());
+    db_options.encryption_key = config.database.encryption_key.clone();
+    db_options.cache_mb = config.database.cache_mb;
+    let database = Database::open(db_options)?;
 
     let clock: SharedClock = Arc::new(SystemClock);
     let events = EventBus::new(1024, 10_000);
@@ -139,6 +146,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         version = hostrix_core::version(),
         data_dir = %paths.data_dir.display(),
         api = %config.api.listen,
+        database = %database.dir().display(),
         resumed_tasks = resumed,
         "hostrixd is ready"
     );
