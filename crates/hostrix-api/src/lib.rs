@@ -64,6 +64,7 @@ pub const VERSION_HEADER: &str = "hostrix-api-version";
 pub mod apps;
 pub mod auth;
 pub mod events;
+pub mod github;
 pub mod openapi;
 pub mod users;
 pub mod webhooks;
@@ -155,6 +156,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route("GET", "/v1/events", Access::Needs(Permission::ViewApps)),
     route("POST", "/v1/webhooks/github", Access::Public),
+    route(
+        "GET",
+        "/v1/github/repositories",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/repository",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/repository",
+        Access::Needs(Permission::ManageApps),
+    ),
 ];
 
 /// What the handlers share.
@@ -425,6 +441,7 @@ pub fn app(state: ApiState) -> App {
     apps::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
+    github::routes(&mut app);
     openapi::serve(&mut app);
     app.fallback(not_found);
     app

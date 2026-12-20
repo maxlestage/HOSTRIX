@@ -233,6 +233,20 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "Repository",
+        object(
+            &["installation", "full_name", "default_branch", "private", "archived", "apps"],
+            json!({
+                "installation": { "type": "integer" },
+                "full_name": { "type": "string" },
+                "default_branch": { "type": "string" },
+                "private": { "type": "boolean" },
+                "archived": { "type": "boolean" },
+                "apps": { "type": "array", "items": { "type": "string" }, "description": "The applications deployed from it." }
+            }),
+        ),
+    )
+    .schema(
         "Received",
         object(
             &["status", "delivery", "event", "published"],
@@ -282,6 +296,7 @@ pub fn spec() -> OpenApi {
             .tag("apps", "Applications")
             .tag("events", "Live events")
             .tag("webhooks", "Deliveries of GitHub")
+            .tag("github", "Repositories of the GitHub App")
             .security_scheme(
                 "bearer",
                 json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
@@ -590,6 +605,39 @@ fn describe(method: &str, path: &str) -> Operation {
             .response_json(400, "Not a delivery of GitHub", schema("Problem"))
             .response_json(401, "The signature does not match the webhook secret", schema("Problem"))
             .response_json(503, "No GitHub App is configured", schema("Problem")),
+        ("GET", "/v1/github/repositories") => op
+            .summary("The repositories the GitHub App reaches")
+            .tag("github")
+            .operation_id("listRepositories")
+            .response_json(200, "The repositories, by name", list_of("Repository"))
+            .response_json(503, "No GitHub App is configured", schema("Problem")),
+        ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
+            app_id(
+                op.summary("Connects a repository to an application")
+                    .description(
+                        "The GitHub App must reach the repository. The branch deployed is its \
+                         default branch unless one is given.",
+                    )
+                    .tag("github")
+                    .operation_id("connectRepository")
+                    .body(body(&["repository"], json!({
+                        "repository": { "type": "string", "description": "`owner/name`." },
+                        "branch": { "type": "string" }
+                    }))),
+            ),
+            "The application",
+            schema("App"),
+        )))
+        .response_json(503, "No GitHub App is configured", schema("Problem")),
+        ("DELETE", "/v1/apps/:id/repository") => missing(ok(
+            app_id(
+                op.summary("Disconnects the repository of an application")
+                    .tag("github")
+                    .operation_id("disconnectRepository"),
+            ),
+            "The application",
+            schema("App"),
+        )),
         _ => op,
     }
 }

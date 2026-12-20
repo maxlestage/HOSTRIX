@@ -56,7 +56,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 4.2 `hostrix-webhooks` : réception, vérification de signature HMAC, anti-rejeu
 - [x] 4.3 Événements `push`, `pull_request`, `release` → événements HOSTRIX
 - [x] 4.4 Statuts de commit et checks GitHub pendant un déploiement
-- [ ] 4.5 Liste des dépôts accessibles et branchement d'un dépôt à une application
+- [x] 4.5 Liste des dépôts accessibles et branchement d'un dépôt à une application
 
 ### Phase 5 · Repository Manager
 - [ ] 5.1 `hostrix-git` : clone et fetch (gix, Rust pur), commit précis, profondeur réglable

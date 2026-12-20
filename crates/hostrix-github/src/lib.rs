@@ -27,6 +27,9 @@
 
 pub mod checks;
 pub mod jwt;
+pub mod repos;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod transport;
 
 use std::collections::HashMap;
@@ -39,6 +42,7 @@ use serde_json::Value;
 
 pub use checks::{CheckReporter, DeploymentTarget, Deployments};
 pub use jwt::{AppKey, Claims};
+pub use repos::{Reachable, Repository};
 pub use transport::{
     ApiRequest, ApiResponse, GITHUB_API, HttpTransport, Method, REST_API_VERSION, Transport,
     api_error,
@@ -165,7 +169,7 @@ impl GitHubApp {
         Secret::new(self.key.jwt(&self.app_id, self.clock.now()))
     }
 
-    async fn as_app(
+    pub(crate) async fn as_app(
         &self,
         method: Method,
         path: String,
@@ -292,7 +296,7 @@ impl GitHubApp {
     }
 }
 
-fn decode<T: serde::de::DeserializeOwned>(body: Value, what: &str) -> HostrixResult<T> {
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(body: Value, what: &str) -> HostrixResult<T> {
     serde_json::from_value(body).map_err(|e| {
         HostrixError::Unavailable(format!("GitHub sent {what} in an unknown form: {e}"))
     })

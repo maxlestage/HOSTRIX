@@ -1596,3 +1596,148 @@ mod github_webhooks {
         );
     }
 }
+
+mod repositories {
+    use hostrix_github::testing::{FakeGitHub, answer, issuing};
+
+    use super::*;
+
+    async fn client(with_github: bool) -> (tempfile::TempDir, TestClient, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let clock = ManualClock::default();
+        let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+        let mut state = ApiState::new(stores);
+        if with_github {
+            let issued = issuing(clock.clone());
+            let repo = |name: &str, branch: &str, archived: bool| serde_json::json!({ "full_name": name, "default_branch": branch, "private": false, "archived": archived });
+            let fake = FakeGitHub::new(move |req, n| match req.path.as_str() {
+                p if p.ends_with("/access_tokens") => issued.answer_to(req, n),
+                "/app/installations?per_page=100&page=1" => answer(
+                    200,
+                    serde_json::json!([
+                        { "id": 1, "account": { "login": "max", "type": "User" }, "repository_selection": "all" }
+                    ]),
+                ),
+                "/installation/repositories?per_page=100&page=1" => answer(
+                    200,
+                    serde_json::json!({
+                        "repositories": [repo("max/shop", "trunk", false), repo("max/old", "main", true)]
+                    }),
+                ),
+                "/repos/max/shop/installation" | "/repos/max/old/installation" => {
+                    answer(200, serde_json::json!({ "id": 1 }))
+                }
+                "/repos/max/shop" => answer(200, repo("max/shop", "trunk", false)),
+                "/repos/max/old" => answer(200, repo("max/old", "main", true)),
+                _ => answer(404, serde_json::json!({ "message": "Not Found" })),
+            });
+            state.github = Some(hostrix_github::testing::app(fake, &clock));
+        }
+        state
+            .auth
+            .bootstrap_owner("max@example.com", "Max", PASSWORD)
+            .await
+            .unwrap();
+        let client = TestClient::new(app(state));
+        let token = format!("Bearer {}", sign_in(&client).await);
+        (dir, client, token)
+    }
+
+    #[tokio::test]
+    async fn a_reachable_repository_is_connected_to_an_application() {
+        let (_dir, client, owner) = client(true).await;
+        let made = client
+            .post("/v1/apps")
+            .header("authorization", &owner)
+            .json(&serde_json::json!({ "name": "shop" }))
+            .await;
+        assert_eq!(made.status(), 201);
+
+        let list: Value = client
+            .get("/v1/github/repositories")
+            .header("authorization", &owner)
+            .await
+            .json();
+        let names: Vec<&str> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["full_name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["max/old", "max/shop"]);
+        assert_eq!(list[1]["apps"], serde_json::json!([]));
+        assert_eq!(list[1]["installation"], 1);
+
+        let connect = |body: Value| {
+            client
+                .put("/v1/apps/shop/repository")
+                .header("authorization", &owner)
+                .json(&body)
+        };
+        let res = connect(serde_json::json!({ "repository": "max/shop" })).await;
+        assert_eq!(res.status(), 200, "{}", res.text());
+        let app: Value = res.json();
+        assert_eq!(
+            (app["repository"].as_str(), app["branch"].as_str()),
+            (Some("max/shop"), Some("trunk"))
+        );
+        let list: Value = client
+            .get("/v1/github/repositories")
+            .header("authorization", &owner)
+            .await
+            .json();
+        assert_eq!(list[1]["apps"], serde_json::json!(["shop"]));
+
+        let res =
+            connect(serde_json::json!({ "repository": "max/shop", "branch": "release" })).await;
+        assert_eq!(res.json::<Value>()["branch"], "release");
+        let res = connect(serde_json::json!({ "repository": "max/old" })).await;
+        assert_eq!(res.status(), 400);
+        assert!(res.text().contains("archived"));
+        let res = connect(serde_json::json!({ "repository": "eve/secret" })).await;
+        assert_eq!(res.status(), 400);
+        assert!(res.text().contains("does not reach eve/secret"));
+
+        let res = client
+            .delete("/v1/apps/shop/repository")
+            .header("authorization", &owner)
+            .await;
+        assert_eq!(res.json::<Value>()["repository"], Value::Null);
+        let log: Value = client
+            .get("/v1/audit?action=app.")
+            .header("authorization", &owner)
+            .await
+            .json();
+        let actions: Vec<&str> = log
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            actions,
+            ["app.disconnect", "app.connect", "app.connect", "app.create"]
+        );
+        assert_eq!(log[2]["details"]["installation"], 1);
+    }
+
+    #[tokio::test]
+    async fn without_a_github_app_the_routes_say_so() {
+        let (_dir, client, owner) = client(false).await;
+        let res = client
+            .get("/v1/github/repositories")
+            .header("authorization", &owner)
+            .await;
+        assert_eq!(res.status(), 503);
+        let res = client
+            .put("/v1/apps/shop/repository")
+            .header("authorization", &owner)
+            .json(&serde_json::json!({ "repository": "max/shop" }))
+            .await;
+        assert_eq!(res.status(), 503);
+    }
+}

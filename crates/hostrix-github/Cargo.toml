@@ -22,5 +22,9 @@ sha2 = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
+[features]
+# A fake GitHub for the tests of the other crates.
+testing = []
+
 [lints]
 workspace = true

@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -11,99 +9,12 @@ use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use rsa::sha2::Sha256;
 use rsa::signature::Verifier;
-use rsa::{Generate, PrivateKey};
+
 use serde_json::json;
 
 use super::*;
 
-/// One key for every test: making one takes a moment.
-fn private_key() -> &'static PrivateKey {
-    static KEY: OnceLock<PrivateKey> = OnceLock::new();
-    KEY.get_or_init(|| PrivateKey::try_generate().unwrap())
-}
-
-type Handler = dyn Fn(&ApiRequest, usize) -> HostrixResult<ApiResponse> + Send + Sync;
-
-/// A GitHub that answers with `handler` and remembers every request.
-struct FakeGitHub {
-    handler: Box<Handler>,
-    calls: Mutex<Vec<ApiRequest>>,
-    count: AtomicUsize,
-    delay: Duration,
-}
-
-impl fmt::Debug for FakeGitHub {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("FakeGitHub")
-    }
-}
-
-impl FakeGitHub {
-    fn new(
-        handler: impl Fn(&ApiRequest, usize) -> HostrixResult<ApiResponse> + Send + Sync + 'static,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            handler: Box::new(handler),
-            calls: Mutex::default(),
-            count: AtomicUsize::new(0),
-            delay: Duration::from_millis(20),
-        })
-    }
-
-    fn calls(&self) -> Vec<ApiRequest> {
-        self.calls.lock().unwrap().clone()
-    }
-
-    fn token_requests(&self) -> usize {
-        self.calls()
-            .iter()
-            .filter(|c| c.path.ends_with("/access_tokens"))
-            .count()
-    }
-}
-
-impl Transport for FakeGitHub {
-    fn send(&self, request: ApiRequest) -> transport::Reply<'_> {
-        Box::pin(async move {
-            tokio::time::sleep(self.delay).await;
-            let n = self.count.fetch_add(1, Ordering::SeqCst);
-            self.calls.lock().unwrap().push(request.clone());
-            (self.handler)(&request, n)
-        })
-    }
-}
-
-fn answer(status: u16, body: Value) -> HostrixResult<ApiResponse> {
-    Ok(ApiResponse {
-        status,
-        headers: Default::default(),
-        body,
-    })
-}
-
-/// A GitHub that hands out tokens valid for an hour, numbered.
-fn issuing(clock: ManualClock) -> Arc<FakeGitHub> {
-    FakeGitHub::new(move |req, n| {
-        if req.path.ends_with("/access_tokens") {
-            let expires = clock.now() + chrono::Duration::hours(1);
-            answer(
-                201,
-                json!({ "token": format!("ghs_{n}"), "expires_at": expires }),
-            )
-        } else {
-            answer(200, json!({ "ok": req.bearer.expose() }))
-        }
-    })
-}
-
-fn app(transport: Arc<FakeGitHub>, clock: &ManualClock) -> GitHubApp {
-    GitHubApp::new(
-        42,
-        AppKey::from_key(private_key().clone()),
-        transport,
-        Arc::new(clock.clone()),
-    )
-}
+use crate::testing::{FakeGitHub, answer, app, issuing, private_key};
 
 #[test]
 fn the_jwt_is_signed_by_the_key_and_short_lived() {
@@ -317,7 +228,7 @@ async fn a_token_github_no_longer_accepts_is_replaced_once() {
         if !req.path.ends_with("/access_tokens") && req.bearer.expose() == "ghs_0" {
             return answer(401, json!({ "message": "Bad credentials" }));
         }
-        (issued.handler)(req, n)
+        issued.answer_to(req, n)
     });
     let app = app(Arc::clone(&github), &clock);
     let res = app
@@ -332,7 +243,7 @@ async fn a_token_github_no_longer_accepts_is_replaced_once() {
     let refusing = issuing(clock.clone());
     let github = FakeGitHub::new(move |req, n| {
         if req.path.ends_with("/access_tokens") {
-            return (refusing.handler)(req, n);
+            return refusing.answer_to(req, n);
         }
         answer(401, json!({ "message": "Bad credentials" }))
     });
@@ -419,7 +330,7 @@ mod reporting {
         FakeGitHub::new(move |req, n| match (req.method, req.path.as_str()) {
             (Method::Get, "/repos/max/shop/installation") => answer(200, json!({ "id": 77 })),
             (Method::Get, _) => answer(404, json!({ "message": "Not Found" })),
-            (Method::Post, p) if p.ends_with("/access_tokens") => (issued.handler)(req, n),
+            (Method::Post, p) if p.ends_with("/access_tokens") => issued.answer_to(req, n),
             (Method::Post, "/repos/max/shop/check-runs") if checks => {
                 answer(201, json!({ "id": 555 }))
             }
@@ -659,4 +570,68 @@ mod reporting {
             .unwrap();
         assert_eq!(writes(&github).len(), 2);
     }
+}
+
+#[tokio::test]
+async fn the_reachable_repositories_are_listed_by_name() {
+    let clock = ManualClock::default();
+    let issued = issuing(clock.clone());
+    let github = FakeGitHub::new(move |req, n| {
+        let path = req.path.as_str();
+        if path.ends_with("/access_tokens") {
+            return issued.answer_to(req, n);
+        }
+        let repo =
+            |name: &str| json!({ "full_name": name, "default_branch": "main", "private": true });
+        match path {
+            "/app/installations?per_page=100&page=1" => answer(
+                200,
+                json!([
+                    { "id": 1, "account": { "login": "max", "type": "User" }, "repository_selection": "all" },
+                    { "id": 2, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "selected" },
+                    { "id": 3, "account": { "login": "old", "type": "User" }, "repository_selection": "all",
+                      "suspended_at": "2026-01-01T00:00:00Z" }
+                ]),
+            ),
+            "/installation/repositories?per_page=100&page=1" if req.bearer.expose() == "ghs_1" => {
+                let list: Vec<Value> = (0..100).map(|i| repo(&format!("max/r{i:03}"))).collect();
+                answer(200, json!({ "total_count": 101, "repositories": list }))
+            }
+            "/installation/repositories?per_page=100&page=2" => answer(
+                200,
+                json!({ "total_count": 101, "repositories": [repo("max/last")] }),
+            ),
+            "/installation/repositories?per_page=100&page=1" => answer(
+                200,
+                json!({ "total_count": 1, "repositories": [repo("acme/api")] }),
+            ),
+            "/repos/acme/api/installation" => answer(200, json!({ "id": 2 })),
+            "/repos/acme/api" => answer(200, repo("acme/api")),
+            _ => answer(404, json!({ "message": "Not Found" })),
+        }
+    });
+    let app = app(Arc::clone(&github), &clock);
+    let all = app.reachable_repositories().await.unwrap();
+    assert_eq!(all.len(), 102);
+    assert_eq!(all[0].repository.full_name, "acme/api");
+    assert_eq!(all[0].installation, 2);
+    assert!(
+        all.iter()
+            .any(|r| r.repository.full_name == "max/last" && r.installation == 1)
+    );
+    // The suspended installation was not asked.
+    assert!(
+        !github
+            .calls()
+            .iter()
+            .any(|c| c.path.contains("/installations/3/"))
+    );
+
+    let one = app.reachable("acme/api").await.unwrap();
+    assert_eq!(
+        (one.installation, one.repository.default_branch.as_str()),
+        (2, "main")
+    );
+    let err = app.reachable("eve/secret").await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
 }
