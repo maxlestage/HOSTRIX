@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use hostrix_core::prelude::*;
 use memoire_orm::{Migration, Migrator};
 
+use crate::audit::AuditEntry;
 use crate::models::{App, Build, Deployment, Domain, Environment, Release, User};
 use crate::{Database, db_error};
 
@@ -24,6 +25,7 @@ pub fn migrations() -> Vec<Migration> {
             .create_table::<Release>()
             .create_table::<Deployment>()
             .create_table::<Domain>(),
+        Migration::new(2, "create_audit_log").create_table::<AuditEntry>(),
     ]
 }
 
@@ -111,12 +113,14 @@ mod tests {
     async fn an_empty_database_gets_every_table_once() {
         let dir = tempfile::tempdir().unwrap();
         let db = open(dir.path());
-        assert_eq!(status(&db).await.unwrap().pending, [1]);
-        assert_eq!(migrate(&db).await.unwrap(), [1]);
+        let all: Vec<i64> = migrations().iter().map(Migration::version).collect();
+        assert_eq!(status(&db).await.unwrap().pending, all);
+        assert_eq!(migrate(&db).await.unwrap(), all);
         assert!(migrate(&db).await.unwrap().is_empty());
         let tables = db.tables().await.unwrap();
         for t in [
             "apps",
+            "audit_log",
             "builds",
             "deployments",
             "domains",
@@ -132,7 +136,7 @@ mod tests {
         assert_eq!(
             status(&db).await.unwrap(),
             MigrationStatus {
-                applied: vec![1],
+                applied: all,
                 pending: vec![]
             }
         );
@@ -163,8 +167,9 @@ mod tests {
         // The next version of HOSTRIX, with one more migration.
         let db = open(dir.path());
         let mut next = migrations();
-        next.push(Migration::new(2, "later").create_table::<Later>());
-        assert_eq!(migrate_with(&db, next).await.unwrap(), [2]);
+        let version = next.len() as i64 + 1;
+        next.push(Migration::new(version, "later").create_table::<Later>());
+        assert_eq!(migrate_with(&db, next).await.unwrap(), [version]);
         assert_eq!(
             crate::models::App::query()
                 .all(db.db())
@@ -186,7 +191,7 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::Conflict);
         assert!(
             err.to_string()
-                .contains("newer HOSTRIX (migration 2 `later`)"),
+                .contains(&format!("newer HOSTRIX (migration {version} `later`)")),
             "{err}"
         );
     }

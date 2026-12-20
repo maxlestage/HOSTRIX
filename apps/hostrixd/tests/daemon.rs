@@ -108,6 +108,10 @@ fn starts_then_stops_cleanly_on_sigterm() {
         before.iter().any(|l| l.contains("database open")),
         "{before:?}"
     );
+    assert!(
+        before.iter().any(|l| l.contains("audit log intact")),
+        "{before:?}"
+    );
     assert!(dir.path().join("db").is_dir() && dir.path().join("backups").is_dir());
     assert!(
         dir.path().join("secrets/database.key").is_file(),

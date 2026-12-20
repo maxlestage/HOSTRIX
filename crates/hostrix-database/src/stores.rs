@@ -42,11 +42,11 @@ impl Stores {
         Self { db, clock }
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    pub(crate) fn now(&self) -> DateTime<Utc> {
         self.clock.now()
     }
 
-    fn db(&self) -> &Embedded {
+    pub(crate) fn db(&self) -> &Embedded {
         self.db.db()
     }
 
@@ -83,6 +83,11 @@ impl Stores {
     /// The users.
     pub fn users(&self) -> UserStore<'_> {
         UserStore(self)
+    }
+
+    /// The audit log.
+    pub fn audit(&self) -> crate::audit::AuditLog<'_> {
+        crate::audit::AuditLog(self)
     }
 }
 

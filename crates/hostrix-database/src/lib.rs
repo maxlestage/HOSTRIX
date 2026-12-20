@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use hostrix_core::prelude::*;
 pub use memoire_orm;
+pub mod audit;
 pub mod migrations;
 pub mod models;
 pub mod stores;

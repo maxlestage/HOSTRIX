@@ -16,6 +16,8 @@ use std::sync::Arc;
 use clap::Parser;
 use hostrix_config::{HostrixConfig, LogFormat};
 use hostrix_core::prelude::*;
+use hostrix_database::audit::{Actor, NewEntry};
+use hostrix_database::stores::Stores;
 use hostrix_database::{Database, DatabaseOptions};
 use hostrix_events::EventBus;
 use hostrix_scheduler::Scheduler;
@@ -125,6 +127,20 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     let migrated = hostrix_database::migrations::migrate(&database).await?;
 
     let clock: SharedClock = Arc::new(SystemClock);
+    let stores = Stores::new(Arc::new(database), Arc::clone(&clock));
+    // A broken audit log is reported loudly but does not stop the platform:
+    // the applications keep running while the owner looks into it.
+    match stores.audit().verify().await {
+        Ok(v) => tracing::info!(entries = v.entries, head = %v.head.hash, "audit log intact"),
+        Err(e) => tracing::error!(error = %e, "AUDIT LOG BROKEN: entries were changed or removed"),
+    }
+    stores
+        .audit()
+        .record(
+            NewEntry::new(Actor::System("hostrixd".into()), "system.start")
+                .details(serde_json::json!({ "version": hostrix_core::version() })),
+        )
+        .await?;
     let events = EventBus::new(1024, 10_000);
     // The tasks are kept in memory until the nuage store (phase 2).
     let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
@@ -147,7 +163,7 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         version = hostrix_core::version(),
         data_dir = %paths.data_dir.display(),
         api = %config.api.listen,
-        database = %database.dir().display(),
+        database = %paths.database().display(),
         migrations = ?migrated,
         resumed_tasks = resumed,
         "hostrixd is ready"

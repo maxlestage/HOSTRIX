@@ -36,7 +36,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 2.2 Modèles : applications, environnements, déploiements, builds, releases, domaines, utilisateurs
 - [x] 2.3 Migrations versionnées et testées (montée sur base vide et sur base existante)
 - [x] 2.4 Dépôts de données (`AppStore`, `DeploymentStore`…) derrière les traits du Core
-- [ ] 2.5 Journal d'audit : qui a fait quoi, quand, non modifiable
+- [x] 2.5 Journal d'audit : qui a fait quoi, quand, non modifiable
 - [ ] 2.6 Sauvegarde et restauration de la base au démarrage (snapshots nuage)
 
 ### Phase 3 · API paquets et authentification
