@@ -27,7 +27,6 @@ use hostrix_core::ports::LogSink;
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_dependency::{DependencyCache, Ecosystem, Installer, RuntimeRequest};
 use hostrix_manifest::Plan;
-use sha2::{Digest, Sha256};
 
 /// What goes into the artifact.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -404,47 +403,7 @@ fn copy(from: &Path, to: &Path, skip: &[PathBuf], root: &Path) -> HostrixResult<
     Ok(())
 }
 
-/// The SHA-256 of a folder: every relative path, kind and content, in
-/// order.
-pub fn digest(dir: &Path) -> HostrixResult<String> {
-    fn walk(dir: &Path, root: &Path, hasher: &mut Sha256) -> HostrixResult<()> {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(Result::ok).collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let path = entry.path();
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned();
-            let kind = entry.file_type()?;
-            if kind.is_symlink() {
-                hasher.update(b"L");
-                hasher.update(relative.as_bytes());
-                hasher.update([0]);
-                hasher.update(std::fs::read_link(&path)?.to_string_lossy().as_bytes());
-            } else if kind.is_dir() {
-                hasher.update(b"D");
-                hasher.update(relative.as_bytes());
-                walk(&path, root, hasher)?;
-            } else {
-                hasher.update(b"F");
-                hasher.update(relative.as_bytes());
-                hasher.update([0]);
-                hasher.update(std::fs::read(&path)?);
-            }
-            hasher.update([0]);
-        }
-        Ok(())
-    }
-    let mut hasher = Sha256::new();
-    walk(dir, dir, &mut hasher)?;
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
-}
+pub use hostrix_artifacts::digest;
 
 #[async_trait]
 impl Step for PackageStep {
