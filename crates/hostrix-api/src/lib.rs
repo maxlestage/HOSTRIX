@@ -46,7 +46,7 @@ use hostrix_auth::Auth;
 use hostrix_core::prelude::*;
 use hostrix_database::stores::Stores;
 use hostrix_events::EventBus;
-use paquets::securite::prelude::{Quota, RateLimit};
+use paquets::securite::prelude::{BodyLimit, Quota, RateLimit};
 use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder};
 use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response, Server};
@@ -66,6 +66,7 @@ pub mod auth;
 pub mod events;
 pub mod openapi;
 pub mod users;
+pub mod webhooks;
 
 pub use hostrix_permissions::Permission;
 
@@ -153,6 +154,7 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ViewApps),
     ),
     route("GET", "/v1/events", Access::Needs(Permission::ViewApps)),
+    route("POST", "/v1/webhooks/github", Access::Public),
 ];
 
 /// What the handlers share.
@@ -179,6 +181,8 @@ pub struct ApiState {
     pub recheck_every: std::time::Duration,
     /// The GitHub App, when it is configured.
     pub github: Option<hostrix_github::GitHubApp>,
+    /// The secret that signs the webhooks of the App.
+    pub webhook_secret: Option<Secret<String>>,
 }
 
 impl ApiState {
@@ -196,6 +200,7 @@ impl ApiState {
             tickets: events::Tickets::default(),
             recheck_every: events::RECHECK_EVERY,
             github: None,
+            webhook_secret: None,
         }
     }
 }
@@ -396,6 +401,11 @@ pub fn app(state: ApiState) -> App {
         ShieldBuilder::api()
             .client_ip(client_ip)
             .guard(RateLimit::new(Quota::per_second(per_second).burst(burst)))
+            // A push to GitHub can weigh up to 25 MiB; the rest stays small.
+            .guard(
+                BodyLimit::new(1024 * 1024)
+                    .route("/v1/webhooks/", hostrix_webhooks::MAX_BODY_BYTES as u64),
+            )
             .build(),
     );
     app.problem_details_with(|err, problem| {
@@ -414,6 +424,7 @@ pub fn app(state: ApiState) -> App {
     users::routes(&mut app);
     apps::routes(&mut app);
     events::routes(&mut app);
+    webhooks::routes(&mut app);
     openapi::serve(&mut app);
     app.fallback(not_found);
     app

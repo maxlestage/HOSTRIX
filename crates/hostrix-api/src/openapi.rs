@@ -233,6 +233,17 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "Received",
+        object(
+            &["status", "delivery", "event"],
+            json!({
+                "status": { "type": "string", "enum": ["accepted", "pong", "duplicate"] },
+                "delivery": { "type": "string" },
+                "event": { "type": "string" }
+            }),
+        ),
+    )
+    .schema(
         "Ticket",
         object(
             &["ticket", "expires_in"],
@@ -269,6 +280,7 @@ pub fn spec() -> OpenApi {
             .tag("users", "Users and the audit log")
             .tag("apps", "Applications")
             .tag("events", "Live events")
+            .tag("webhooks", "Deliveries of GitHub")
             .security_scheme(
                 "bearer",
                 json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
@@ -560,6 +572,23 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response_json(426, "Not a WebSocket handshake", schema("Problem"))
                 .extend(json!({ "x-hostrix-messages": schema("Event") })),
         )),
+        ("POST", "/v1/webhooks/github") => op
+            .summary("A delivery of the GitHub App")
+            .description(
+                "Signed by GitHub with the webhook secret (`X-Hub-Signature-256`), identified \
+                 by `X-GitHub-Delivery`: the same delivery is handled once.",
+            )
+            .tag("webhooks")
+            .operation_id("githubWebhook")
+            .header("x-hub-signature-256", "`sha256=` and the HMAC of the body", json!({ "type": "string" }), true)
+            .header("x-github-event", "The event (`push`, `ping`…)", json!({ "type": "string" }), true)
+            .header("x-github-delivery", "The identifier of the delivery", json!({ "type": "string" }), true)
+            .body(json!({ "type": "object", "description": "The payload of the event, as GitHub sends it." }))
+            .response_json(202, "Accepted", schema("Received"))
+            .response_json(200, "A `ping`, or a delivery already received", schema("Received"))
+            .response_json(400, "Not a delivery of GitHub", schema("Problem"))
+            .response_json(401, "The signature does not match the webhook secret", schema("Problem"))
+            .response_json(503, "No GitHub App is configured", schema("Problem")),
         _ => op,
     }
 }

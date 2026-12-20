@@ -1332,3 +1332,136 @@ mod documented {
         );
     }
 }
+
+mod github_webhooks {
+    use super::*;
+
+    const SECRET: &str = "s3cr3t";
+
+    async fn client(secret: Option<&str>) -> (tempfile::TempDir, TestClient) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+        let mut state = ApiState::new(stores);
+        state.webhook_secret = secret.map(|s| Secret::new(s.to_string()));
+        (dir, TestClient::new(app(state)))
+    }
+
+    async fn deliver(
+        client: &TestClient,
+        id: &str,
+        event: &str,
+        body: &[u8],
+        signature: Option<String>,
+    ) -> (u16, Value) {
+        let mut req = client
+            .post("/v1/webhooks/github")
+            .header("content-type", "application/json")
+            .header("user-agent", "GitHub-Hookshot/044aadd")
+            .header("x-github-event", event)
+            .header("x-github-delivery", id)
+            .body(body.to_vec());
+        if let Some(signature) = signature {
+            req = req.header("x-hub-signature-256", &signature);
+        }
+        let res = req.await;
+        let status = res.status().as_u16();
+        (
+            status,
+            serde_json::from_slice(res.bytes()).unwrap_or(Value::Null),
+        )
+    }
+
+    fn signed(body: &[u8]) -> Option<String> {
+        Some(hostrix_webhooks::sign(SECRET.as_bytes(), body))
+    }
+
+    #[tokio::test]
+    async fn a_signed_delivery_is_accepted_once() {
+        let (_dir, client) = client(Some(SECRET)).await;
+        let ping = br#"{"zen":"Design for failure.","hook_id":1}"#;
+        let (status, body) = deliver(&client, "aaaa-1", "ping", ping, signed(ping)).await;
+        assert_eq!(
+            (status, body["status"].as_str()),
+            (200, Some("pong")),
+            "{body}"
+        );
+
+        let push =
+            br#"{"ref":"refs/heads/main","after":"0123456789abcdef0123456789abcdef01234567"}"#;
+        let (status, body) = deliver(&client, "aaaa-2", "push", push, signed(push)).await;
+        assert_eq!((status, body["status"].as_str()), (202, Some("accepted")));
+        assert_eq!(body["event"], "push");
+
+        // The same delivery, played again, is not handled twice.
+        let (status, body) = deliver(&client, "aaaa-2", "push", push, signed(push)).await;
+        assert_eq!((status, body["status"].as_str()), (200, Some("duplicate")));
+    }
+
+    #[tokio::test]
+    async fn an_unsigned_or_forged_delivery_is_refused() {
+        let (_dir, client) = client(Some(SECRET)).await;
+        let push = br#"{"ref":"refs/heads/main"}"#;
+        let (status, body) = deliver(&client, "bbbb-1", "push", push, None).await;
+        assert_eq!(status, 401);
+        assert_eq!(body["code"], "unauthenticated");
+        let forged = Some(hostrix_webhooks::sign(b"guess", push));
+        assert_eq!(
+            deliver(&client, "bbbb-1", "push", push, forged).await.0,
+            401
+        );
+        // A changed body breaks the signature.
+        let other = br#"{"ref":"refs/heads/evil"}"#;
+        assert_eq!(
+            deliver(&client, "bbbb-1", "push", other, signed(push))
+                .await
+                .0,
+            401
+        );
+        // Refused deliveries were not noted: the genuine one still goes through.
+        assert_eq!(
+            deliver(&client, "bbbb-1", "push", push, signed(push))
+                .await
+                .0,
+            202
+        );
+        assert_eq!(
+            deliver(&client, "", "push", push, signed(push)).await.0,
+            400
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_app_the_route_says_so() {
+        let (_dir, client) = client(None).await;
+        let push = b"{}";
+        let (status, body) = deliver(&client, "cccc-1", "push", push, signed(push)).await;
+        assert_eq!(status, 503);
+        assert!(body["detail"].as_str().unwrap().contains("no GitHub App"));
+    }
+
+    #[tokio::test]
+    async fn a_big_push_fits_but_not_elsewhere() {
+        let (_dir, client) = client(Some(SECRET)).await;
+        let filler = "x".repeat(3 * 1024 * 1024);
+        let big =
+            serde_json::to_vec(&serde_json::json!({ "ref": "refs/heads/main", "filler": filler }))
+                .unwrap();
+        assert_eq!(
+            deliver(&client, "dddd-1", "push", &big, signed(&big))
+                .await
+                .0,
+            202
+        );
+        let res = client
+            .post("/v1/auth/sign-in")
+            .header("content-type", "application/json")
+            .header("content-length", &big.len().to_string())
+            .body(big.clone())
+            .await;
+        assert_eq!(res.status(), 413);
+    }
+}

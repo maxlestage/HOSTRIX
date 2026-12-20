@@ -879,6 +879,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-github",
  "hostrix-permissions",
+ "hostrix-webhooks",
  "paquets",
  "serde",
  "serde_json",
@@ -1255,13 +1256,18 @@ dependencies = [
 name = "hostrix-webhooks"
 version = "0.1.0"
 dependencies = [
+ "hmac",
  "hostrix-core",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
 name = "hostrixd"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "chrono",
  "clap",
  "hostrix-api",
  "hostrix-auth",

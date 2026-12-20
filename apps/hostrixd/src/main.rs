@@ -225,6 +225,36 @@ fn write_audit_head(config: &HostrixConfig, head: &AuditHead) -> HostrixResult<(
     Ok(())
 }
 
+/// Every day at 04:17 UTC.
+const CLEANUP_SCHEDULE: &str = "17 4 * * *";
+/// How long a webhook delivery is remembered against replays.
+const DELIVERIES_KEPT_DAYS: i64 = 30;
+
+/// Forgets what is no longer needed: old webhook deliveries, sessions that
+/// ended or expired a while ago.
+struct Cleanup {
+    stores: Stores,
+}
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for Cleanup {
+    async fn run(&self) -> HostrixResult<()> {
+        let now = self.stores.now();
+        let deliveries = self
+            .stores
+            .deliveries()
+            .purge(now - chrono::Duration::days(DELIVERIES_KEPT_DAYS))
+            .await?;
+        let sessions = self
+            .stores
+            .sessions()
+            .purge(now - chrono::Duration::days(1))
+            .await?;
+        tracing::info!(deliveries, sessions, "cleanup done");
+        Ok(())
+    }
+}
+
 /// The private key of the GitHub App, when the App is configured.
 fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
     match (&config.github.app_id, &config.github.private_key_path) {
@@ -298,6 +328,13 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
         .build();
     let resumed = tasks.start()?;
     let scheduler = Arc::new(Scheduler::new(Arc::clone(&clock)));
+    scheduler.add(
+        "cleanup",
+        CLEANUP_SCHEDULE,
+        Cleanup {
+            stores: stores.clone(),
+        },
+    )?;
     let (stop, stopped) = watch::channel(false);
     let mut api_stopped = stopped.clone();
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped));
@@ -311,6 +348,9 @@ async fn run(config: HostrixConfig) -> HostrixResult<()> {
     api_state.trust_proxy = config.api.trust_proxy;
     api_state.events = Arc::clone(&events);
     api_state.github = github;
+    if config.github.is_configured() {
+        api_state.webhook_secret = config.github.webhook_secret.clone();
+    }
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     let api = tokio::spawn(server.with_graceful_shutdown(async move {

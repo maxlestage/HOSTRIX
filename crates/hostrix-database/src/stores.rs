@@ -111,6 +111,11 @@ impl Stores {
         RecoveryCodeStore(self)
     }
 
+    /// The webhook deliveries received.
+    pub fn deliveries(&self) -> DeliveryStore<'_> {
+        DeliveryStore(self)
+    }
+
     /// The audit log.
     pub fn audit(&self) -> crate::audit::AuditLog<'_> {
         crate::audit::AuditLog(self)
@@ -1175,6 +1180,46 @@ impl RecoveryCodeStore<'_> {
             .filter(RecoveryCode::USER.eq(user))
             .filter(RecoveryCode::USED_AT.is_null())
             .count(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- webhook deliveries ---------------------------------------------------------
+
+/// The webhook deliveries received, against replays.
+#[derive(Debug, Clone, Copy)]
+pub struct DeliveryStore<'a>(&'a Stores);
+
+impl DeliveryStore<'_> {
+    /// Notes a delivery: `true` the first time, `false` when it was already
+    /// received (a replay, or a redelivery of the same one).
+    pub async fn record(&self, source: &str, id: &str, event: &str) -> HostrixResult<bool> {
+        let mut delivery = WebhookDelivery {
+            id: id.to_string(),
+            source: source.to_string(),
+            event: event.to_string(),
+            received_at: self.0.now(),
+        };
+        match delivery.insert(self.0.db()).await {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_unique_violation() => Ok(false),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// A delivery received, if it was.
+    pub async fn get(&self, id: &str) -> HostrixResult<Option<WebhookDelivery>> {
+        WebhookDelivery::find(self.0.db(), id.to_string())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Forgets the deliveries received before `before`; how many.
+    pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        WebhookDelivery::delete_many()
+            .filter(WebhookDelivery::RECEIVED_AT.lt(before))
+            .execute(self.0.db())
             .await
             .map_err(db_error)
     }

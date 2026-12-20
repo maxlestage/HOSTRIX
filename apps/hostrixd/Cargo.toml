@@ -13,6 +13,8 @@ name = "hostrixd"
 path = "src/main.rs"
 
 [dependencies]
+chrono = { workspace = true }
+async-trait = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-api = { workspace = true }
