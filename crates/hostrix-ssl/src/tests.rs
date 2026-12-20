@@ -1,0 +1,229 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use hostrix_core::ErrorKind;
+
+use super::*;
+
+/// A local authority that counts what it issues, and can be made to fail.
+struct Counting {
+    inner: LocalIssuer,
+    issued: AtomicUsize,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl Issuer for Counting {
+    async fn issue(&self, domain: &str, challenges: &Challenges) -> HostrixResult<Issued> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err(HostrixError::Unavailable("the authority is down".into()));
+        }
+        self.issued.fetch_add(1, Ordering::Relaxed);
+        self.inner.issue(domain, challenges).await
+    }
+
+    fn name(&self) -> &str {
+        "local"
+    }
+}
+
+fn counting(validity: Duration) -> Arc<Counting> {
+    Arc::new(Counting {
+        inner: LocalIssuer::new().unwrap().valid_for(validity),
+        issued: AtomicUsize::new(0),
+        fail: std::sync::atomic::AtomicBool::new(false),
+    })
+}
+
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+#[tokio::test]
+async fn a_local_authority_issues_what_rustls_accepts() {
+    let authority = LocalIssuer::new().unwrap();
+    let issued = authority
+        .issue("shop.example.com", &Challenges::default())
+        .await
+        .unwrap();
+    let (not_before, not_after) = validity(&issued.chain_pem).unwrap();
+    assert!(not_before <= Utc::now());
+    let days = (not_after - Utc::now()).num_days();
+    assert!((88..=90).contains(&days), "{days}");
+    assert!(certified_key(&issued).is_ok());
+    assert!(issued.chain_pem.ends_with(authority.root_pem()));
+    assert_eq!(
+        format!("{issued:?}"),
+        "Issued { .. }",
+        "no key in the journal"
+    );
+
+    // A key that is not the certificate's.
+    let other = authority
+        .issue("other.example.com", &Challenges::default())
+        .await
+        .unwrap();
+    let mixed = Issued {
+        chain_pem: issued.chain_pem.clone(),
+        key_pem: other.key_pem,
+    };
+    assert_eq!(
+        certified_key(&mixed).unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    assert!(validity("not a certificate").is_err());
+}
+
+#[tokio::test]
+async fn certificates_are_kept_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CertificateStore::new(dir.path().join("ssl"));
+    let authority = LocalIssuer::new().unwrap();
+    let challenges = Challenges::default();
+    for domain in ["b.example.com", "*.apps.example.com"] {
+        let issued = authority.issue(domain, &challenges).await.unwrap();
+        let info = store.save(domain, &issued, "local").unwrap();
+        assert_eq!(info.domain, domain);
+    }
+    assert_eq!(
+        store.domains().unwrap(),
+        ["*.apps.example.com", "b.example.com"]
+    );
+    let (info, issued) = store.load("B.Example.com").unwrap().unwrap();
+    assert_eq!(info.issuer, "local");
+    assert!(certified_key(&issued).is_ok());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let key = dir.path().join("ssl/b.example.com/key.pem");
+        assert_eq!(
+            std::fs::metadata(key).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert!(store.load("none.example.com").unwrap().is_none());
+    assert!(store.save("../etc", &issued, "local").is_err());
+    store.remove("b.example.com").unwrap();
+    assert_eq!(store.domains().unwrap(), ["*.apps.example.com"]);
+}
+
+#[tokio::test]
+async fn the_resolver_serves_by_name_and_wildcard() {
+    let authority = LocalIssuer::new().unwrap();
+    let challenges = Challenges::default();
+    let resolver = Resolver::default();
+    for domain in ["shop.example.com", "*.apps.example.com"] {
+        let issued = authority.issue(domain, &challenges).await.unwrap();
+        resolver.set(domain, &issued).unwrap();
+    }
+    let shop = resolver.find("SHOP.example.com.").unwrap();
+    let preview = resolver.find("pr-7.apps.example.com").unwrap();
+    assert!(!Arc::ptr_eq(&shop, &preview));
+    assert!(resolver.find("deep.pr-7.apps.example.com").is_none());
+    assert!(resolver.find("example.com").is_none());
+    assert_eq!(
+        resolver.domains(),
+        ["*.apps.example.com", "shop.example.com"]
+    );
+    let config = resolver.server_config().unwrap();
+    assert_eq!(
+        config.alpn_protocols,
+        [b"h2".to_vec(), b"http/1.1".to_vec()]
+    );
+    resolver.remove("shop.example.com");
+    assert!(resolver.find("shop.example.com").is_none());
+}
+
+#[tokio::test]
+async fn ensure_issues_once_then_keeps() {
+    let dir = tempfile::tempdir().unwrap();
+    let issuer = counting(90 * DAY);
+    let certificates = Certificates::new(CertificateStore::new(dir.path()), issuer.clone());
+    let first = certificates.ensure("shop.example.com").await.unwrap();
+    let again = certificates.ensure("shop.example.com").await.unwrap();
+    assert_eq!(first, again);
+    assert_eq!(issuer.issued.load(Ordering::Relaxed), 1);
+    assert!(certificates.resolver().find("shop.example.com").is_some());
+
+    // A restart serves what was kept, without issuing.
+    let restarted = Certificates::new(CertificateStore::new(dir.path()), issuer.clone());
+    assert_eq!(restarted.load_all().unwrap(), 1);
+    assert!(restarted.resolver().find("shop.example.com").is_some());
+    assert_eq!(issuer.issued.load(Ordering::Relaxed), 1);
+    assert!(certificates.ensure("not a domain").await.is_err());
+}
+
+#[tokio::test]
+async fn certificates_are_renewed_before_they_expire() {
+    let dir = tempfile::tempdir().unwrap();
+    // Valid 10 days, renewed 30 days before: always due.
+    let issuer = counting(10 * DAY);
+    let certificates = Certificates::new(CertificateStore::new(dir.path()), issuer.clone());
+    certificates.ensure("a.example.com").await.unwrap();
+    certificates.ensure("b.example.com").await.unwrap();
+    assert_eq!(issuer.issued.load(Ordering::Relaxed), 2);
+    let before = certificates.resolver().find("a.example.com").unwrap();
+
+    let renewal = certificates.renew_due().await.unwrap();
+    assert_eq!(renewal.renewed, ["a.example.com", "b.example.com"]);
+    assert_eq!(issuer.issued.load(Ordering::Relaxed), 4);
+    let after = certificates.resolver().find("a.example.com").unwrap();
+    assert!(!Arc::ptr_eq(&before, &after), "the new one serves");
+
+    // The authority is down: the current certificates keep serving.
+    issuer.fail.store(true, Ordering::Relaxed);
+    let renewal = certificates.renew_due().await.unwrap();
+    assert!(renewal.renewed.is_empty());
+    assert_eq!(renewal.failed.len(), 2);
+    assert!(renewal.failed[0].1.contains("down"));
+    assert!(Arc::ptr_eq(
+        &after,
+        &certificates.resolver().find("a.example.com").unwrap()
+    ));
+
+    // Renewed 5 days before instead: nothing is due.
+    issuer.fail.store(false, Ordering::Relaxed);
+    let patient = certificates.clone().renewing_before(5 * DAY);
+    assert_eq!(patient.renew_due().await.unwrap(), Renewal::default());
+
+    certificates.remove("a.example.com").unwrap();
+    assert!(certificates.resolver().find("a.example.com").is_none());
+}
+
+#[tokio::test]
+async fn the_acme_issuer_says_when_the_authority_cannot_be_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let issuer = AcmeIssuer::new(
+        "http://127.0.0.1:9/directory",
+        Some("admin@example.com".into()),
+        dir.path().join("account.json"),
+    )
+    .with_timeout(Duration::from_secs(2));
+    let error = issuer
+        .issue("shop.example.com", &Challenges::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unavailable, "{error}");
+    assert!(!dir.path().join("account.json").exists());
+    let wildcard = issuer
+        .issue("*.example.com", &Challenges::default())
+        .await
+        .unwrap_err();
+    assert_eq!(wildcard.kind(), ErrorKind::InvalidInput);
+    // A damaged account file is said so.
+    std::fs::write(dir.path().join("account.json"), "{").unwrap();
+    let error = issuer
+        .issue("shop.example.com", &Challenges::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Config);
+}
+
+#[test]
+fn challenges_are_answered_while_under_way() {
+    let challenges = Challenges::default();
+    challenges.put("token", "token.thumbprint");
+    assert_eq!(
+        challenges.answer("token").as_deref(),
+        Some("token.thumbprint")
+    );
+    challenges.remove("token");
+    assert!(challenges.answer("token").is_none());
+}

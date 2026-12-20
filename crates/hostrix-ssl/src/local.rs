@@ -1,0 +1,89 @@
+//! A local certificate authority: for tests, development, and servers
+//! with no public domain (their clients trust its root once).
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, KeyUsagePurpose,
+};
+
+use crate::{Challenges, Issued, Issuer};
+
+/// Issues certificates signed by its own root.
+pub struct LocalIssuer {
+    params: CertificateParams,
+    key: KeyPair,
+    root_pem: String,
+    validity: Duration,
+    not_before_offset: Duration,
+}
+
+impl std::fmt::Debug for LocalIssuer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalIssuer")
+            .field("validity", &self.validity)
+            .finish_non_exhaustive()
+    }
+}
+
+fn failed(error: rcgen::Error) -> HostrixError {
+    HostrixError::other(format!("the local authority failed: {error}"))
+}
+
+impl LocalIssuer {
+    /// A new authority, issuing certificates valid for 90 days.
+    pub fn new() -> HostrixResult<Self> {
+        let mut params = CertificateParams::new(Vec::<String>::new()).map_err(failed)?;
+        let mut name = DistinguishedName::new();
+        name.push(DnType::CommonName, "HOSTRIX local authority");
+        params.distinguished_name = name;
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let key = KeyPair::generate().map_err(failed)?;
+        let root_pem = params.self_signed(&key).map_err(failed)?.pem();
+        Ok(LocalIssuer {
+            params,
+            key,
+            root_pem,
+            validity: Duration::from_secs(90 * 24 * 3600),
+            not_before_offset: Duration::from_secs(60),
+        })
+    }
+
+    /// The same, issuing certificates valid for `validity` only.
+    pub fn valid_for(mut self, validity: Duration) -> Self {
+        self.validity = validity;
+        self
+    }
+
+    /// Its root, for the clients to trust.
+    pub fn root_pem(&self) -> &str {
+        &self.root_pem
+    }
+}
+
+#[async_trait]
+impl Issuer for LocalIssuer {
+    async fn issue(&self, domain: &str, _challenges: &Challenges) -> HostrixResult<Issued> {
+        let mut params = CertificateParams::new(vec![domain.to_owned()]).map_err(failed)?;
+        let mut name = DistinguishedName::new();
+        name.push(DnType::CommonName, domain);
+        params.distinguished_name = name;
+        let now = time::OffsetDateTime::now_utc();
+        params.not_before = now - self.not_before_offset;
+        params.not_after = now + self.validity;
+        let key = KeyPair::generate().map_err(failed)?;
+        let issuer = rcgen::Issuer::from_params(&self.params, &self.key);
+        let certificate = params.signed_by(&key, &issuer).map_err(failed)?;
+        Ok(Issued {
+            chain_pem: format!("{}{}", certificate.pem(), self.root_pem),
+            key_pem: key.serialize_pem(),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "local"
+    }
+}
