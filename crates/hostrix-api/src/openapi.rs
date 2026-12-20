@@ -233,6 +233,21 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "ReleaseSummary",
+        object(
+            &["id", "version", "build", "created_at", "current", "config", "digest"],
+            json!({
+                "id": { "type": "string" },
+                "version": { "type": "integer" },
+                "build": { "type": "string" },
+                "created_at": { "type": "string", "format": "date-time" },
+                "current": { "type": "boolean", "description": "Whether it is the release running." },
+                "config": { "type": ["object", "null"], "description": "The configuration frozen with it; null for releases made before configurations were frozen." },
+                "digest": { "type": ["string", "null"], "description": "The SHA-256 of the configuration." }
+            }),
+        ),
+    )
+    .schema(
         "ModeSwitch",
         object(
             &["override", "redeploying"],
@@ -576,6 +591,22 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The mode of the application",
             schema("AppMode"),
+        )),
+        ("GET", "/v1/apps/:id/releases") => missing(ok(
+            app_id(
+                op.summary("The releases of an application")
+                    .description(
+                        "In production, the newest first (`limit`, 50 by default, 500 at most). Each \
+                         carries its configuration as it was frozen when it was made (artifact and \
+                         digest, mode and why, port, limits, health check, variables, names of the \
+                         secrets, volumes, commit) and the SHA-256 of that configuration.",
+                    )
+                    .tag("apps")
+                    .operation_id("listReleases")
+                    .query("limit", "How many releases (1 to 500, 50 by default)", json!({ "type": "integer" })),
+            ),
+            "The releases, the newest first",
+            list_of("ReleaseSummary"),
         )),
         ("POST", "/v1/apps/:id/mode") => missing(invalid(
             app_id(

@@ -7,6 +7,9 @@
 //!   environments and domains.
 //! - `GET /v1/apps/:id/mode`: how it runs (native or container), who
 //!   decided, and why; the mode chosen in the dashboard, if any;
+//! - `GET /v1/apps/:id/releases?limit=`: its releases in production, the
+//!   newest first, the current one marked, each with its frozen
+//!   configuration and its digest;
 //! - `POST /v1/apps/:id/mode` `{mode}`: switches it to `native`,
 //!   `container` or back to the choice of HOSTRIX (`null`), and deploys
 //!   the running commit again in that mode, keeping its configuration;
@@ -398,6 +401,21 @@ async fn switch_mode(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
+async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::ReleaseView>>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let stores = &state(&req).stores;
+    let environment = stores.environments().production(app.id).await?;
+    let limit = req
+        .query("limit")
+        .and_then(|l| l.parse::<u64>().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    Ok(Json(
+        hostrix_release::history(stores, environment.id, limit).await?,
+    ))
+}
+
 /// Adds the routes of the applications.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps", list_apps)
@@ -412,6 +430,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("DELETE", "/v1/apps/:id"));
     app.get("/v1/apps/:id/mode", get_mode)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/mode"));
+    app.get("/v1/apps/:id/releases", list_releases)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/releases"));
     app.post("/v1/apps/:id/mode", switch_mode)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/mode"));
 }

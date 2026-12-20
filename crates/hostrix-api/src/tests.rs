@@ -1952,3 +1952,76 @@ async fn switching_the_mode_asks_for_a_redeployment() {
         "back to the choice of HOSTRIX"
     );
 }
+
+#[tokio::test]
+async fn the_releases_of_an_application_are_listed() {
+    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let environment = stores.environments().production(app_id).await.unwrap();
+    for n in 1..=2 {
+        let build = stores
+            .builds()
+            .create(app_id, &n.to_string().repeat(40))
+            .await
+            .unwrap();
+        stores.builds().start(build.id).await.unwrap();
+        let artifact = Artifact {
+            build: build.id,
+            location: "hostrix/shop:1".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Container,
+            start_command: None,
+        };
+        stores
+            .builds()
+            .finish(build.id, Ok(&artifact))
+            .await
+            .unwrap();
+        let release = stores
+            .releases()
+            .create(environment.id, build.id, &serde_json::json!({}))
+            .await
+            .unwrap();
+        stores
+            .environments()
+            .set_current_release(environment.id, release.id)
+            .await
+            .unwrap();
+    }
+    let res = client
+        .get("/v1/apps/shop/releases?limit=10")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let list: Value = res.json();
+    assert_eq!(list[0]["version"], 2);
+    assert_eq!(list[0]["current"], true);
+    assert_eq!(list[1]["current"], false);
+    assert_eq!(
+        list[1]["config"],
+        Value::Null,
+        "no frozen configuration in these"
+    );
+    assert_eq!(client.get("/v1/apps/shop/releases").await.status(), 401);
+}

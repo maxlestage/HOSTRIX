@@ -2084,6 +2084,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-github",
  "hostrix-permissions",
+ "hostrix-release",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -2274,6 +2275,7 @@ dependencies = [
  "hostrix-manifest",
  "hostrix-native",
  "hostrix-process",
+ "hostrix-release",
  "hostrix-repository",
  "hostrix-runtime",
  "hostrix-webhooks",
@@ -2455,6 +2457,14 @@ name = "hostrix-release"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "hostrix-database",
+ "hostrix-detector",
+ "hostrix-manifest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
