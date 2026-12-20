@@ -30,6 +30,7 @@ hostrix-dependency = { workspace = true }
 hostrix-deploy = { workspace = true }
 hostrix-domains = { workspace = true }
 hostrix-native = { workspace = true }
+hostrix-network = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-scheduler = { workspace = true }

@@ -96,6 +96,8 @@ pub struct ContainerSpec {
     /// Drops every capability, forbids gaining privileges, and reaps
     /// zombies with an init.
     pub hardened: bool,
+    /// Names added to its hosts file (`host.docker.internal:host-gateway`).
+    pub extra_hosts: Vec<String>,
 }
 
 /// What the engine says about a container.
@@ -324,6 +326,7 @@ impl ContainerEngine for DockerEngine {
                         .map(|(name, path)| format!("{name}:{path}"))
                         .collect()
                 }),
+                extra_hosts: (!spec.extra_hosts.is_empty()).then(|| spec.extra_hosts.clone()),
                 cap_drop: spec.hardened.then(|| vec!["ALL".to_owned()]),
                 security_opt: spec
                     .hardened
@@ -796,6 +799,8 @@ impl Runtime for ContainerRuntime {
                 .map(|v| (volume_name(spec.app, &v.name), v.path.clone()))
                 .collect(),
             hardened: true,
+            // The server, for the service ports of the other applications.
+            extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],
         };
         let id = self.engine.create(&container).await?;
         self.ids

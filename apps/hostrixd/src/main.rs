@@ -385,6 +385,18 @@ fn deployer(
         secrets: Some(secrets),
         supervisor: Some(supervisor),
         auto_rollback: config.deployments.auto_rollback,
+        network: Some(hostrix_network::Network::new(
+            hostrix_network::ServicePorts::open(
+                &paths.data_dir.join("network/services.json"),
+                config.network.service_port_start..=config.network.service_port_end,
+            )?,
+            config
+                .network
+                .listen
+                .iter()
+                .filter_map(|a| a.parse().ok())
+                .collect(),
+        )),
     })
 }
 
