@@ -973,6 +973,60 @@ impl Deployer {
         }
     }
 
+    /// The routes of `app` follow its domains: the instances of its current
+    /// release serve each domain of its production (HTTPS forced where a
+    /// certificate is active), and a domain removed is no longer routed.
+    /// Answers how many routes are set.
+    pub async fn reroute(&self, app: AppId) -> HostrixResult<usize> {
+        let Some(proxy) = &self.proxy else {
+            return Ok(0);
+        };
+        let environment = self.stores.environments().production(app).await?;
+        let domains: Vec<(String, bool)> = self
+            .stores
+            .domains()
+            .of_app(app)
+            .await?
+            .into_iter()
+            .filter(|d| d.environment == environment.id)
+            .map(|d| {
+                (
+                    d.hostname,
+                    d.tls == hostrix_database::models::TlsStatus::Active,
+                )
+            })
+            .collect();
+        for route in proxy.routes().await? {
+            if route.app == app && !domains.iter().any(|(d, _)| *d == route.domain) {
+                proxy.remove_route(&route.domain).await?;
+            }
+        }
+        let upstreams: Vec<String> = self
+            .instances
+            .of_app(app)
+            .into_iter()
+            .filter(|i| {
+                i.status.state == hostrix_core::model::InstanceState::Running
+                    && Some(i.release) == environment.current_release
+            })
+            .map(|i| format!("127.0.0.1:{}", i.port))
+            .collect();
+        if upstreams.is_empty() {
+            return Ok(0);
+        }
+        for (domain, secure) in &domains {
+            proxy
+                .set_route(Route {
+                    domain: domain.clone(),
+                    app,
+                    upstreams: upstreams.clone(),
+                    force_https: *secure,
+                })
+                .await?;
+        }
+        Ok(domains.len())
+    }
+
     fn alert(&self, app: AppId, severity: Severity, message: String) {
         self.publish(app, EventKind::Alert { severity, message });
     }
@@ -1188,10 +1242,17 @@ impl Deployer {
                 .kind("git_pushed")
                 .kind("mode_switch_requested")
                 .kind("rollback_requested")
-                .kind("crash_loop"),
+                .kind("crash_loop")
+                .kind("domain_changed"),
         );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
+                if let (Some(app), EventKind::DomainChanged { .. }) = (event.app, &event.kind) {
+                    if let Err(error) = self.reroute(app).await {
+                        tracing::warn!(%app, %error, "the routes did not follow the domains");
+                    }
+                    continue;
+                }
                 if let (Some(app), EventKind::CrashLoop { instance, .. }) = (event.app, &event.kind)
                 {
                     // Not in the way of the next events.

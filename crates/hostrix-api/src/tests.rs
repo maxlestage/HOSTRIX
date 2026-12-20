@@ -2239,3 +2239,124 @@ async fn secrets_go_in_and_never_come_out() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn domains_are_added_verified_and_removed() {
+    use hostrix_events::Filter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let dns = hostrix_domains::MemoryResolver::new();
+    let mut state = ApiState::new(stores.clone());
+    state.domains = Some(
+        hostrix_domains::Domains::new(
+            stores.clone(),
+            dns.clone(),
+            vec!["203.0.113.7".parse().unwrap()],
+            Some("apps.example.com"),
+        )
+        .unwrap(),
+    );
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let bus = Arc::clone(&state.events);
+    let client = TestClient::new(app(state));
+
+    // A new application gets its sub-domain, verified.
+    let res = client
+        .post("/v1/apps")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "name": "shop" }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    let listed: Value = client
+        .get("/v1/apps/shop/domains")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(listed[0]["hostname"], "shop.apps.example.com");
+    assert_eq!(listed[0]["verified"], true);
+
+    // A custom domain not pointing here yet: kept, with what to do.
+    let res = client
+        .post("/v1/apps/shop/domains")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "hostname": "Shop.com" }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    let added: Value = res.json();
+    assert_eq!(added["domain"]["hostname"], "shop.com");
+    assert_eq!(added["domain"]["verified"], false);
+    assert!(
+        added["verification"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("A 203.0.113.7")
+    );
+
+    // Pointed here: verified, and the routes are told.
+    dns.set("shop.com", &["203.0.113.7"]);
+    let res = client
+        .post("/v1/apps/shop/domains/shop.com/verify")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let checked: Value = res.json();
+    assert_eq!(checked["domain"]["verified"], true);
+    assert_eq!(checked["verification"]["found"][0], "203.0.113.7");
+    let changes = bus.history(&Filter::all().kind("domain_changed"));
+    assert!(changes.iter().any(|e| matches!(
+        &e.kind,
+        EventKind::DomainChanged { domain, verified: true } if domain == "shop.com"
+    )));
+
+    // Reserved, used, invalid.
+    for (hostname, status) in [
+        ("other.apps.example.com", 409),
+        ("shop.com", 409),
+        ("not a domain", 400),
+    ] {
+        let res = client
+            .post("/v1/apps/shop/domains")
+            .header("authorization", &token)
+            .json(&serde_json::json!({ "hostname": hostname }))
+            .await;
+        assert_eq!(res.status(), status, "{hostname}: {}", res.text());
+    }
+
+    let res = client
+        .delete("/v1/apps/shop/domains/shop.com")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 204);
+    let res = client
+        .delete("/v1/apps/shop/domains/shop.com")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 404);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    for action in ["domain.add", "domain.verify", "domain.remove"] {
+        assert!(log.iter().any(|e| e.action == action), "{action}");
+    }
+
+    // A server that manages no domains says so.
+    let res = TestClient::new(app(ApiState::new(stores.clone())))
+        .post("/v1/apps/shop/domains")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "hostname": "x.com" }))
+        .await;
+    assert_eq!(res.status(), 503);
+}

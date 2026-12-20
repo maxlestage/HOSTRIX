@@ -28,6 +28,7 @@ hostrix-buildpacks = { workspace = true }
 hostrix-container = { workspace = true }
 hostrix-dependency = { workspace = true }
 hostrix-deploy = { workspace = true }
+hostrix-domains = { workspace = true }
 hostrix-native = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-runtime = { workspace = true }

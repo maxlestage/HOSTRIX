@@ -82,7 +82,7 @@ impl From<&Environment> for EnvironmentView {
 }
 
 #[derive(Debug, Serialize)]
-struct DomainView {
+pub(crate) struct DomainView {
     id: DomainId,
     hostname: String,
     environment: EnvironmentId,
@@ -165,6 +165,12 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
     }
     new.created_by = Some(who.user.id);
     let app = state(&req).stores.apps().create(new).await?;
+    // Its sub-domain under the base domain, routed from its first release.
+    if let Some(domains) = &state(&req).domains
+        && let Err(error) = domains.add_automatic(app.id).await
+    {
+        tracing::warn!(app = %app.name, %error, "no automatic sub-domain");
+    }
     let state = state(&req);
     state.events.publish(Event::new(
         state.stores.clock().as_ref(),

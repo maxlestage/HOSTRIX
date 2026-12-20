@@ -63,6 +63,7 @@ pub const VERSION_HEADER: &str = "hostrix-api-version";
 
 pub mod apps;
 pub mod auth;
+pub mod domains;
 pub mod events;
 pub mod github;
 pub mod openapi;
@@ -157,6 +158,26 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/domains",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/domains",
+        Access::Needs(Permission::ManageDomains),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/domains/:hostname/verify",
+        Access::Needs(Permission::ManageDomains),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/domains/:hostname",
+        Access::Needs(Permission::ManageDomains),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/secrets",
         Access::Needs(Permission::ViewApps),
     ),
@@ -237,6 +258,8 @@ pub struct ApiState {
     pub webhook_secret: Option<Secret<String>>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<hostrix_secrets::Vault>,
+    /// The domains: verified by DNS, automatic sub-domains.
+    pub domains: Option<hostrix_domains::Domains>,
 }
 
 impl ApiState {
@@ -256,6 +279,7 @@ impl ApiState {
             github: None,
             webhook_secret: None,
             secrets: None,
+            domains: None,
         }
     }
 }
@@ -479,6 +503,7 @@ pub fn app(state: ApiState) -> App {
     users::routes(&mut app);
     apps::routes(&mut app);
     secrets::routes(&mut app);
+    domains::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);

@@ -248,6 +248,29 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "DomainVerification",
+        object(
+            &["hostname", "verified", "expected", "found", "hint"],
+            json!({
+                "hostname": { "type": "string" },
+                "verified": { "type": "boolean", "description": "Whether every address it resolves to is the server's." },
+                "expected": { "type": "array", "items": { "type": "string" }, "description": "The addresses of the server." },
+                "found": { "type": "array", "items": { "type": "string" }, "description": "The addresses it resolves to." },
+                "hint": { "type": ["string", "null"], "description": "The record to set, when it is not verified." }
+            }),
+        ),
+    )
+    .schema(
+        "DomainChecked",
+        object(
+            &["domain", "verification"],
+            json!({
+                "domain": schema("Domain"),
+                "verification": { "oneOf": [schema("DomainVerification"), { "type": "null" }], "description": "Null when the addresses of the server are unknown." }
+            }),
+        ),
+    )
+    .schema(
         "SecretInfo",
         object(
             &["name", "version", "updated_at", "updated_by", "versions"],
@@ -373,6 +396,7 @@ pub fn spec() -> OpenApi {
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
             .tag("apps", "Applications")
+            .tag("domains", "Domains, DNS verification and sub-domains")
             .tag("secrets", "Encrypted secrets of the applications")
             .tag("events", "Live events")
             .tag("webhooks", "Deliveries of GitHub")
@@ -437,6 +461,13 @@ fn describe(method: &str, path: &str) -> Operation {
         op.response_json(400, "The body or the query is not valid", schema("Problem"))
     };
     let missing = |op: Operation| op.response_json(404, "Not found", schema("Problem"));
+    let hostname = |op: Operation| {
+        op.path_param(
+            "hostname",
+            "The domain, like `shop.com`",
+            json!({ "type": "string" }),
+        )
+    };
     let secret_name = |op: Operation| {
         op.path_param(
             "name",
@@ -668,6 +699,64 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(409, "Nothing to go back to, or the release cannot run again", schema("Problem")),
             ),
         )),
+        ("GET", "/v1/apps/:id/domains") => missing(ok(
+            app_id(
+                op.summary("The domains of an application")
+                    .description(
+                        "Its custom domains and its automatic sub-domain, each with its DNS \
+                         verification and the state of its certificate.",
+                    )
+                    .tag("domains")
+                    .operation_id("listDomains"),
+            ),
+            "The domains",
+            list_of("Domain"),
+        )),
+        ("POST", "/v1/apps/:id/domains") => missing(invalid(
+            app_id(
+                op.summary("Adds a custom domain")
+                    .description(
+                        "To the production of the application. Its DNS is checked at once: verified \
+                         when every address it resolves to is the server's. A domain not pointing here \
+                         yet is kept; `verification.hint` says which record to set, then verify it \
+                         again. A verified domain is routed and gets its certificate. The names under \
+                         the base domain are reserved to the applications they name (409), as is a \
+                         domain already used.",
+                    )
+                    .tag("domains")
+                    .operation_id("addDomain")
+                    .body(body(&["hostname"], json!({
+                        "hostname": { "type": "string", "description": "Like `shop.com` or `www.shop.com`." }
+                    })))
+                    .response_json(201, "Added, with its verification", schema("DomainChecked"))
+                    .response_json(409, "Used already, or reserved", schema("Problem"))
+                    .response_json(503, "The server manages no domains", schema("Problem")),
+            ),
+        )),
+        ("POST", "/v1/apps/:id/domains/:hostname/verify") => missing(
+            hostname(app_id(
+                op.summary("Checks the DNS of a domain again")
+                    .description(
+                        "Verified when every address it resolves to is the server's; a domain that \
+                         no longer points here loses its verification and its certificate state.",
+                    )
+                    .tag("domains")
+                    .operation_id("verifyDomain")
+                    .response_json(400, "The addresses of the server are unknown", schema("Problem"))
+                    .response_json(503, "The server manages no domains", schema("Problem")),
+            ))
+            .response_json(200, "Its verification", schema("DomainChecked")),
+        ),
+        ("DELETE", "/v1/apps/:id/domains/:hostname") => missing(
+            hostname(app_id(
+                op.summary("Removes a domain")
+                    .description("Its route goes with it.")
+                    .tag("domains")
+                    .operation_id("removeDomain")
+                    .response_json(503, "The server manages no domains", schema("Problem")),
+            ))
+            .response(204, "Removed"),
+        ),
         ("GET", "/v1/apps/:id/secrets") => missing(ok(
             app_id(
                 op.summary("The secrets of an application")
