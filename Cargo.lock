@@ -2190,9 +2190,12 @@ dependencies = [
  "bollard",
  "futures-util",
  "hostrix-core",
+ "hostrix-dependency",
+ "hostrix-manifest",
  "hostrix-runtime",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "tokio",
 ]
