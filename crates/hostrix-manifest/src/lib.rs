@@ -40,6 +40,9 @@
 //!
 //! Unknown keys are errors (a typo must not be silently ignored), and every
 //! problem is reported at once, with where it is.
+//!
+//! [`plan::plan`] puts the manifest and the detection together into the
+//! final [`Plan`]: how the application is built, started and checked.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
@@ -47,6 +50,10 @@ use std::path::{Component, Path};
 use hostrix_core::model::{ExecutionMode, Stack};
 use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
+
+pub mod plan;
+
+pub use plan::{Origin, Plan, plan_for};
 
 /// The name of the file, at the root of the repository.
 pub const FILE_NAME: &str = "hostrix.toml";

@@ -10,6 +10,7 @@ description = "HOSTRIX manifest: the hostrix.toml of an application, read from i
 
 [dependencies]
 hostrix-core = { workspace = true }
+hostrix-detector = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
 

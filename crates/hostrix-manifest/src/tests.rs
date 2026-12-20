@@ -163,3 +163,199 @@ fn a_manifest_round_trips() {
     let text = toml::to_string(&manifest).unwrap();
     assert_eq!(Manifest::parse(&text).unwrap(), manifest);
 }
+
+mod plan {
+    use hostrix_core::model::HealthCheck;
+
+    use super::*;
+    use crate::plan::{DEFAULT_GRACE_SECS, plan};
+
+    fn checkout(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        dir
+    }
+
+    const AXUM: (&str, &str) = (
+        "Cargo.toml",
+        "[package]\nname = \"api\"\n[dependencies]\naxum = \"0.8\"\n",
+    );
+    const MAIN: (&str, &str) = ("src/main.rs", "fn main() {}\n");
+
+    #[test]
+    fn detection_alone_makes_a_plan() {
+        let dir = checkout(&[AXUM, MAIN, ("Cargo.lock", "")]);
+        let plan = plan_for(dir.path()).unwrap();
+        assert_eq!(plan.stack, Stack::Rust);
+        assert_eq!(plan.framework.as_deref(), Some("axum"));
+        assert_eq!(plan.mode, ExecutionMode::Native);
+        assert_eq!(plan.root, ".");
+        assert_eq!(
+            plan.build.as_deref(),
+            Some("cargo build --release --locked --bin api")
+        );
+        assert_eq!(plan.run.as_deref(), Some("./target/release/api"));
+        assert!(!plan.serve_static);
+        assert_eq!(plan.port, None, "HOSTRIX chooses the port");
+        assert_eq!(plan.instances, 1);
+        let health = plan.health.as_ref().unwrap();
+        assert_eq!(health.check, HealthCheck::Tcp);
+        assert_eq!(health.grace_secs, DEFAULT_GRACE_SECS);
+        assert_eq!(plan.origins["run"], Origin::Detected);
+        assert_eq!(plan.origins["health"], Origin::Default);
+        assert_eq!(plan.confidence, 95);
+        assert!(plan.warnings[0].contains("health.path"));
+        let text = plan.explain();
+        for expected in [
+            "Rust (axum), 95 % sure.",
+            "Runs as a native process (default).",
+            "Start: ./target/release/api (detected).",
+            "Port: chosen by HOSTRIX, given in $PORT.",
+            "Health: the port opens, every 10 s (default).",
+        ] {
+            assert!(text.contains(expected), "{expected} in:\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_manifest_overrides_the_detection() {
+        let dir = checkout(&[
+            AXUM,
+            MAIN,
+            (
+                "hostrix.toml",
+                "[run]\ncommand = \"./target/release/api --serve\"\nport = 8080\ninstances = 3\nmemory_mib = 256\n\
+                 [health]\npath = \"/ready\"\ninterval_secs = 2\n\
+                 [deploy]\nbranch = \"prod\"\nauto = false\n[env]\nRUST_LOG = \"debug\"\n",
+            ),
+        ]);
+        let plan = plan_for(dir.path()).unwrap();
+        assert_eq!(plan.run.as_deref(), Some("./target/release/api --serve"));
+        assert_eq!(plan.origins["run"], Origin::Manifest);
+        assert_eq!(
+            plan.build.as_deref(),
+            Some("cargo build --release --bin api")
+        );
+        assert_eq!(plan.origins["build"], Origin::Detected);
+        assert_eq!(plan.port, Some(8080));
+        assert_eq!(plan.instances, 3);
+        assert_eq!(plan.run_limits.memory_mib, Some(256));
+        let health = plan.health.unwrap();
+        assert_eq!(
+            health.check,
+            HealthCheck::Http {
+                path: "/ready".into()
+            }
+        );
+        assert_eq!(health.timeout_secs, 2, "never longer than the interval");
+        assert_eq!(plan.deploy_branch.as_deref(), Some("prod"));
+        assert_eq!(plan.auto_deploy, Some(false));
+        assert_eq!(plan.env["RUST_LOG"], "debug");
+        assert!(plan.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_fully_described_application_is_certain() {
+        let dir = checkout(&[(
+            "hostrix.toml",
+            "[app]\nstack = \"go\"\n[build]\ncommand = \"make\"\n[run]\ncommand = \"./server\"\n",
+        )]);
+        let plan = plan_for(dir.path()).unwrap();
+        assert_eq!(plan.stack, Stack::Go);
+        assert_eq!(plan.confidence, 100);
+        assert_eq!(plan.origins["stack"], Origin::Manifest);
+    }
+
+    #[test]
+    fn static_sites_and_containers() {
+        let dir = checkout(&[(
+            "package.json",
+            r#"{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7"}}"#,
+        )]);
+        let plan = plan_for(dir.path()).unwrap();
+        assert!(plan.serve_static);
+        assert_eq!(plan.run, None);
+        assert_eq!(plan.output.as_deref(), Some("dist"));
+        assert_eq!(plan.health, None);
+        assert!(
+            plan.explain()
+                .contains("Serves the files of dist/ as they are.")
+        );
+
+        let dir = checkout(&[(
+            "Dockerfile",
+            "FROM nginx\nEXPOSE 80\nHEALTHCHECK CMD wget -qO- http://localhost/up\n",
+        )]);
+        let plan = plan_for(dir.path()).unwrap();
+        assert_eq!(plan.mode, ExecutionMode::Container);
+        assert_eq!(plan.origins["mode"], Origin::Detected);
+        assert_eq!(plan.port, Some(80));
+        assert_eq!(
+            plan.health.unwrap().check,
+            HealthCheck::Http { path: "/up".into() }
+        );
+    }
+
+    #[test]
+    fn the_manifest_can_choose_the_stack_and_the_project() {
+        let dir = checkout(&[
+            ("api/Cargo.toml", AXUM.1),
+            ("api/src/main.rs", MAIN.1),
+            (
+                "web/package.json",
+                r#"{"scripts":{"start":"node server.js"}}"#,
+            ),
+            ("Dockerfile", "FROM scratch\n"),
+        ]);
+        let manifest = Manifest::parse("[app]\nroot = \"web\"\n").unwrap();
+        let analysis = hostrix_detector::analyze(dir.path(), Some("web")).unwrap();
+        let chosen = plan(Some(&manifest), &analysis).unwrap();
+        assert_eq!(chosen.stack, Stack::Node);
+        assert_eq!(chosen.root, "web");
+        assert_eq!(chosen.origins["root"], Origin::Manifest);
+        assert_eq!(chosen.run.as_deref(), Some("npm run start"));
+
+        let manifest = Manifest::parse("[app]\nstack = \"docker\"\n").unwrap();
+        let analysis = hostrix_detector::analyze(dir.path(), None).unwrap();
+        let chosen = plan(Some(&manifest), &analysis).unwrap();
+        assert_eq!(chosen.stack, Stack::Docker);
+        assert_eq!(chosen.mode, ExecutionMode::Container);
+    }
+
+    #[test]
+    fn what_cannot_be_started_is_refused_with_the_reason() {
+        let dir = checkout(&[("README.md", "")]);
+        let error = plan_for(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("nothing was recognized"), "{error}");
+
+        let dir = checkout(&[
+            ("Cargo.toml", "[package]\nname = \"lib\"\n"),
+            ("src/lib.rs", ""),
+        ]);
+        let error = plan_for(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("run.command"), "{error}");
+        assert!(error.contains("library"), "{error}");
+
+        let dir = checkout(&[
+            ("Cargo.toml", "[package]\nname = \"lib\"\n"),
+            ("src/lib.rs", ""),
+            ("hostrix.toml", "[run]\ncommand = \"./serve.sh\"\n"),
+        ]);
+        assert_eq!(
+            plan_for(dir.path()).unwrap().run.as_deref(),
+            Some("./serve.sh")
+        );
+    }
+
+    #[test]
+    fn hostrix_plans_its_own_deployment() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let plan = plan_for(&repo).unwrap();
+        assert_eq!(plan.run.as_deref(), Some("./target/release/hostrixd"));
+        assert_eq!(plan.root, ".");
+    }
+}

@@ -2225,6 +2225,7 @@ name = "hostrix-manifest"
 version = "0.1.0"
 dependencies = [
  "hostrix-core",
+ "hostrix-detector",
  "serde",
  "tempfile",
  "toml",
