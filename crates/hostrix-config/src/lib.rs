@@ -188,6 +188,14 @@ pub struct ProxySettings {
     pub app_port_start: u16,
     /// The last port given to the applications.
     pub app_port_end: u16,
+    /// The largest request body, in mebibytes.
+    pub max_body_mib: u32,
+    /// How many client connections at once.
+    pub max_connections: u32,
+    /// How long a client has to send the headers of a request, in seconds.
+    pub header_timeout_secs: u32,
+    /// How long an instance has to answer, in seconds.
+    pub upstream_timeout_secs: u32,
 }
 
 impl Default for ProxySettings {
@@ -198,6 +206,10 @@ impl Default for ProxySettings {
             acme_email: None,
             app_port_start: 41000,
             app_port_end: 41999,
+            max_body_mib: 100,
+            max_connections: 10_000,
+            header_timeout_secs: 10,
+            upstream_timeout_secs: 60,
         }
     }
 }
@@ -435,6 +447,17 @@ impl HostrixConfig {
             out.push(format!(
                 "proxy.acme_email is not an e-mail address (`{email}`)"
             ));
+        }
+        let p = &self.proxy;
+        for (name, value) in [
+            ("proxy.max_body_mib", p.max_body_mib),
+            ("proxy.max_connections", p.max_connections),
+            ("proxy.header_timeout_secs", p.header_timeout_secs),
+            ("proxy.upstream_timeout_secs", p.upstream_timeout_secs),
+        ] {
+            if value == 0 {
+                out.push(format!("{name} must be at least 1"));
+            }
         }
         let n = &self.network;
         if n.service_port_start > n.service_port_end {

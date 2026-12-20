@@ -6,10 +6,23 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-proxy-ha: High-availability proxy failover"
+description = "HOSTRIX proxy that keeps serving while it changes: hot reload of its configuration, process replaced on a shared port"
 
 [dependencies]
+hostrix-config = { workspace = true }
 hostrix-core = { workspace = true }
+hostrix-proxy = { workspace = true }
+hostrix-ssl = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true
