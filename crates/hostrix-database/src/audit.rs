@@ -4,7 +4,8 @@
 //! module offers no way to change or remove one. An entry changed or removed
 //! behind HOSTRIX's back breaks the chain, and [`AuditLog::verify`] says
 //! where. Entries removed from the end are found by comparing with a head
-//! kept elsewhere ([`AuditLog::head`], written in each backup and in the logs).
+//! kept elsewhere ([`AuditLog::head`]: `hostrixd` writes it next to the
+//! backups at each stop, and checks the log against it at each start).
 //!
 //! ```
 //! # #[tokio::main(flavor = "current_thread")]

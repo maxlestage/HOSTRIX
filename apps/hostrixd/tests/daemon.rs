@@ -141,4 +141,65 @@ fn starts_then_stops_cleanly_on_sigterm() {
         rest.last().is_some_and(|l| l.contains("hostrixd stopped")),
         "{rest:?}"
     );
+    assert!(
+        rest.iter().any(|l| l.contains("database backed up")),
+        "{rest:?}"
+    );
+    let head = std::fs::read_to_string(dir.path().join("backups/audit-head.json")).unwrap();
+    assert!(
+        head.contains("\"seq\": 2"),
+        "start and stop are audited: {head}"
+    );
+
+    // The disk of the database is lost: the backup is restored, once.
+    let backup = dir.path().join("backups/database");
+    std::fs::remove_dir_all(dir.path().join("db")).unwrap();
+    let restore = || {
+        hostrixd()
+            .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
+            .arg("--restore")
+            .arg(&backup)
+            .output()
+            .unwrap()
+    };
+    let out = restore();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        std::fs::read_dir(dir.path().join("db"))
+            .unwrap()
+            .next()
+            .is_some()
+    );
+    let again = restore();
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stdout).contains("is not empty"));
+
+    // And the next start finds the audit log whole, up to the head kept.
+    let mut child = hostrixd()
+        .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
+        .env("HOSTRIX_LOG__FORMAT", "json")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut seen = Vec::new();
+    for line in lines.map_while(Result::ok) {
+        let ready = line.contains("hostrixd is ready");
+        seen.push(line);
+        if ready || seen.len() > 20 {
+            break;
+        }
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(
+        seen.iter()
+            .any(|l| l.contains("audit log intact") && l.contains("\"entries\":2")),
+        "{seen:?}"
+    );
 }
