@@ -377,3 +377,158 @@ async fn old_sessions_are_purged() {
     assert_eq!(purged, 1);
     assert!(auth.authenticate(fresh.token.expose()).await.is_ok());
 }
+
+/// The code an authenticator app shows now for `secret`.
+fn app_code(auth: &Auth, secret: &str) -> String {
+    let key = totp::base32_decode(secret).unwrap();
+    let step = totp::step_of(auth.stores().now().timestamp());
+    format!("{:06}", totp::code_at(&key, step))
+}
+
+#[tokio::test]
+async fn two_factor_authentication_guards_the_sign_in() {
+    let (_dir, clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let setup = auth.begin_totp(owner.id).await.unwrap();
+    let secret = setup.secret.expose().clone();
+    assert!(
+        setup
+            .uri
+            .expose()
+            .starts_with("otpauth://totp/HOSTRIX:max@example.com?secret=")
+    );
+
+    // A wrong first code does not turn it on.
+    let wrong = auth.enable_totp(owner.id, &secret, "000000").await;
+    assert_eq!(wrong.unwrap_err().kind(), ErrorKind::InvalidInput);
+    assert!(
+        auth.sign_in(SignIn::new("max@example.com", PASSWORD))
+            .await
+            .is_ok()
+    );
+
+    let codes = auth
+        .enable_totp(owner.id, &secret, &app_code(&auth, &secret))
+        .await
+        .unwrap();
+    assert_eq!(codes.len(), RECOVERY_CODES);
+    assert!(
+        codes
+            .iter()
+            .all(|c| c.len() == 11 && c.as_bytes()[5] == b'-')
+    );
+    let again = auth
+        .enable_totp(owner.id, &secret, &app_code(&auth, &secret))
+        .await;
+    assert_eq!(again.unwrap_err().kind(), ErrorKind::Conflict);
+
+    // The password alone is not enough any more.
+    let err = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), unauthenticated(TOTP_REQUIRED).to_string());
+    let err = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD).code("123456"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), unauthenticated(WRONG_CODE).to_string());
+    // A wrong password with a good code says nothing about the code.
+    clock.advance(Duration::from_secs(30));
+    let err = auth
+        .sign_in(
+            SignIn::new("max@example.com", "wrong horse battery staple")
+                .code(app_code(&auth, &secret)),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        unauthenticated(WRONG_CREDENTIALS).to_string()
+    );
+
+    // The code of the app works once.
+    clock.advance(Duration::from_secs(30));
+    let code = app_code(&auth, &secret);
+    auth.sign_in(SignIn::new("max@example.com", PASSWORD).code(code.clone()))
+        .await
+        .unwrap();
+    let replay = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD).code(code))
+        .await;
+    assert_eq!(
+        replay.unwrap_err().to_string(),
+        unauthenticated(WRONG_CODE).to_string()
+    );
+
+    // So does each recovery code, whatever its case and dash.
+    let messy = codes[0].to_uppercase().replace('-', " ");
+    auth.sign_in(SignIn::new("max@example.com", PASSWORD).code(messy))
+        .await
+        .unwrap();
+    assert!(
+        auth.sign_in(SignIn::new("max@example.com", PASSWORD).code(codes[0].clone()))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        auth.stores()
+            .recovery_codes()
+            .remaining(owner.id)
+            .await
+            .unwrap(),
+        9
+    );
+
+    // New codes replace the old ones.
+    let fresh = auth
+        .regenerate_recovery_codes(owner.id, PASSWORD)
+        .await
+        .unwrap();
+    assert!(
+        auth.sign_in(SignIn::new("max@example.com", PASSWORD).code(codes[1].clone()))
+            .await
+            .is_err()
+    );
+    auth.sign_in(SignIn::new("max@example.com", PASSWORD).code(fresh[0].clone()))
+        .await
+        .unwrap();
+
+    // Turned off with the password, the password alone works again.
+    assert!(
+        auth.disable_totp(owner.id, "not the password")
+            .await
+            .is_err()
+    );
+    auth.disable_totp(owner.id, PASSWORD).await.unwrap();
+    auth.sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    assert_eq!(
+        auth.stores()
+            .recovery_codes()
+            .remaining(owner.id)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        auth.disable_totp(owner.id, PASSWORD)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Conflict
+    );
+    let actions = actions(&auth).await;
+    for a in [
+        "user.totp_enable",
+        "user.recovery_code_used",
+        "user.recovery_codes_regenerate",
+        "user.totp_disable",
+    ] {
+        assert!(actions.iter().any(|x| x == a), "{a} in {actions:?}");
+    }
+}

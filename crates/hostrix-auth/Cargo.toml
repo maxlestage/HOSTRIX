@@ -14,6 +14,8 @@ hostrix-database = { workspace = true }
 argon2 = { workspace = true }
 getrandom = { workspace = true }
 sha2 = { workspace = true }
+hmac = { workspace = true }
+sha1 = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

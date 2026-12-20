@@ -101,6 +101,11 @@ impl Stores {
         TokenStore(self)
     }
 
+    /// The recovery codes of two-factor authentication.
+    pub fn recovery_codes(&self) -> RecoveryCodeStore<'_> {
+        RecoveryCodeStore(self)
+    }
+
     /// The audit log.
     pub fn audit(&self) -> crate::audit::AuditLog<'_> {
         crate::audit::AuditLog(self)
@@ -1101,6 +1106,72 @@ impl TokenStore<'_> {
         token.revoked_at = Some(self.0.now());
         token.update(self.0.db()).await.map_err(db_error)?;
         Ok(token)
+    }
+}
+
+// ----- recovery codes ---------------------------------------------------------------
+
+/// The recovery codes. The codes themselves are made and checked by `hostrix-auth`.
+#[derive(Debug, Clone, Copy)]
+pub struct RecoveryCodeStore<'a>(&'a Stores);
+
+impl RecoveryCodeStore<'_> {
+    /// Replaces every code of a user by these hashes (none: removes them).
+    pub async fn replace(&self, user: UserId, hashes: &[String]) -> HostrixResult<()> {
+        let now = self.0.now();
+        let hashes = hashes.to_vec();
+        self.0
+            .db()
+            .transaction(|tx| {
+                let hashes = hashes.clone();
+                Box::pin(async move {
+                    RecoveryCode::delete_many()
+                        .filter(RecoveryCode::USER.eq(user))
+                        .execute(tx)
+                        .await?;
+                    for code_hash in hashes {
+                        RecoveryCode {
+                            id: 0,
+                            user,
+                            code_hash,
+                            created_at: now,
+                            used_at: None,
+                        }
+                        .insert(tx)
+                        .await?;
+                    }
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(db_error)
+    }
+
+    /// Uses the code of this hash, if the user has it unused: `true` when it was.
+    pub async fn consume(&self, user: UserId, code_hash: &str) -> HostrixResult<bool> {
+        let found = RecoveryCode::query()
+            .filter(RecoveryCode::USER.eq(user))
+            .filter(RecoveryCode::CODE_HASH.eq(code_hash))
+            .filter(RecoveryCode::USED_AT.is_null())
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let Some(mut code) = found else {
+            return Ok(false);
+        };
+        code.used_at = Some(self.0.now());
+        code.update(self.0.db()).await.map_err(db_error)?;
+        Ok(true)
+    }
+
+    /// How many unused codes a user has left.
+    pub async fn remaining(&self, user: UserId) -> HostrixResult<u64> {
+        RecoveryCode::query()
+            .filter(RecoveryCode::USER.eq(user))
+            .filter(RecoveryCode::USED_AT.is_null())
+            .count(self.0.db())
+            .await
+            .map_err(db_error)
     }
 }
 
