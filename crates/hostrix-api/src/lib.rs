@@ -6,6 +6,7 @@
 //!
 //! - `GET /health`: whether `hostrixd` and its database answer (no version, for probes).
 //! - `GET /v1/info`: the version of HOSTRIX and of the API, and the uptime.
+//! - Accounts, sessions and API tokens: see [`auth`].
 //!
 //! The routes are versioned (`/v1/…`); a version this HOSTRIX does not serve
 //! gets a `404` that lists the versions it serves. Every error is a Problem
@@ -34,6 +35,8 @@
 
 use std::net::SocketAddr;
 
+use hostrix_auth::Auth;
+
 use hostrix_core::prelude::*;
 use hostrix_database::stores::Stores;
 use paquets::securite::{ClientIpSource, ShieldBuilder};
@@ -50,11 +53,15 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1"];
 /// The header that says which version of the API answered.
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
+pub mod auth;
+
 /// What the handlers share.
 #[derive(Debug, Clone)]
 pub struct ApiState {
     /// The data.
     pub stores: Stores,
+    /// Accounts, sessions and tokens.
+    pub auth: Auth,
     /// When `hostrixd` started.
     pub started_at: Timestamp,
     /// The address the API is reached at from outside, if known.
@@ -66,6 +73,7 @@ impl ApiState {
     pub fn new(stores: Stores) -> Self {
         let started_at = stores.now();
         Self {
+            auth: Auth::new(stores.clone()),
             stores,
             started_at,
             public_url: None,
@@ -249,6 +257,7 @@ pub fn app(state: ApiState) -> App {
     });
     app.get("/health", health);
     app.get("/v1/info", info);
+    auth::routes(&mut app);
     app.fallback(not_found);
     app
 }

@@ -91,6 +91,16 @@ impl Stores {
         UserStore(self)
     }
 
+    /// The sessions.
+    pub fn sessions(&self) -> SessionStore<'_> {
+        SessionStore(self)
+    }
+
+    /// The API tokens.
+    pub fn tokens(&self) -> TokenStore<'_> {
+        TokenStore(self)
+    }
+
     /// The audit log.
     pub fn audit(&self) -> crate::audit::AuditLog<'_> {
         crate::audit::AuditLog(self)
@@ -925,6 +935,172 @@ impl UserStore<'_> {
             .count(self.0.db())
             .await
             .map_err(db_error)
+    }
+}
+
+// ----- sessions ---------------------------------------------------------------
+
+/// The sessions. The tokens themselves are made and checked by `hostrix-auth`.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionStore<'a>(&'a Stores);
+
+impl SessionStore<'_> {
+    /// Records a new session.
+    pub async fn create(&self, session: &Session) -> HostrixResult<()> {
+        self.0.users().get(session.user).await?;
+        let mut session = session.clone();
+        session.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// The session of a token hash, revoked or not.
+    pub async fn by_hash(&self, token_hash: &str) -> HostrixResult<Option<Session>> {
+        Session::query()
+            .filter(Session::TOKEN_HASH.eq(token_hash))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// A session.
+    pub async fn get(&self, id: SessionId) -> HostrixResult<Session> {
+        Session::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("session", id))
+    }
+
+    /// The session was used: it lasts until `expires_at` now.
+    pub async fn touch(&self, id: SessionId, expires_at: DateTime<Utc>) -> HostrixResult<Session> {
+        let mut session = self.get(id).await?;
+        session.last_seen_at = self.0.now();
+        session.expires_at = expires_at;
+        session.update(self.0.db()).await.map_err(db_error)?;
+        Ok(session)
+    }
+
+    /// Ends a session. Ending it twice is not an error.
+    pub async fn revoke(&self, id: SessionId) -> HostrixResult<()> {
+        let mut session = self.get(id).await?;
+        if session.revoked_at.is_none() {
+            session.revoked_at = Some(self.0.now());
+            session.update(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(())
+    }
+
+    /// Ends every open session of a user but `keep`; returns how many.
+    pub async fn revoke_all(&self, user: UserId, keep: Option<SessionId>) -> HostrixResult<u64> {
+        let now = self.0.now();
+        let mut ended = 0;
+        for mut session in self.active(user).await? {
+            if Some(session.id) != keep {
+                session.revoked_at = Some(now);
+                session.update(self.0.db()).await.map_err(db_error)?;
+                ended += 1;
+            }
+        }
+        Ok(ended)
+    }
+
+    /// The open sessions of a user, newest first.
+    pub async fn active(&self, user: UserId) -> HostrixResult<Vec<Session>> {
+        Session::query()
+            .filter(Session::USER.eq(user))
+            .filter(Session::REVOKED_AT.is_null())
+            .filter(Session::EXPIRES_AT.gt(self.0.now()))
+            .order_by(Session::CREATED_AT.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Removes the sessions ended or expired before `before`; returns how many.
+    pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        let expired = Session::delete_many()
+            .filter(Session::EXPIRES_AT.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let revoked = Session::delete_many()
+            .filter(Session::REVOKED_AT.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(expired + revoked)
+    }
+}
+
+// ----- API tokens ---------------------------------------------------------------
+
+/// The API tokens. The tokens themselves are made and checked by `hostrix-auth`.
+#[derive(Debug, Clone, Copy)]
+pub struct TokenStore<'a>(&'a Stores);
+
+impl TokenStore<'_> {
+    /// Records a new token; its name is not empty and unique among the user's open tokens.
+    pub async fn create(&self, token: &ApiToken) -> HostrixResult<()> {
+        let name = token.name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(HostrixError::invalid(
+                "a token needs a name of 1 to 80 characters",
+            ));
+        }
+        self.0.users().get(token.user).await?;
+        if self
+            .of_user(token.user)
+            .await?
+            .iter()
+            .any(|t| t.name == name)
+        {
+            return Err(HostrixError::Conflict(format!(
+                "you already have a token named `{name}`"
+            )));
+        }
+        let mut token = token.clone();
+        token.name = name.to_string();
+        token.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// The token of a hash, revoked or not.
+    pub async fn by_hash(&self, token_hash: &str) -> HostrixResult<Option<ApiToken>> {
+        ApiToken::query()
+            .filter(ApiToken::TOKEN_HASH.eq(token_hash))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The tokens of a user not revoked, newest first (expired ones included).
+    pub async fn of_user(&self, user: UserId) -> HostrixResult<Vec<ApiToken>> {
+        ApiToken::query()
+            .filter(ApiToken::USER.eq(user))
+            .filter(ApiToken::REVOKED_AT.is_null())
+            .order_by(ApiToken::CREATED_AT.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The token was used now.
+    pub async fn touch(&self, id: ApiTokenId) -> HostrixResult<()> {
+        let mut token = ApiToken::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("API token", id))?;
+        token.last_used_at = Some(self.0.now());
+        token.update(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Revokes a token of `user` (someone else's reads as missing).
+    pub async fn revoke(&self, user: UserId, id: ApiTokenId) -> HostrixResult<ApiToken> {
+        let mut token = ApiToken::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .filter(|t| t.user == user && t.revoked_at.is_none())
+            .ok_or_else(|| missing("API token", id))?;
+        token.revoked_at = Some(self.0.now());
+        token.update(self.0.db()).await.map_err(db_error)?;
+        Ok(token)
     }
 }
 

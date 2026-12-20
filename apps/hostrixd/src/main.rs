@@ -9,6 +9,7 @@
 //! hostrixd --check-config         # says what is wrong, exits with 2 if anything is
 //! hostrixd --print-config         # the configuration in effect, secrets hidden
 //! hostrixd --restore /mnt/backup/hostrix   # restores a backup into an empty data_dir/db
+//! echo "$PASSWORD" | hostrixd --create-owner max@example.com --name Max   # the first account
 //! ```
 
 use std::path::PathBuf;
@@ -46,6 +47,13 @@ struct Cli {
     /// directory, which must be empty, then exits.
     #[arg(long, value_name = "BACKUP_DIR")]
     restore: Option<PathBuf>,
+    /// Creates the owner, the first account, then exits. The password is read
+    /// from HOSTRIX_OWNER_PASSWORD, or else from the first line of the input.
+    #[arg(long, value_name = "EMAIL")]
+    create_owner: Option<String>,
+    /// The name of the owner made by --create-owner.
+    #[arg(long, default_value = "Owner", requires = "create_owner")]
+    name: String,
 }
 
 fn main() -> ExitCode {
@@ -95,6 +103,9 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some(email) = &cli.create_owner {
+        return create_owner(&config, email, &cli.name);
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -121,6 +132,52 @@ fn init_logs(config: &HostrixConfig) {
     match config.log.format {
         LogFormat::Json => builder.json().init(),
         LogFormat::Text => builder.init(),
+    }
+}
+
+/// `--create-owner`: the first account, with a password from the environment
+/// or the input (never from the command line, which `ps` shows).
+fn create_owner(config: &HostrixConfig, email: &str, name: &str) -> ExitCode {
+    let password = match std::env::var("HOSTRIX_OWNER_PASSWORD") {
+        Ok(p) => p,
+        Err(_) => {
+            let mut line = String::new();
+            if let Err(e) = std::io::stdin().read_line(&mut line) {
+                eprintln!("hostrixd: reading the password: {e}");
+                return ExitCode::from(2);
+            }
+            line.trim_end_matches(['\r', '\n']).to_string()
+        }
+    };
+    let made = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(HostrixError::from)
+        .and_then(|rt| {
+            rt.block_on(async {
+                std::fs::create_dir_all(config.paths.secrets())?;
+                let database = Arc::new(Database::open(database_options(config))?);
+                hostrix_database::migrations::migrate(&database).await?;
+                let stores = Stores::new(Arc::clone(&database), Arc::new(SystemClock));
+                let user = hostrix_auth::Auth::new(stores)
+                    .bootstrap_owner(email, name, &password)
+                    .await?;
+                database.close()?;
+                Ok::<_, HostrixError>(user)
+            })
+        });
+    match made {
+        Ok(user) => {
+            println!(
+                "hostrixd: the owner {} is created; sign in at the dashboard or POST /v1/auth/sign-in",
+                user.email
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("hostrixd: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 

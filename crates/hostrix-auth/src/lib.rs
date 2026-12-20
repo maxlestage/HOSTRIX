@@ -1,17 +1,579 @@
-//! # Hostrix hostrix-auth
+//! # HOSTRIX authentication
 //!
-//! Authentication: sessions, tokens, identity
+//! - **Passwords** are hashed with Argon2id (19 MiB, 2 passes, the OWASP
+//!   setting), off the async threads. A sign-in with an unknown address costs
+//!   the same time as one with a wrong password, and both get the same answer.
+//! - **Sessions** (`hxs_…`) are for the dashboard: they end after 12 hours
+//!   without use and after 7 days in any case, at sign-out, and when the
+//!   password changes.
+//! - **API tokens** (`hxt_…`) are for the CLI and CI jobs: named, shown once,
+//!   optionally dated, revocable one by one.
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! Only the SHA-256 of a session or a token is stored: a copy of the database
+//! signs nobody in. Sign-ins, sign-outs, password changes and tokens are
+//! written in the audit log.
+//!
+//! ```
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> hostrix_core::HostrixResult<()> {
+//! # use std::sync::Arc;
+//! # use hostrix_core::prelude::*;
+//! # use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
+//! # let dir = tempfile::tempdir()?;
+//! # let db = Database::open(DatabaseOptions::new(dir.path().join("db"), dir.path().join("key")))?;
+//! # migrations::migrate(&db).await?;
+//! # let stores = Stores::new(Arc::new(db), Arc::new(SystemClock));
+//! use hostrix_auth::{Auth, SignIn};
+//!
+//! let auth = Auth::new(stores);
+//! auth.bootstrap_owner("max@example.com", "Max", "correct horse battery staple").await?;
+//! let session = auth
+//!     .sign_in(SignIn::new("max@example.com", "correct horse battery staple"))
+//!     .await?;
+//! let who = auth.authenticate(session.token.expose()).await?;
+//! assert_eq!(who.user.email, "max@example.com");
+//! # Ok(()) }
+//! ```
 
-use hostrix_core::prelude::HostrixResult;
+use std::sync::OnceLock;
+use std::time::Duration;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-auth";
+use argon2::Argon2;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use chrono::{DateTime, Utc};
+use hostrix_core::prelude::*;
+use hostrix_database::audit::{Actor, NewEntry};
+use hostrix_database::models::{ApiToken, Role, Session, User};
+use hostrix_database::stores::Stores;
+use sha2::{Digest, Sha256};
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The start of a session token.
+pub const SESSION_PREFIX: &str = "hxs_";
+/// The start of an API token.
+pub const TOKEN_PREFIX: &str = "hxt_";
+
+/// The shortest password accepted.
+pub const MIN_PASSWORD_CHARS: usize = 12;
+/// The longest password accepted (Argon2 hashes any length; this bounds the work).
+pub const MAX_PASSWORD_BYTES: usize = 1024;
+
+/// The answer to every failed sign-in: it does not say which part was wrong.
+const WRONG_CREDENTIALS: &str = "wrong e-mail address or password";
+
+/// How long sessions last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthSettings {
+    /// A session not used for this long ends.
+    pub session_idle: Duration,
+    /// A session ends after this long, used or not.
+    pub session_max: Duration,
 }
+
+impl Default for AuthSettings {
+    fn default() -> Self {
+        Self {
+            session_idle: Duration::from_secs(12 * 3600),
+            session_max: Duration::from_secs(7 * 24 * 3600),
+        }
+    }
+}
+
+/// How someone proved who they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    /// A session of the dashboard.
+    Session(SessionId),
+    /// An API token.
+    Token(ApiTokenId),
+}
+
+/// Who is making a request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Principal {
+    /// The user.
+    pub user: User,
+    /// With what.
+    pub via: Credential,
+}
+
+/// A new session: the token goes to the browser (in a cookie), once.
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    /// The token, shown only now.
+    pub token: Secret<String>,
+    /// The session.
+    pub session: Session,
+}
+
+/// A new API token: the token is shown to its owner, once.
+#[derive(Debug, Clone)]
+pub struct NewToken {
+    /// The token, shown only now.
+    pub token: Secret<String>,
+    /// The token as stored.
+    pub record: ApiToken,
+}
+
+/// A sign-in attempt.
+#[derive(Debug, Clone)]
+pub struct SignIn {
+    /// The e-mail address.
+    pub email: String,
+    /// The password.
+    pub password: Secret<String>,
+    /// The address of the request.
+    pub ip: Option<String>,
+    /// The browser.
+    pub user_agent: Option<String>,
+}
+
+impl SignIn {
+    /// A sign-in with an e-mail address and a password.
+    pub fn new(email: impl Into<String>, password: impl Into<String>) -> Self {
+        Self {
+            email: email.into(),
+            password: Secret::new(password.into()),
+            ip: None,
+            user_agent: None,
+        }
+    }
+}
+
+// ----- passwords ---------------------------------------------------------------
+
+/// Whether a password may be used: 12 characters or more, at most 1 KiB, not
+/// the e-mail address, not one character repeated.
+pub fn check_password(password: &str, email: &str) -> HostrixResult<()> {
+    let chars = password.chars().count();
+    if chars < MIN_PASSWORD_CHARS {
+        return Err(HostrixError::invalid(format!(
+            "the password needs {MIN_PASSWORD_CHARS} characters or more (a sentence works well)"
+        )));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(HostrixError::invalid(
+            "the password is longer than 1024 bytes",
+        ));
+    }
+    if password.trim().eq_ignore_ascii_case(email.trim()) {
+        return Err(HostrixError::invalid(
+            "the password cannot be the e-mail address",
+        ));
+    }
+    let mut distinct: Vec<char> = password.chars().collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if distinct.len() < 4 {
+        return Err(HostrixError::invalid(
+            "the password repeats too few characters",
+        ));
+    }
+    Ok(())
+}
+
+/// The Argon2id hash of a password (a PHC string), computed off the async threads.
+pub async fn hash_password(password: &str) -> HostrixResult<String> {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(HostrixError::invalid(
+            "the password is longer than 1024 bytes",
+        ));
+    }
+    let password = password.to_owned();
+    tokio::task::spawn_blocking(move || {
+        Argon2::default()
+            .hash_password(password.as_bytes())
+            .map(|hash| hash.to_string())
+            .map_err(|e| HostrixError::other(format!("hashing a password: {e}")))
+    })
+    .await
+    .map_err(|e| HostrixError::other(format!("hashing a password: {e}")))?
+}
+
+/// Whether `password` matches `hash`, computed off the async threads. A hash
+/// that cannot be read matches nothing.
+pub async fn verify_password(password: &str, hash: &str) -> bool {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return false;
+    }
+    let (password, hash) = (password.to_owned(), hash.to_owned());
+    tokio::task::spawn_blocking(move || {
+        Argon2::default()
+            .verify_password(password.as_bytes(), hash.as_str())
+            .is_ok()
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// A hash to check against when the user does not exist, so that it takes
+/// the same time as a wrong password.
+async fn decoy_hash() -> &'static str {
+    static DECOY: OnceLock<String> = OnceLock::new();
+    if let Some(hash) = DECOY.get() {
+        return hash;
+    }
+    let made = match random_hex(16) {
+        Ok(password) => hash_password(&password).await.unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    DECOY.get_or_init(|| made)
+}
+
+// ----- tokens ---------------------------------------------------------------
+
+fn random_hex(bytes: usize) -> HostrixResult<String> {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf)
+        .map_err(|e| HostrixError::Unavailable(format!("no randomness from the system: {e}")))?;
+    Ok(hex(&buf))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A new token: the prefix, then 256 random bits in hexadecimal.
+fn new_token(prefix: &str) -> HostrixResult<String> {
+    Ok(format!("{prefix}{}", random_hex(32)?))
+}
+
+/// The SHA-256 of a token, as stored.
+pub fn token_hash(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+fn looks_like(token: &str, prefix: &str) -> bool {
+    token.len() == prefix.len() + 64
+        && token.starts_with(prefix)
+        && token[prefix.len()..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn chrono_duration(d: Duration) -> chrono::Duration {
+    chrono::Duration::from_std(d).unwrap_or(chrono::Duration::MAX)
+}
+
+fn unauthenticated(why: &str) -> HostrixError {
+    HostrixError::Unauthenticated(why.to_string())
+}
+
+// ----- the service ---------------------------------------------------------------
+
+/// Accounts, sessions and tokens.
+#[derive(Debug, Clone)]
+pub struct Auth {
+    stores: Stores,
+    settings: AuthSettings,
+}
+
+impl Auth {
+    /// Over `stores`, with the default durations.
+    pub fn new(stores: Stores) -> Self {
+        Self::with_settings(stores, AuthSettings::default())
+    }
+
+    /// Over `stores`, with these durations.
+    pub fn with_settings(stores: Stores, settings: AuthSettings) -> Self {
+        Self { stores, settings }
+    }
+
+    /// The stores.
+    pub fn stores(&self) -> &Stores {
+        &self.stores
+    }
+
+    fn now(&self) -> DateTime<Utc> {
+        self.stores.now()
+    }
+
+    async fn audit(&self, entry: NewEntry) {
+        if let Err(e) = self.stores.audit().record(entry).await {
+            tracing::error!(error = %e, "could not write the audit log");
+        }
+    }
+
+    /// Creates a user with a password.
+    pub async fn create_user(
+        &self,
+        email: &str,
+        name: &str,
+        role: Role,
+        password: &str,
+    ) -> HostrixResult<User> {
+        check_password(password, email)?;
+        let hash = hash_password(password).await?;
+        self.stores.users().create(email, name, role, hash).await
+    }
+
+    /// Creates the first user, the owner. Refused once a user exists.
+    pub async fn bootstrap_owner(
+        &self,
+        email: &str,
+        name: &str,
+        password: &str,
+    ) -> HostrixResult<User> {
+        if !self.stores.users().list().await?.is_empty() {
+            return Err(HostrixError::Conflict(
+                "HOSTRIX already has users: the owner is made only once".into(),
+            ));
+        }
+        let user = self.create_user(email, name, Role::Owner, password).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user.id), "user.bootstrap").target(user.email.clone()),
+        )
+        .await;
+        Ok(user)
+    }
+
+    /// Checks an e-mail address and a password, and opens a session.
+    pub async fn sign_in(&self, attempt: SignIn) -> HostrixResult<NewSession> {
+        let user = match self.stores.users().by_email(&attempt.email).await {
+            Ok(user) => Some(user),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => None,
+            Err(e) => return Err(e),
+        };
+        let hash = user
+            .as_ref()
+            .map_or(decoy_hash().await, |u| u.password_hash.as_str());
+        let matches = verify_password(attempt.password.expose(), hash).await;
+        let user = match user {
+            Some(user) if matches && !user.disabled => user,
+            other => {
+                let mut entry = NewEntry::new(
+                    other
+                        .as_ref()
+                        .map_or_else(|| Actor::System("auth".into()), |u| Actor::User(u.id)),
+                    "user.sign_in_failed",
+                )
+                .target(attempt.email.trim().to_lowercase());
+                if let Some(ip) = &attempt.ip {
+                    entry = entry.ip(ip.clone());
+                }
+                self.audit(entry).await;
+                return Err(unauthenticated(WRONG_CREDENTIALS));
+            }
+        };
+        let token = new_token(SESSION_PREFIX)?;
+        let now = self.now();
+        let session = Session {
+            id: SessionId::new(),
+            user: user.id,
+            token_hash: token_hash(&token),
+            created_at: now,
+            last_seen_at: now,
+            expires_at: now
+                + chrono_duration(self.settings.session_idle.min(self.settings.session_max)),
+            ip: attempt.ip.clone(),
+            user_agent: attempt.user_agent.clone(),
+            revoked_at: None,
+        };
+        self.stores.sessions().create(&session).await?;
+        let mut entry =
+            NewEntry::new(Actor::User(user.id), "user.sign_in").target(session.id.to_string());
+        if let Some(ip) = attempt.ip {
+            entry = entry.ip(ip);
+        }
+        self.audit(entry).await;
+        Ok(NewSession {
+            token: Secret::new(token),
+            session,
+        })
+    }
+
+    /// Who a session or API token belongs to. Refused when it is unknown,
+    /// ended, expired, or its user is disabled.
+    pub async fn authenticate(&self, token: &str) -> HostrixResult<Principal> {
+        let token = token.trim();
+        if looks_like(token, SESSION_PREFIX) {
+            self.authenticate_session(token).await
+        } else if looks_like(token, TOKEN_PREFIX) {
+            self.authenticate_token(token).await
+        } else {
+            Err(unauthenticated(
+                "this is not a HOSTRIX session or API token",
+            ))
+        }
+    }
+
+    async fn active_user(&self, id: UserId) -> HostrixResult<User> {
+        match self.stores.users().get(id).await {
+            Ok(user) if !user.disabled => Ok(user),
+            Ok(_) => Err(unauthenticated("this account is disabled")),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                Err(unauthenticated("this account no longer exists"))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn authenticate_session(&self, token: &str) -> HostrixResult<Principal> {
+        let session = self
+            .stores
+            .sessions()
+            .by_hash(&token_hash(token))
+            .await?
+            .ok_or_else(|| unauthenticated("this session does not exist"))?;
+        let now = self.now();
+        if session.revoked_at.is_some() {
+            return Err(unauthenticated("this session was ended: sign in again"));
+        }
+        if session.expires_at <= now {
+            return Err(unauthenticated("this session expired: sign in again"));
+        }
+        let user = self.active_user(session.user).await?;
+        // Each use pushes the end back, up to the longest a session lasts;
+        // at most once a minute, to spare the database.
+        if now - session.last_seen_at >= chrono::Duration::minutes(1) {
+            let latest = session.created_at + chrono_duration(self.settings.session_max);
+            let expires_at = (now + chrono_duration(self.settings.session_idle)).min(latest);
+            self.stores.sessions().touch(session.id, expires_at).await?;
+        }
+        Ok(Principal {
+            user,
+            via: Credential::Session(session.id),
+        })
+    }
+
+    async fn authenticate_token(&self, token: &str) -> HostrixResult<Principal> {
+        let record = self
+            .stores
+            .tokens()
+            .by_hash(&token_hash(token))
+            .await?
+            .ok_or_else(|| unauthenticated("this API token does not exist"))?;
+        if record.revoked_at.is_some() {
+            return Err(unauthenticated("this API token was revoked"));
+        }
+        if record.expires_at.is_some_and(|at| at <= self.now()) {
+            return Err(unauthenticated("this API token expired"));
+        }
+        let user = self.active_user(record.user).await?;
+        let stale = record
+            .last_used_at
+            .is_none_or(|at| self.now() - at >= chrono::Duration::minutes(1));
+        if stale {
+            self.stores.tokens().touch(record.id).await?;
+        }
+        Ok(Principal {
+            user,
+            via: Credential::Token(record.id),
+        })
+    }
+
+    /// Ends the session of a token.
+    pub async fn sign_out(&self, token: &str) -> HostrixResult<()> {
+        let session = self
+            .stores
+            .sessions()
+            .by_hash(&token_hash(token.trim()))
+            .await?
+            .ok_or_else(|| unauthenticated("this session does not exist"))?;
+        self.stores.sessions().revoke(session.id).await?;
+        self.audit(
+            NewEntry::new(Actor::User(session.user), "user.sign_out")
+                .target(session.id.to_string()),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Ends every session of a user but `keep`; returns how many were ended.
+    pub async fn sign_out_everywhere(
+        &self,
+        user: UserId,
+        keep: Option<SessionId>,
+    ) -> HostrixResult<u64> {
+        let ended = self.stores.sessions().revoke_all(user, keep).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "user.sign_out_everywhere")
+                .details(serde_json::json!({ "sessions": ended })),
+        )
+        .await;
+        Ok(ended)
+    }
+
+    /// Changes a password after checking the current one, and ends every
+    /// other session of the user.
+    pub async fn change_password(
+        &self,
+        user: UserId,
+        current: &str,
+        new: &str,
+        keep: Option<SessionId>,
+    ) -> HostrixResult<()> {
+        let mut account = self.stores.users().get(user).await?;
+        if !verify_password(current, &account.password_hash).await {
+            return Err(unauthenticated("the current password is wrong"));
+        }
+        check_password(new, &account.email)?;
+        if verify_password(new, &account.password_hash).await {
+            return Err(HostrixError::invalid("the new password is the current one"));
+        }
+        account.password_hash = hash_password(new).await?;
+        self.stores.users().update(account).await?;
+        let ended = self.stores.sessions().revoke_all(user, keep).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "user.password_change")
+                .details(serde_json::json!({ "sessions_ended": ended })),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Makes an API token for a user; `valid_for` dates it.
+    pub async fn create_token(
+        &self,
+        user: UserId,
+        name: &str,
+        valid_for: Option<Duration>,
+    ) -> HostrixResult<NewToken> {
+        self.active_user(user).await?;
+        let token = new_token(TOKEN_PREFIX)?;
+        let now = self.now();
+        let record = ApiToken {
+            id: ApiTokenId::new(),
+            user,
+            name: name.trim().to_string(),
+            token_hash: token_hash(&token),
+            prefix: token.chars().take(TOKEN_PREFIX.len() + 6).collect(),
+            created_at: now,
+            last_used_at: None,
+            expires_at: valid_for.map(|d| now + chrono_duration(d)),
+            revoked_at: None,
+        };
+        self.stores.tokens().create(&record).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "token.create")
+                .target(record.id.to_string())
+                .details(
+                    serde_json::json!({ "name": record.name, "expires_at": record.expires_at }),
+                ),
+        )
+        .await;
+        Ok(NewToken {
+            token: Secret::new(token),
+            record,
+        })
+    }
+
+    /// The tokens of a user not revoked.
+    pub async fn tokens(&self, user: UserId) -> HostrixResult<Vec<ApiToken>> {
+        self.stores.tokens().of_user(user).await
+    }
+
+    /// Revokes a token of a user.
+    pub async fn revoke_token(&self, user: UserId, id: ApiTokenId) -> HostrixResult<()> {
+        let token = self.stores.tokens().revoke(user, id).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "token.revoke")
+                .target(id.to_string())
+                .details(serde_json::json!({ "name": token.name })),
+        )
+        .await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

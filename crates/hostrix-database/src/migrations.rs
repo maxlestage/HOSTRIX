@@ -11,7 +11,9 @@ use hostrix_core::prelude::*;
 use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
-use crate::models::{App, Build, Deployment, Domain, Environment, Release, User};
+use crate::models::{
+    ApiToken, App, Build, Deployment, Domain, Environment, Release, Session, User,
+};
 use crate::{Database, db_error};
 
 /// Every migration of HOSTRIX, in order. Add new ones at the end, with the next number.
@@ -26,6 +28,9 @@ pub fn migrations() -> Vec<Migration> {
             .create_table::<Deployment>()
             .create_table::<Domain>(),
         Migration::new(2, "create_audit_log").create_table::<AuditEntry>(),
+        Migration::new(3, "create_sessions_and_api_tokens")
+            .create_table::<Session>()
+            .create_table::<ApiToken>(),
     ]
 }
 
@@ -119,6 +124,7 @@ mod tests {
         assert!(migrate(&db).await.unwrap().is_empty());
         let tables = db.tables().await.unwrap();
         for t in [
+            "api_tokens",
             "apps",
             "audit_log",
             "builds",
@@ -126,6 +132,7 @@ mod tests {
             "domains",
             "environments",
             "releases",
+            "sessions",
             "users",
         ] {
             assert!(

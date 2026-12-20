@@ -16,6 +16,7 @@ path = "src/main.rs"
 hostrix-core = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-api = { workspace = true }
+hostrix-auth = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-scheduler = { workspace = true }
