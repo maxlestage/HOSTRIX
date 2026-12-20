@@ -594,7 +594,12 @@ dependencies = [
 name = "hostrix-tasks"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "hostrix-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
