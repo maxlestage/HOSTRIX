@@ -2,13 +2,14 @@
 # /etc/systemd/system/hostrix-agent.service.
 #
 # It runs as root, kept small: it applies the firewall of the server
-# ([firewall] in /etc/hostrix/hostrix.toml) and bans the addresses failing
-# to come in by SSH; with nothing more than the privilege over the network.
-# `systemctl reload hostrix-agent` applies the configuration again. When it
-# stops, the rules stay.
+# ([firewall] in /etc/hostrix/hostrix.toml), bans the addresses failing to
+# come in by SSH, and updates HOSTRIX ([updates]; hostrix-agent --update).
+# It may change the network, read the files of HOSTRIX, and write only
+# where HOSTRIX is installed. `systemctl reload hostrix-agent` applies the
+# configuration again. When it stops, the firewall stays.
 
 [Unit]
-Description=HOSTRIX agent: the firewall of the server
+Description=HOSTRIX agent: the firewall of the server, the updates of HOSTRIX
 Documentation=https://github.com/maxlestage/HOSTRIX
 After=local-fs.target nftables.service
 Before=network-pre.target hostrixd.service
@@ -23,10 +24,12 @@ RestartSec=5
 StateDirectory=hostrix-agent
 StateDirectoryMode=0700
 
-# The network, and no other privilege.
-CapabilityBoundingSet=CAP_NET_ADMIN
+# The network, reading the files of HOSTRIX (its configuration tried by
+# the new hostrixd before an update), and no other privilege.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /usr/share/hostrix /etc/systemd/system
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true

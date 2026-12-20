@@ -1,18 +1,22 @@
 # The service of HOSTRIX, installed by scripts/install.sh into
 # /etc/systemd/system/hostrixd.service.
 #
-# hostrixd runs as the user `hostrix`, may open ports 80 and 443 and nothing
-# more, writes only in /var/lib/hostrix; `systemctl reload hostrixd` (SIGHUP)
-# applies the configuration of its proxy without closing a connection.
+# hostrixd runs as the user `hostrix`, without any privilege: the ports 80
+# and 443 are opened by systemd (hostrixd.socket) and handed over, and stay
+# open while it restarts. It writes only in /var/lib/hostrix;
+# `systemctl reload hostrixd` (SIGHUP) applies the configuration of its
+# proxy without closing a connection.
 
 [Unit]
 Description=HOSTRIX, the self-hosted deployment platform
 Documentation=https://github.com/maxlestage/HOSTRIX
-After=network-online.target docker.service
+After=network-online.target docker.service hostrixd.socket
 Wants=network-online.target
+Requires=hostrixd.socket
 
 [Service]
 Type=simple
+Sockets=hostrixd.socket
 User=hostrix
 Group=hostrix
 ExecStart=/usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml
@@ -23,9 +27,8 @@ TimeoutStopSec=60
 KillMode=mixed
 LimitNOFILE=65536
 
-# Ports 80 and 443, and no other privilege.
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# No privilege at all: neither for it nor for the applications it starts.
+CapabilityBoundingSet=
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/hostrix

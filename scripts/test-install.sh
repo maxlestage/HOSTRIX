@@ -21,6 +21,9 @@ cd "$(dirname "$0")/.."
 inside() {
   cat <<'EOF'
 set -euo pipefail
+# The programs of HOSTRIX run without the installer's settings, which they
+# would read as their own configuration (HOSTRIX_<KEY>).
+clean() { env -u HOSTRIX_ARCHIVE -u HOSTRIX_START -u HOSTRIX_EMAIL -u HOSTRIX_PASSWORD -u HOSTRIX_FIREWALL "$@"; }
 export HOSTRIX_ARCHIVE=/src/dist/hostrix-linux-x86_64.tar.gz HOSTRIX_START=0
 export HOSTRIX_EMAIL=max@example.com HOSTRIX_PASSWORD='correct horse battery staple' HOSTRIX_FIREWALL=1
 bash /src/scripts/install.sh > /tmp/first.log
@@ -33,13 +36,17 @@ grep -q "configuration made" /tmp/first.log
 [ "$(stat -c '%a' /usr/local/bin/hostrixd)" = "755" ]
 [ -f /usr/share/hostrix/dashboard/index.html ]
 grep -q "^User=hostrix" /etc/systemd/system/hostrixd.service
-grep -q "^CapabilityBoundingSet=CAP_NET_ADMIN$" /etc/systemd/system/hostrix-agent.service
+grep -q "^CapabilityBoundingSet=$" /etc/systemd/system/hostrixd.service
+grep -q "^ListenStream=443$" /etc/systemd/system/hostrixd.socket
+grep -q "^CapabilityBoundingSet=CAP_NET_ADMIN" /etc/systemd/system/hostrix-agent.service
+
+# A newer release is seen (here, in a folder).
+mkdir -p /tmp/releases && echo 9.9.9 > /tmp/releases/VERSION
+clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent --check-update | grep -q "HOSTRIX 9.9.9 is out"
 [ "$(getent passwd hostrix | cut -d: -f7)" = /usr/sbin/nologin ]
 
-# hostrixd answers as hostrix (without the installer's settings, which it
-# would read as its own).
-env -u HOSTRIX_ARCHIVE -u HOSTRIX_START -u HOSTRIX_EMAIL -u HOSTRIX_PASSWORD -u HOSTRIX_FIREWALL \
-  runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml > /tmp/run.log 2>&1 &
+# hostrixd answers as hostrix.
+clean runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml > /tmp/run.log 2>&1 &
 pid=$!
 for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:7070/health >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS http://127.0.0.1:7070/health | grep -q '"ok"' || { cat /tmp/run.log >&2; exit 1; }
@@ -57,8 +64,7 @@ for i in 1 2 3 4 5; do echo "Failed password for root from 203.0.113.5 port 4000
 exec sleep 600
 JOURNAL
 chmod +x /usr/local/bin/journalctl
-env -u HOSTRIX_ARCHIVE -u HOSTRIX_START -u HOSTRIX_EMAIL -u HOSTRIX_PASSWORD -u HOSTRIX_FIREWALL \
-  unshare -n sh -c '
+clean unshare -n sh -c '
   hostrix-agent --config /etc/hostrix/hostrix.toml > /tmp/agent.log 2>&1 &
   for _ in $(seq 1 40); do
     nft list set inet hostrix banned4 2>/dev/null | grep -q 203.0.113.5 && break

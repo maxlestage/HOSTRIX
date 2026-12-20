@@ -74,15 +74,16 @@ hostrix/
 │
 ├── apps/
 │   ├── hostrixd/             # management daemon (binary)
-│   └── hostrix-agent/        # the root agent: the firewall (binary)
+│   └── hostrix-agent/        # the root agent: firewall, updates (binary)
 │
 ├── migrations/               # database migrations
 ├── templates/                # deployable templates
 ├── tests/                    # workspace / integration tests
 ├── docs/                     # documentation (see docs/ARCHITECTURE.md)
 ├── packaging/
-│   ├── hostrixd.service      # systemd service (user hostrix)
-│   └── hostrix-agent.service # systemd service (root: the firewall)
+│   ├── hostrixd.service      # systemd service (user hostrix, no privilege)
+│   ├── hostrixd.socket       # ports 80 and 443, kept open across restarts
+│   └── hostrix-agent.service # systemd service (root: firewall, updates)
 └── scripts/
     ├── install.sh            # one-command installer (Debian 13, Ubuntu 26.04)
     ├── package.sh            # the archive install.sh installs
@@ -106,6 +107,10 @@ running as root: with `HOSTRIX_FIREWALL=1`, it applies the firewall (nftables:
 SSH, 80 and 443 only; SSH connections limited per address; addresses failing
 to log in banned, for longer each time). Its rules: `hostrix-agent
 --print-firewall`; its settings: `[firewall]` in the configuration.
+`hostrix-agent --update` installs a newer release: checked against its
+SHA256SUMS, its programs tried first, `hostrixd` restarted while systemd keeps
+ports 80 and 443 open (`hostrixd.socket`: no client refused), and put back if
+it does not answer (`[updates] auto = true` to do it by itself).
 The dashboard is then reached through an
 SSH tunnel: `ssh -L 7070:127.0.0.1:7070 root@server`, then
 http://127.0.0.1:7070/. The settings are listed at the top of

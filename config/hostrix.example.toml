@@ -83,6 +83,16 @@ failure_window_secs = 600
 ban_secs = 3600
 max_ban_secs = 604800
 
+[updates]
+# hostrix-agent updates HOSTRIX: the latest release downloaded, checked
+# against its SHA256SUMS, tried, then installed; hostrixd restarted without a
+# client refused (the ports stay open), and put back if it does not answer
+# within health_timeout_secs. By hand: hostrix-agent --update
+auto = false
+url = "https://github.com/maxlestage/HOSTRIX/releases/latest/download"
+check_every_hours = 24
+health_timeout_secs = 60
+
 [storage]
 # What all the persistent volumes of one application may hold (MiB); an alert
 # at 90 % and past it.

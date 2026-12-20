@@ -44,6 +44,8 @@ pub struct HostrixConfig {
     pub network: NetworkSettings,
     /// The firewall of the server (applied by `hostrix-agent`).
     pub firewall: FirewallSettings,
+    /// The updates of HOSTRIX itself (by `hostrix-agent`).
+    pub updates: UpdatesSettings,
     /// The persistent volumes of the applications.
     pub storage: StorageSettings,
     /// The backups of the whole server (database and volumes).
@@ -508,6 +510,35 @@ impl Default for FirewallSettings {
     }
 }
 
+/// The updates of HOSTRIX itself, by `hostrix-agent`: the latest release
+/// downloaded, checked, tried, installed; `hostrixd` restarted without a
+/// client refused, and put back if it does not answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdatesSettings {
+    /// Whether the agent updates by itself (`hostrix-agent --update` does it by hand).
+    pub auto: bool,
+    /// Where the latest release is: its `VERSION`, its archive and its
+    /// `SHA256SUMS` (on the web, or a folder: `file:///srv/releases`).
+    pub url: String,
+    /// How often the agent looks, in hours.
+    pub check_every_hours: u32,
+    /// How long the new `hostrixd` has to answer, in seconds, before it is
+    /// put back.
+    pub health_timeout_secs: u64,
+}
+
+impl Default for UpdatesSettings {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            url: "https://github.com/maxlestage/HOSTRIX/releases/latest/download".to_owned(),
+            check_every_hours: 24,
+            health_timeout_secs: 60,
+        }
+    }
+}
+
 /// Whether `text` is an address or a network (`198.51.100.0/24`).
 fn is_network(text: &str) -> bool {
     match text.split_once('/') {
@@ -830,6 +861,13 @@ impl HostrixConfig {
         if f.ban_secs == 0 || f.ban_secs > f.max_ban_secs || f.failure_window_secs == 0 {
             out.push(
                 "firewall: ban_secs and failure_window_secs must be at least 1, ban_secs at most max_ban_secs"
+                    .into(),
+            );
+        }
+        let u = &self.updates;
+        if u.url.trim().is_empty() || u.check_every_hours == 0 || u.health_timeout_secs < 5 {
+            out.push(
+                "updates: url must be given, check_every_hours at least 1, health_timeout_secs at least 5"
                     .into(),
             );
         }
@@ -1156,6 +1194,17 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("5 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn updates_are_by_hand_until_asked_and_checked() {
+        let config = HostrixConfig::default();
+        assert!(!config.updates.auto);
+        assert!(config.updates.url.ends_with("/releases/latest/download"));
+        let err = HostrixConfig::from_toml_str("[updates]\nurl = \"\"\ncheck_every_hours = 0")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("updates: url must be given"), "{err}");
     }
 
     #[test]
