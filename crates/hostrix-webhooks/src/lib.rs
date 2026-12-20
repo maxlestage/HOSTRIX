@@ -57,7 +57,8 @@ pub fn sign(secret: &[u8], body: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
+    // Hexadecimal digits only (`from_str_radix` would take a `+` too).
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len())
@@ -168,6 +169,16 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn the_signature_is_hexadecimal_and_nothing_else() {
+        let right = "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
+        let upper = format!("sha256={}", right.to_ascii_uppercase());
+        assert!(verify(SECRET, b"Hello, World!", Some(&upper)).is_ok());
+        // `+7` reads as 7 for `from_str_radix`: not here.
+        let signed = format!("sha256=+7{}", &right[2..]);
+        assert!(verify(SECRET, b"Hello, World!", Some(&signed)).is_err());
     }
 
     #[test]

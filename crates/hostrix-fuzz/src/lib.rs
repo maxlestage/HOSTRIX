@@ -1,0 +1,281 @@
+//! # HOSTRIX fuzzing
+//!
+//! What HOSTRIX takes from outside, given anything:
+//!
+//! - [`manifest`]: a `hostrix.toml` of a repository (whoever pushes writes
+//!   it): read, checked, planned;
+//! - [`webhook`]: a delivery of GitHub (whoever reaches the server sends
+//!   one): its signature checked, then, signed, its payload read;
+//! - [`Api::request`]: a request to the API (whoever reaches the server
+//!   sends one), signed in or not, on any route, with any body.
+//!
+//! None may panic; the API never answers `500` (an internal error is a bug:
+//! anything wrong in a request is the client's, `4xx`). The same functions
+//! are run two ways: by `cargo test`, on the seeds of `seeds/` and
+//! thousands of inputs derived from them (stable Rust, every push); by
+//! cargo-fuzz (`fuzz/`, nightly), guided by what the code covers, in the CI.
+
+use std::sync::Arc;
+
+use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
+use hostrix_detector::Analysis;
+use hostrix_manifest::Manifest;
+use hostrix_webhooks::{Delivery, GitHubEvent};
+use paquets::test::TestClient;
+use paquets::vitesse::http::Method;
+
+/// Reads an input piece by piece; what is missing reads as zeros.
+struct Input<'a>(&'a [u8]);
+
+impl<'a> Input<'a> {
+    fn byte(&mut self) -> u8 {
+        match self.0.split_first() {
+            Some((first, rest)) => {
+                self.0 = rest;
+                *first
+            }
+            None => 0,
+        }
+    }
+
+    /// Up to `max` bytes, as many as the next byte says.
+    fn bytes(&mut self, max: usize) -> &'a [u8] {
+        let n = usize::from(self.byte()).min(max).min(self.0.len());
+        let (taken, rest) = self.0.split_at(n);
+        self.0 = rest;
+        taken
+    }
+
+    fn rest(&mut self) -> &'a [u8] {
+        std::mem::take(&mut self.0)
+    }
+}
+
+/// A manifest: read; when it reads, checked and planned.
+pub fn manifest(data: &[u8]) {
+    let Ok(manifest) = Manifest::from_bytes(data) else {
+        return;
+    };
+    let _ = manifest.problems();
+    let nothing_recognized = Analysis {
+        chosen: None,
+        alternatives: Vec::new(),
+        monorepo: false,
+        ambiguous: false,
+        confidence: 0,
+    };
+    let _ = hostrix_manifest::plan::plan(Some(&manifest), &nothing_recognized);
+}
+
+/// A delivery of GitHub: a secret, headers and a body taken from `data`.
+/// With the signature it came with, it is accepted only if that signature
+/// is the right one; signed, it is read, whatever its payload; with another
+/// secret, it is refused.
+pub fn webhook(data: &[u8]) {
+    let mut input = Input(data);
+    let secret = input.bytes(64).to_vec();
+    let event = String::from_utf8_lossy(input.bytes(32)).into_owned();
+    let id = String::from_utf8_lossy(input.bytes(80)).into_owned();
+    let given = String::from_utf8_lossy(input.bytes(80)).into_owned();
+    let body = input.rest();
+    let right = hostrix_webhooks::sign(&secret, body);
+    let deliver = |secret: &[u8], signature: &str| {
+        let headers = [
+            (hostrix_webhooks::SIGNATURE_HEADER, signature),
+            (hostrix_webhooks::EVENT_HEADER, event.as_str()),
+            (hostrix_webhooks::DELIVERY_HEADER, id.as_str()),
+        ];
+        let header = |name: &str| headers.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+        Delivery::from_github(secret, header, body)
+    };
+    if let Ok(delivery) = deliver(&secret, &given) {
+        assert_eq!(
+            given.trim().to_ascii_lowercase(),
+            right,
+            "a delivery was accepted with a signature that is not its own"
+        );
+        let _ = GitHubEvent::from_delivery(&delivery);
+    }
+    if let Ok(delivery) = deliver(&secret, &right) {
+        let _ = GitHubEvent::from_delivery(&delivery);
+    }
+    let mut other = secret.clone();
+    other.push(b'!');
+    assert!(
+        deliver(&other, &right).is_err(),
+        "a delivery was accepted with another secret"
+    );
+}
+
+/// Percent-encodes `bytes` but what may stay as is in a path segment.
+fn encode(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(b) {
+                char::from(*b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// Values a path parameter often takes, and how they go wrong.
+const PARAMETERS: &[&str] = &[
+    "app_01a295291b12721aaac8ead9b18b16d2",
+    "usr_01a2952909c270c4a93b6442285f623b",
+    "dep_01a295291b3174efbbeb2e89f16bdce3",
+    "shop.example.com",
+    "DATABASE_URL",
+    "0",
+    "-1",
+    "%2e%2e",
+    "%00",
+    "app_",
+];
+
+/// The API of a HOSTRIX of its own (an empty database, its owner signed
+/// in), to send anything to.
+pub struct Api {
+    runtime: tokio::runtime::Runtime,
+    client: TestClient,
+    token: String,
+    _dir: tempfile::TempDir,
+}
+
+/// The owner of the API under test.
+const EMAIL: &str = "owner@example.com";
+const PASSWORD: &str = "correct horse battery staple";
+
+impl Api {
+    /// A new one.
+    ///
+    /// # Panics
+    ///
+    /// When it cannot be made (no temporary folder, no runtime): there is
+    /// nothing to test then.
+    #[allow(clippy::expect_used)]
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let (client, token) = runtime.block_on(async {
+            let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+            options.sync = false;
+            let db = Database::open(options).expect("a database");
+            migrations::migrate(&db).await.expect("its tables");
+            let stores = Stores::new(Arc::new(db), Arc::new(hostrix_core::clock::SystemClock));
+            hostrix_auth_owner(&stores).await;
+            let mut state = hostrix_api::ApiState::new(stores);
+            state.rate_limit = (1_000_000, 1_000_000);
+            let client = TestClient::new(hostrix_api::app(state));
+            let res = client
+                .post("/v1/auth/sign-in")
+                .json(&serde_json::json!({ "email": EMAIL, "password": PASSWORD }))
+                .send()
+                .await;
+            let token = res.json::<serde_json::Value>()["token"]
+                .as_str()
+                .expect("signed in")
+                .to_owned();
+            (client, token)
+        });
+        Api {
+            runtime,
+            client,
+            token,
+            _dir: dir,
+        }
+    }
+
+    /// Sends the request `data` describes: method, route (its parameters
+    /// filled), query, signed in or not, content type, body. Its status.
+    ///
+    /// # Panics
+    ///
+    /// When the API answers `500`: an internal error, a bug.
+    pub fn request(&self, data: &[u8]) -> u16 {
+        let mut input = Input(data);
+        let methods = [
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::HEAD,
+            Method::OPTIONS,
+        ];
+        let method = methods[usize::from(input.byte()) % methods.len()].clone();
+        let choice = input.byte();
+        let mut path = if choice == 255 {
+            // Anywhere.
+            format!("/{}", encode(input.bytes(64)).replace("%2F", "/"))
+        } else {
+            let route = &hostrix_api::ROUTES[usize::from(choice) % hostrix_api::ROUTES.len()];
+            route
+                .path
+                .split('/')
+                .map(|segment| {
+                    if segment.starts_with(':') {
+                        let pick = input.byte();
+                        match PARAMETERS.get(usize::from(pick)) {
+                            Some(value) => (*value).to_owned(),
+                            None => encode(input.bytes(40)),
+                        }
+                    } else {
+                        segment.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        let query = input.bytes(48);
+        if !query.is_empty() {
+            let query = encode(query).replace("%3D", "=").replace("%26", "&");
+            path = format!("{path}?{query}");
+        }
+        let flags = input.byte();
+        let mut request = self.client.request(method.clone(), &path);
+        match flags % 3 {
+            0 => request = request.bearer(&self.token),
+            1 => request = request.bearer("hx_not_a_token"),
+            _ => {}
+        }
+        if flags & 4 != 0 {
+            request = request.header("content-type", "application/json");
+        }
+        let body = input.rest().to_vec();
+        let response = self.runtime.block_on(request.body(body.clone()).send());
+        let status = response.status().as_u16();
+        assert_ne!(
+            status,
+            500,
+            "{method} {path}: an internal error, for a body of {} bytes: {:?}\n{}",
+            body.len(),
+            String::from_utf8_lossy(&body),
+            response.text()
+        );
+        status
+    }
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The owner of a fresh HOSTRIX.
+#[allow(clippy::expect_used)]
+async fn hostrix_auth_owner(stores: &Stores) {
+    hostrix_auth::Auth::new(stores.clone())
+        .bootstrap_owner(EMAIL, "Owner", PASSWORD)
+        .await
+        .expect("the owner");
+}
+
+#[cfg(test)]
+mod tests;

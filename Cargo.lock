@@ -3068,6 +3068,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-fuzz"
+version = "0.1.0"
+dependencies = [
+ "hostrix-api",
+ "hostrix-auth",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-detector",
+ "hostrix-manifest",
+ "hostrix-webhooks",
+ "paquets",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "hostrix-git"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,41 @@
+# The fuzzing of HOSTRIX by cargo-fuzz (libFuzzer, nightly Rust), guided by
+# what the code covers: `cargo +nightly fuzz run manifest` (or webhook, api).
+# The targets are those of crates/hostrix-fuzz, which `cargo test` also runs
+# on stable Rust. A workspace of its own: nightly only here.
+
+[package]
+name = "hostrix-fuzz-targets"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+hostrix-fuzz = { path = "../crates/hostrix-fuzz" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webhook"
+path = "fuzz_targets/webhook.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "api"
+path = "fuzz_targets/api.rs"
+test = false
+doc = false
+bench = false

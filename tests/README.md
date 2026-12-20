@@ -25,3 +25,16 @@ exercise several crates together (e.g. build → deploy → health).
   (`NFT_REQUIRED` in the CI).
 - `scripts/test-install.sh`: the installer, the agent and the firewall in
   Debian 13 and Ubuntu 26.04 containers.
+
+## Fuzzing
+
+What comes from outside, given anything (`crates/hostrix-fuzz`): manifests
+(read, checked, planned), GitHub deliveries (a wrong signature never
+accepted; signed, any payload read), API requests (any route, method, query,
+token, body: never an internal error, `500`). Two ways:
+
+- `cargo test -p hostrix-fuzz` (stable): the seeds of
+  `crates/hostrix-fuzz/seeds/`, then thousands of inputs derived from them,
+  the same each time;
+- `cargo +nightly fuzz run manifest` (or `webhook`, `api`) in `fuzz/`:
+  libFuzzer, guided by what the code covers; a minute each in the CI.

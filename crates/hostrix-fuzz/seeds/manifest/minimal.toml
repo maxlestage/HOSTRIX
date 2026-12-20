@@ -1,0 +1,6 @@
+[app]
+stack = "node"
+
+[run]
+command = "node server.js"
+port = 3000
