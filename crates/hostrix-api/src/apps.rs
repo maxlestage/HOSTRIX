@@ -102,7 +102,7 @@ struct AppDetail {
 }
 
 /// The application named by the `:id` of the path: its id or its name.
-async fn find(req: &Request) -> Result<AppModel, ApiError> {
+pub(crate) async fn find(req: &Request) -> Result<AppModel, ApiError> {
     let key = req.param("id").unwrap_or_default();
     let apps = state(req).stores.apps();
     let app = match key.parse::<AppId>() {
@@ -112,7 +112,7 @@ async fn find(req: &Request) -> Result<AppModel, ApiError> {
     Ok(app)
 }
 
-async fn audit(
+pub(crate) async fn audit(
     req: &Request,
     actor: UserId,
     action: &str,
