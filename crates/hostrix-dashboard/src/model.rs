@@ -79,8 +79,11 @@ pub struct Domain {
     pub hostname: String,
     /// Whether it points here.
     pub verified: bool,
-    /// The state of its certificate.
+    /// The state of its certificate (`none`, `pending`, `active`, `failed`).
     pub tls: String,
+    /// Until when the certificate is valid.
+    #[serde(default)]
+    pub tls_expires_at: Option<String>,
 }
 
 /// An application with its domains.
@@ -215,4 +218,125 @@ pub struct Me {
 pub struct Ticket {
     /// Works once, within 30 seconds.
     pub ticket: String,
+}
+
+/// A line of a log.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LogLine {
+    /// Its number.
+    pub seq: u64,
+    /// When.
+    pub at: String,
+    /// The instance that wrote it.
+    pub instance: Option<String>,
+    /// The text.
+    pub line: String,
+}
+
+/// A history: the last sample and the points of the window.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct History<T> {
+    /// The last sample.
+    pub latest: Option<T>,
+    /// The points, the oldest first.
+    pub points: Vec<T>,
+}
+
+/// The server at one moment.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HostSample {
+    /// CPU, in percent.
+    pub cpu_percent: f64,
+    /// Load over 1, 5, 15 minutes.
+    pub load: [f64; 3],
+    /// Memory used.
+    pub memory_used: u64,
+    /// Memory in all.
+    pub memory_total: u64,
+    /// Disk used.
+    pub disk_used: u64,
+    /// Disk in all.
+    pub disk_total: u64,
+    /// Bytes in per second.
+    pub net_rx_per_sec: u64,
+    /// Bytes out per second.
+    pub net_tx_per_sec: u64,
+}
+
+/// An application at one moment.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AppSample {
+    /// Its live instances.
+    pub instances: usize,
+    /// CPU, in percent of one CPU.
+    pub cpu_percent: f64,
+    /// Memory.
+    pub memory_bytes: u64,
+    /// Its volumes.
+    pub disk_bytes: u64,
+    /// Bytes in per second (containers).
+    pub net_rx_per_sec: Option<u64>,
+    /// Bytes out per second (containers).
+    pub net_tx_per_sec: Option<u64>,
+}
+
+/// What the DNS says of a domain.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Verification {
+    /// Whether it points here.
+    pub verified: bool,
+    /// What to do when it does not.
+    pub hint: Option<String>,
+}
+
+/// A domain, with its verification.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DomainChecked {
+    /// The domain.
+    pub domain: Domain,
+    /// Its verification, when the server could check.
+    pub verification: Option<Verification>,
+}
+
+/// A secret, never its value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SecretInfo {
+    /// Its name.
+    pub name: String,
+    /// Its newest version.
+    pub version: i64,
+    /// How many versions are kept.
+    pub versions: usize,
+}
+
+/// `1.5 GiB`, `320 MiB`, `12 KiB`, `800 B`.
+#[allow(clippy::cast_precision_loss)]
+pub fn bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = n as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{n} B")
+    } else if value >= 10.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// A part of a query string, encoded.
+pub fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
