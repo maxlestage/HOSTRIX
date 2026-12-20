@@ -6,10 +6,21 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix hostrix-dashboard: Dashboard data model and views"
+description = "HOSTRIX dashboard: an Egui application compiled to WebAssembly, served by hostrixd"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-hostrix-core = { workspace = true }
+egui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["Window", "Document", "HtmlCanvasElement", "Request", "RequestInit", "RequestCredentials", "Response", "Headers", "Element"] }
 
 [lints]
 workspace = true

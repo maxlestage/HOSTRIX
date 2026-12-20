@@ -132,10 +132,14 @@ fn http_get(addr: &str, path: &str) -> std::io::Result<String> {
 #[test]
 fn starts_then_stops_cleanly_on_sigterm() {
     let dir = tempfile::tempdir().unwrap();
+    let dashboard = dir.path().join("dashboard");
+    std::fs::create_dir_all(&dashboard).unwrap();
+    std::fs::write(dashboard.join("index.html"), "<title>HOSTRIX</title>").unwrap();
     let mut child = hostrixd()
         .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
         .env("HOSTRIX_LOG__FORMAT", "json")
         .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
+        .env("HOSTRIX_API__DASHBOARD_DIR", &dashboard)
         .env("HOSTRIX_PROXY__HTTP_PORT", "43210")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -176,6 +180,11 @@ fn starts_then_stops_cleanly_on_sigterm() {
     let health = http_get(&api, "/health").unwrap();
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
     assert!(health.contains(r#""status":"ok""#), "{health}");
+    let page = http_get(&api, "/").unwrap();
+    assert!(
+        page.starts_with("HTTP/1.1 200") && page.contains("<title>HOSTRIX</title>"),
+        "{page}"
+    );
     let info = http_get(&api, "/v1/info").unwrap();
     assert!(info.contains(r#""name":"HOSTRIX""#), "{info}");
     // The reverse proxy listens on its port, and knows no application yet.

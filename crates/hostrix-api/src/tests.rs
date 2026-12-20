@@ -2743,3 +2743,76 @@ async fn alerts_are_listed_and_tested() {
         .await;
     assert_eq!(res.status(), 503);
 }
+
+#[tokio::test]
+async fn the_dashboard_is_served_beside_the_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let files = dir.path().join("dashboard");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("index.html"), "<canvas id=\"hostrix\"></canvas>").unwrap();
+    std::fs::write(files.join("hostrix_dashboard_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    std::fs::write(files.join("hostrix_dashboard.js"), "export default 1;").unwrap();
+    std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
+    let mut state = ApiState::new(stores.clone());
+    state.dashboard_dir = Some(files);
+    let client = TestClient::new(app(state));
+
+    let page = client.get("/").await;
+    assert_eq!(page.status(), 200);
+    assert!(page.text().contains("hostrix"));
+    assert!(
+        page.header("content-type")
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert_eq!(page.header("cache-control"), Some("no-cache"));
+    let csp = page.header("content-security-policy").unwrap();
+    assert!(
+        csp.contains("'wasm-unsafe-eval'") && csp.contains("frame-ancestors 'none'"),
+        "{csp}"
+    );
+    let wasm = client.get("/hostrix_dashboard_bg.wasm").await;
+    assert_eq!(wasm.header("content-type"), Some("application/wasm"));
+    assert_eq!(wasm.header("cache-control"), Some("public, max-age=300"));
+    assert!(
+        client
+            .get("/hostrix_dashboard.js")
+            .await
+            .header("content-type")
+            .unwrap()
+            .contains("javascript")
+    );
+
+    // The API stays the API, with its own policy.
+    let info = client.get("/v1/info").await;
+    assert!(
+        info.header("content-type")
+            .unwrap()
+            .starts_with("application/json")
+    );
+    assert!(
+        info.header("content-security-policy")
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+    assert_eq!(client.get("/v1/nothing").await.status(), 404);
+    assert_eq!(client.get("/missing.js").await.status(), 404);
+    for outside in ["/../secret.txt", "/%2e%2e/secret.txt"] {
+        let res = client.get(outside).await;
+        assert!(
+            matches!(res.status().as_u16(), 400 | 404),
+            "{outside}: {}",
+            res.status()
+        );
+        assert_ne!(res.text(), "no", "{outside}: the file outside was served");
+    }
+
+    // No folder: no dashboard.
+    let bare = TestClient::new(app(ApiState::new(stores.clone())));
+    assert_eq!(bare.get("/").await.status(), 404);
+}

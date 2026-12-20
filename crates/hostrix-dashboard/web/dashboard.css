@@ -1,0 +1,26 @@
+/* The canvas fills the screen, phones included; nothing scrolls sideways. */
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b1120;
+  color: #e5e7eb;
+  font-family: system-ui, sans-serif;
+}
+canvas#hostrix {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: #10b981;
+}
