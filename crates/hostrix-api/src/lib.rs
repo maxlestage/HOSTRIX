@@ -61,6 +61,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1"];
 /// The header that says which version of the API answered.
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
+pub mod alerts;
 pub mod apps;
 pub mod auth;
 pub mod domains;
@@ -184,6 +185,16 @@ pub const ROUTES: &[RouteSpec] = &[
     route("GET", "/v1/status", Access::Needs(Permission::ViewApps)),
     route(
         "GET",
+        "/v1/alerts",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/alerts/test",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/metrics",
         Access::Needs(Permission::ViewApps),
     ),
@@ -299,6 +310,8 @@ pub struct ApiState {
     pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
     /// The state of the whole server.
     pub monitor: Option<std::sync::Arc<hostrix_monitor::Monitor>>,
+    /// Who is told what happens.
+    pub alerts: Option<std::sync::Arc<hostrix_alerts::Alerter>>,
 }
 
 impl ApiState {
@@ -323,6 +336,7 @@ impl ApiState {
             logs: None,
             metrics: None,
             monitor: None,
+            alerts: None,
         }
     }
 }
@@ -551,6 +565,7 @@ pub fn app(state: ApiState) -> App {
     logs::routes(&mut app);
     metrics::routes(&mut app);
     status::routes(&mut app);
+    alerts::routes(&mut app);
     events::routes(&mut app);
     webhooks::routes(&mut app);
     github::routes(&mut app);

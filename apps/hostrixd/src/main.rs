@@ -475,6 +475,76 @@ fn backups(
     .with_drill(drill))
 }
 
+/// The channels and the rules of the alerts, from the configuration.
+fn alerter(config: &HostrixConfig) -> HostrixResult<hostrix_alerts::Alerter> {
+    use hostrix_alerts::{
+        Channel, EmailChannel, Rule, SmtpSecurity, WebhookChannel, WebhookFormat,
+    };
+    use hostrix_core::events::Severity;
+    let a = &config.alerts;
+    let smtp = a.smtp.as_ref().map(|s| hostrix_alerts::Smtp {
+        host: s.host.clone(),
+        port: s.port,
+        security: match s.security.as_str() {
+            "tls" => SmtpSecurity::Tls,
+            "none" => SmtpSecurity::None,
+            _ => SmtpSecurity::Starttls,
+        },
+        login: s.username.clone().zip(s.password.clone()),
+        from: s.from.clone(),
+    });
+    let mut channels: Vec<Arc<dyn Channel>> = Vec::new();
+    for c in &a.channels {
+        let url = c.url.clone().unwrap_or_default();
+        let channel: Arc<dyn Channel> = match c.kind.as_str() {
+            "email" => {
+                let smtp = smtp
+                    .as_ref()
+                    .ok_or_else(|| HostrixError::Config("e-mails need [alerts.smtp]".into()))?;
+                Arc::new(EmailChannel::new(&c.name, smtp, &c.to)?)
+            }
+            "slack" => Arc::new(WebhookChannel::new(
+                &c.name,
+                &url,
+                WebhookFormat::Slack,
+                None,
+            )?),
+            "discord" => Arc::new(WebhookChannel::new(
+                &c.name,
+                &url,
+                WebhookFormat::Discord,
+                None,
+            )?),
+            _ => Arc::new(WebhookChannel::new(
+                &c.name,
+                &url,
+                WebhookFormat::Json,
+                c.secret.clone(),
+            )?),
+        };
+        channels.push(channel);
+    }
+    let rules = a
+        .rules
+        .iter()
+        .map(|r| Rule {
+            min_severity: match r.min_severity.as_str() {
+                "info" => Severity::Info,
+                "critical" => Severity::Critical,
+                _ => Severity::Warning,
+            },
+            apps: r.apps.clone(),
+            channels: r.channels.clone(),
+        })
+        .collect();
+    hostrix_alerts::Alerter::new(
+        &a.server_name,
+        channels,
+        rules,
+        std::time::Duration::from_secs(u64::from(a.cooldown_minutes) * 60),
+    )
+}
+
 /// The volumes of the applications, in `data_dir/volumes`.
 fn storage_of(config: &HostrixConfig) -> hostrix_storage::Storage {
     hostrix_storage::Storage::new(
@@ -898,6 +968,12 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
     }
     let monitor = Arc::new(monitor);
     api_state.monitor = Some(Arc::clone(&monitor));
+    // Who is told what happens.
+    if !config.alerts.channels.is_empty() {
+        let alerter = Arc::new(alerter(&config)?.with_stores(stores.clone()));
+        Arc::clone(&alerter).follow(&events, stopped.clone());
+        api_state.alerts = Some(alerter);
+    }
     tokio::spawn(monitor.run(std::time::Duration::from_secs(60), stopped.clone()));
     tokio::spawn(
         hostrix_logs::Collector::new(

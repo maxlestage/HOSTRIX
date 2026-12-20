@@ -17,6 +17,7 @@ chrono = { workspace = true }
 async-trait = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-config = { workspace = true }
+hostrix-alerts = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-backup = { workspace = true }
 hostrix-auth = { workspace = true }
