@@ -560,10 +560,11 @@ fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> E
 }
 
 /// Checks the volumes against their quota every ten minutes (an alert
-/// when an application nears or passes it), and deletes the volumes of the
-/// applications deleted.
+/// when an application nears or passes it), and deletes the volumes and the
+/// logs of the applications deleted.
 async fn watch_storage(
     storage: hostrix_storage::Storage,
+    logs: hostrix_logs::LogStore,
     events: Arc<EventBus>,
     clock: SharedClock,
     mut stop: watch::Receiver<bool>,
@@ -588,6 +589,9 @@ async fn watch_storage(
             Next::Deleted(Some(app)) => {
                 if let Err(error) = storage.remove_app(app) {
                     tracing::warn!(%app, %error, "volumes of a deleted application not removed");
+                }
+                if let Err(error) = logs.remove_app(app) {
+                    tracing::warn!(%app, %error, "logs of a deleted application not removed");
                 }
             }
             Next::Check => match storage.check() {
@@ -750,6 +754,9 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
     // The persistent volumes: folders of the server, given to the user of
     // the containers (10001).
     let storage = storage_of(&config);
+    // The logs of the applications, collected from their instances.
+    let logs = hostrix_logs::LogStore::new(config.paths.logs().join("apps"));
+    api_state.logs = Some(logs.clone());
     api_state.storage = Some(storage.clone());
     // The domains: verified by the DNS of the system, sub-domains under
     // the base domain.
@@ -851,8 +858,17 @@ async fn run(config: HostrixConfig, config_file: Option<PathBuf>) -> HostrixResu
         ));
     }
     // Volumes over their quota are said; those of a deleted application go.
+    tokio::spawn(
+        hostrix_logs::Collector::new(
+            config.paths.logs().join("instances"),
+            deployer.instances.clone(),
+            logs.clone(),
+        )
+        .run(std::time::Duration::from_secs(1), stopped.clone()),
+    );
     tokio::spawn(watch_storage(
         storage.clone(),
+        logs.clone(),
         Arc::clone(&events),
         Arc::clone(&clock),
         stopped.clone(),

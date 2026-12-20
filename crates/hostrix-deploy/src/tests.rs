@@ -1652,3 +1652,47 @@ async fn applications_reach_each_other_on_their_service_port() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn what_a_live_instance_writes_reaches_its_log() {
+    let world = world().await;
+    let first = world.origin.commits.last().unwrap().clone();
+    let deployed = world
+        .deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let port = world.instances.get(deployed.instance).unwrap().port;
+    get(port, "/built.txt").await;
+    let root = world.deployer.workspaces.parent().unwrap().to_path_buf();
+    let store = hostrix_logs::LogStore::new(root.join("app-logs"));
+    let collector = hostrix_logs::Collector::new(
+        root.join("instance-logs"),
+        world.instances.clone(),
+        store.clone(),
+    );
+    let mut found = Vec::new();
+    for _ in 0..100 {
+        collector.collect().unwrap();
+        found = store
+            .search(
+                world.app,
+                &hostrix_logs::Query {
+                    text: Some("built.txt".into()),
+                    ..hostrix_logs::Query::default()
+                },
+            )
+            .unwrap();
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(found[0].line.contains("GET /built.txt"), "{found:?}");
+    assert_eq!(found[0].instance, Some(deployed.instance));
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

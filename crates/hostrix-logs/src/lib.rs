@@ -1,17 +1,468 @@
 //! # Hostrix hostrix-logs
 //!
-//! Structured log collection and shipping
+//! The logs of the applications:
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! - **collected** ([`Collector`]): what each instance writes is followed
+//!   in its file, a line once it is whole, and kept with the application
+//!   it belongs to; the file of an instance gone is removed once read;
+//! - **kept** ([`LogStore`]): one journal per application, a JSON line per
+//!   line of output, numbered, timed, with its instance;
+//! - **rotated**: past [`LogStore::max_file`] the journal is compressed
+//!   aside (gzip) and a new one begins; the oldest go past
+//!   [`LogStore::keep_files`];
+//! - **searched** ([`LogStore::search`]): by text, instance, period, the
+//!   last ones by default, the compressed ones included;
+//! - **followed live** ([`LogStore::follow`]): the lines after a number,
+//!   waiting for them when there are none yet (long polling).
 
-use hostrix_core::prelude::HostrixResult;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-logs";
+use chrono::{DateTime, Utc};
+use hostrix_core::id::{AppId, InstanceId};
+use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_runtime::Instances;
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+/// The most lines a search answers.
+pub const MAX_LINES: usize = 5000;
+
+/// A line of a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLine {
+    /// Its number in the log of its application, from 1.
+    pub seq: u64,
+    /// When it was collected.
+    pub at: DateTime<Utc>,
+    /// The instance that wrote it; none for what HOSTRIX writes.
+    pub instance: Option<InstanceId>,
+    /// The text.
+    pub line: String,
 }
+
+/// What a search looks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Query {
+    /// Text the line contains (case ignored).
+    pub text: Option<String>,
+    /// Lines of this instance only.
+    pub instance: Option<InstanceId>,
+    /// Lines from this time.
+    pub since: Option<DateTime<Utc>>,
+    /// Lines before this time.
+    pub until: Option<DateTime<Utc>>,
+    /// The first lines after this number, instead of the last ones.
+    pub after: Option<u64>,
+    /// How many lines (200 by default, [`MAX_LINES`] at most).
+    pub limit: Option<usize>,
+}
+
+impl Query {
+    fn matches(&self, line: &LogLine, lowered: Option<&str>) -> bool {
+        self.instance.is_none_or(|i| line.instance == Some(i))
+            && self.since.is_none_or(|t| line.at >= t)
+            && self.until.is_none_or(|t| line.at < t)
+            && self.after.is_none_or(|n| line.seq > n)
+            && lowered.is_none_or(|t| line.line.to_lowercase().contains(t))
+    }
+}
+
+struct AppLog {
+    seq: u64,
+    size: u64,
+    live: broadcast::Sender<LogLine>,
+}
+
+/// The journals of the applications.
+#[derive(Clone)]
+pub struct LogStore {
+    dir: PathBuf,
+    max_file: u64,
+    keep_files: usize,
+    apps: Arc<Mutex<HashMap<AppId, AppLog>>>,
+}
+
+impl std::fmt::Debug for LogStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogStore")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+fn read_lines(path: &Path) -> HostrixResult<Vec<LogLine>> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let reader: Box<dyn Read> = if path.extension().is_some_and(|e| e == "gz") {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    Ok(BufReader::new(reader)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|l| serde_json::from_str(&l).ok())
+        .collect())
+}
+
+impl LogStore {
+    /// Journals in `dir`: rotated past 10 MiB, 10 files kept per
+    /// application.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        LogStore {
+            dir: dir.into(),
+            max_file: 10 * 1024 * 1024,
+            keep_files: 10,
+            apps: Arc::default(),
+        }
+    }
+
+    /// The same, rotated past `max_file` bytes, `keep_files` kept.
+    pub fn rotating(mut self, max_file: u64, keep_files: usize) -> Self {
+        self.max_file = max_file.max(1);
+        self.keep_files = keep_files.max(1);
+        self
+    }
+
+    /// The size past which a journal is rotated.
+    pub fn max_file(&self) -> u64 {
+        self.max_file
+    }
+
+    /// How many compressed journals are kept per application.
+    pub fn keep_files(&self) -> usize {
+        self.keep_files
+    }
+
+    fn folder(&self, app: AppId) -> PathBuf {
+        self.dir.join(app.to_string())
+    }
+
+    /// The compressed journals of `app`, the oldest first.
+    fn rotated(&self, app: AppId) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(self.folder(app))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "gz"))
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn with_app<T>(&self, app: AppId, f: impl FnOnce(&mut AppLog) -> T) -> HostrixResult<T> {
+        let mut apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
+        if let std::collections::hash_map::Entry::Vacant(entry) = apps.entry(app) {
+            // Numbers go on from the last line kept.
+            let current = self.folder(app).join("current.log");
+            let mut seq = read_lines(&current)?.last().map_or(0, |l| l.seq);
+            if seq == 0
+                && let Some(last) = self.rotated(app).last()
+            {
+                seq = read_lines(last)?.last().map_or(0, |l| l.seq);
+            }
+            let size = std::fs::metadata(&current).map_or(0, |m| m.len());
+            entry.insert(AppLog {
+                seq,
+                size,
+                live: broadcast::channel(1024).0,
+            });
+        }
+        let log = apps
+            .get_mut(&app)
+            .ok_or_else(|| HostrixError::other("log vanished"))?;
+        Ok(f(log))
+    }
+
+    /// Adds `lines` written by `instance` (none: by HOSTRIX) to the log of
+    /// `app`.
+    pub fn append(
+        &self,
+        app: AppId,
+        instance: Option<InstanceId>,
+        lines: &[String],
+    ) -> HostrixResult<Vec<LogLine>> {
+        if lines.is_empty() {
+            return Ok(Vec::new());
+        }
+        let folder = self.folder(app);
+        std::fs::create_dir_all(&folder)?;
+        let current = folder.join("current.log");
+        let now = Utc::now();
+        let (written, rotate) =
+            self.with_app(app, |log| -> HostrixResult<(Vec<LogLine>, bool)> {
+                let mut text = String::new();
+                let mut written = Vec::with_capacity(lines.len());
+                for line in lines {
+                    log.seq += 1;
+                    let entry = LogLine {
+                        seq: log.seq,
+                        at: now,
+                        instance,
+                        line: line.trim_end_matches(['\r', '\n']).to_owned(),
+                    };
+                    text.push_str(
+                        &serde_json::to_string(&entry)
+                            .map_err(|e| HostrixError::other(e.to_string()))?,
+                    );
+                    text.push('\n');
+                    written.push(entry);
+                }
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&current)?
+                    .write_all(text.as_bytes())?;
+                log.size += text.len() as u64;
+                for entry in &written {
+                    let _ = log.live.send(entry.clone());
+                }
+                let rotate = log.size >= self.max_file;
+                if rotate {
+                    log.size = 0;
+                }
+                Ok((written, rotate))
+            })??;
+        if rotate {
+            self.rotate(app, &current, written.last().map_or(0, |l| l.seq))?;
+        }
+        Ok(written)
+    }
+
+    /// Compresses the journal aside, then forgets the oldest.
+    fn rotate(&self, app: AppId, current: &Path, last_seq: u64) -> HostrixResult<()> {
+        let aside = self.folder(app).join(format!("{last_seq:020}.log"));
+        std::fs::rename(current, &aside)?;
+        let gz = aside.with_extension("log.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            std::fs::File::create(&gz)?,
+            flate2::Compression::default(),
+        );
+        std::io::copy(&mut std::fs::File::open(&aside)?, &mut encoder)?;
+        encoder.finish()?;
+        std::fs::remove_file(&aside)?;
+        let rotated = self.rotated(app);
+        let extra = rotated.len().saturating_sub(self.keep_files);
+        for old in rotated.into_iter().take(extra) {
+            std::fs::remove_file(old)?;
+        }
+        Ok(())
+    }
+
+    /// The lines of `app` that `query` looks for, in order: the last ones,
+    /// or the first after `query.after`.
+    pub fn search(&self, app: AppId, query: &Query) -> HostrixResult<Vec<LogLine>> {
+        let limit = query.limit.unwrap_or(200).clamp(1, MAX_LINES);
+        let lowered = query.text.as_ref().map(|t| t.to_lowercase());
+        let mut files = self.rotated(app);
+        files.push(self.folder(app).join("current.log"));
+        let mut found: std::collections::VecDeque<LogLine> = std::collections::VecDeque::new();
+        for file in files {
+            for line in read_lines(&file)? {
+                if !query.matches(&line, lowered.as_deref()) {
+                    continue;
+                }
+                found.push_back(line);
+                if found.len() > limit {
+                    if query.after.is_some() {
+                        found.pop_back();
+                        return Ok(found.into());
+                    }
+                    found.pop_front();
+                }
+            }
+        }
+        Ok(found.into())
+    }
+
+    /// The lines of `app` after `after`; when there are none yet, waits up
+    /// to `wait` for the next ones.
+    pub async fn follow(
+        &self,
+        app: AppId,
+        after: u64,
+        wait: Duration,
+    ) -> HostrixResult<Vec<LogLine>> {
+        let mut live = self.with_app(app, |log| log.live.subscribe())?;
+        let query = Query {
+            after: Some(after),
+            limit: Some(MAX_LINES),
+            ..Query::default()
+        };
+        let found = self.search(app, &query)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        let first = tokio::time::timeout(wait, async {
+            loop {
+                match live.recv().await {
+                    Ok(line) if line.seq > after => return Some(line),
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        })
+        .await;
+        match first {
+            Ok(Some(_)) => {
+                // What came with it, too.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                self.search(app, &query)
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Forgets the logs of `app` (it is deleted).
+    pub fn remove_app(&self, app: AppId) -> HostrixResult<()> {
+        self.apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&app);
+        let folder = self.folder(app);
+        if folder.exists() {
+            std::fs::remove_dir_all(folder)?;
+        }
+        Ok(())
+    }
+}
+
+/// Follows the files the instances write their output to, and keeps their
+/// lines in the logs of their applications.
+pub struct Collector {
+    dir: PathBuf,
+    instances: Instances,
+    store: LogStore,
+    /// How far each file was read, and the line not finished yet.
+    read: Mutex<HashMap<InstanceId, (u64, Vec<u8>)>>,
+    forget_after: Duration,
+}
+
+impl std::fmt::Debug for Collector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Collector")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Collector {
+    /// Follows the `<instance>.log` files of `dir`, the instances known to
+    /// `instances`, into `store`.
+    pub fn new(dir: impl Into<PathBuf>, instances: Instances, store: LogStore) -> Self {
+        Collector {
+            dir: dir.into(),
+            instances,
+            store,
+            read: Mutex::default(),
+            forget_after: Duration::from_secs(3600),
+        }
+    }
+
+    /// The same, removing the file of an instance gone once read and
+    /// untouched for `after`.
+    pub fn forgetting_after(mut self, after: Duration) -> Self {
+        self.forget_after = after;
+        self
+    }
+
+    /// Reads what was written since the last time; answers how many lines.
+    pub fn collect(&self) -> HostrixResult<usize> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return Ok(0);
+        };
+        let mut total = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(instance) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|_| path.extension().is_some_and(|e| e == "log"))
+                .and_then(|s| s.parse::<InstanceId>().ok())
+            else {
+                continue;
+            };
+            match self.instances.get(instance) {
+                Ok(known) => total += self.read_file(known.app, instance, &path)?,
+                Err(_) => self.maybe_forget(instance, &path),
+            }
+        }
+        Ok(total)
+    }
+
+    fn read_file(&self, app: AppId, instance: InstanceId, path: &Path) -> HostrixResult<usize> {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let (offset, partial) = read.entry(instance).or_insert((0, Vec::new()));
+        let mut file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        if len < *offset {
+            // Truncated: from the start again.
+            *offset = 0;
+            partial.clear();
+        }
+        if len == *offset {
+            return Ok(0);
+        }
+        file.seek(SeekFrom::Start(*offset))?;
+        let mut bytes = Vec::new();
+        file.take(len - *offset).read_to_end(&mut bytes)?;
+        *offset = len;
+        partial.extend_from_slice(&bytes);
+        let Some(end) = partial.iter().rposition(|b| *b == b'\n') else {
+            return Ok(0);
+        };
+        let whole: Vec<u8> = partial.drain(..=end).collect();
+        let lines: Vec<String> = String::from_utf8_lossy(&whole)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        drop(read);
+        self.store.append(app, Some(instance), &lines)?;
+        Ok(lines.len())
+    }
+
+    /// The file of an instance no longer known goes once old enough.
+    fn maybe_forget(&self, instance: InstanceId, path: &Path) {
+        let old = std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= self.forget_after);
+        if old {
+            let _ = std::fs::remove_file(path);
+            self.read
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&instance);
+        }
+    }
+
+    /// Collects every `every` until `stop` turns true.
+    pub async fn run(self, every: Duration, mut stop: tokio::sync::watch::Receiver<bool>) {
+        let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let stopping = tokio::select! {
+                _ = tick.tick() => false,
+                _ = stop.wait_for(|s| *s) => true,
+            };
+            if stopping {
+                break;
+            }
+            if let Err(error) = self.collect() {
+                tracing::warn!(%error, "logs not collected");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

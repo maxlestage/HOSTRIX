@@ -271,6 +271,18 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "LogLine",
+        object(
+            &["seq", "at", "instance", "line"],
+            json!({
+                "seq": { "type": "integer", "description": "Its number in the log of the application, from 1." },
+                "at": { "type": "string", "format": "date-time" },
+                "instance": { "type": ["string", "null"], "description": "The instance that wrote it; null for what HOSTRIX writes." },
+                "line": { "type": "string" }
+            }),
+        ),
+    )
+    .schema(
         "Volumes",
         object(
             &["quota", "volumes"],
@@ -783,6 +795,43 @@ fn describe(method: &str, path: &str) -> Operation {
             ))
             .response(204, "Removed"),
         ),
+        ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
+            app_id(
+                op.summary("Searches the logs of an application")
+                    .description(
+                        "What its instances wrote, kept rotated and compressed: the last `limit` lines \
+                         (200 by default, 5000 at most), or the first after the number `after`.",
+                    )
+                    .tag("apps")
+                    .operation_id("searchLogs")
+                    .query("q", "Text the lines contain, case ignored", json!({ "type": "string" }))
+                    .query("instance", "The lines of this instance only", json!({ "type": "string" }))
+                    .query("since", "From this time (RFC 3339)", json!({ "type": "string", "format": "date-time" }))
+                    .query("until", "Before this time (RFC 3339)", json!({ "type": "string", "format": "date-time" }))
+                    .query("after", "The first lines after this number", json!({ "type": "integer" }))
+                    .query("limit", "How many lines", json!({ "type": "integer" }))
+                    .response_json(503, "The server keeps no logs", schema("Problem")),
+            ),
+            "The lines, in order",
+            list_of("LogLine"),
+        ))),
+        ("GET", "/v1/apps/:id/logs/follow") => missing(invalid(ok(
+            app_id(
+                op.summary("Follows the logs of an application live")
+                    .description(
+                        "The lines after `after`; when there are none yet, waits up to `wait` seconds \
+                         (25 by default, 30 at most) for them, and answers an empty list if none came. \
+                         Ask again with the number of the last line received.",
+                    )
+                    .tag("apps")
+                    .operation_id("followLogs")
+                    .query("after", "The number of the last line received (0 at first)", json!({ "type": "integer" }))
+                    .query("wait", "Seconds to wait for new lines", json!({ "type": "integer" }))
+                    .response_json(503, "The server keeps no logs", schema("Problem")),
+            ),
+            "The new lines",
+            list_of("LogLine"),
+        ))),
         ("GET", "/v1/apps/:id/volumes") => missing(ok(
             app_id(
                 op.summary("The volumes of an application")

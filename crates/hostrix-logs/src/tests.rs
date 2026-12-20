@@ -1,0 +1,246 @@
+use std::collections::BTreeMap;
+
+use hostrix_core::clock::SystemClock;
+use hostrix_core::id::{BuildId, ReleaseId};
+use hostrix_core::model::{Artifact, ExecutionMode, InstanceSpec, ResourceLimits};
+use hostrix_core::ports::NullLogs;
+use hostrix_runtime::MemoryRuntime;
+
+use super::*;
+
+fn lines(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|t| (*t).to_owned()).collect()
+}
+
+#[test]
+fn lines_are_numbered_and_searched() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LogStore::new(dir.path());
+    let (app, one, two) = (AppId::new(), InstanceId::new(), InstanceId::new());
+    store
+        .append(
+            app,
+            Some(one),
+            &lines(&["GET / 200", "GET /cart 500 Error", "ready"]),
+        )
+        .unwrap();
+    store
+        .append(app, Some(two), &lines(&["error: db down\n"]))
+        .unwrap();
+    store.append(app, None, &lines(&["restarted"])).unwrap();
+    store
+        .append(AppId::new(), None, &lines(&["another app"]))
+        .unwrap();
+
+    let all = store.search(app, &Query::default()).unwrap();
+    assert_eq!(
+        all.iter().map(|l| l.seq).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5]
+    );
+    assert_eq!(all[3].line, "error: db down", "no line ending kept");
+    let errors = store
+        .search(
+            app,
+            &Query {
+                text: Some("ERROR".into()),
+                ..Query::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(errors.iter().map(|l| l.seq).collect::<Vec<_>>(), [2, 4]);
+    let of_two = store
+        .search(
+            app,
+            &Query {
+                instance: Some(two),
+                ..Query::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(of_two.len(), 1);
+    let last_two = store
+        .search(
+            app,
+            &Query {
+                limit: Some(2),
+                ..Query::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(last_two.iter().map(|l| l.seq).collect::<Vec<_>>(), [4, 5]);
+    let after = store
+        .search(
+            app,
+            &Query {
+                after: Some(1),
+                limit: Some(2),
+                ..Query::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(after.iter().map(|l| l.seq).collect::<Vec<_>>(), [2, 3]);
+    let future = store
+        .search(
+            app,
+            &Query {
+                since: Some(Utc::now() + chrono::Duration::hours(1)),
+                ..Query::default()
+            },
+        )
+        .unwrap();
+    assert!(future.is_empty());
+    assert!(
+        store
+            .search(AppId::new(), &Query::default())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn journals_rotate_compressed_and_numbers_go_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LogStore::new(dir.path()).rotating(400, 2);
+    let app = AppId::new();
+    for n in 1..=40 {
+        store
+            .append(app, None, &[format!("line number {n}")])
+            .unwrap();
+    }
+    let folder = dir.path().join(app.to_string());
+    let gz = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "gz"))
+        .count();
+    assert_eq!(gz, 2, "the oldest went");
+    let kept = store
+        .search(
+            app,
+            &Query {
+                limit: Some(MAX_LINES),
+                ..Query::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(kept.last().unwrap().seq, 40);
+    assert!(
+        kept.first().unwrap().seq > 1,
+        "the oldest lines went with their file"
+    );
+    assert!(
+        kept.windows(2).all(|w| w[1].seq == w[0].seq + 1),
+        "in order, none missing"
+    );
+
+    // After a restart, the numbers go on.
+    let again = LogStore::new(dir.path()).rotating(400, 2);
+    let next = again
+        .append(app, None, &lines(&["after the restart"]))
+        .unwrap();
+    assert_eq!(next[0].seq, 41);
+    again.remove_app(app).unwrap();
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn lines_are_followed_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = LogStore::new(dir.path());
+    let app = AppId::new();
+    store.append(app, None, &lines(&["one", "two"])).unwrap();
+    let got = store.follow(app, 0, Duration::from_secs(1)).await.unwrap();
+    assert_eq!(got.len(), 2);
+
+    // Nothing new: it waits, and wakes when lines come.
+    let writer = store.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        writer
+            .append(app, None, &lines(&["three", "four"]))
+            .unwrap();
+    });
+    let started = std::time::Instant::now();
+    let got = store.follow(app, 2, Duration::from_secs(5)).await.unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert_eq!(
+        got.iter().map(|l| l.line.as_str()).collect::<Vec<_>>(),
+        ["three", "four"]
+    );
+
+    // Still nothing: empty once the wait is over.
+    let got = store
+        .follow(app, 4, Duration::from_millis(100))
+        .await
+        .unwrap();
+    assert!(got.is_empty());
+}
+
+#[tokio::test]
+async fn the_output_of_instances_is_collected_whole_lines_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = dir.path().join("instances");
+    std::fs::create_dir_all(&files).unwrap();
+    let instances = Instances::new(
+        MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(SystemClock),
+    );
+    let app = AppId::new();
+    let spec = InstanceSpec {
+        instance: InstanceId::new(),
+        app,
+        release: ReleaseId::new(),
+        artifact: Artifact {
+            build: BuildId::new(),
+            location: "/a".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some("./server".into()),
+        },
+        port: 41000,
+        env: BTreeMap::new(),
+        limits: ResourceLimits::default(),
+        volumes: Vec::new(),
+    };
+    instances.start(&spec, &NullLogs).await.unwrap();
+    let store = LogStore::new(dir.path().join("apps"));
+    let collector =
+        Collector::new(&files, instances, store.clone()).forgetting_after(Duration::ZERO);
+    let file = files.join(format!("{}.log", spec.instance));
+    std::fs::write(&file, "listening on 41000\nhalf a li").unwrap();
+    assert_eq!(collector.collect().unwrap(), 1);
+    assert_eq!(collector.collect().unwrap(), 0, "nothing new");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"ne\nGET / 200\n")
+        .unwrap();
+    assert_eq!(collector.collect().unwrap(), 2);
+    let kept: Vec<String> = store
+        .search(app, &Query::default())
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert_eq!(kept, ["listening on 41000", "half a line", "GET / 200"]);
+    assert!(
+        store
+            .search(app, &Query::default())
+            .unwrap()
+            .iter()
+            .all(|l| l.instance == Some(spec.instance))
+    );
+
+    // Truncated: read again from its start.
+    std::fs::write(&file, "fresh\n").unwrap();
+    assert_eq!(collector.collect().unwrap(), 1);
+
+    // The file of an instance no longer known goes.
+    let stray = files.join(format!("{}.log", InstanceId::new()));
+    std::fs::write(&stray, "old\n").unwrap();
+    collector.collect().unwrap();
+    assert!(!stray.exists());
+    assert!(file.exists(), "a known instance keeps its file");
+}
