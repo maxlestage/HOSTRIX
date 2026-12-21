@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The database through a whole life, in one test: encrypted, migrated,
+  written, a failed transaction leaving nothing, a backup, the process killed
+  while it writes, every acknowledged write found again with sound pages, then
+  the backup restored on a new server.
 - Migrations in two steps, expand then contract: a new version only adds to
   the database, so going back to the previous one stays possible; only a
   later change that removes keeps an older HOSTRIX from starting.
