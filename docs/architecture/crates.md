@@ -1,6 +1,6 @@
 # The crates of HOSTRIX
 
-The workspace holds 50 crates (`crates/`) and two programs (`apps/`):
+The workspace holds 51 crates (`crates/`) and two programs (`apps/`):
 `hostrixd`, the daemon, and `hostrix-agent`, the root agent. This page is the
 review of roadmap 21.1: what each one is for, what it depends on, who uses it,
 and what should change. `apps/hostrixd/tests/crates.rs` checks it against the
@@ -16,7 +16,7 @@ on every run, in the CI too.
 
 | Layer | Crates |
 | --- | --- |
-| Foundation | `hostrix-core`, `hostrix-contracts`, `hostrix-config`, `hostrix-events`, `hostrix-tasks`, `hostrix-scheduler`, `hostrix-testkit` |
+| Foundation | `hostrix-core`, `hostrix-contracts`, `hostrix-agent-protocol`, `hostrix-config`, `hostrix-events`, `hostrix-tasks`, `hostrix-scheduler`, `hostrix-testkit` |
 | Data | `hostrix-database`, `hostrix-storage`, `hostrix-secrets` |
 | Detection and build | `hostrix-detector`, `hostrix-manifest`, `hostrix-dependency`, `hostrix-build`, `hostrix-build-isolation`, `hostrix-artifacts`, `hostrix-buildpacks`, `hostrix-templates` |
 | Sources | `hostrix-git`, `hostrix-github`, `hostrix-webhooks`, `hostrix-repository` |
@@ -41,6 +41,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 
 | Crate | What it does | Depends on | Used by |
 | --- | --- | --- | --- |
+| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed | `contracts`, `core` | `fuzz` |
 | `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `hostrixd` |
 | `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `alerts`, `auth`, `contracts`, `core`, `database`, `domains`, `events`, `github`, `logs`, `manifest`, `metrics`, `monitor`, `permissions`, `release`, `rollback`, `secrets`, `storage`, `templates`, `webhooks` | `fuzz`, `hostrixd` |
 | `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `hostrixd` |
@@ -51,8 +52,8 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-buildpacks` | one per language, from the final plan to the steps of a native build | `artifacts`, `build`, `contracts`, `core`, `dependency`, `manifest` | `deploy`, `hostrixd` |
 | `hostrix-config` | hostrix.toml and HOSTRIX_* variables, with defaults and validation | `contracts`, `core` | `agent`, `proxy-ha`, `hostrixd` |
 | `hostrix-container` | the Docker Engine API on its socket (no CLI), images, containers, networks, and the container runtime | `contracts`, `core`, `dependency`, `manifest`, `storage` | `deploy`, `metrics`, `recovery`, `snapshot`, `hostrixd` |
-| `hostrix-contracts` | what the domains exchange (the model, the events) and the interfaces between the layers | `core` | `agent`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `database`, `dependency`, `deploy`, `detector`, `domains`, `events`, `firewall`, `git`, `github`, `health`, `logs`, `manifest`, `metrics`, `monitor`, `native`, `network`, `permissions`, `process`, `proxy`, `proxy-ha`, `recovery`, `release`, `repository`, `rollback`, `runtime`, `scheduler`, `sdk`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates`, `testkit`, `webhooks`, `hostrixd` |
-| `hostrix-core` | the fundamentals, the error type, the identifiers, the clock and secrets kept out of logs | — | `agent`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `contracts`, `database`, `dependency`, `deploy`, `detector`, `domains`, `events`, `firewall`, `fuzz`, `git`, `github`, `health`, `logs`, `manifest`, `metrics`, `monitor`, `native`, `network`, `permissions`, `process`, `proxy`, `proxy-ha`, `recovery`, `release`, `repository`, `rollback`, `runtime`, `scheduler`, `sdk`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `testkit`, `webhooks`, `hostrixd` |
+| `hostrix-contracts` | what the domains exchange (the model, the events) and the interfaces between the layers | `core` | `agent`, `agent-protocol`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `database`, `dependency`, `deploy`, `detector`, `domains`, `events`, `firewall`, `git`, `github`, `health`, `logs`, `manifest`, `metrics`, `monitor`, `native`, `network`, `permissions`, `process`, `proxy`, `proxy-ha`, `recovery`, `release`, `repository`, `rollback`, `runtime`, `scheduler`, `sdk`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates`, `testkit`, `webhooks`, `hostrixd` |
+| `hostrix-core` | the fundamentals, the error type, the identifiers, the clock and secrets kept out of logs | — | `agent`, `agent-protocol`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `contracts`, `database`, `dependency`, `deploy`, `detector`, `domains`, `events`, `firewall`, `fuzz`, `git`, `github`, `health`, `logs`, `manifest`, `metrics`, `monitor`, `native`, `network`, `permissions`, `process`, `proxy`, `proxy-ha`, `recovery`, `release`, `repository`, `rollback`, `runtime`, `scheduler`, `sdk`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `testkit`, `webhooks`, `hostrixd` |
 | `hostrix-dashboard` | an Egui application compiled to WebAssembly, served by hostrixd | — | — |
 | `hostrix-database` | nuage embedded and encrypted, its models and migrations | `contracts`, `core` | `alerts`, `api`, `auth`, `backup`, `deploy`, `domains`, `fuzz`, `monitor`, `permissions`, `recovery`, `release`, `rollback`, `secrets`, `snapshot`, `hostrixd` |
 | `hostrix-dependency` | the runtimes a project needs and the versions it asks for | `contracts`, `core` | `buildpacks`, `container`, `deploy`, `hostrixd` |
@@ -61,7 +62,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-domains` | custom domains verified by DNS, automatic sub-domains under a base domain | `contracts`, `core`, `database` | `api`, `hostrixd` |
 | `hostrix-events` | a typed event bus, subscriptions by filter, a bounded history | `contracts`, `core` | `alerts`, `api`, `deploy`, `github`, `hostrixd` |
 | `hostrix-firewall` | nftables rules (SSH, 80, 443), SSH rate limits and bans of the addresses failing to come in | `contracts`, `core` | `agent` |
-| `hostrix-fuzz` | what comes from outside (webhooks, manifests, API requests), given anything | `api`, `auth`, `core`, `database`, `detector`, `manifest`, `webhooks` | — |
+| `hostrix-fuzz` | what comes from outside (webhooks, manifests, API requests), given anything | `agent-protocol`, `api`, `auth`, `core`, `database`, `detector`, `manifest`, `webhooks` | — |
 | `hostrix-git` | fetch a branch or a commit (gix, pure Rust) and write its tree | `contracts`, `core` | `deploy`, `repository` |
 | `hostrix-github` | the GitHub App (JWT, installation tokens) and the API client | `contracts`, `core`, `events` | `api`, `repository`, `hostrixd` |
 | `hostrix-health` | HTTP, TCP and command checks, time limits and thresholds, watched all along | `contracts`, `core`, `manifest`, `runtime` | `deploy` |

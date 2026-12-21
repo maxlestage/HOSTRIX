@@ -1,0 +1,445 @@
+//! # Hostrix hostrix-agent-protocol
+//!
+//! What the Control Plane and its nodes say to each other, and how it is
+//! made safe to hear.
+//!
+//! - **Frames**: a length on four bytes (big-endian), then a JSON
+//!   [`Envelope`]; never more than [`MAX_FRAME`] bytes ([`frame`]).
+//! - **Authenticated**: each envelope carries the HMAC-SHA256 of its exact
+//!   bytes (header and body) under the key the two sides share. The body is
+//!   read only once the MAC is right ([`Receiver::open`]): nothing a
+//!   stranger sends is even parsed.
+//! - **Sequenced, never replayed**: each side numbers what it sends from 1,
+//!   in a session of its own (random); the receiver takes each number once,
+//!   within a window of [`WINDOW`] behind the highest, and refuses a
+//!   message older or newer than [`MAX_SKEW`].
+//! - **Versioned**: the envelope says the version of the protocol; a node
+//!   says which ones it speaks ([`Message::Hello`]), the Control Plane
+//!   answers the highest both speak ([`negotiate`]) or refuses, saying why.
+//!   A message a side does not know reads as [`Message::Unknown`] and is
+//!   answered as such: a newer peer never breaks an older one.
+
+use std::time::Duration;
+
+use hmac::{Hmac, KeyInit, Mac};
+use hostrix_contracts::model::InstanceSpec;
+use hostrix_contracts::node::{HealthWatch, NodeInfo, NodeInstance};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::{AppId, InstanceId};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+pub mod frame;
+
+/// The versions of the protocol this build speaks, the newest last.
+pub const VERSIONS: &[u16] = &[1];
+
+/// The largest frame, in bytes.
+pub const MAX_FRAME: usize = 1024 * 1024;
+
+/// How far the clock of a message may be from that of its receiver.
+pub const MAX_SKEW: Duration = Duration::from_secs(300);
+
+/// How many numbers behind the highest seen are still taken (once).
+pub const WINDOW: u64 = 128;
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// What the two sides say.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Message {
+    /// A node introduces itself: who it is, the versions it speaks.
+    Hello {
+        /// The node.
+        node: NodeInfo,
+        /// The versions of the protocol it speaks.
+        versions: Vec<u16>,
+        /// The version of its software.
+        software: String,
+    },
+    /// The Control Plane takes it, in `version`.
+    Welcome {
+        /// The version both speak, the highest.
+        version: u16,
+    },
+    /// The Control Plane refuses it, saying why.
+    Refused {
+        /// Why.
+        reason: String,
+        /// The versions the Control Plane speaks.
+        versions: Vec<u16>,
+    },
+    /// A node is alive, and says what it can take.
+    Heartbeat {
+        /// What it has free.
+        capacity: Capacity,
+        /// How many instances it runs.
+        instances: u32,
+    },
+    /// The Control Plane asks something of a node.
+    Command {
+        /// Its number, answered in [`Message::Done`].
+        id: u64,
+        /// What.
+        command: Command,
+    },
+    /// A node answers a command.
+    Done {
+        /// The command.
+        id: u64,
+        /// What it gives back, or why it failed.
+        outcome: Outcome,
+    },
+    /// What a side received and does not know.
+    Unsupported {
+        /// The sequence of the message it did not know.
+        seq: u64,
+    },
+    /// A message this build does not know (a newer peer's).
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a node has free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Capacity {
+    /// Thousandths of a CPU.
+    pub cpu_millis: u64,
+    /// Memory, in MiB.
+    pub memory_mib: u64,
+    /// Disk, in MiB.
+    pub disk_mib: u64,
+    /// Ports for new instances.
+    pub ports: u32,
+}
+
+/// What the Control Plane asks a node: the operations of its Data Plane.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Command {
+    /// Reserves a port for an instance.
+    Reserve {
+        /// Its application.
+        app: AppId,
+        /// The instance.
+        instance: InstanceId,
+    },
+    /// Starts an instance.
+    Start {
+        /// What to start.
+        spec: Box<InstanceSpec>,
+    },
+    /// Waits until an instance answers.
+    WaitHealthy {
+        /// The instance.
+        instance: InstanceId,
+        /// Its port.
+        port: u16,
+        /// How its health is checked.
+        watch: HealthWatch,
+    },
+    /// Watches an instance from now on, and restarts it when it crashes.
+    Keep {
+        /// What runs.
+        spec: Box<InstanceSpec>,
+        /// How its health is checked.
+        watch: HealthWatch,
+    },
+    /// Stops an instance on purpose.
+    Retire {
+        /// The instance.
+        instance: InstanceId,
+        /// How long it has to stop by itself.
+        grace: Duration,
+    },
+    /// Forgets an instance: its port and its supervision.
+    Forget {
+        /// The instance.
+        instance: InstanceId,
+    },
+    /// The instances of an application.
+    Instances {
+        /// The application.
+        app: AppId,
+    },
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Outcome {
+    /// Done, nothing to give back.
+    Ok,
+    /// A port reserved.
+    Port {
+        /// The port.
+        port: u16,
+    },
+    /// Instances.
+    Instances {
+        /// What runs.
+        instances: Vec<NodeInstance>,
+    },
+    /// Failed.
+    Failed {
+        /// Why.
+        error: String,
+    },
+}
+
+/// A message on the wire: who sends it, in which session, its number,
+/// when, the body as sent, and the MAC of all of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Envelope {
+    /// The version of the protocol.
+    pub v: u16,
+    /// Who sends it (`control`, or the id of a node).
+    pub from: String,
+    /// The session of the sender: 32 hexadecimal digits.
+    pub session: String,
+    /// Its number in the session, from 1.
+    pub seq: u64,
+    /// When it was sent, in milliseconds since 1970.
+    pub at: i64,
+    /// The message, as JSON text: read only once the MAC is right.
+    pub body: String,
+    /// The HMAC-SHA256 of all the above, in hexadecimal.
+    pub mac: String,
+}
+
+/// The highest version both `ours` and `theirs` speak.
+pub fn negotiate(ours: &[u16], theirs: &[u16]) -> Option<u16> {
+    ours.iter().copied().filter(|v| theirs.contains(v)).max()
+}
+
+/// Whether `name` may say who sends a message: lower-case letters, digits
+/// and dashes, at most 64.
+fn valid_sender(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn valid_session(session: &str) -> bool {
+    session.len() == 32 && session.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn mac_of(key: &[u8; 32], envelope: &Envelope) -> HmacSha256 {
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(key).unwrap_or_else(|_| unreachable!());
+    // Each field ends with a byte none of them may hold, the body last.
+    for part in [
+        envelope.v.to_string(),
+        envelope.from.clone(),
+        envelope.session.clone(),
+        envelope.seq.to_string(),
+        envelope.at.to_string(),
+    ] {
+        mac.update(part.as_bytes());
+        mac.update(b"\n");
+    }
+    mac.update(envelope.body.as_bytes());
+    mac
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+fn refused(why: impl Into<String>) -> HostrixError {
+    HostrixError::Unauthenticated(format!("message refused: {}", why.into()))
+}
+
+/// What one side sends: its name, its session, the next number.
+#[derive(Debug)]
+pub struct Sender {
+    key: [u8; 32],
+    from: String,
+    session: String,
+    version: u16,
+    next: u64,
+}
+
+impl Sender {
+    /// A sender named `from`, in a new session, speaking `version`.
+    pub fn new(key: [u8; 32], from: &str, version: u16) -> HostrixResult<Self> {
+        if !valid_sender(from) {
+            return Err(HostrixError::invalid(format!(
+                "{from:?} cannot name a sender (lower-case letters, digits, dashes)"
+            )));
+        }
+        let mut session = [0u8; 16];
+        getrandom::fill(&mut session)
+            .map_err(|e| HostrixError::other(format!("no randomness for a session: {e}")))?;
+        Ok(Sender {
+            key,
+            from: from.to_owned(),
+            session: hex(&session),
+            version,
+            next: 1,
+        })
+    }
+
+    /// Its session.
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// Speaks `version` from now on (once it is agreed).
+    pub fn speak(&mut self, version: u16) {
+        self.version = version;
+    }
+
+    /// `message`, numbered, dated `at` (milliseconds since 1970) and
+    /// authenticated.
+    pub fn seal(&mut self, message: &Message, at: i64) -> HostrixResult<Envelope> {
+        let body = serde_json::to_string(message)
+            .map_err(|e| HostrixError::other(format!("the message does not write: {e}")))?;
+        Ok(self.seal_body(body, at))
+    }
+
+    /// A body already written (a message of another version of the
+    /// protocol, say), numbered, dated `at` and authenticated.
+    pub fn seal_body(&mut self, body: String, at: i64) -> Envelope {
+        let mut envelope = Envelope {
+            v: self.version,
+            from: self.from.clone(),
+            session: self.session.clone(),
+            seq: self.next,
+            at,
+            body,
+            mac: String::new(),
+        };
+        envelope.mac = hex(&mac_of(&self.key, &envelope).finalize().into_bytes());
+        self.next += 1;
+        envelope
+    }
+}
+
+/// What one side receives from the other: who it expects, its session
+/// once known, and the numbers already taken.
+#[derive(Debug)]
+pub struct Receiver {
+    key: [u8; 32],
+    peer: String,
+    session: Option<String>,
+    highest: u64,
+    /// Bit `n`: `highest - n` was taken.
+    seen: u128,
+    /// The sessions it had before, never taken again.
+    retired: Vec<String>,
+}
+
+/// How many former sessions a receiver remembers.
+const RETIRED_KEPT: usize = 64;
+
+impl Receiver {
+    /// A receiver of what `peer` sends, under `key`.
+    pub fn new(key: [u8; 32], peer: &str) -> Self {
+        Receiver {
+            key,
+            peer: peer.to_owned(),
+            session: None,
+            highest: 0,
+            seen: 0,
+            retired: Vec::new(),
+        }
+    }
+
+    /// Checks `envelope`, received at `now` (milliseconds since 1970), and
+    /// reads its message: refused unless it comes from the peer, in its
+    /// session, with the right MAC, on time, and never seen.
+    pub fn open(&mut self, envelope: &Envelope, now: i64) -> HostrixResult<Message> {
+        if !VERSIONS.contains(&envelope.v) {
+            return Err(refused(format!(
+                "version {} of the protocol is not spoken here ({VERSIONS:?})",
+                envelope.v
+            )));
+        }
+        if envelope.from != self.peer {
+            return Err(refused(format!(
+                "it comes from {:?}, not {:?}",
+                envelope.from, self.peer
+            )));
+        }
+        if !valid_session(&envelope.session) || envelope.seq == 0 {
+            return Err(refused("its session or its number is malformed"));
+        }
+        let Some(mac) = unhex(&envelope.mac) else {
+            return Err(refused("its MAC is not hexadecimal"));
+        };
+        // In constant time; the body is not read before.
+        mac_of(&self.key, envelope)
+            .verify_slice(&mac)
+            .map_err(|_| refused("its MAC is wrong"))?;
+        let skew = envelope.at.abs_diff(now);
+        if u128::from(skew) > MAX_SKEW.as_millis() {
+            return Err(refused(format!(
+                "it was sent {skew} ms away from now: check the clocks"
+            )));
+        }
+        match &self.session {
+            Some(session) if *session != envelope.session => {
+                // A new session starts from 1, and a former one never
+                // comes back (its messages would be replayed).
+                if envelope.seq != 1 || self.retired.contains(&envelope.session) {
+                    return Err(refused("another session, not from its start"));
+                }
+                self.retired.push(session.clone());
+                if self.retired.len() > RETIRED_KEPT {
+                    self.retired.remove(0);
+                }
+                self.session = Some(envelope.session.clone());
+                self.highest = 0;
+                self.seen = 0;
+            }
+            Some(_) => {}
+            None => self.session = Some(envelope.session.clone()),
+        }
+        self.take(envelope.seq)?;
+        Ok(serde_json::from_str(&envelope.body).unwrap_or(Message::Unknown))
+    }
+
+    /// Takes the number `seq`, once.
+    fn take(&mut self, seq: u64) -> HostrixResult<()> {
+        if seq > self.highest {
+            let shift = seq - self.highest;
+            self.seen = if shift >= WINDOW {
+                0
+            } else {
+                self.seen << shift
+            };
+            self.seen |= 1;
+            self.highest = seq;
+            return Ok(());
+        }
+        let behind = self.highest - seq;
+        if behind >= WINDOW {
+            return Err(refused(format!(
+                "number {seq} is too old (the highest is {})",
+                self.highest
+            )));
+        }
+        let bit = 1u128 << behind;
+        if self.seen & bit != 0 {
+            return Err(refused(format!("number {seq} was already received")));
+        }
+        self.seen |= bit;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

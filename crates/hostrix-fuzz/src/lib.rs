@@ -8,6 +8,9 @@
 //!   one): its signature checked, then, signed, its payload read;
 //! - [`needs`]: a file of a repository read for what the project needs
 //!   (source code, an example file of variables, a Dockerfile);
+//! - [`protocol`]: frames of the protocol between the Control Plane and
+//!   its nodes (whoever reaches a node sends some): read, then opened, never
+//!   accepted without the key, always with it;
 //! - [`Api::request`]: a request to the API (whoever reaches the server
 //!   sends one), signed in or not, on any route, with any body.
 //!
@@ -68,6 +71,35 @@ pub fn manifest(data: &[u8]) {
         needs: Default::default(),
     };
     let _ = hostrix_manifest::plan::plan(Some(&manifest), &nothing_recognized);
+}
+
+/// Frames of the agent protocol, given anything: read one after the other,
+/// each one refused, since nobody else has the key. Then `data` as the body
+/// of a message sealed with the key: it opens, as what it says or as a
+/// message unknown here.
+pub fn protocol(data: &[u8]) {
+    use hostrix_agent_protocol::{Receiver, Sender, frame};
+    const KEY: [u8; 32] = [42; 32];
+    const NOW: i64 = 1_800_000_000_000;
+    let mut receiver = Receiver::new(KEY, "node-1");
+    let mut rest = data;
+    while let Ok(Some((envelope, used))) = frame::decode(rest) {
+        assert!(
+            receiver.open(&envelope, NOW).is_err(),
+            "a frame nobody sealed was accepted"
+        );
+        rest = &rest[used..];
+    }
+    // What the other side wrote as its body, sealed properly: it opens.
+    let Ok(mut sender) = Sender::new(KEY, "node-1", 1) else {
+        return;
+    };
+    let sealed = sender.seal_body(String::from_utf8_lossy(data).into_owned(), NOW);
+    let mut fresh = Receiver::new(KEY, "node-1");
+    assert!(
+        fresh.open(&sealed, NOW).is_ok(),
+        "a sealed message was refused"
+    );
 }
 
 /// The files read for the needs of a project, the first byte choosing which.

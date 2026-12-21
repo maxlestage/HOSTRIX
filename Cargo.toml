@@ -19,6 +19,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
+hostrix-agent-protocol = { path = "crates/hostrix-agent-protocol" }
 hostrix-alerts = { path = "crates/hostrix-alerts" }
 hostrix-api = { path = "crates/hostrix-api" }
 hostrix-artifacts = { path = "crates/hostrix-artifacts" }
