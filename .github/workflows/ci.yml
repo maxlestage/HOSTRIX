@@ -19,7 +19,12 @@
 #   merged into master automatically; a push made by a workflow starts no other
 #   workflow, so when the site changed the merge then starts this workflow on
 #   master (workflow_dispatch), which publishes it;
-# - pages: master is published on GitHub Pages (actions/deploy-pages).
+# - pages: master is published on GitHub Pages (actions/deploy-pages);
+# - release: once merged into master, a version not yet published (the version
+#   of Cargo.toml) becomes the GitHub release vX.Y.Z: the archive built by the
+#   rust job of this run, its SHA256SUMS and VERSION, the notes of CHANGELOG.md
+#   (scripts/publish-release.sh). What scripts/install.sh and
+#   `hostrix-agent --update` download.
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
 # "GitHub Actions". The site is then at https://OWNER.github.io/REPO/.
@@ -108,12 +113,17 @@ jobs:
           shellcheck scripts/*.sh
           ./scripts/package.sh
           ./scripts/test-install.sh
+      - name: Release notes and publication (a simulated GitHub)
+        run: |
+          ./scripts/release-notes.sh > /dev/null
+          ./scripts/test-release.sh
       - uses: actions/upload-artifact@v7
         with:
           name: hostrix-linux-x86_64
           path: |
             dist/hostrix-linux-x86_64.tar.gz
             dist/SHA256SUMS
+            dist/VERSION
           retention-days: 7
 
   dependencies:
@@ -267,6 +277,35 @@ jobs:
               gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=master
             fi
           fi
+
+  release:
+    name: Publish the release (a new version only)
+    needs: [rust, dependencies, fuzz, test, merge]
+    # Once merged into master (a branch), or on master itself; never for a
+    # pull request.
+    if: >-
+      always() && needs.rust.result == 'success' &&
+      needs.dependencies.result == 'success' && needs.fuzz.result == 'success' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
+      ((github.event_name == 'push' && github.ref_name != 'master' && needs.merge.result == 'success') ||
+       (github.ref_name == 'master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: The files built by the rust job of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostrix-linux-x86_64 --dir dist
+      - name: The release of this version, unless published already
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish-release.sh
 
   pages:
     name: Publish on GitHub Pages
