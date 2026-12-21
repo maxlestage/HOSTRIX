@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use hostrix_container::ContainerEngine;
+use hostrix_contracts::model::ExecutionMode;
 use hostrix_core::id::{AppId, InstanceId};
-use hostrix_core::model::ExecutionMode;
 use hostrix_runtime::{Instances, is_alive};
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};

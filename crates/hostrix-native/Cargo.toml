@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX native runtime: the start command of an artifact, with its variables, its log and a graceful stop"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-process = { workspace = true }
 async-trait = { workspace = true }

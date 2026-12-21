@@ -12,11 +12,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
+use hostrix_contracts::events::{Event, EventKind, EventSink, StepStatus};
+use hostrix_contracts::ports::LogSink;
+use hostrix_contracts::prelude::{ErrorKind, HostrixError, HostrixResult};
 use hostrix_core::clock::{Clock, Timestamp};
-use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::ports::LogSink;
-use hostrix_core::prelude::{ErrorKind, HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 

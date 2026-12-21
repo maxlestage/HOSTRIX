@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX build engine: a pipeline of steps, the live log, the duration of each step"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }

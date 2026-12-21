@@ -12,8 +12,8 @@
 //! Each change is audited and published as `domain_changed`: the routes
 //! follow, and a verified domain gets its certificate.
 
-use hostrix_core::events::{Event, EventKind};
-use hostrix_core::prelude::*;
+use hostrix_contracts::events::{Event, EventKind};
+use hostrix_contracts::prelude::*;
 use hostrix_domains::{Domains, Verification};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};

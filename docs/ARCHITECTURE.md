@@ -11,13 +11,16 @@ monolith.
 
 ```
             ┌──────────────────────────────┐
-            │          hostrix-core         │  error, result, config, prelude
+            │          hostrix-core        │  errors, identifiers, clock, secrets
             └───────────────┬──────────────┘
-                            │ (every crate but the dashboard depends on core)
-   ┌────────────────────────┼─────────────────────────────┐
-   ▼                        ▼                               ▼
-domain crates            domain crates                 domain crates
-(config, events, ...)    (github, build, ...)          (proxy, database, ...)
+                            ▼
+            ┌──────────────────────────────┐
+            │       hostrix-contracts      │  model, events, interfaces between layers
+            └───────────────┬──────────────┘
+                            ▼
+   layers, each using only those above it (docs/architecture/crates.md):
+   data · detection and build · sources · runtime · network · delivery ·
+   recovery · observability · interfaces
                             │
                             ▼
                  ┌───────────────────────┐
@@ -26,28 +29,18 @@ domain crates            domain crates                 domain crates
                  └───────────────────────┘
 ```
 
-* **`hostrix-core`** is the only shared leaf dependency. It owns `HostrixError`,
-  `HostrixResult`, the base `Config` envelope and a `prelude` that every crate
-  re-uses. This keeps error handling and configuration uniform platform-wide.
-
-* **Domain crates** depend *only* on `hostrix-core`. They do not depend on one
-  another, which guarantees the dependency graph is acyclic and that no crate
-  can create a hidden coupling. When a real cross-crate dependency is needed, it
-  is introduced explicitly and reviewed.
-
-* **Layers talk through interfaces.** `hostrix_core::ports` defines the traits
-  between the layers (`SourceFetcher`, `Detector`, `Builder`, `Runtime`,
-  `HealthChecker`, `Proxy`, `LogSink`) and `hostrix_core::model` the values they
-  exchange (`Checkout`, `Detection`, `BuildRequest`, `Artifact`, `InstanceSpec`,
-  `Route`…). A crate implements one trait; the binaries choose the
-  implementations; the tests replace any of them with a fake. Everything that
-  touches the system (processes, Docker, ports 80/443, the firewall) stays
-  behind such a trait, so it is tested without a VPS.
-
-* **`apps/`** are the only composition roots. Each binary (`hostrixd`,
-  `hostrix-agent`) wires the domain crates it needs together. This is where
-  behaviour lives; crates stay dependency-free and testable.
-
+* **`hostrix-core`** holds the fundamentals: `HostrixError` and
+  `HostrixResult`, the typed identifiers, the injected clock, secrets kept out
+  of logs, and a `prelude`.
+* **`hostrix-contracts`** holds what the domains exchange: the model passed
+  between the layers, the events, and the interfaces (`Runtime`, `Proxy`,
+  `Detector`, `HealthChecker`, `LogSink`). Its `prelude` adds them to the one
+  of `hostrix-core`.
+* **Domain crates** sit in layers: a crate uses the layers above its own, and
+  its tests may reach any layer; no dependency, of any kind, forms a cycle.
+  `apps/hostrixd/tests/crates.rs` checks it on every run.
+* **Binaries** in `apps/` compose the crates; `hostrixd` is where everything
+  is assembled.
 
 Each crate, its layer, its dependencies and its dependents:
 [`architecture/crates.md`](architecture/crates.md), checked against the

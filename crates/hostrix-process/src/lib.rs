@@ -20,8 +20,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 /// The signals HOSTRIX sends.

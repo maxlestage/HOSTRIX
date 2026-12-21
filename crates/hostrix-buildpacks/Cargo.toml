@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX buildpacks: one per language, from the final plan to the steps of a native build"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-artifacts = { workspace = true }
 hostrix-build = { workspace = true }

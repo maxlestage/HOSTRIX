@@ -11,7 +11,7 @@
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> hostrix_core::HostrixResult<()> {
 //! # use std::sync::Arc;
-//! # use hostrix_core::prelude::*;
+//! # use hostrix_contracts::prelude::*;
 //! # use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
 //! # let dir = tempfile::tempdir()?;
 //! # let db = Database::open(DatabaseOptions::new(dir.path().join("db"), dir.path().join("key")))?;
@@ -29,7 +29,7 @@
 //! ```
 
 use chrono::{DateTime, SubsecRound, Utc};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

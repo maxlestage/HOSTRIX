@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_logs::{LogLine, LogStore, Query};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};

@@ -6,7 +6,7 @@
 //!   (admins and owners, as deleting an application), refused while the
 //!   running release mounts it. Audited.
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_permissions::Permission;
 use hostrix_storage::{QuotaState, Storage};
 use paquets::vitesse::{App, Json, Request, Response};

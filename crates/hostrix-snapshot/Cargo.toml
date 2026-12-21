@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX snapshots: the database and every volume at one moment, applications frozen while archived, checked and restorable"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-container = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }

@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX certificates: Let's Encrypt (ACME, HTTP-01), certificate store, SNI resolver for rustls, automatic renewal"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

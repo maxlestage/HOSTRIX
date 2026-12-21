@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use clap::Parser;
 use hostrix_config::HostrixConfig;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::{SharedClock, SystemClock};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_firewall::{Cidr, Firewall, GuardPolicy, NftCommand, Policy};
 use tokio::io::BufReader;
 

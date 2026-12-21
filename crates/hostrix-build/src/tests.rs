@@ -3,11 +3,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use hostrix_contracts::events::{Event, EventKind, EventSink, StepStatus};
+use hostrix_contracts::ports::LogSink;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::ManualClock;
-use hostrix_core::events::{Event, EventKind, EventSink, StepStatus};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::ports::LogSink;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 
 use crate::pipeline::human;
 use crate::*;

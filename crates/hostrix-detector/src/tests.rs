@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use hostrix_core::model::Stack;
+use hostrix_contracts::model::Stack;
 
 use super::*;
 

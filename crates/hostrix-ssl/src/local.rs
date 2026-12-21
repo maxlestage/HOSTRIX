@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, KeyUsagePurpose,
 };

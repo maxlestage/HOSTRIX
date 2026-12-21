@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
+use hostrix_contracts::events::NoEvents;
+use hostrix_contracts::model::{
+    Artifact, ExecutionMode, InstanceSpec, InstanceState, ResourceLimits,
+};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::ManualClock;
-use hostrix_core::events::NoEvents;
 use hostrix_core::id::{AppId, BuildId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, InstanceSpec, InstanceState, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 use hostrix_runtime::MemoryRuntime;
 
 use super::*;

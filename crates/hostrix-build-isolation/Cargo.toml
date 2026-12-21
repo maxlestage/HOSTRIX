@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX build isolation: a bubblewrap sandbox (namespaces, seccomp, read-only system, network cut on demand) and limits in cgroups delegated by systemd"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-build = { workspace = true }
 serde = { workspace = true }

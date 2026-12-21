@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use hostrix_alerts::{Alerter, Delivery};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 use serde::Serialize;

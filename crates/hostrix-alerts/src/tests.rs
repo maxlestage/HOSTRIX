@@ -192,7 +192,7 @@ async fn events_become_notifications() {
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     Arc::clone(&alerter).follow(&bus, stopped);
     let clock = SystemClock;
-    use hostrix_core::events::EventSink as _;
+    use hostrix_contracts::events::EventSink as _;
     bus.publish(Event::new(
         &clock,
         None,

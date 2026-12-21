@@ -22,8 +22,8 @@ use std::sync::atomic::AtomicBool;
 
 use gix::remote::Direction;
 use gix::remote::fetch::{Shallow, Tags};
-use hostrix_core::model::Checkout;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::model::Checkout;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::secret::Secret;
 
 /// The user name GitHub expects with an installation token.

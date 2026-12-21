@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use hostrix_auth::{Credential, Principal, SignIn, TOTP_REQUIRED};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::models::{ApiToken, Role, User};
 use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};

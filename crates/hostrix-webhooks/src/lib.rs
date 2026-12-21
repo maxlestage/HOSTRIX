@@ -27,7 +27,7 @@ pub mod github;
 pub use github::{GitHubEvent, PullRequest, Push, Release};
 
 use hmac::{Hmac, KeyInit, Mac};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde_json::Value;
 use sha2::Sha256;
 

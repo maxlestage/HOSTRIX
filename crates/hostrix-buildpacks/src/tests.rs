@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use hostrix_build::{BuildLog, BuildReport, BuildStatus, Cancel};
+use hostrix_contracts::events::{NoEvents, StepStatus};
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::ManualClock;
-use hostrix_core::events::{NoEvents, StepStatus};
 use hostrix_core::id::BuildId;
-use hostrix_core::prelude::HostrixResult;
 use hostrix_dependency::install::{Fetch, FixedReleases, Release};
 use hostrix_dependency::{Runtime, Version};
 use hostrix_manifest::plan_for;

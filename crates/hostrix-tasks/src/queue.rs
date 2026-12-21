@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 

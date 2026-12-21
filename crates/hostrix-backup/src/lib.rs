@@ -30,10 +30,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink, Severity};
 use hostrix_core::id::SnapshotId;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::stores::Stores;
 use hostrix_database::{Database, DatabaseOptions};
 use hostrix_snapshot::Snapshots;
@@ -138,7 +138,7 @@ pub struct Backups {
     extras: Vec<(String, PathBuf)>,
     /// The passphrase sealing the keys beside each backup, and where the
     /// keys are.
-    sealed_keys: Option<(hostrix_core::prelude::Secret<String>, PathBuf)>,
+    sealed_keys: Option<(hostrix_contracts::prelude::Secret<String>, PathBuf)>,
 }
 
 impl std::fmt::Debug for Backups {
@@ -214,7 +214,7 @@ impl Backups {
     /// needs only the backups and the passphrase.
     pub fn with_sealed_keys(
         mut self,
-        passphrase: hostrix_core::prelude::Secret<String>,
+        passphrase: hostrix_contracts::prelude::Secret<String>,
         secrets: impl Into<PathBuf>,
     ) -> Self {
         self.sealed_keys = Some((passphrase, secrets.into()));

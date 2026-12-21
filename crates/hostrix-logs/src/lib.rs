@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_runtime::Instances;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;

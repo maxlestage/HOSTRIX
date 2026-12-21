@@ -31,11 +31,11 @@ use bollard::query_parameters::{
     ListNetworksOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
 };
 use futures_util::StreamExt as _;
+use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
-use hostrix_core::model::{InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_core::ports::{LogSink, Runtime};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 pub mod image;

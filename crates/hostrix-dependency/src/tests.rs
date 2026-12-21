@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use hostrix_core::model::Stack;
+use hostrix_contracts::model::Stack;
 
 use super::*;
 
@@ -385,8 +385,8 @@ mod install {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
+    use hostrix_contracts::prelude::{HostrixError, HostrixResult};
     use hostrix_core::ErrorKind;
-    use hostrix_core::prelude::{HostrixError, HostrixResult};
     use sha2::{Digest, Sha256};
 
     use crate::install::*;
@@ -1110,7 +1110,7 @@ mod cache {
 mod choice {
     use std::collections::BTreeMap;
 
-    use hostrix_core::model::ExecutionMode;
+    use hostrix_contracts::model::ExecutionMode;
 
     use crate::choice::*;
     use crate::{Runtime, RuntimeRequest, Version};

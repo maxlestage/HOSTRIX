@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use hostrix_contracts::model::{Artifact, ExecutionMode, ResourceLimits};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::{AppId, BuildId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 
 use super::*;
 
@@ -164,7 +164,7 @@ async fn what_cannot_start_is_refused() {
 
 #[tokio::test]
 async fn it_works_behind_the_common_layer() {
-    use hostrix_core::events::NoEvents;
+    use hostrix_contracts::events::NoEvents;
     use hostrix_runtime::Instances;
     let world = world();
     let instances = Instances::new(
@@ -296,7 +296,7 @@ mod systemd {
 
     #[tokio::test]
     async fn instances_run_as_services() {
-        use hostrix_core::events::NoEvents;
+        use hostrix_contracts::events::NoEvents;
         use hostrix_runtime::Instances;
 
         let world = world();

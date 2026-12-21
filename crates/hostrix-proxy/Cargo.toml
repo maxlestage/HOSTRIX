@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX reverse proxy: HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-ssl = { workspace = true }
 async-compression = { workspace = true }

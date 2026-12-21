@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX repositories: the cache of fetched repositories, its cleanup and one lock per repository"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-git = { workspace = true }
 hostrix-github = { workspace = true }

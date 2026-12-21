@@ -9,7 +9,7 @@
 //! Both changes are audited, with the name and the version, never the
 //! value.
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_core::secret::Secret;
 use hostrix_permissions::Permission;
 use hostrix_secrets::{SecretInfo, Vault};

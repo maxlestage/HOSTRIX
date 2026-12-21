@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use tokio::io::AsyncWriteExt;
 
 /// Runs nftables scripts, each in one transaction: all of it or nothing.

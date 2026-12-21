@@ -13,8 +13,8 @@
 //! reasons go into the release, so the dashboard can always say why an
 //! application runs the way it does.
 
-use hostrix_core::model::{ExecutionMode, Stack};
-use hostrix_core::prelude::HostrixResult;
+use hostrix_contracts::model::{ExecutionMode, Stack};
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_dependency::{Capabilities, RuntimeRequest, choose};
 use hostrix_manifest::{Origin, Plan};
 use serde::{Deserialize, Serialize};

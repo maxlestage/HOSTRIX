@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use hostrix_backup::BackupState;
+use hostrix_contracts::model::{Artifact, ExecutionMode, InstanceSpec, ResourceLimits};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::{BuildId, InstanceId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, InstanceSpec, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 use hostrix_database::stores::NewApp;
 use hostrix_database::{Database, DatabaseOptions, migrations};
 use hostrix_events::{EventBus, Filter};

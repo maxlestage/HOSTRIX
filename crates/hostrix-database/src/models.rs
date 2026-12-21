@@ -4,7 +4,7 @@
 //! are in UTC. Secrets are not here: they live encrypted in their own store.
 
 use chrono::{DateTime, Utc};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 use serde::{Deserialize, Serialize};
 

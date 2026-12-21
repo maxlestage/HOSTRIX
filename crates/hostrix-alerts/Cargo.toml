@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX alerts: rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }

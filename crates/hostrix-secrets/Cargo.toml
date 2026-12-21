@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX secrets: envelope encryption (XChaCha20-Poly1305), versions, master key rotation, values only for deployments"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 base64 = { workspace = true }

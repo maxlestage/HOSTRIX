@@ -2,7 +2,8 @@
 //!
 //! Each layer implements one of these traits in its own crate (the detector in
 //! `hostrix-detector`, the native runtime in `hostrix-native`…) and uses the
-//! others only through them. So the crates do not depend on each other, the
+//! others only through them. The source and the build have their own crates
+//! (`hostrix-repository`, `hostrix-build`), used directly. So the crates do not depend on each other, the
 //! binaries choose the implementations, and the tests replace any of them with
 //! a fake: a runtime that starts nothing, a proxy that only remembers its routes.
 
@@ -10,12 +11,9 @@ use std::path::Path;
 
 use async_trait::async_trait;
 
-use crate::error::HostrixResult;
-use crate::id::InstanceId;
-use crate::model::{
-    Artifact, BuildRequest, Checkout, Detection, HealthCheck, HealthReport, InstanceSpec,
-    InstanceStatus, Route,
-};
+use crate::model::{Detection, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route};
+use hostrix_core::error::HostrixResult;
+use hostrix_core::id::InstanceId;
 
 /// Where the output of a build or of an instance goes, line by line.
 pub trait LogSink: Send + Sync {
@@ -31,24 +29,10 @@ impl LogSink for NullLogs {
     fn line(&self, _line: &str) {}
 }
 
-/// Gets the source of an application.
-#[async_trait]
-pub trait SourceFetcher: Send + Sync {
-    /// Checks out `repository` (`owner/name`) at `reference` (a branch, a tag or a commit).
-    async fn checkout(&self, repository: &str, reference: &str) -> HostrixResult<Checkout>;
-}
-
 /// Recognizes the technology of a project.
 pub trait Detector: Send + Sync {
     /// What the project in `dir` is, or `None` when this detector does not recognize it.
     fn detect(&self, dir: &Path) -> HostrixResult<Option<Detection>>;
-}
-
-/// Builds a project into an artifact.
-#[async_trait]
-pub trait Builder: Send + Sync {
-    /// Builds, writing the output to `logs`.
-    async fn build(&self, request: &BuildRequest, logs: &dyn LogSink) -> HostrixResult<Artifact>;
 }
 
 /// Starts and stops instances (native processes or containers).
@@ -91,8 +75,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
-    use crate::error::HostrixError;
-    use crate::id::AppId;
+    use hostrix_core::error::HostrixError;
+    use hostrix_core::id::AppId;
 
     /// A proxy that only remembers its routes, as the tests of other layers will use.
     #[derive(Default)]
@@ -149,7 +133,7 @@ mod tests {
         assert_eq!(proxy.routes().await.unwrap().len(), 1);
         proxy.remove_route("shop.example.com").await.unwrap();
         let err = proxy.remove_route("shop.example.com").await.unwrap_err();
-        assert_eq!(err.kind(), crate::error::ErrorKind::NotFound);
+        assert_eq!(err.kind(), hostrix_core::error::ErrorKind::NotFound);
 
         let detectors: Vec<Box<dyn Detector>> = vec![Box::new(CargoDetector)];
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));

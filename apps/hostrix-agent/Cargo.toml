@@ -13,6 +13,7 @@ name = "hostrix-agent"
 path = "src/main.rs"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 async-trait = { workspace = true }
 flate2 = { workspace = true }
 reqwest = { workspace = true }

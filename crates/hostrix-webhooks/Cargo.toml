@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX webhooks: GitHub deliveries, their HMAC signature and their identity"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hmac = { workspace = true }
 serde = { workspace = true }

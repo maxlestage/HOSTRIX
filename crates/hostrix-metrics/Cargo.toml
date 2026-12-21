@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX metrics: CPU, memory, disk and network of the server and of each application, sampled and kept a day"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-container = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-runtime = { workspace = true }

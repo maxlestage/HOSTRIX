@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX containers: the Docker Engine API on its socket (no CLI), images, containers, networks, and the container runtime"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-storage = { workspace = true }
 bollard = { workspace = true }

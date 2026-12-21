@@ -17,8 +17,9 @@ hostrix/
 ├── Cargo.lock            # generated, committed
 ├── rust-toolchain.toml   # pins the stable toolchain
 │
-├── crates/               # library crates (47)
-│   ├── hostrix-core/         # shared error, result, config, prelude
+├── crates/               # library crates (49, docs/architecture/crates.md)
+│   ├── hostrix-core/         # errors, identifiers, clock, secrets
+│   ├── hostrix-contracts/    # model, events, interfaces between the layers
 │   ├── hostrix-config/       # configuration loading & hot-reload
 │   ├── hostrix-events/       # typed event bus / pub-sub
 │   ├── hostrix-tasks/        # task model & execution state

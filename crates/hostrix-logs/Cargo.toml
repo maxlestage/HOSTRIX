@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX logs: the output of the instances collected per application, rotated and compressed, searched, followed live"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-runtime = { workspace = true }
 chrono = { workspace = true }

@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hostrix_contracts::model::{Artifact, ResourceLimits};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::ErrorKind;
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::BuildId;
-use hostrix_core::model::{Artifact, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 
 use super::*;
 

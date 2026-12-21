@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX authentication: Argon2id passwords, sessions, revocable API tokens"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 argon2 = { workspace = true }

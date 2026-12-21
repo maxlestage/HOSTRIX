@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
+use hostrix_contracts::model::{Artifact, ExecutionMode};
 use hostrix_core::ErrorKind;
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::BuildId;
-use hostrix_core::model::{Artifact, ExecutionMode};
 use hostrix_database::stores::NewApp;
 use hostrix_database::{Database, DatabaseOptions, migrations};
 use hostrix_release::Origin;

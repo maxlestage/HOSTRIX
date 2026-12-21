@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;

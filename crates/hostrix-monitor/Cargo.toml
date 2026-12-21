@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX monitor: the state of the applications, the certificates, the backups and the disk in one report, alerts when it gets worse"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-backup = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }

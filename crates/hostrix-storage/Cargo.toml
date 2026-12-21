@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX storage: persistent volumes per application, kept on the server, measured against a quota"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 tracing = { workspace = true }

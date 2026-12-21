@@ -4,7 +4,6 @@
 //!
 //! - [`Project`]: a temporary project on disk, written from a template
 //!   (`Project::rust_app()`, `Project::node_app()`…) or file by file;
-//! - [`FakeSource`]: a [`SourceFetcher`] that "checks out" those projects;
 //! - [`FakeRuntime`]: a [`Runtime`] that starts nothing but keeps the states,
 //!   and can be told to crash an instance or to fail the next start;
 //! - [`MemoryProxy`], [`ScriptedHealth`]: a proxy that only remembers its routes,
@@ -22,9 +21,7 @@
 mod fakes;
 mod project;
 
-pub use fakes::{
-    FakeRuntime, FakeSource, MemoryProxy, RecordedEvents, RecordedLogs, ScriptedHealth,
-};
+pub use fakes::{FakeRuntime, MemoryProxy, RecordedEvents, RecordedLogs, ScriptedHealth};
 pub use hostrix_core::clock::ManualClock;
 pub use project::Project;
 

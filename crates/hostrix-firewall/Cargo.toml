@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX firewall: nftables rules (SSH, 80, 443), SSH rate limits and bans of the addresses failing to come in"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 hostrix-core = { workspace = true }

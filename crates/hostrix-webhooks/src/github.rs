@@ -2,7 +2,7 @@
 //! pull request, a release, and the installations of the App. The rest is
 //! received and ignored ([`GitHubEvent::Other`]).
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 

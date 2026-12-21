@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
-use hostrix_core::model::{InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_core::ports::{LogSink, Runtime};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 
 /// Where the units of HOSTRIX are written on the server.
 pub const UNIT_DIR: &str = "/etc/systemd/system";

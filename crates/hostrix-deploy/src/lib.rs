@@ -46,12 +46,12 @@ use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
+use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
+use hostrix_contracts::model::{Artifact, ExecutionMode, Route};
+use hostrix_contracts::ports::{LogSink, NullLogs, Proxy};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, Route};
-use hostrix_core::ports::{LogSink, NullLogs, Proxy};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{RunStatus, Trigger};
 use hostrix_database::stores::Stores;
 use hostrix_dependency::Probe;
@@ -1100,7 +1100,7 @@ impl Deployer {
             .of_app(app)
             .into_iter()
             .filter(|i| {
-                i.status.state == hostrix_core::model::InstanceState::Running
+                i.status.state == hostrix_contracts::model::InstanceState::Running
                     && Some(i.release) == environment.current_release
             })
             .map(|i| format!("127.0.0.1:{}", i.port))

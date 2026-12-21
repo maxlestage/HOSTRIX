@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX configuration: hostrix.toml and HOSTRIX_* variables, with defaults and validation"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

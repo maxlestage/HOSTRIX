@@ -165,7 +165,7 @@ fn a_manifest_round_trips() {
 }
 
 mod plan {
-    use hostrix_core::model::HealthCheck;
+    use hostrix_contracts::model::HealthCheck;
 
     use super::*;
     use crate::plan::{DEFAULT_GRACE_SECS, plan};
@@ -388,7 +388,7 @@ fn volumes_are_checked() {
 
 #[test]
 fn health_can_be_a_command_or_a_port_with_thresholds() {
-    use hostrix_core::model::HealthCheck;
+    use hostrix_contracts::model::HealthCheck;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join(FILE_NAME),

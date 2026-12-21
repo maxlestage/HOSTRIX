@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use hostrix_core::model::Route;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::model::Route;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
 /// The host of a `Host` header or an authority: lower case, without port
 /// or final dot.

@@ -17,12 +17,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use hostrix_contracts::events::{Event, EventKind, EventSink};
+use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::ports::{LogSink, Runtime};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink};
 use hostrix_core::id::{AppId, InstanceId, ReleaseId};
-use hostrix_core::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
-use hostrix_core::ports::{LogSink, Runtime};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 

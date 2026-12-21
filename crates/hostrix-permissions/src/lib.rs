@@ -21,7 +21,7 @@
 //! assert!(check(Role::Developer, Permission::DeleteApps).is_err());
 //! ```
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 pub use hostrix_database::models::Role;
 use serde::Serialize;
 

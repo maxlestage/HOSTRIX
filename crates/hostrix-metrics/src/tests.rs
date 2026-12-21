@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use hostrix_container::{ContainerRuntime, ContainerStats, MemoryEngine};
+use hostrix_contracts::model::{Artifact, InstanceSpec, ResourceLimits};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::SystemClock;
 use hostrix_core::id::{BuildId, ReleaseId};
-use hostrix_core::model::{Artifact, InstanceSpec, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 
 use super::*;
 

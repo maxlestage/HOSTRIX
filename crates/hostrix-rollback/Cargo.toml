@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX rollback: back to an earlier release, started again from its frozen configuration"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-release = { workspace = true }

@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hostrix_core::model::ExecutionMode;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::model::ExecutionMode;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 use crate::{Runtime, RuntimeRequest, Version};

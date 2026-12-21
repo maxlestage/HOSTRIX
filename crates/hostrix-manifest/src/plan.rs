@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use hostrix_core::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::{Analysis, Candidate, Hints};
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +119,7 @@ pub struct Plan {
     pub run_limits: ResourceLimits,
     /// The persistent volumes of the instances.
     #[serde(default)]
-    pub volumes: Vec<hostrix_core::model::VolumeMount>,
+    pub volumes: Vec<hostrix_contracts::model::VolumeMount>,
     /// The version of the runtime the project asks for.
     pub runtime_version: Option<String>,
     /// Plain variables for the build and the run.
@@ -317,7 +317,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
             .run
             .volumes
             .iter()
-            .map(|(name, path)| hostrix_core::model::VolumeMount {
+            .map(|(name, path)| hostrix_contracts::model::VolumeMount {
                 name: name.clone(),
                 path: path.clone(),
             })

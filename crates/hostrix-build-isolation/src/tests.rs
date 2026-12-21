@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
+use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_core::clock::ManualClock;
-use hostrix_core::events::{Event, EventKind, EventSink};
 use hostrix_core::id::BuildId;
 
 use super::*;

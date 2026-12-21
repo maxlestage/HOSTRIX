@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use hostrix_contracts::ports::LogSink;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::BuildId;
-use hostrix_core::ports::LogSink;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 
 use crate::log::BuildLog;

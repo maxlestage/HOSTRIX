@@ -14,10 +14,10 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
 
+use hostrix_contracts::model::Stack;
+use hostrix_contracts::ports::LogSink;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::model::Stack;
-use hostrix_core::ports::LogSink;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_dependency::RuntimeRequest;
 use hostrix_dependency::choice::image_for;
 use hostrix_manifest::Plan;

@@ -17,11 +17,11 @@
 
 use std::collections::BTreeMap;
 
-use hostrix_core::id::{AppId, BuildId, EnvironmentId, InstanceId, ReleaseId};
-use hostrix_core::model::{
+use hostrix_contracts::model::{
     Artifact, ExecutionMode, InstanceSpec, ResourceLimits, Stack, VolumeMount,
 };
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::{AppId, BuildId, EnvironmentId, InstanceId, ReleaseId};
 use hostrix_database::stores::Stores;
 use hostrix_manifest::Plan;
 use hostrix_manifest::plan::HealthPlan;

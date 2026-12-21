@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
-use hostrix_core::model::{Detection, Stack};
-use hostrix_core::prelude::HostrixResult;
+use hostrix_contracts::model::{Detection, Stack};
+use hostrix_contracts::prelude::HostrixResult;
 
 use crate::{Finding, Hints, read_text};
 

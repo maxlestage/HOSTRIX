@@ -51,8 +51,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
-use hostrix_core::model::{ExecutionMode, Stack};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::model::{ExecutionMode, Stack};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 pub mod plan;

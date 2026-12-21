@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hostrix_contracts::model::{Artifact, ExecutionMode, ResourceLimits};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::{AppId, BuildId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -116,7 +116,7 @@ async fn a_failed_container_is_a_crash() {
 
 #[tokio::test]
 async fn it_works_behind_the_common_layer() {
-    use hostrix_core::events::NoEvents;
+    use hostrix_contracts::events::NoEvents;
     use hostrix_runtime::Instances;
     let engine = MemoryEngine::new();
     let containers = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
@@ -394,7 +394,7 @@ fn an_absent_engine_is_said_clearly() {
 mod images {
     use std::path::Path;
 
-    use hostrix_core::model::Stack;
+    use hostrix_contracts::model::Stack;
     use hostrix_dependency::{Runtime, RuntimeRequest};
     use hostrix_manifest::plan_for;
 
@@ -621,7 +621,7 @@ mod images {
 
 #[tokio::test]
 async fn limits_volumes_and_a_non_root_user() {
-    use hostrix_core::model::VolumeMount;
+    use hostrix_contracts::model::VolumeMount;
     let engine = MemoryEngine::new();
     let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
     let mut spec = spec("app:3", 41063);
@@ -707,7 +707,7 @@ async fn limits_volumes_and_a_non_root_user() {
 
 #[tokio::test]
 async fn limits_reach_the_docker_api() {
-    use hostrix_core::model::VolumeMount;
+    use hostrix_contracts::model::VolumeMount;
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("docker.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();

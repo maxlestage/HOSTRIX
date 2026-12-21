@@ -3,7 +3,7 @@
 //! old ones while the traffic switches), the ports. Short, a refusal says
 //! what is missing and what to do, instead of a deployment failing halfway.
 
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_process::Ports;
 
 /// What the server has now.

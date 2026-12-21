@@ -6,7 +6,7 @@
 //! implementation is work in progress.
 #![allow(clippy::missing_docs_in_private_items)]
 
-use hostrix_core::prelude::HostrixResult;
+use hostrix_contracts::prelude::HostrixResult;
 
 /// Stable identifier for this crate/module.
 pub const CRATE_NAME: &str = "hostrix-sdk";

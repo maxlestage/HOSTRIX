@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 
 use crate::TaskRecord;
 

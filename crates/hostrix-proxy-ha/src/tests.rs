@@ -2,9 +2,9 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 
 use bytes::Bytes;
+use hostrix_contracts::model::Route;
+use hostrix_contracts::ports::Proxy as _;
 use hostrix_core::id::AppId;
-use hostrix_core::model::Route;
-use hostrix_core::ports::Proxy as _;
 use http::{Request, Response, header};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;

@@ -16,8 +16,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use hostrix_core::model::Stack;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::model::Stack;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 use crate::{

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use hostrix_contracts::prelude::*;
 use hostrix_core::clock::ManualClock;
-use hostrix_core::prelude::*;
 use rsa::{Generate, PrivateKey};
 use serde_json::{Value, json};
 

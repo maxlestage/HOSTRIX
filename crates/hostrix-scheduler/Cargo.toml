@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX scheduler: periodic jobs (cron expressions, intervals), never run twice at once"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

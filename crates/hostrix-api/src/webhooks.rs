@@ -15,7 +15,7 @@
 //! received, `401` for a wrong signature, `503` when no GitHub App is
 //! configured.
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::App as AppModel;
 use hostrix_webhooks::{Delivery, GitHubEvent, MAX_BODY_BYTES};
