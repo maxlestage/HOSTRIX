@@ -69,6 +69,11 @@ min_free_disk_mib = 1024
 artifacts_kept = 5
 artifacts_max_age_days = 0
 artifacts_max_mib = 0
+# Each pull request (never one from a fork) gets its preview, an environment
+# deployed at each push to it, deleted when closed or after preview_ttl_hours
+# without a push.
+previews = false
+preview_ttl_hours = 72
 
 [runtimes]
 # The runtime versions the server lacks (Node.js, Go, Rythme, Facile) are

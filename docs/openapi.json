@@ -1042,6 +1042,67 @@
         ],
         "type": "object"
       },
+      "Preview": {
+        "properties": {
+          "environment": {
+            "description": "`preview-<number>`.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why its last deployment failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "head_branch": {
+            "type": "string"
+          },
+          "head_commit": {
+            "type": "string"
+          },
+          "health": {
+            "enum": [
+              "live",
+              "deploying",
+              "failed",
+              "waiting"
+            ],
+            "type": "string"
+          },
+          "number": {
+            "description": "The number of the pull request.",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Null without a base domain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "environment",
+          "head_branch",
+          "head_commit",
+          "url",
+          "health",
+          "error",
+          "updated_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "description": "An error, as Problem Details (RFC 9457).",
         "properties": {
@@ -4298,6 +4359,94 @@
         ],
         "x-hostrix-minimum-role": "developer",
         "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/apps/{id}/previews": {
+      "get": {
+        "description": "With `[deployments] previews`, each pull request (never one from a fork) gets its environment `preview-<number>`, deployed at each push to it, at `preview-<number>-<app>.<base>` when the server has a base domain. It goes when the pull request is closed, or `preview_ttl_hours` after its last push.",
+        "operationId": "listPreviews",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Preview"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The previews, by number"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The previews of the pull requests of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
       }
     },
     "/v1/apps/{id}/releases": {

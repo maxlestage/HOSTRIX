@@ -119,6 +119,12 @@ dessus ceux de `hostrix.toml`. Un push sur sa branche le déploie quand
 commit, ou le dernier de sa branche. `DELETE` en supprime un, sauf production :
 ses instances s'arrêtent, ses domaines et réglages partent.
 
+Avec `[deployments] previews`, chaque pull request a son environnement
+`preview-<numéro>`, déployé à chaque push, à
+`preview-<numéro>-<app>.<domains.base>` ; `GET /v1/apps/:id/previews` montre
+son adresse et sa santé. Il part quand la pull request est fermée, ou
+`preview_ttl_hours` après son dernier push. Le code d'un fork n'est jamais déployé.
+
 ## Ce dont le projet a besoin
 
 À chaque déploiement, HOSTRIX lit ce dont le projet semble avoir besoin et le

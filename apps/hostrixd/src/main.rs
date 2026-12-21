@@ -456,6 +456,13 @@ fn deployer(
         }),
         min_free_disk_mib: config.deployments.min_free_disk_mib,
         caches: hostrix_deploy::cache::Caches::new(usize::from(config.builds.max_parallel)),
+        previews: hostrix_deploy::previews::PreviewSettings {
+            enabled: config.deployments.previews,
+            ttl: std::time::Duration::from_secs(
+                u64::from(config.deployments.preview_ttl_hours) * 3600,
+            ),
+            base: config.domains.base.clone(),
+        },
         network: Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::open(
                 &paths.data_dir.join("network/services.json"),
@@ -1584,6 +1591,25 @@ async fn run(
     }
     #[cfg(not(unix))]
     let _ = &config_file;
+    if config.deployments.previews {
+        // The previews nothing was pushed to for their time go.
+        let deployer = deployer.clone();
+        let mut stop = stopped.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    _ = stop.wait_for(|s| *s) => break,
+                }
+                match deployer.expire_previews().await {
+                    Ok(0) => {}
+                    Ok(closed) => tracing::info!(closed, "expired previews deleted"),
+                    Err(error) => tracing::warn!(%error, "the previews were not checked"),
+                }
+            }
+        });
+    }
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;
     if config.github.is_configured() {

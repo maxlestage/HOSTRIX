@@ -76,6 +76,7 @@ pub mod cache;
 pub mod environments;
 pub mod mode;
 pub mod node;
+pub mod previews;
 pub mod room;
 
 pub use mode::{Decider, Selection};
@@ -169,6 +170,8 @@ pub struct Deployer {
     pub min_free_disk_mib: u64,
     /// The detections kept, and how many build at once.
     pub caches: cache::Caches,
+    /// The previews of pull requests.
+    pub previews: previews::PreviewSettings,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -1686,7 +1689,8 @@ impl Deployer {
                 .kind("domain_changed")
                 .kind("app_deleted")
                 .kind("deploy_requested")
-                .kind("environment_deleted"),
+                .kind("environment_deleted")
+                .kind("pull_request_changed"),
         );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
@@ -1707,6 +1711,48 @@ impl Deployer {
                     }
                     if let Err(error) = self.reroute(app).await {
                         tracing::warn!(%app, %error, "the routes did not follow the environments");
+                    }
+                    continue;
+                }
+                if let (
+                    Some(app),
+                    EventKind::PullRequestChanged {
+                        number,
+                        action,
+                        head_branch,
+                        head_commit,
+                        from_fork,
+                        ..
+                    },
+                ) = (event.app, &event.kind)
+                {
+                    if !self.previews.enabled {
+                        continue;
+                    }
+                    let deployer = self.clone();
+                    let (number, head_branch, head_commit) =
+                        (*number, head_branch.clone(), head_commit.clone());
+                    match previews::outcome(action, *from_fork) {
+                        previews::PullRequestOutcome::Deploy => {
+                            tokio::spawn(async move {
+                                if let Err(error) = deployer
+                                    .preview(app, number, &head_branch, &head_commit)
+                                    .await
+                                {
+                                    tracing::warn!(%app, number, %error, "the preview failed");
+                                }
+                            });
+                        }
+                        previews::PullRequestOutcome::Close => {
+                            if let Err(error) = self.close_preview(app, number).await {
+                                tracing::warn!(%app, number, %error, "the preview stays");
+                            }
+                        }
+                        previews::PullRequestOutcome::Ignore => {
+                            if *from_fork {
+                                tracing::info!(%app, number, "a fork's pull request: no preview");
+                            }
+                        }
                     }
                     continue;
                 }

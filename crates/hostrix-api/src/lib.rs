@@ -255,6 +255,11 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/previews",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/needs",
         Access::Needs(Permission::ViewApps),
     ),

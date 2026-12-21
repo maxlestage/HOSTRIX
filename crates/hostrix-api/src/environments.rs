@@ -13,7 +13,9 @@
 //! - `DELETE /v1/apps/:id/environments/:env`: deletes one but production,
 //!   its domains and settings; its instances stop (admins and owners);
 //! - `POST /v1/apps/:id/environments/:env/deploy` `{commit?}`: deploys it,
-//!   the tip of its branch when no commit is given (developers and above).
+//!   the tip of its branch when no commit is given (developers and above);
+//! - `GET /v1/apps/:id/previews`: the previews of its pull requests, each
+//!   with its address, its commit, its health and when it goes.
 //!
 //! Every change is audited.
 
@@ -265,6 +267,52 @@ async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
+#[derive(Serialize)]
+struct PreviewView {
+    number: i64,
+    environment: String,
+    head_branch: String,
+    head_commit: String,
+    url: Option<String>,
+    /// `live`, `deploying`, `failed` (the previous release, if any, still
+    /// runs) or `waiting`.
+    health: &'static str,
+    error: Option<String>,
+    updated_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+}
+
+async fn list_previews(req: Request) -> Result<Json<Vec<PreviewView>>, ApiError> {
+    use hostrix_database::models::RunStatus;
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let stores = &state(&req).stores;
+    let recent = stores.deployments().recent(app.id, 200).await?;
+    let mut views = Vec::new();
+    for preview in stores.previews().of_app(app.id).await? {
+        let environment = stores.environments().get(preview.environment).await?;
+        let last = recent.iter().find(|d| d.environment == preview.environment);
+        let health = match last.map(|d| d.status) {
+            Some(RunStatus::Queued | RunStatus::Running) => "deploying",
+            Some(RunStatus::Failed | RunStatus::Cancelled) => "failed",
+            Some(RunStatus::Succeeded) if environment.current_release.is_some() => "live",
+            _ => "waiting",
+        };
+        views.push(PreviewView {
+            number: preview.number,
+            environment: environment.name,
+            head_branch: preview.head_branch,
+            head_commit: preview.head_commit,
+            url: preview.url.map(|host| format!("https://{host}")),
+            health,
+            error: last.and_then(|d| d.error.clone()),
+            updated_at: preview.updated_at,
+            expires_at: preview.expires_at,
+        });
+    }
+    Ok(Json(views))
+}
+
 /// Adds the routes of the environments.
 pub fn routes(app: &mut App) {
     use crate::openapi::operation;
@@ -278,4 +326,6 @@ pub fn routes(app: &mut App) {
         .doc(operation("DELETE", "/v1/apps/:id/environments/:env"));
     app.post("/v1/apps/:id/environments/:env/deploy", deploy_environment)
         .doc(operation("POST", "/v1/apps/:id/environments/:env/deploy"));
+    app.get("/v1/apps/:id/previews", list_previews)
+        .doc(operation("GET", "/v1/apps/:id/previews"));
 }

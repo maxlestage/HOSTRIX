@@ -87,12 +87,16 @@ fn a_damaged_database_is_found_refused_and_put_back() {
         assert!(text.contains(line), "{line}: {text}");
     }
 
-    // The disk rots: bytes flipped in the middle of the database.
+    // The disk rots: bytes flipped in the middle of every page but the
+    // first (a page left free by the engine would hide a single spot).
     let pages = data.join("db/nuage.db");
     let mut bytes = std::fs::read(&pages).unwrap();
-    let middle = bytes.len() / 2;
-    for b in &mut bytes[middle..middle + 64] {
-        *b ^= 0xff;
+    let mut at = 4096 + 2048;
+    while at + 64 <= bytes.len() {
+        for b in &mut bytes[at..at + 64] {
+            *b ^= 0xff;
+        }
+        at += 4096;
     }
     std::fs::write(&pages, bytes).unwrap();
 

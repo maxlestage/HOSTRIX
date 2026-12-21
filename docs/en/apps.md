@@ -115,6 +115,12 @@ deploys it when `auto_deploy` says so; `POST
 branch. `DELETE` removes one but production: its instances stop, its domains
 and settings go.
 
+With `[deployments] previews`, each pull request gets its environment
+`preview-<number>`, deployed at each push to it, at
+`preview-<number>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` shows
+its address and health. It goes when the pull request is closed, or
+`preview_ttl_hours` after its last push. The code of a fork is never deployed.
+
 ## What the project needs
 
 At each deployment, HOSTRIX reads what the project seems to need and proposes

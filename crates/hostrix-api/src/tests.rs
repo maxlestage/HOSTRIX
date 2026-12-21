@@ -3341,3 +3341,84 @@ async fn environments_are_added_changed_deployed_and_deleted() {
         assert!(log.iter().any(|e| e.action == action), "{action}");
     }
 }
+
+#[tokio::test]
+async fn previews_are_listed_with_their_health() {
+    use hostrix_database::models::{RunStatus, Trigger};
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let commit = "c".repeat(40);
+    for number in [3, 4] {
+        let environment = stores
+            .environments()
+            .create(app_id, &format!("preview-{number}"))
+            .await
+            .unwrap();
+        stores
+            .previews()
+            .record(
+                app_id,
+                environment.id,
+                number,
+                "feature",
+                &commit,
+                (number == 3).then_some("preview-3-shop.apps.example.com"),
+                stores.now() + chrono::Duration::hours(72),
+            )
+            .await
+            .unwrap();
+        if number == 3 {
+            let deployment = stores
+                .deployments()
+                .create(environment.id, &commit, Trigger::Push, None)
+                .await
+                .unwrap();
+            stores
+                .deployments()
+                .finish(
+                    deployment.id,
+                    RunStatus::Failed,
+                    None,
+                    Some("the build failed"),
+                )
+                .await
+                .unwrap();
+        }
+    }
+    let res = client
+        .get("/v1/apps/shop/previews")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let previews: Value = res.json();
+    assert_eq!(previews[0]["number"], 3);
+    assert_eq!(
+        previews[0]["url"],
+        "https://preview-3-shop.apps.example.com"
+    );
+    assert_eq!(previews[0]["health"], "failed");
+    assert_eq!(previews[0]["error"], "the build failed");
+    assert_eq!(previews[1]["environment"], "preview-4");
+    assert_eq!(previews[1]["health"], "waiting");
+    assert_eq!(previews[1]["url"], Value::Null);
+}

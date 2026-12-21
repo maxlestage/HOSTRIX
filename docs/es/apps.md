@@ -119,6 +119,12 @@ push a su rama lo despliega cuando `auto_deploy` lo indica; `POST
 rama. `DELETE` elimina uno, salvo producción: sus instancias se detienen, sus
 dominios y ajustes se van.
 
+Con `[deployments] previews`, cada pull request tiene su entorno
+`preview-<número>`, desplegado en cada push, en
+`preview-<número>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` muestra
+su dirección y su salud. Se va al cerrarse la pull request, o
+`preview_ttl_hours` después de su último push. El código de un fork nunca se despliega.
+
 ## Lo que necesita el proyecto
 
 En cada despliegue, HOSTRIX lee lo que el proyecto parece necesitar y lo

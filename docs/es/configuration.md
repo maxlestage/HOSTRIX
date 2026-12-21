@@ -68,6 +68,8 @@ archivo vacío funciona. El ejemplo comentado es
 | `artifacts_kept` | `5` | Los artefactos más recientes que se guardan por aplicación |
 | `artifacts_max_age_days` | `0` | Los artefactos más antiguos se van (`0`: sin límite) |
 | `artifacts_max_mib` | `0` | Lo que pueden pesar los artefactos de una aplicación, los más antiguos primero (`0`: sin límite); el más reciente y los de las versiones en servicio se quedan siempre |
+| `previews` | `false` | Cada pull request (nunca la de un fork) tiene su vista previa: un entorno `preview-<número>`, desplegado en cada push, en `preview-<número>-<app>.<domains.base>` |
+| `preview_ttl_hours` | `72` | Una vista previa sin push desde hace este tiempo se elimina (también se va al cerrarse su pull request) |
 
 ## `[runtimes]`
 

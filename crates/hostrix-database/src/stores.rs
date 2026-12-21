@@ -125,6 +125,11 @@ impl Stores {
         NeedStore(self)
     }
 
+    /// The previews of pull requests.
+    pub fn previews(&self) -> PreviewStore<'_> {
+        PreviewStore(self)
+    }
+
     /// The audit log.
     pub fn audit(&self) -> crate::audit::AuditLog<'_> {
         crate::audit::AuditLog(self)
@@ -396,6 +401,10 @@ impl AppStore<'_> {
                             .execute(tx)
                             .await?;
                     }
+                    Preview::delete_many()
+                        .filter(Preview::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     Domain::delete_many()
                         .filter(Domain::APP.eq(id))
                         .execute(tx)
@@ -416,6 +425,86 @@ impl AppStore<'_> {
                     Ok(())
                 })
             })
+            .await
+            .map_err(db_error)
+    }
+}
+
+// ----- previews -------------------------------------------------------------------
+
+/// The previews of pull requests.
+#[derive(Debug, Clone, Copy)]
+pub struct PreviewStore<'a>(&'a Stores);
+
+impl PreviewStore<'_> {
+    /// Records that `environment` previews the pull request `number` of
+    /// `app`, at `head_commit` of `head_branch`, until `expires_at`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        number: i64,
+        head_branch: &str,
+        head_commit: &str,
+        url: Option<&str>,
+        expires_at: DateTime<Utc>,
+    ) -> HostrixResult<Preview> {
+        let now = self.0.now();
+        let mut preview = match self.of_environment(environment).await? {
+            Some(preview) => preview,
+            None => Preview {
+                id: 0,
+                environment,
+                app,
+                number,
+                head_branch: String::new(),
+                head_commit: String::new(),
+                url: None,
+                expires_at,
+                updated_at: now,
+            },
+        };
+        preview.head_branch = head_branch.to_owned();
+        preview.head_commit = head_commit.to_owned();
+        preview.url = url.map(str::to_owned);
+        preview.expires_at = expires_at;
+        preview.updated_at = now;
+        if preview.id == 0 {
+            preview.insert(self.0.db()).await.map_err(db_error)?;
+        } else {
+            preview.update(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(preview)
+    }
+
+    /// The preview `environment` is, if it is one.
+    pub async fn of_environment(
+        &self,
+        environment: EnvironmentId,
+    ) -> HostrixResult<Option<Preview>> {
+        Preview::query()
+            .filter(Preview::ENVIRONMENT.eq(environment))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The previews of `app`, by number.
+    pub async fn of_app(&self, app: AppId) -> HostrixResult<Vec<Preview>> {
+        Preview::query()
+            .filter(Preview::APP.eq(app))
+            .order_by(Preview::NUMBER.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The previews past their time at `now`.
+    pub async fn expired(&self, now: DateTime<Utc>) -> HostrixResult<Vec<Preview>> {
+        Preview::query()
+            .filter(Preview::EXPIRES_AT.lt(now))
+            .all(self.0.db())
             .await
             .map_err(db_error)
     }
@@ -649,7 +738,7 @@ impl EnvironmentStore<'_> {
         Ok(settings)
     }
 
-    /// Deletes an environment with its domains and settings; its releases
+    /// Deletes an environment with its domains, settings and preview; its releases
     /// and deployments are kept for the audit. `production` stays.
     pub async fn delete(&self, id: EnvironmentId) -> HostrixResult<()> {
         let environment = self.get(id).await?;
@@ -669,6 +758,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     EnvironmentSettings::delete_many()
                         .filter(EnvironmentSettings::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    Preview::delete_many()
+                        .filter(Preview::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     Environment::delete_by_key(tx, id).await?;

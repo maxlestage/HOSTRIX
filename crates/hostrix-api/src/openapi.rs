@@ -395,6 +395,23 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Preview",
+        object(
+            &["number", "environment", "head_branch", "head_commit", "url", "health", "error", "updated_at", "expires_at"],
+            json!({
+                "number": { "type": "integer", "description": "The number of the pull request." },
+                "environment": { "type": "string", "description": "`preview-<number>`." },
+                "head_branch": { "type": "string" },
+                "head_commit": { "type": "string" },
+                "url": { "type": ["string", "null"], "description": "Null without a base domain." },
+                "health": { "type": "string", "enum": ["live", "deploying", "failed", "waiting"] },
+                "error": { "type": ["string", "null"], "description": "Why its last deployment failed." },
+                "updated_at": date(),
+                "expires_at": date()
+            }),
+        ),
+    )
+    .schema(
         "EnvironmentSettings",
         object(
             &[],
@@ -1213,6 +1230,21 @@ fn describe(method: &str, path: &str) -> Operation {
                         "commit": { "type": ["string", "null"] }
                     }))),
             )),
+        )),
+        ("GET", "/v1/apps/:id/previews") => missing(ok(
+            app_id(
+                op.summary("The previews of the pull requests of an application")
+                    .description(
+                        "With `[deployments] previews`, each pull request (never one from a fork) \
+                         gets its environment `preview-<number>`, deployed at each push to it, at \
+                         `preview-<number>-<app>.<base>` when the server has a base domain. It goes \
+                         when the pull request is closed, or `preview_ttl_hours` after its last push.",
+                    )
+                    .tag("apps")
+                    .operation_id("listPreviews"),
+            ),
+            "The previews, by number",
+            list_of("Preview"),
         )),
         ("GET", "/v1/apps/:id/needs") => missing(ok(
             app_id(
