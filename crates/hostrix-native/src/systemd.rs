@@ -1,15 +1,20 @@
 //! Instances as systemd services, so they outlive `hostrixd` and start
 //! again with the server.
 //!
-//! - [`unit()`] writes the service of an instance: its folder, its start
-//!   command, its port, its limits (`CPUQuota`, `MemoryMax`, `TasksMax`),
-//!   a graceful stop of the whole control group, restarts on failure, and
-//!   the hardening systemd offers (`NoNewPrivileges`, `ProtectSystem`,
-//!   `PrivateTmp`…). The variables go to a separate `0600` file, never in
-//!   the unit, which anyone can read;
-//! - [`SystemdRuntime`] runs instances through `systemctl`, behind the
-//!   [`Systemctl`] interface: [`FakeSystemctl`] stands in for it in tests
-//!   and on the simulated platform.
+//! - [`unit()`] writes the service of an instance: a Linux user of its
+//!   application alone ([`user_of`], allocated by systemd), its artifact
+//!   mounted read-only at [`APP_DIR`], one state folder it may write
+//!   (`$STATE_DIRECTORY`), a `/tmp` of its own, the data and configuration of
+//!   HOSTRIX out of sight, no capability, the system calls of a service
+//!   only; its limits (`CPUQuota`, `MemoryMax`, `TasksMax`), a graceful
+//!   stop of the whole control group, restarts on failure. The variables
+//!   go to a separate `0600` file, never in the unit, which anyone can read;
+//! - [`SystemdRuntime`] runs instances as services made by a [`UnitHost`]:
+//!   [`LocalUnits`] on the server (root), driven by `systemctl` behind the
+//!   [`Systemctl`] interface ([`FakeSystemctl`] stands in for it in tests),
+//!   or [`crate::broker::AgentUnits`]: hostrixd has no privilege, so it asks
+//!   `hostrix-agent` ([`crate::broker`]), which writes each unit itself by
+//!   its own rules: hostrixd never writes a line of a unit.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -31,14 +36,34 @@ pub const TARGET: &str = "hostrix-apps.target";
 /// How units are written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitSettings {
-    /// The user instances run as.
-    pub user: String,
+    /// Each application runs as a user of its own, allocated by systemd
+    /// (`DynamicUser`): this, then a part of the id of the application
+    /// ([`user_of`]).
+    pub user_prefix: String,
     /// Where the output of instances goes, one file each.
     pub logs: PathBuf,
     /// Where the variables of instances are written, one file each.
     pub env_dir: PathBuf,
     /// Seconds an instance has to stop before it is killed.
     pub stop_timeout_secs: u32,
+    /// What applications must never see (the data and the configuration
+    /// of HOSTRIX).
+    pub hidden: Vec<PathBuf>,
+}
+
+/// Where the artifact of an instance is seen from inside it, read-only.
+pub const APP_DIR: &str = "/app";
+
+/// The user the instances of `app` run as: `prefix-` then 16 hexadecimal
+/// digits of the id (a Linux user name has at most 32 characters).
+pub fn user_of(prefix: &str, app: hostrix_core::id::AppId) -> String {
+    // FNV-1a: stable across builds and machines.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in app.to_string().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{prefix}-{hash:016x}")
 }
 
 /// The name of the service of `instance`.
@@ -126,9 +151,18 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     let _ = writeln!(text);
     let _ = writeln!(text, "[Service]");
     let _ = writeln!(text, "Type=simple");
-    let _ = writeln!(text, "User={}", settings.user);
-    let _ = writeln!(text, "Group={}", settings.user);
-    let _ = writeln!(text, "WorkingDirectory={}", spec.artifact.location);
+    // A user of its own, made by systemd while it runs; its files, the
+    // artifact (read-only) and its own state folder.
+    let user = user_of(&settings.user_prefix, spec.app);
+    let _ = writeln!(text, "DynamicUser=yes");
+    let _ = writeln!(text, "User={user}");
+    let _ = writeln!(
+        text,
+        "BindReadOnlyPaths={}:{APP_DIR}",
+        spec.artifact.location
+    );
+    let _ = writeln!(text, "WorkingDirectory={APP_DIR}");
+    let _ = writeln!(text, "StateDirectory=hostrix-apps/{user}");
     let _ = writeln!(text, "EnvironmentFile={}", env.display());
     let _ = writeln!(text, "ExecStart=/bin/sh -c {}", exec_quote(command));
     let _ = writeln!(text, "Restart=on-failure");
@@ -148,21 +182,36 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     let _ = writeln!(text, "TasksMax=4096");
     for line in [
         "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=",
+        "AmbientCapabilities=",
+        "UMask=0077",
         "PrivateTmp=yes",
         "PrivateDevices=yes",
         "ProtectSystem=strict",
         "ProtectHome=yes",
+        "ProtectProc=invisible",
+        "ProcSubset=pid",
+        "ProtectClock=yes",
+        "ProtectHostname=yes",
+        "ProtectKernelLogs=yes",
         "ProtectKernelTunables=yes",
         "ProtectKernelModules=yes",
         "ProtectControlGroups=yes",
         "RestrictSUIDSGID=yes",
         "RestrictNamespaces=yes",
+        "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
         "LockPersonality=yes",
         "RestrictRealtime=yes",
+        "SystemCallArchitectures=native",
+        "SystemCallFilter=@system-service",
     ] {
         let _ = writeln!(text, "{line}");
     }
-    let _ = writeln!(text, "ReadWritePaths={}", spec.artifact.location);
+    for path in &settings.hidden {
+        let path = path.display().to_string();
+        one_line("hidden path", &path)?;
+        let _ = writeln!(text, "InaccessiblePaths=-{path}");
+    }
     let _ = writeln!(text);
     let _ = writeln!(text, "[Install]");
     let _ = writeln!(text, "WantedBy={TARGET}");
@@ -269,19 +318,108 @@ impl Systemctl for FakeSystemctl {
     }
 }
 
-/// Runs instances as systemd services.
-#[derive(Clone)]
-pub struct SystemdRuntime {
+/// Where the services of the instances are made: the server itself (as
+/// root: [`LocalUnits`]), or through `hostrix-agent` ([`crate::broker::AgentUnits`]),
+/// which writes each unit itself from the instance asked, by its own rules.
+#[async_trait]
+pub trait UnitHost: Send + Sync + std::fmt::Debug {
+    /// Writes the service of `spec` and starts it.
+    async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()>;
+    /// Stops the service of `instance` and removes it.
+    async fn stop(&self, instance: InstanceId) -> HostrixResult<()>;
+    /// What `systemctl show` says of the service of `instance`.
+    async fn show(&self, instance: InstanceId) -> HostrixResult<String>;
+}
+
+/// The services written on this server, driven by `systemctl`.
+#[derive(Debug, Clone)]
+pub struct LocalUnits {
     unit_dir: PathBuf,
     settings: UnitSettings,
     systemctl: Arc<dyn Systemctl>,
+}
+
+impl LocalUnits {
+    /// Writes units into `unit_dir`, as `settings` says, and drives them
+    /// with `systemctl`.
+    pub fn new(
+        unit_dir: impl Into<PathBuf>,
+        settings: UnitSettings,
+        systemctl: Arc<dyn Systemctl>,
+    ) -> Self {
+        LocalUnits {
+            unit_dir: unit_dir.into(),
+            settings,
+            systemctl,
+        }
+    }
+
+    fn write_private(path: &Path, text: &str) -> HostrixResult<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let partial = path.with_extension("partial");
+        std::fs::write(&partial, text)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(partial, path)?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl UnitHost for LocalUnits {
+    async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
+        let name = unit_name(spec.instance);
+        let unit = unit(spec, &self.settings)?;
+        Self::write_private(
+            &self.settings.env_dir.join(format!("{}.env", spec.instance)),
+            &env_file(spec)?,
+        )?;
+        std::fs::create_dir_all(&self.unit_dir)?;
+        std::fs::write(self.unit_dir.join(&name), unit)?;
+        self.systemctl.run(&["daemon-reload"]).await?;
+        self.systemctl.run(&["enable", &name]).await?;
+        self.systemctl.run(&["start", &name]).await?;
+        Ok(())
+    }
+
+    async fn stop(&self, instance: InstanceId) -> HostrixResult<()> {
+        let name = unit_name(instance);
+        // systemd applies TimeoutStopSec, then kills the control group.
+        self.systemctl.run(&["stop", &name]).await?;
+        self.systemctl.run(&["disable", &name]).await?;
+        let _ = std::fs::remove_file(self.unit_dir.join(&name));
+        let _ = std::fs::remove_file(self.settings.env_dir.join(format!("{instance}.env")));
+        self.systemctl.run(&["daemon-reload"]).await?;
+        Ok(())
+    }
+
+    async fn show(&self, instance: InstanceId) -> HostrixResult<String> {
+        self.systemctl
+            .run(&[
+                "show",
+                &unit_name(instance),
+                "--property=ActiveState,SubState,MainPID,NRestarts",
+            ])
+            .await
+    }
+}
+
+/// Runs instances as systemd services.
+#[derive(Clone)]
+pub struct SystemdRuntime {
+    host: Arc<dyn UnitHost>,
     clock: Arc<dyn Clock>,
 }
 
 impl std::fmt::Debug for SystemdRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SystemdRuntime")
-            .field("unit_dir", &self.unit_dir)
+            .field("host", &self.host)
             .finish_non_exhaustive()
     }
 }
@@ -306,46 +444,13 @@ pub fn state_of(show: &str) -> (InstanceState, Option<u32>, u32) {
 }
 
 impl SystemdRuntime {
-    /// Writes units into `unit_dir` and drives them with `systemctl`.
-    pub fn new(
-        unit_dir: impl Into<PathBuf>,
-        settings: UnitSettings,
-        systemctl: Arc<dyn Systemctl>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        SystemdRuntime {
-            unit_dir: unit_dir.into(),
-            settings,
-            systemctl,
-            clock,
-        }
-    }
-
-    fn write_private(path: &Path, text: &str) -> HostrixResult<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let partial = path.with_extension("partial");
-        std::fs::write(&partial, text)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600))?;
-        }
-        std::fs::rename(partial, path)?;
-        Ok(())
+    /// Instances as services made by `host`.
+    pub fn new(host: Arc<dyn UnitHost>, clock: Arc<dyn Clock>) -> Self {
+        SystemdRuntime { host, clock }
     }
 
     async fn status_of(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {
-        let show = self
-            .systemctl
-            .run(&[
-                "show",
-                &unit_name(instance),
-                "--property=ActiveState,SubState,MainPID,NRestarts",
-            ])
-            .await?;
-        let (state, pid, restarts) = state_of(&show);
+        let (state, pid, restarts) = state_of(&self.host.show(instance).await?);
         Ok(InstanceStatus {
             instance,
             state,
@@ -363,31 +468,19 @@ impl Runtime for SystemdRuntime {
         spec: &InstanceSpec,
         logs: &dyn LogSink,
     ) -> HostrixResult<InstanceStatus> {
-        let name = unit_name(spec.instance);
-        let unit = unit(spec, &self.settings)?;
-        Self::write_private(
-            &self.settings.env_dir.join(format!("{}.env", spec.instance)),
-            &env_file(spec)?,
-        )?;
-        std::fs::create_dir_all(&self.unit_dir)?;
-        std::fs::write(self.unit_dir.join(&name), unit)?;
-        self.systemctl.run(&["daemon-reload"]).await?;
-        self.systemctl.run(&["enable", &name]).await?;
-        self.systemctl.run(&["start", &name]).await?;
-        logs.line(&format!("started the service {name} on port {}", spec.port));
+        self.host.start(spec).await?;
+        logs.line(&format!(
+            "started the service {} on port {}",
+            unit_name(spec.instance),
+            spec.port
+        ));
         self.status_of(spec.instance).await
     }
 
     async fn stop(&self, instance: InstanceId, _grace_secs: u32) -> HostrixResult<InstanceStatus> {
-        let name = unit_name(instance);
-        // systemd applies TimeoutStopSec, then kills the control group.
-        self.systemctl.run(&["stop", &name]).await?;
-        self.systemctl.run(&["disable", &name]).await?;
-        let status = self.status_of(instance).await?;
-        let _ = std::fs::remove_file(self.unit_dir.join(&name));
-        let _ = std::fs::remove_file(self.settings.env_dir.join(format!("{instance}.env")));
-        self.systemctl.run(&["daemon-reload"]).await?;
-        Ok(status)
+        // The status before the service goes: stopped by systemd.
+        self.host.stop(instance).await?;
+        self.status_of(instance).await
     }
 
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus> {

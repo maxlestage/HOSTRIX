@@ -74,6 +74,10 @@ artifacts_max_mib = 0
 # without a push.
 previews = false
 preview_ttl_hours = 72
+# How native applications run: "process", or "systemd" (each a service of
+# its own, made by hostrix-agent: a Linux user of its own, its artifact
+# read-only, its own /tmp, the data of HOSTRIX out of sight).
+native_isolation = "process"
 
 [runtimes]
 # The runtime versions the server lacks (Node.js, Go, Rythme, Facile) are

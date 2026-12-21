@@ -5,7 +5,10 @@
 //!   the nftables table `inet hostrix`, then the journal of the SSH server
 //!   read as it is written, the addresses failing to come in banned;
 //! - it updates HOSTRIX, itself included (`[updates]`, [`update`]): by
-//!   hand, or every `check_every_hours` when `auto` is on.
+//!   hand, or every `check_every_hours` when `auto` is on;
+//! - with `[deployments] native_isolation = "systemd"`, it makes the
+//!   services of the applications for hostrixd ([`units`]), each by its own
+//!   rules.
 //!
 //! ```text
 //! hostrix-agent --config /etc/hostrix/hostrix.toml
@@ -31,6 +34,7 @@ use hostrix_core::clock::{SharedClock, SystemClock};
 use hostrix_firewall::{Cidr, Firewall, GuardPolicy, NftCommand, Policy};
 use tokio::io::BufReader;
 
+mod units;
 mod update;
 
 /// The configuration read when none is given, if it exists.
@@ -192,6 +196,14 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
             tracing::info!("firewall off ([firewall] enabled = false): nothing applied");
             None
         };
+        let services = if config.deployments.native_isolation == "systemd" {
+            Some(units::start(
+                &config,
+                Path::new(hostrix_native::broker::SOCKET),
+            )?)
+        } else {
+            None
+        };
         let mut updating = if config.updates.auto {
             let every = Duration::from_secs(u64::from(config.updates.check_every_hours) * 3600);
             tokio::spawn(update_every(
@@ -211,6 +223,9 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
         updating.abort();
         if let Some(watching) = watching {
             watching.abort();
+        }
+        if let Some(services) = services {
+            services.abort();
         }
         if !reload {
             tracing::info!("stopped: the rules stay in place");

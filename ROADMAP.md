@@ -233,7 +233,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines
 
 ### Phase 25 · Advanced Runtime
-- [ ] 25.1 Natif : chaque application dans une unité ou un scope systemd, utilisateur Linux dédié, fichiers restreints, `/tmp` isolé
+- [x] 25.1 Natif : chaque application dans une unité ou un scope systemd, utilisateur Linux dédié, fichiers restreints, `/tmp` isolé
 - [ ] 25.2 Docker : mise à jour des images, healthchecks, nettoyage, secrets fournis sans entrer dans l'image
 - [ ] 25.3 Changement de runtime : compatibilité vérifiée et sauvegarde d'abord, jamais de migration destructive des données
 - [ ] 25.4 Scaling manuel, vertical et horizontal, avec un minimum et un maximum d'instances

@@ -188,10 +188,11 @@ mod systemd {
 
     fn settings(root: &Path) -> UnitSettings {
         UnitSettings {
-            user: "hostrix-app".into(),
+            user_prefix: "hostrix-app".into(),
             logs: root.join("logs"),
             env_dir: root.join("run"),
             stop_timeout_secs: 30,
+            hidden: vec![root.join("db"), "/etc/hostrix".into()],
         }
     }
 
@@ -216,8 +217,14 @@ mod systemd {
         let unit = unit(&spec, &settings(Path::new("/var/lib/hostrix"))).unwrap();
         for expected in [
             "[Service]",
-            "User=hostrix-app",
-            &format!("WorkingDirectory={}", world.artifact.display()),
+            "DynamicUser=yes",
+            &format!("User={}", user_of("hostrix-app", spec.app)),
+            &format!("BindReadOnlyPaths={}:/app", world.artifact.display()),
+            "WorkingDirectory=/app",
+            &format!(
+                "StateDirectory=hostrix-apps/{}",
+                user_of("hostrix-app", spec.app)
+            ),
             &format!("EnvironmentFile=/var/lib/hostrix/run/{}.env", spec.instance),
             "ExecStart=/bin/sh -c \"./server --port $$PORT --pct 50%%\"",
             "Restart=on-failure",
@@ -231,8 +238,14 @@ mod systemd {
             "MemoryMax=512M",
             "MemorySwapMax=0",
             "NoNewPrivileges=yes",
+            "CapabilityBoundingSet=",
+            "PrivateTmp=yes",
             "ProtectSystem=strict",
-            &format!("ReadWritePaths={}", world.artifact.display()),
+            "ProtectProc=invisible",
+            "SystemCallFilter=@system-service",
+            "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
+            "InaccessiblePaths=-/var/lib/hostrix/db",
+            "InaccessiblePaths=-/etc/hostrix",
             "WantedBy=hostrix-apps.target",
         ] {
             assert!(
@@ -243,6 +256,19 @@ mod systemd {
         assert!(
             !unit.contains("postgres://"),
             "no secret in the unit, anyone can read it"
+        );
+        assert!(
+            !unit.contains("ReadWritePaths"),
+            "the artifact is read-only: an application writes in its state folder or /tmp"
+        );
+        // A user per application: the same for its instances, another for
+        // another application, a valid Linux name.
+        let user = user_of("hostrix-app", spec.app);
+        assert_eq!(user, user_of("hostrix-app", spec.app));
+        assert_ne!(user, user_of("hostrix-app", hostrix_core::id::AppId::new()));
+        assert!(
+            user.len() <= 32 && user.starts_with("hostrix-app-"),
+            "{user}"
         );
         assert_eq!(
             unit_name(spec.instance),
@@ -303,9 +329,11 @@ mod systemd {
         let root = tempfile::tempdir().unwrap();
         let systemctl = Arc::new(FakeSystemctl::default());
         let runtime = SystemdRuntime::new(
-            root.path().join("units"),
-            settings(root.path()),
-            systemctl.clone(),
+            Arc::new(LocalUnits::new(
+                root.path().join("units"),
+                settings(root.path()),
+                systemctl.clone(),
+            )),
             Arc::new(ManualClock::default()),
         );
         let instances = Instances::new(
@@ -365,5 +393,102 @@ mod systemd {
             "nothing left behind"
         );
         assert!(systemctl.calls().contains(&format!("disable {name}")));
+    }
+
+    #[tokio::test]
+    async fn hostrixd_asks_the_agent_which_writes_the_unit_itself() {
+        use crate::broker::{AgentUnits, bind, serve};
+
+        let world = world();
+        let root = tempfile::tempdir().unwrap();
+        let systemctl = Arc::new(FakeSystemctl::default());
+        let host = Arc::new(LocalUnits::new(
+            root.path().join("units"),
+            settings(root.path()),
+            systemctl.clone(),
+        ));
+        let socket = root.path().join("run/units.sock");
+        let listener = bind(&socket).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o660);
+        }
+        let me = my_uid(root.path());
+        let serving = tokio::spawn(serve(listener, host, Some(me)));
+        let agent = AgentUnits::new(&socket);
+        let spec = limited(&world, "./server");
+        let name = unit_name(spec.instance);
+
+        agent.start(&spec).await.unwrap();
+        let written = std::fs::read_to_string(root.path().join("units").join(&name)).unwrap();
+        assert!(written.contains("DynamicUser=yes"), "{written}");
+        assert!(
+            agent
+                .show(spec.instance)
+                .await
+                .unwrap()
+                .contains("ActiveState=active")
+        );
+        agent.stop(spec.instance).await.unwrap();
+        assert!(
+            agent
+                .show(spec.instance)
+                .await
+                .unwrap()
+                .contains("ActiveState=inactive")
+        );
+
+        // What the agent refuses: a unit that would break, or anything but a request.
+        let mut broken = spec.clone();
+        broken.artifact.start_command = Some("./x\nUser=root".into());
+        let error = agent.start(&broken).await.unwrap_err().to_string();
+        assert!(error.contains("line break"), "{error}");
+        let mut raw = tokio::net::UnixStream::connect(&socket).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(
+            &mut raw,
+            b"{\"op\":\"write_unit\",\"text\":\"[Service]\"}\n",
+        )
+        .await
+        .unwrap();
+        tokio::io::AsyncWriteExt::shutdown(&mut raw).await.unwrap();
+        let mut answer = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut raw, &mut answer)
+            .await
+            .unwrap();
+        assert!(answer.contains("not a request"), "{answer}");
+        serving.abort();
+
+        // Another user: refused, whatever it asks.
+        let listener = bind(&socket).unwrap();
+        let serving = tokio::spawn(serve(
+            listener,
+            Arc::new(LocalUnits::new(
+                root.path().join("units"),
+                settings(root.path()),
+                systemctl,
+            )),
+            Some(me.wrapping_add(1)),
+        ));
+        let error = agent.show(spec.instance).await.unwrap_err().to_string();
+        assert!(error.contains("may not ask for services"), "{error}");
+        serving.abort();
+
+        // No agent: said so.
+        let error = AgentUnits::new(root.path().join("none.sock"))
+            .show(spec.instance)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("hostrix-agent does not answer"), "{error}");
+    }
+
+    /// The uid of this process, read from a file it made.
+    fn my_uid(dir: &Path) -> u32 {
+        use std::os::unix::fs::MetadataExt as _;
+        let probe = dir.join("uid-probe");
+        std::fs::write(&probe, b"").unwrap();
+        std::fs::metadata(&probe).unwrap().uid()
     }
 }

@@ -198,7 +198,8 @@ impl std::fmt::Debug for ThisMachine {
 }
 
 /// The node of this machine, as hostrixd and hostrix-node run it: native
-/// processes (their logs in `logs`), containers when a Docker socket
+/// processes (their logs in `logs`), or `native` when given (systemd
+/// services), containers when a Docker socket
 /// answers (their volumes in `storage`), the ports of `ports`, crashed
 /// instances restarted by a supervisor.
 pub fn this_machine(
@@ -207,9 +208,15 @@ pub fn this_machine(
     storage: Option<hostrix_storage::Storage>,
     events: Arc<dyn hostrix_contracts::events::EventSink>,
     clock: Arc<dyn hostrix_core::clock::Clock>,
+    native: Option<Arc<dyn hostrix_contracts::ports::Runtime>>,
 ) -> HostrixResult<ThisMachine> {
-    let native = hostrix_native::NativeRuntime::new(logs.to_path_buf(), Arc::clone(&clock));
-    let mut instances = Instances::new(Arc::new(native), Arc::clone(&events), Arc::clone(&clock));
+    let native = native.unwrap_or_else(|| {
+        Arc::new(hostrix_native::NativeRuntime::new(
+            logs.to_path_buf(),
+            Arc::clone(&clock),
+        ))
+    });
+    let mut instances = Instances::new(native, Arc::clone(&events), Arc::clone(&clock));
     let engine: Option<Arc<dyn hostrix_container::ContainerEngine>> =
         match hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
             Ok(engine) => Some(Arc::new(engine)),

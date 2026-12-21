@@ -14,6 +14,7 @@
 //! [`systemd`] runs instances as systemd services instead, so they outlive
 //! `hostrixd`.
 
+pub mod broker;
 pub mod systemd;
 
 use std::collections::HashMap;

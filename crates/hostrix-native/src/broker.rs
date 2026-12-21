@@ -1,0 +1,193 @@
+//! hostrixd has no privilege; making a systemd service needs one. The root
+//! agent serves [`AgentUnits`] on a Unix socket, as narrowly as it can:
+//!
+//! - only the user of hostrixd may connect (its uid, checked by the kernel:
+//!   `SO_PEERCRED`), the socket itself readable by its group only;
+//! - it is asked for an instance (an [`InstanceSpec`]), never for a unit:
+//!   it writes the unit itself, by its own [`UnitSettings`] (a user of the
+//!   application's own, the hardening), so hostrixd cannot ask for root, a
+//!   path or a directive;
+//! - only the services of instances (`hostrix-<instance>.service`) are
+//!   started, stopped or read;
+//! - one request a connection, a line of JSON, at most [`MAX_REQUEST`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use hostrix_contracts::model::InstanceSpec;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::InstanceId;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+
+use crate::systemd::UnitHost;
+
+#[cfg(doc)]
+use crate::systemd::UnitSettings;
+
+/// The socket of the agent, by default.
+pub const SOCKET: &str = "/run/hostrix/units.sock";
+
+/// The largest request.
+pub const MAX_REQUEST: u64 = 1024 * 1024;
+
+/// What hostrixd asks.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Start { spec: Box<InstanceSpec> },
+    Stop { instance: InstanceId },
+    Show { instance: InstanceId },
+}
+
+/// What the agent answers.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Answer {
+    #[serde(default)]
+    show: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// The services of the instances, made by `hostrix-agent` on request.
+#[derive(Debug, Clone)]
+pub struct AgentUnits {
+    socket: PathBuf,
+}
+
+impl AgentUnits {
+    /// Asks the agent listening on `socket`.
+    pub fn new(socket: impl Into<PathBuf>) -> Self {
+        AgentUnits {
+            socket: socket.into(),
+        }
+    }
+
+    async fn ask(&self, request: &Request) -> HostrixResult<Answer> {
+        let mut stream = tokio::net::UnixStream::connect(&self.socket)
+            .await
+            .map_err(|e| {
+                HostrixError::Unavailable(format!(
+                    "hostrix-agent does not answer on {}: {e}",
+                    self.socket.display()
+                ))
+            })?;
+        let mut line =
+            serde_json::to_vec(request).map_err(|e| HostrixError::other(e.to_string()))?;
+        line.push(b'\n');
+        stream.write_all(&line).await?;
+        stream.shutdown().await?;
+        let mut text = String::new();
+        stream.take(MAX_REQUEST).read_to_string(&mut text).await?;
+        let answer: Answer = serde_json::from_str(&text)
+            .map_err(|e| HostrixError::other(format!("hostrix-agent answered {text:?}: {e}")))?;
+        match answer.error {
+            Some(error) => Err(HostrixError::Unavailable(format!("hostrix-agent: {error}"))),
+            None => Ok(answer),
+        }
+    }
+}
+
+#[async_trait]
+impl UnitHost for AgentUnits {
+    async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
+        self.ask(&Request::Start {
+            spec: Box::new(spec.clone()),
+        })
+        .await
+        .map(|_| ())
+    }
+
+    async fn stop(&self, instance: InstanceId) -> HostrixResult<()> {
+        self.ask(&Request::Stop { instance }).await.map(|_| ())
+    }
+
+    async fn show(&self, instance: InstanceId) -> HostrixResult<String> {
+        Ok(self
+            .ask(&Request::Show { instance })
+            .await?
+            .show
+            .unwrap_or_default())
+    }
+}
+
+/// Opens `path` for the broker: the old socket replaced, readable and
+/// writable by its owner and group only.
+pub fn bind(path: &Path) -> HostrixResult<tokio::net::UnixListener> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let _ = std::fs::remove_file(path);
+    let listener = tokio::net::UnixListener::bind(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
+    }
+    Ok(listener)
+}
+
+/// Serves `host` to the clients of `listener` whose uid is `allowed`
+/// (anyone when `None`: tests), until the listener fails.
+pub async fn serve(
+    listener: tokio::net::UnixListener,
+    host: Arc<dyn UnitHost>,
+    allowed: Option<u32>,
+) -> HostrixResult<()> {
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let host = Arc::clone(&host);
+        tokio::spawn(async move {
+            if let Err(error) = answer(stream, host.as_ref(), allowed).await {
+                tracing::warn!(%error, "a request for a service failed");
+            }
+        });
+    }
+}
+
+async fn answer(
+    stream: tokio::net::UnixStream,
+    host: &dyn UnitHost,
+    allowed: Option<u32>,
+) -> HostrixResult<()> {
+    let uid = stream.peer_cred()?.uid();
+    let (reader, mut writer) = stream.into_split();
+    // Read in every case: a socket closed on unread bytes is reset, and the
+    // client would not get the answer.
+    let mut line = String::new();
+    BufReader::new(reader.take(MAX_REQUEST))
+        .read_line(&mut line)
+        .await?;
+    let reply = if allowed.is_some_and(|a| a != uid) {
+        Answer {
+            error: Some(format!("uid {uid} may not ask for services")),
+            ..Answer::default()
+        }
+    } else {
+        match serde_json::from_str::<Request>(&line) {
+            Err(e) => Answer {
+                error: Some(format!("not a request: {e}")),
+                ..Answer::default()
+            },
+            Ok(request) => {
+                let outcome = match request {
+                    Request::Start { spec } => host.start(&spec).await.map(|()| None),
+                    Request::Stop { instance } => host.stop(instance).await.map(|()| None),
+                    Request::Show { instance } => host.show(instance).await.map(Some),
+                };
+                match outcome {
+                    Ok(show) => Answer { show, error: None },
+                    Err(e) => Answer {
+                        error: Some(e.to_string()),
+                        ..Answer::default()
+                    },
+                }
+            }
+        }
+    };
+    let text = serde_json::to_vec(&reply).map_err(|e| HostrixError::other(e.to_string()))?;
+    writer.write_all(&text).await?;
+    writer.shutdown().await?;
+    Ok(())
+}

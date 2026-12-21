@@ -315,6 +315,10 @@ pub struct Deployments {
     pub previews: bool,
     /// A preview nothing was pushed to for this many hours is deleted.
     pub preview_ttl_hours: u32,
+    /// How native applications run: `process` (processes of hostrixd) or
+    /// `systemd` (each a service of its own, a Linux user of its own, its
+    /// files restricted, a `/tmp` of its own; made by hostrix-agent).
+    pub native_isolation: String,
 }
 
 impl Default for Deployments {
@@ -327,6 +331,7 @@ impl Default for Deployments {
             artifacts_max_mib: 0,
             previews: false,
             preview_ttl_hours: 72,
+            native_isolation: "process".to_owned(),
         }
     }
 }
@@ -1109,6 +1114,12 @@ impl HostrixConfig {
         }
         if self.database.restore_required && !self.database.backup {
             out.push("database.restore_required needs database.backup".into());
+        }
+        if !["process", "systemd"].contains(&self.deployments.native_isolation.as_str()) {
+            out.push(format!(
+                "deployments.native_isolation ({:?}) is process or systemd",
+                self.deployments.native_isolation
+            ));
         }
         if self.cluster.heartbeat_timeout_secs < 5 {
             out.push("cluster.heartbeat_timeout_secs must be at least 5".into());
