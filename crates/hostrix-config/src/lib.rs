@@ -290,12 +290,16 @@ pub struct Deployments {
     /// A release that crashes in a loop once live is replaced by the last
     /// release that went live.
     pub auto_rollback: bool,
+    /// The free disk kept to build, in MiB: below it, a deployment is
+    /// refused before anything is built, saying so.
+    pub min_free_disk_mib: u64,
 }
 
 impl Default for Deployments {
     fn default() -> Self {
         Self {
             auto_rollback: true,
+            min_free_disk_mib: 1024,
         }
     }
 }

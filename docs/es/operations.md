@@ -156,6 +156,7 @@ ninguno es rechazado. Si el nuevo hostrixd no responde con su nueva versión en
 | «AUDIT LOG BROKEN» al arrancar | Se modificaron o borraron entradas: restaure una copia, averigüe quién tenía acceso |
 | Un despliegue falla | Sus pasos y registros en el panel; la construcción en `hostrix.toml` |
 | Un dominio no tiene certificado | ¿Resuelve hacia el servidor? ¿El puerto 80 es accesible? ¿Se dio `proxy.acme_email`? |
+| «not enough memory», «the disk is nearly full», «no port free» | El despliegue se rechazó antes de construir: libere lo que indica, o baje `run.memory_mib` / `run.instances` |
 | `507 storage_full` | El disco está lleno: libere espacio; hostrixd vuelve a escribir enseguida |
 | `503` «the database is busy» | Muchos cambios a la vez: vuelva a intentarlo |
 | Bloqueado por el cortafuegos | Desde la consola del proveedor: `nft delete table inet hostrix`, y corrija `[firewall]` |

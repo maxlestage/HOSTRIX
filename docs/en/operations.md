@@ -150,6 +150,7 @@ If the new hostrixd does not answer with its new version within
 | "AUDIT LOG BROKEN" at startup | Entries were changed or removed: restore a backup, find out who had access |
 | A deployment fails | Its steps and logs in the dashboard; the build in `hostrix.toml` |
 | A domain has no certificate | It resolves to the server? Port 80 reachable? `proxy.acme_email` given? |
+| "not enough memory", "the disk is nearly full", "no port free" | The deployment was refused before building: free what it says, or lower `run.memory_mib` / `run.instances` |
 | `507 storage_full` | The disk is full: make room; hostrixd writes again at once |
 | `503` "the database is busy" | Many changes at once: try again |
 | Locked out by the firewall | From the console of the provider: `nft delete table inet hostrix`, then fix `[firewall]` |

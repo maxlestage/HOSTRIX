@@ -128,6 +128,8 @@ async fn world_with(setup: impl FnOnce(&mut Deployer)) -> World {
         supervisor: None,
         auto_rollback: true,
         network: None,
+        room: None,
+        min_free_disk_mib: 0,
         drain: std::time::Duration::from_millis(200),
     };
     setup(&mut deployer);
@@ -550,6 +552,8 @@ mod modes {
             supervisor: None,
             auto_rollback: true,
             network: None,
+            room: None,
+            min_free_disk_mib: 0,
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -1712,4 +1716,47 @@ fn static_files_are_served_from_the_folder_the_build_made() {
     }
     // A quote in the name stays a name for the shell.
     assert!(static_server(Some("it's")).ends_with("--directory 'it'\\''s'"));
+}
+
+/// A server with little memory left.
+#[derive(Debug)]
+struct Short;
+
+impl room::Room for Short {
+    fn free_disk_mib(&self) -> Option<u64> {
+        Some(50_000)
+    }
+    fn available_memory_mib(&self) -> Option<u64> {
+        Some(100)
+    }
+}
+
+#[tokio::test]
+async fn a_deployment_the_server_cannot_take_is_refused_before_the_build() {
+    let world = world_with(|deployer| {
+        deployer.room = Some(Arc::new(Short));
+        deployer.min_free_disk_mib = 1024;
+    })
+    .await;
+    let commit = world.origin.commits.last().unwrap().clone();
+    let error = world
+        .deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), hostrix_core::ErrorKind::LimitExceeded);
+    assert!(error.to_string().contains("not enough memory"), "{error}");
+    assert!(
+        error.to_string().contains("100 MiB are available"),
+        "{error}"
+    );
+    let failed = &world
+        .stores
+        .deployments()
+        .recent(world.app, 1)
+        .await
+        .unwrap()[0];
+    // Stopped at step 5, before anything was built or started.
+    assert_eq!((failed.status, failed.step), (RunStatus::Failed, 5));
+    assert!(world.instances.of_app(world.app).is_empty());
 }

@@ -443,6 +443,13 @@ fn deployer(
         secrets: Some(secrets),
         supervisor: Some(supervisor),
         auto_rollback: config.deployments.auto_rollback,
+        room: hostrix_metrics::SystemProbe::new().map(|probe| {
+            Arc::new(HostRoom {
+                probe: std::sync::Mutex::new(probe),
+                data: paths.data_dir.clone(),
+            }) as Arc<dyn hostrix_deploy::room::Room>
+        }),
+        min_free_disk_mib: config.deployments.min_free_disk_mib,
         network: Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::open(
                 &paths.data_dir.join("network/services.json"),
@@ -461,6 +468,36 @@ fn deployer(
 /// The backups of the server: snapshots (containers paused while their
 /// volumes are archived), encrypted, sent to the folder and the bucket
 /// configured.
+/// The disk and the memory of the server, read by sysinfo.
+#[derive(Debug)]
+struct HostRoom {
+    probe: std::sync::Mutex<hostrix_metrics::SystemProbe>,
+    data: PathBuf,
+}
+
+impl hostrix_deploy::room::Room for HostRoom {
+    fn free_disk_mib(&self) -> Option<u64> {
+        use hostrix_metrics::Probe as _;
+        let sample = self
+            .probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .host(&self.data);
+        (sample.disk_total > 0).then(|| sample.disk_total.saturating_sub(sample.disk_used) >> 20)
+    }
+
+    fn available_memory_mib(&self) -> Option<u64> {
+        use hostrix_metrics::Probe as _;
+        let sample = self
+            .probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .host(&self.data);
+        (sample.memory_total > 0)
+            .then(|| sample.memory_total.saturating_sub(sample.memory_used) >> 20)
+    }
+}
+
 /// What confines the commands of builds: bubblewrap, HOSTRIX's data and
 /// configuration hidden, the shared download caches writable.
 fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {

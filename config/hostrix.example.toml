@@ -59,6 +59,10 @@ network = "open"
 # A release that crashes in a loop once live (5 crashes in 5 minutes) is
 # replaced by the last release that went live.
 auto_rollback = true
+# Checked before each build: the free disk kept (MiB), the memory of the new
+# instances, the ports. A deployment the server cannot take is refused at once,
+# saying what is missing.
+min_free_disk_mib = 1024
 
 [domains]
 # Each application gets <name>.<base> (its wildcard *.<base> pointing to the

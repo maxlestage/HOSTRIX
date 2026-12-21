@@ -161,6 +161,7 @@ nouveau hostrixd ne répond pas avec sa nouvelle version dans
 | « AUDIT LOG BROKEN » au démarrage | Des entrées ont été modifiées ou supprimées : restaurez une sauvegarde, cherchez qui avait accès |
 | Un déploiement échoue | Ses étapes et journaux dans le tableau de bord ; la construction dans `hostrix.toml` |
 | Un domaine n'a pas de certificat | Résout-il vers le serveur ? Le port 80 est-il joignable ? `proxy.acme_email` est-il donné ? |
+| « not enough memory », « the disk is nearly full », « no port free » | Le déploiement a été refusé avant la construction : libérez ce qu'il dit, ou baissez `run.memory_mib` / `run.instances` |
 | `507 storage_full` | Le disque est plein : faites de la place ; hostrixd écrit de nouveau aussitôt |
 | `503` « the database is busy » | Beaucoup de changements à la fois : réessayez |
 | Bloqué par le pare-feu | Depuis la console de l'hébergeur : `nft delete table inet hostrix`, puis corrigez `[firewall]` |

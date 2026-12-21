@@ -14,6 +14,7 @@
    commit y:
    - **detecta** la tecnología (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, un sitio estático o un Dockerfile), o lee `hostrix.toml`;
+   - **comprueba** que el servidor puede acogerla: el disco libre (`deployments.min_free_disk_mib`), la memoria de las nuevas instancias (`run.memory_mib` × `run.instances`, 128 MiB cada una si no se indica), los puertos; si no, se detiene ahí y dice lo que falta;
    - la **construye**, aislada, dentro de los límites de `[builds]`, y ejecuta
      las pruebas si el manifiesto lo pide (un fallo detiene el despliegue);
    - **arranca** la nueva versión junto a la anterior, espera a que esté sana,

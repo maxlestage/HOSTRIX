@@ -62,6 +62,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `auto_rollback` | `true` | Une version qui plante en boucle une fois en ligne (5 plantages en 5 minutes) est remplacée par la dernière version passée en ligne |
+| `min_free_disk_mib` | `1024` | Le disque libre gardé pour construire ; en dessous, un déploiement est refusé avant toute construction |
 
 ## `[domains]`
 

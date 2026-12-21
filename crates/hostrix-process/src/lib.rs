@@ -300,6 +300,23 @@ impl Ports {
         Ok(port)
     }
 
+    /// Whether at least `wanted` ports of the range can be given now (it
+    /// stops looking once it found them).
+    pub fn free_at_least(&self, wanted: usize) -> bool {
+        let book = self.lock();
+        self.range
+            .clone()
+            .filter(|port| !book.leases.contains_key(port) && (self.is_free)(*port))
+            .take(wanted)
+            .count()
+            >= wanted
+    }
+
+    /// The range the ports are given from.
+    pub fn range(&self) -> &RangeInclusive<u16> {
+        &self.range
+    }
+
     /// Records a port given before (after a restart of HOSTRIX).
     pub fn restore(&self, lease: Lease) -> HostrixResult<()> {
         if !self.range.contains(&lease.port) {
