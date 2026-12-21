@@ -44,11 +44,14 @@ use serde_json::Value;
 pub mod cache;
 pub mod choice;
 pub mod install;
+pub mod provider;
 pub mod version;
 
 pub use cache::{DependencyCache, Ecosystem};
 pub use choice::{Capabilities, Decision, Probe, choose};
+pub use install::lifecycle::{Action, HistoryEntry, Updated};
 pub use install::{Installed, Installer};
+pub use provider::{InstallReport, InstallRequest, InstallStatus, Isolation, RuntimeProvider};
 pub use version::{Requirement, Version};
 
 /// A runtime or toolchain a project is built or run with.

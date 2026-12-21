@@ -21,6 +21,14 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The runtimes over time: a dated history (`history.jsonl`), an update that
+  installs the newest version beside the others, going back to the previous
+  version (the newest held back, kept for the releases using it), and an
+  uninstall that refuses a version a running release uses.
+- Runtimes asked through an interface (`RuntimeProvider`): a structured
+  request (runtime, versions, tools, platform, isolation) and a structured
+  report (version, place, checksum, installed now or already there, what
+  does not fit), written in the build log.
 - A stronger CI: the documentation built with every warning an error (four
   broken links fixed), a scan for secrets, the software bill of materials of
   `hostrixd` and `hostrix-agent` (CycloneDX), and every night ten minutes of

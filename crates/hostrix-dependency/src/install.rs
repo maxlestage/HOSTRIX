@@ -26,6 +26,8 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod lifecycle;
+
 use crate::{Runtime, RuntimeRequest, Version};
 
 /// The marker of a complete installation.
@@ -215,6 +217,7 @@ pub struct Installer {
     fetch: Arc<dyn Fetch>,
     sources: HashMap<Runtime, Arc<dyn ReleaseSource>>,
     locks: Arc<Locks>,
+    clock: Option<Arc<dyn hostrix_core::clock::Clock>>,
 }
 
 fn sha256_of(path: &Path) -> HostrixResult<String> {
@@ -317,6 +320,7 @@ impl Installer {
             fetch,
             sources: HashMap::new(),
             locks: Arc::default(),
+            clock: None,
         }
     }
 
@@ -335,6 +339,14 @@ impl Installer {
     /// Where the runtimes are installed.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The same installer, its runtimes in `root` instead.
+    pub fn rooted_at(&self, root: impl Into<PathBuf>) -> Self {
+        Installer {
+            root: root.into(),
+            ..self.clone()
+        }
     }
 
     /// Whether this installer knows where to find `runtime`.
@@ -356,27 +368,37 @@ impl Installer {
         })
     }
 
-    /// The versions of `runtime` already installed, the newest first.
+    /// The versions of `runtime` installed and usable (not held back), the
+    /// newest first.
     pub fn installed(&self, runtime: Runtime) -> Vec<Version> {
-        let mut found: Vec<Version> = std::fs::read_dir(self.root.join(runtime.name()))
+        self.every_installed(runtime)
             .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .filter(|e| e.path().join(COMPLETE).is_file())
-            .filter_map(|e| e.file_name().to_str()?.parse().ok())
-            .collect();
-        found.sort();
-        found.reverse();
-        found
+            .filter(|version| !self.is_held(runtime, version))
+            .collect()
     }
 
     /// Makes the version `request` asks for ready, and says where it is.
     pub async fn install(&self, request: &RuntimeRequest) -> HostrixResult<Installed> {
+        self.install_with(request, true).await
+    }
+
+    /// Installs the newest version `request` accepts, even when an installed
+    /// one fits (an update).
+    pub(crate) async fn install_fresh(&self, request: &RuntimeRequest) -> HostrixResult<Installed> {
+        self.install_with(request, false).await
+    }
+
+    async fn install_with(
+        &self,
+        request: &RuntimeRequest,
+        reuse: bool,
+    ) -> HostrixResult<Installed> {
         let runtime = request.runtime;
         // An installed version that fits is used without asking the network.
         let local = self.installed(runtime);
         let pinned = request.requirement.to_string();
-        if let Some(version) = request.resolve(&local)
+        if reuse
+            && let Some(version) = request.resolve(&local)
             && (pinned.parse::<Version>().is_ok() || request.requirement.channel().is_some())
             && let Some(found) = self.ready(runtime, version)
         {
@@ -387,7 +409,7 @@ impl Installer {
         })?;
         if source.unlisted(self.platform, None).is_some() {
             return self
-                .install_unlisted(request, source.as_ref(), &local)
+                .install_unlisted(request, source.as_ref(), &local, reuse)
                 .await;
         }
         let releases = match source.releases(self.fetch.as_ref(), self.platform).await {
@@ -404,7 +426,12 @@ impl Installer {
                 return Err(error);
             }
         };
-        let versions: Vec<Version> = releases.iter().map(|r| r.version.clone()).collect();
+        // A version held back is not chosen again.
+        let versions: Vec<Version> = releases
+            .iter()
+            .map(|r| r.version.clone())
+            .filter(|v| !self.is_held(runtime, v))
+            .collect();
         let version = request.resolve(&versions).ok_or_else(|| {
             HostrixError::not_found(
                 "runtime version",
@@ -525,9 +552,13 @@ impl Installer {
         staging: &Path,
     ) -> HostrixResult<Installed> {
         let home = self.home(runtime, version);
+        let sha256 = std::fs::read_to_string(staging.join(COMPLETE))
+            .ok()
+            .map(|s| s.trim().to_owned());
         let _ = tokio::fs::remove_dir_all(&home).await;
         tokio::fs::rename(staging, &home).await?;
         tracing::info!(%runtime, %version, "runtime installed");
+        self.record(lifecycle::Action::Installed, runtime, version, sha256, "");
         Ok(Installed {
             runtime,
             version: version.clone(),
@@ -545,11 +576,13 @@ impl Installer {
         request: &RuntimeRequest,
         source: &dyn ReleaseSource,
         local: &[Version],
+        reuse: bool,
     ) -> HostrixResult<Installed> {
         let runtime = request.runtime;
-        if let Some(found) = request
-            .resolve(local)
-            .and_then(|version| self.ready(runtime, version))
+        if reuse
+            && let Some(found) = request
+                .resolve(local)
+                .and_then(|version| self.ready(runtime, version))
         {
             return Ok(found);
         }
@@ -573,9 +606,10 @@ impl Installer {
         };
         let _guard = lock.lock().await;
         // Installed meanwhile by another build.
-        if let Some(found) = request
-            .resolve(&self.installed(runtime))
-            .and_then(|version| self.ready(runtime, version))
+        if reuse
+            && let Some(found) = request
+                .resolve(&self.installed(runtime))
+                .and_then(|version| self.ready(runtime, version))
         {
             return Ok(found);
         }

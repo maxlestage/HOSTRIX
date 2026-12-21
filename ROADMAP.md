@@ -206,8 +206,8 @@ PAQUETS pourra se brancher (22.5, à confirmer).
 - [x] 21.6 CI renforcée : tests de documentation, SBOM, recherche de secrets, fuzzing planifié chaque nuit
 
 ### Phase 22 · Dépendances et données : PAQUETS, NUAGE, MEMOIRE
-- [ ] 22.1 Interface d'installation des runtimes : demande structurée (runtime, version, outils, cible, isolation), réponse (version installée, chemin, empreintes, statut, incompatibilités)
-- [ ] 22.2 Historique des installations, désinstallation propre, mise à jour contrôlée, retour à la version précédente
+- [x] 22.1 Interface d'installation des runtimes : demande structurée (runtime, version, outils, cible, isolation), réponse (version installée, chemin, empreintes, statut, incompatibilités)
+- [x] 22.2 Historique des installations, désinstallation propre, mise à jour contrôlée, retour à la version précédente
 - [ ] 22.3 Signatures des archives quand la source les publie, SBOM des runtimes installés, aucune installation non vérifiée
 - [ ] 22.4 Hors ligne : caches vérifiés utilisés, installation refusée avec la raison exacte
 - [ ] 22.5 ⏸ Adaptateur PAQUETS pour les dépendances (à confirmer : Paquets est aujourd'hui le framework web, pas un gestionnaire de paquets)

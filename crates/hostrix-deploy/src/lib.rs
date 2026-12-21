@@ -465,7 +465,7 @@ impl Deployer {
             dockerfile,
             &requests,
             &capabilities,
-            |runtime| installer.as_ref().is_some_and(|i| i.installs(runtime)),
+            |runtime| installer.as_ref().is_some_and(|i| i.provides(runtime)),
         )?;
         if selection.mode == ExecutionMode::Native && !plan.volumes.is_empty() {
             let names: Vec<&str> = plan.volumes.iter().map(|v| v.name.as_str()).collect();
@@ -521,7 +521,7 @@ impl Deployer {
                     .get(&r.runtime)
                     .is_some_and(|version| r.requirement.matches(version))
             })
-            .filter(|r| installer.as_ref().is_some_and(|i| i.installs(r.runtime)))
+            .filter(|r| installer.as_ref().is_some_and(|i| i.provides(r.runtime)))
             .collect();
         match (&self.toolbox.installer, native) {
             (_, false) => t.skip("the image brings its runtime"),
@@ -533,11 +533,14 @@ impl Deployer {
             (Some(installer), true) => {
                 let mut bins = Vec::new();
                 for request in to_install {
-                    let installed = installer.install(request).await?;
-                    log.line(&format!(
-                        "{} {} ready",
-                        installed.runtime, installed.version
-                    ));
+                    let installed = installer
+                        .install(&hostrix_dependency::InstallRequest::for_this_server(
+                            request,
+                        ))
+                        .await?;
+                    for line in installed.lines() {
+                        log.line(&line);
+                    }
                     bins.push(installed.bin.display().to_string());
                 }
                 runtime_bins.clone_from(&bins);

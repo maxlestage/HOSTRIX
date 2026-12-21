@@ -1846,7 +1846,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
             }])),
         );
     let world = world_with(|deployer, _| {
-        deployer.toolbox.installer = Some(installer);
+        deployer.toolbox.installer = Some(Arc::new(installer));
         deployer.probe = Arc::new(hostrix_dependency::choice::FixedProbe(
             hostrix_dependency::Capabilities {
                 runtimes: Default::default(),
@@ -1893,7 +1893,8 @@ async fn a_runtime_the_server_has_is_not_installed_again() {
         dir.path(),
         Arc::new(LocalFiles(dir.path().into())),
     );
-    let world = world_with(|deployer, _| deployer.toolbox.installer = Some(installer)).await;
+    let world =
+        world_with(|deployer, _| deployer.toolbox.installer = Some(Arc::new(installer))).await;
     let commit = world.origin.commits.last().unwrap().clone();
     let deployed = world
         .deployer
