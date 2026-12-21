@@ -33,6 +33,10 @@ use crate::{Runtime, RuntimeRequest, Version};
 /// The marker of a complete installation.
 pub const COMPLETE: &str = ".complete";
 
+/// The marker of an installation whose list of checksums was signed: the
+/// fingerprint of the key that signed it.
+pub const SIGNED: &str = ".signed";
+
 /// An operating system and a processor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Platform {
@@ -78,6 +82,10 @@ pub struct Release {
     /// Where the list of checksums is, when the index does not give it
     /// (`SHASUMS256.txt`).
     pub checksums_url: Option<String>,
+    /// Where the signature of that list is, when its publishers sign it
+    /// (`SHASUMS256.txt.sig`).
+    #[serde(default)]
+    pub signature_url: Option<String>,
 }
 
 impl Release {
@@ -94,6 +102,22 @@ pub trait Fetch: Send + Sync + std::fmt::Debug {
     async fn text(&self, url: &str) -> HostrixResult<String>;
     /// Writes the body of `url` into the file `dest`.
     async fn download(&self, url: &str, dest: &Path) -> HostrixResult<()>;
+
+    /// The body of `url`, as bytes (a signature).
+    async fn bytes(&self, url: &str) -> HostrixResult<Vec<u8>> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let file = std::env::temp_dir().join(format!(
+            "hostrix-fetch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let read = match self.download(url, &file).await {
+            Ok(()) => std::fs::read(&file).map_err(HostrixError::from),
+            Err(error) => Err(error),
+        };
+        let _ = std::fs::remove_file(&file);
+        read
+    }
 }
 
 /// Where the releases of a runtime are listed.
@@ -216,6 +240,7 @@ pub struct Installer {
     platform: Platform,
     fetch: Arc<dyn Fetch>,
     sources: HashMap<Runtime, Arc<dyn ReleaseSource>>,
+    keyrings: HashMap<Runtime, crate::signature::Keyring>,
     locks: Arc<Locks>,
     clock: Option<Arc<dyn hostrix_core::clock::Clock>>,
 }
@@ -319,6 +344,7 @@ impl Installer {
             platform: Platform::current(),
             fetch,
             sources: HashMap::new(),
+            keyrings: HashMap::new(),
             locks: Arc::default(),
             clock: None,
         }
@@ -347,6 +373,13 @@ impl Installer {
             root: root.into(),
             ..self.clone()
         }
+    }
+
+    /// The same installer, the lists of checksums of `runtime` trusted only
+    /// when one of the keys of `keyring` signed them.
+    pub fn with_keyring(mut self, runtime: Runtime, keyring: crate::signature::Keyring) -> Self {
+        self.keyrings.insert(runtime, keyring);
+        self
     }
 
     /// Whether this installer knows where to find `runtime`.
@@ -456,13 +489,19 @@ impl Installer {
     }
 
     async fn put_in_place(&self, runtime: Runtime, release: &Release) -> HostrixResult<Installed> {
-        let expected = match &release.sha256 {
-            Some(sum) => sum.to_ascii_lowercase(),
+        let (expected, signed_by) = match &release.sha256 {
+            Some(sum) => (sum.to_ascii_lowercase(), None),
             None => {
                 let url = release.checksums_url.as_deref().ok_or_else(|| {
                     HostrixError::invalid(format!("{} has no published checksum", release.url))
                 })?;
-                self.published_sum(url, release.file_name()).await?
+                self.signed_sum(
+                    runtime,
+                    url,
+                    release.signature_url.as_deref(),
+                    release.file_name(),
+                )
+                .await?
             }
         };
         let staging = self
@@ -474,12 +513,44 @@ impl Installer {
                 true,
             )
             .await?;
+        if let Some(signer) = &signed_by {
+            std::fs::write(staging.join(SIGNED), signer)?;
+        }
         self.settle(runtime, &release.version, &staging).await
+    }
+
+    /// The SHA-256 of `file` in the list of checksums at `url`, the list
+    /// first checked against its signature at `signature_url` when its
+    /// publishers sign it and their keys are known: the sum, and who signed.
+    async fn signed_sum(
+        &self,
+        runtime: Runtime,
+        url: &str,
+        signature_url: Option<&str>,
+        file: &str,
+    ) -> HostrixResult<(String, Option<String>)> {
+        let sums = self.fetch.text(url).await?;
+        let signed_by = match (signature_url, self.keyrings.get(&runtime)) {
+            (Some(signature_url), Some(keyring)) => {
+                let signature = self.fetch.bytes(signature_url).await.map_err(|error| {
+                    HostrixError::invalid(format!(
+                        "the signature of {url} cannot be fetched ({error}): not installed"
+                    ))
+                })?;
+                Some(keyring.verify(sums.as_bytes(), &signature)?)
+            }
+            _ => None,
+        };
+        Ok((Self::sum_in(&sums, url, file)?, signed_by))
     }
 
     /// The SHA-256 of `file` in the list of checksums at `url`.
     async fn published_sum(&self, url: &str, file: &str) -> HostrixResult<String> {
         let sums = self.fetch.text(url).await?;
+        Self::sum_in(&sums, url, file)
+    }
+
+    fn sum_in(sums: &str, url: &str, file: &str) -> HostrixResult<String> {
         sums.lines()
             .find_map(|line| {
                 let (sum, name) = line.split_once(char::is_whitespace)?;
@@ -698,6 +769,10 @@ impl ReleaseSource for NodeReleases {
                     url: format!("{}/{}/{name}", self.base, entry.version),
                     sha256: None,
                     checksums_url: Some(format!("{}/{}/SHASUMS256.txt", self.base, entry.version)),
+                    signature_url: Some(format!(
+                        "{}/{}/SHASUMS256.txt.sig",
+                        self.base, entry.version
+                    )),
                 })
             })
             .collect())
@@ -763,6 +838,7 @@ impl ReleaseSource for GoReleases {
                     url: format!("{}/{}", self.base, file.filename),
                     sha256: Some(file.sha256),
                     checksums_url: None,
+                    signature_url: None,
                 })
             })
             .collect())

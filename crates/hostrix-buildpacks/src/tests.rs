@@ -304,6 +304,7 @@ async fn runtimes_are_installed_and_put_first_in_path() {
                 url: "https://example.com/node-v22.12.0.tar.gz".into(),
                 sha256: Some(sha),
                 checksums_url: None,
+                signature_url: None,
             }])),
         );
     let artifacts = tempfile::tempdir().unwrap();

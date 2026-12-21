@@ -520,6 +520,11 @@ fn installer(
     Ok(Some(Arc::new(
         hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?))
             .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
+            // Its lists of checksums are trusted only signed by its releasers.
+            .with_keyring(
+                Runtime::Node,
+                hostrix_dependency::signature::Keyring::node()?,
+            )
             .with_source(Runtime::Go, Arc::new(GoReleases::default()))
             .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
             .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))),

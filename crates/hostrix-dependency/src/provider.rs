@@ -129,6 +129,9 @@ pub struct InstallReport {
     pub status: InstallStatus,
     /// What does not fit: a tool missing, another platform.
     pub incompatibilities: Vec<String>,
+    /// The fingerprint of the key of its publishers that signed its list of
+    /// checksums, when they sign it.
+    pub signed_by: Option<String>,
 }
 
 impl InstallReport {
@@ -144,7 +147,15 @@ impl InstallReport {
             .as_deref()
             .map(|s| format!(" (sha256 {}…)", &s[..s.len().min(12)]))
             .unwrap_or_default();
-        let mut lines = vec![format!("{} {} {how}{sum}", self.runtime, self.version)];
+        let signed = self
+            .signed_by
+            .as_deref()
+            .map(|s| format!(", signed by {}", &s[..s.len().min(16)]))
+            .unwrap_or_default();
+        let mut lines = vec![format!(
+            "{} {} {how}{sum}{signed}",
+            self.runtime, self.version
+        )];
         lines.extend(self.incompatibilities.iter().map(|i| format!("  ! {i}")));
         lines
     }
@@ -164,6 +175,9 @@ pub trait RuntimeProvider: Send + Sync + std::fmt::Debug {
 
     /// What happened to the runtimes, oldest first.
     fn history(&self) -> Vec<HistoryEntry>;
+
+    /// The software bill of materials of the runtimes in place (CycloneDX).
+    fn sbom(&self) -> serde_json::Value;
 
     /// Installs the newest version `request` accepts, beside the others.
     async fn update(&self, request: &InstallRequest) -> HostrixResult<Updated>;
@@ -197,6 +211,10 @@ impl RuntimeProvider for Installer {
 
     fn history(&self) -> Vec<HistoryEntry> {
         Installer::history(self)
+    }
+
+    fn sbom(&self) -> serde_json::Value {
+        Installer::sbom(self)
     }
 
     async fn update(&self, request: &InstallRequest) -> HostrixResult<Updated> {
@@ -248,6 +266,10 @@ impl RuntimeProvider for Installer {
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| s.len() == 64);
+        let signed_by = std::fs::read_to_string(installed.home.join(crate::install::SIGNED))
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
         Ok(InstallReport {
             status: if before.contains(&installed.version) {
                 InstallStatus::AlreadyInstalled
@@ -261,6 +283,7 @@ impl RuntimeProvider for Installer {
             sha256,
             tools,
             incompatibilities,
+            signed_by,
         })
     }
 }

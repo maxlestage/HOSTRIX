@@ -144,6 +144,54 @@ impl Installer {
         found
     }
 
+    /// The software bill of materials of the runtimes in place (CycloneDX 1.6,
+    /// JSON): each version with the SHA-256 of its archive, who signed its
+    /// list of checksums, and whether it is held back.
+    pub fn sbom(&self) -> serde_json::Value {
+        let read = |path: PathBuf| {
+            std::fs::read_to_string(path)
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        let mut components = Vec::new();
+        for runtime in Runtime::ALL {
+            for version in self.every_installed(runtime).into_iter().rev() {
+                let home = self.home(runtime, &version);
+                let mut component = serde_json::json!({
+                    "type": "application",
+                    "bom-ref": format!("{}@{version}", runtime.name()),
+                    "name": runtime.name(),
+                    "version": version.to_string(),
+                    "purl": format!("pkg:generic/{}@{version}", runtime.name()),
+                });
+                if let Some(sum) = read(home.join(COMPLETE)) {
+                    component["hashes"] = serde_json::json!([{ "alg": "SHA-256", "content": sum }]);
+                }
+                let mut properties = vec![serde_json::json!({
+                    "name": "hostrix:held",
+                    "value": self.is_held(runtime, &version).to_string(),
+                })];
+                if let Some(signer) = read(home.join(super::SIGNED)) {
+                    properties
+                        .push(serde_json::json!({ "name": "hostrix:signed_by", "value": signer }));
+                }
+                component["properties"] = serde_json::Value::Array(properties);
+                components.push(component);
+            }
+        }
+        serde_json::json!({
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.6",
+            "version": 1,
+            "metadata": {
+                "timestamp": self.clock().now().to_rfc3339(),
+                "component": { "type": "application", "name": "HOSTRIX runtimes" },
+            },
+            "components": components,
+        })
+    }
+
     /// Goes back to the previous version of `runtime`: the newest one is held
     /// back. What was used, and what is used now.
     pub fn roll_back(&self, runtime: Runtime) -> HostrixResult<(Version, Version)> {

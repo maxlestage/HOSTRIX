@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Signed runtimes: the list of checksums of Node.js is trusted only when one
+  of its releasers signed it (their 30 keys are in the repository, checked
+  with OpenPGP); nothing is installed without a published checksum; the
+  runtimes in place have their software bill of materials (CycloneDX).
 - The runtimes over time: a dated history (`history.jsonl`), an update that
   installs the newest version beside the others, going back to the previous
   version (the newest held back, kept for the releases using it), and an

@@ -1843,6 +1843,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
                 url: "https://example.com/python.tar.gz".into(),
                 sha256: Some(sum),
                 checksums_url: None,
+                signature_url: None,
             }])),
         );
     let world = world_with(|deployer, _| {
