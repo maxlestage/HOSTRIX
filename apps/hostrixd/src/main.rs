@@ -1202,6 +1202,11 @@ async fn run(
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     }
 
+    // What HOSTRIX relies on in nuage and memoire, checked on a database of its
+    // own before the real one is opened: an engine that lacks it is refused.
+    let capabilities =
+        hostrix_database::capabilities::check(&paths.data_dir.join(".database-check")).await?;
+    tracing::info!(%capabilities, "database engine checked");
     let database = Arc::new(Database::open(database_options(&config))?);
     // A damaged database is not written to: hostrixd stops, saying what to do.
     if let Err(reason) = database.check_integrity()? {

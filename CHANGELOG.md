@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- At startup, what HOSTRIX relies on in NUAGE and MEMOIRE (encryption, a
+  wrong key refused, durability, transactions, integrity check, encrypted
+  backups) is checked on a database of its own; an engine that lacks it is
+  refused, saying what is missing, and the versions are in the journal.
 - Offline: a runtime already installed is used only if its files are still
   those installed (each installation keeps their SHA-256); otherwise, or with
   nothing fitting, the refusal says what was asked, what cannot be reached,
