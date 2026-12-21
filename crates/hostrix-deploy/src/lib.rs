@@ -69,6 +69,7 @@ use hostrix_supervisor::Supervisor;
 use serde::{Deserialize, Serialize};
 
 pub mod mode;
+pub mod room;
 
 pub use mode::{Decider, Selection};
 
@@ -160,6 +161,11 @@ pub struct Deployer {
     pub auto_rollback: bool,
     /// The internal network: a service port per application.
     pub network: Option<Network>,
+    /// What the server has free (disk, memory), checked before building;
+    /// none: not checked.
+    pub room: Option<Arc<dyn room::Room>>,
+    /// The free disk kept to build, in MiB.
+    pub min_free_disk_mib: u64,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -472,6 +478,20 @@ impl Deployer {
             )));
         }
         tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
+        // The server can take it: disk, memory, ports; said before anything
+        // is built, rather than a failure halfway.
+        if let Some(room) = &self.room {
+            let checked = room::check(
+                room.as_ref(),
+                &self.ports,
+                room::Needs {
+                    instances: plan.instances,
+                    memory_mib: plan.run_limits.memory_mib,
+                    disk_mib: self.min_free_disk_mib,
+                },
+            )?;
+            tracing::info!(%app, %checked, "the server can take it");
+        }
         t.done();
 
         let secrets = self.secret_values(app).await?;

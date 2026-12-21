@@ -13,6 +13,7 @@
    commit et :
    - **détecte** la pile (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,
      Rythme, un site statique ou un Dockerfile), ou lit `hostrix.toml` ;
+   - **vérifie** que le serveur peut l'accueillir : le disque libre (`deployments.min_free_disk_mib`), la mémoire des nouvelles instances (`run.memory_mib` × `run.instances`, 128 Mio chacune si rien n'est dit), les ports ; sinon, il s'arrête là et dit ce qui manque ;
    - la **construit**, isolée, dans les limites de `[builds]`, et lance les
      tests si le manifeste le demande (un échec arrête le déploiement) ;
    - **démarre** la nouvelle version à côté de l'ancienne, attend qu'elle soit

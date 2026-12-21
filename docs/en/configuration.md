@@ -62,6 +62,7 @@ file works. The commented example is
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `auto_rollback` | `true` | A release crashing in a loop once live (5 crashes in 5 minutes) is replaced by the last release that went live |
+| `min_free_disk_mib` | `1024` | The free disk kept to build; below it, a deployment is refused before anything is built |
 
 ## `[domains]`
 

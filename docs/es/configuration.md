@@ -64,6 +64,7 @@ archivo vacío funciona. El ejemplo comentado es
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `auto_rollback` | `true` | Una versión que cae en bucle una vez en línea (5 caídas en 5 minutos) se sustituye por la última versión que estuvo en línea |
+| `min_free_disk_mib` | `1024` | El disco libre reservado para construir; por debajo, un despliegue se rechaza antes de construir nada |
 
 ## `[domains]`
 

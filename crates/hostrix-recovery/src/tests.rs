@@ -102,6 +102,8 @@ impl Server {
             supervisor: None,
             auto_rollback: true,
             network: None,
+            room: None,
+            min_free_disk_mib: 0,
         };
         (deployer, bus)
     }
