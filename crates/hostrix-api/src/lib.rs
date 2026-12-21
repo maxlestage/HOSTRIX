@@ -73,6 +73,7 @@ pub mod github;
 pub mod logs;
 pub mod metrics;
 pub mod needs;
+pub mod nodes;
 pub mod openapi;
 pub mod secrets;
 pub mod status;
@@ -254,6 +255,21 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/environments/:env/deploy",
         Access::Needs(Permission::Deploy),
     ),
+    route(
+        "GET",
+        "/v1/nodes",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/nodes",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/nodes/:name",
+        Access::Needs(Permission::ManageSettings),
+    ),
     route("GET", "/v1/templates", Access::Needs(Permission::ViewApps)),
     route(
         "GET",
@@ -366,6 +382,8 @@ pub struct ApiState {
     pub domains: Option<hostrix_domains::Domains>,
     /// The persistent volumes of the applications.
     pub storage: Option<hostrix_storage::Storage>,
+    /// The nodes of the cluster, when the server has one.
+    pub nodes: Option<hostrix_nodes::Registry>,
     /// The logs of the applications.
     pub logs: Option<hostrix_logs::LogStore>,
     /// What the server and its applications use.
@@ -397,6 +415,7 @@ impl ApiState {
             secrets: None,
             domains: None,
             storage: None,
+            nodes: None,
             logs: None,
             metrics: None,
             monitor: None,
@@ -658,6 +677,7 @@ pub fn app(state: ApiState) -> App {
     needs::routes(&mut app);
     environments::routes(&mut app);
     templates::routes(&mut app);
+    nodes::routes(&mut app);
     logs::routes(&mut app);
     metrics::routes(&mut app);
     status::routes(&mut app);

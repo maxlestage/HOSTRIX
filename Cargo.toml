@@ -49,6 +49,7 @@ hostrix-metrics = { path = "crates/hostrix-metrics" }
 hostrix-monitor = { path = "crates/hostrix-monitor" }
 hostrix-native = { path = "crates/hostrix-native" }
 hostrix-network = { path = "crates/hostrix-network" }
+hostrix-nodes = { path = "crates/hostrix-nodes" }
 hostrix-permissions = { path = "crates/hostrix-permissions" }
 hostrix-process = { path = "crates/hostrix-process" }
 hostrix-proxy = { path = "crates/hostrix-proxy" }

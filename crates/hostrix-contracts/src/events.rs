@@ -148,6 +148,13 @@ pub enum EventKind {
         /// Its name.
         name: String,
     },
+    /// A node of the cluster changed state.
+    NodeChanged {
+        /// The node.
+        node: String,
+        /// `online`, `lost` or `revoked`.
+        state: String,
+    },
     /// A line written by a build.
     BuildLog {
         /// The build.
@@ -255,7 +262,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 22] = [
+    pub const NAMES: [&'static str; 23] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -267,6 +274,7 @@ impl EventKind {
         "rollback_requested",
         "deploy_requested",
         "environment_deleted",
+        "node_changed",
         "build_log",
         "instance_changed",
         "instance_restarting",
@@ -294,6 +302,7 @@ impl EventKind {
             EventKind::RollbackRequested { .. } => "rollback_requested",
             EventKind::DeployRequested { .. } => "deploy_requested",
             EventKind::EnvironmentDeleted { .. } => "environment_deleted",
+            EventKind::NodeChanged { .. } => "node_changed",
             EventKind::BuildLog { .. } => "build_log",
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::InstanceRestarting { .. } => "instance_restarting",
@@ -396,6 +405,10 @@ mod tests {
             EventKind::EnvironmentDeleted {
                 environment: hostrix_core::id::EnvironmentId::new(),
                 name: "staging".into(),
+            },
+            EventKind::NodeChanged {
+                node: "paris-1".into(),
+                state: "lost".into(),
             },
             EventKind::BuildLog {
                 build: BuildId::new(),

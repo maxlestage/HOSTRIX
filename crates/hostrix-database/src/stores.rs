@@ -125,6 +125,11 @@ impl Stores {
         NeedStore(self)
     }
 
+    /// The nodes of the cluster.
+    pub fn nodes(&self) -> NodeStore<'_> {
+        NodeStore(self)
+    }
+
     /// The previews of pull requests.
     pub fn previews(&self) -> PreviewStore<'_> {
         PreviewStore(self)
@@ -427,6 +432,70 @@ impl AppStore<'_> {
             })
             .await
             .map_err(db_error)
+    }
+}
+
+// ----- nodes ----------------------------------------------------------------------
+
+/// The states of a node.
+pub const NODE_STATES: [&str; 4] = ["registered", "online", "lost", "revoked"];
+
+/// The nodes of the cluster.
+#[derive(Debug, Clone, Copy)]
+pub struct NodeStore<'a>(&'a Stores);
+
+impl NodeStore<'_> {
+    /// Registers the node `name`, never heard from yet.
+    pub async fn register(&self, name: &str, by: Option<UserId>) -> HostrixResult<NodeRecord> {
+        let mut node = NodeRecord {
+            id: 0,
+            name: name.to_owned(),
+            state: "registered".to_owned(),
+            capacity: "{}".to_owned(),
+            instances: 0,
+            software: None,
+            protocol: None,
+            registered_at: self.0.now(),
+            last_seen_at: None,
+            registered_by: by,
+        };
+        match node.insert(self.0.db()).await {
+            Ok(()) => Ok(node),
+            Err(e) if e.is_unique_violation() => Err(HostrixError::Conflict(format!(
+                "the node {name} is already registered"
+            ))),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// The node `name`.
+    pub async fn get(&self, name: &str) -> HostrixResult<NodeRecord> {
+        NodeRecord::query()
+            .filter(NodeRecord::NAME.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| missing("node", name))
+    }
+
+    /// Every node, by name.
+    pub async fn list(&self) -> HostrixResult<Vec<NodeRecord>> {
+        NodeRecord::query()
+            .order_by(NodeRecord::NAME.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Saves `node` as it is now.
+    pub async fn save(&self, node: &NodeRecord) -> HostrixResult<()> {
+        if !NODE_STATES.contains(&node.state.as_str()) {
+            return Err(HostrixError::invalid(format!(
+                "{:?} is not the state of a node",
+                node.state
+            )));
+        }
+        node.clone().update(self.0.db()).await.map_err(db_error)
     }
 }
 

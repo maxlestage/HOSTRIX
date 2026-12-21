@@ -185,6 +185,12 @@ keep_unused_days = 14
 # Past this size, in MiB, the least recently used go first.
 max_cache_mib = 10240
 
+[cluster]
+# Where the nodes of the cluster connect, with mutual TLS (none: no cluster).
+# listen = "0.0.0.0:7443"
+# A node not heard from for this long is lost.
+heartbeat_timeout_secs = 30
+
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".
 level = "info"

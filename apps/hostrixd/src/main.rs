@@ -1618,6 +1618,10 @@ async fn run(
         });
     }
     tokio::spawn(deployer.follow(&events));
+    if let Some(listen) = config.cluster.listen {
+        api_state.nodes =
+            Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
+    }
     api_state.github = github;
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
@@ -1702,6 +1706,47 @@ async fn shutdown_signal() -> HostrixResult<&'static str> {
             .map(|()| "Ctrl-C")
             .context("listening for Ctrl-C")
     }
+}
+
+/// The nodes of the cluster: their registry, where they connect (mutual
+/// TLS), and the lost ones found every ten seconds.
+async fn start_cluster(
+    config: &HostrixConfig,
+    listen: std::net::SocketAddr,
+    stores: &Stores,
+    clock: &SharedClock,
+    events: &Arc<EventBus>,
+    mut stop: watch::Receiver<bool>,
+) -> HostrixResult<hostrix_nodes::Registry> {
+    let registry = hostrix_nodes::Registry::open(
+        &config.paths.data_dir.join("cluster"),
+        stores.clone(),
+        Arc::clone(clock),
+        Arc::clone(events) as Arc<dyn hostrix_contracts::events::EventSink>,
+        std::time::Duration::from_secs(u64::from(config.cluster.heartbeat_timeout_secs)),
+    )?;
+    let listener = tokio::net::TcpListener::bind(listen).await?;
+    tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
+    let accepting = registry.clone();
+    tokio::spawn(async move {
+        if let Err(error) = accepting.accept(listener).await {
+            tracing::error!(%error, "the nodes can no longer connect");
+        }
+    });
+    let sweeping = registry.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = stop.wait_for(|s| *s) => break,
+            }
+            if let Err(error) = sweeping.sweep().await {
+                tracing::warn!(%error, "the nodes were not checked");
+            }
+        }
+    });
+    Ok(registry)
 }
 
 /// `--template NAME FOLDER` and `--template list`.

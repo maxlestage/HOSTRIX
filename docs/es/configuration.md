@@ -155,6 +155,17 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `keep_unused_days` | `14` | Un repositorio sin usar durante este tiempo se borra |
 | `max_cache_mib` | `10240` | Por encima de este tamaño, los usados hace más tiempo se van primero |
 
+## `[cluster]`
+
+Los nodos del clúster se conectan al Control Plane con TLS mutuo: cada uno
+se registra (`POST /v1/nodes`), recibe una vez su certificado y sus claves, y
+puede revocarse (`DELETE /v1/nodes/:name`). Los nodos no escuchan en nada.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `listen` | ninguna | Dónde se conectan los nodos (`0.0.0.0:7443`); ninguna: sin clúster |
+| `heartbeat_timeout_secs` | `30` | Un nodo sin noticias desde este tiempo se da por perdido |
+
 ## `[log]`
 
 | Clave | Por defecto | Significado |

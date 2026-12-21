@@ -384,6 +384,35 @@ pub struct SecretRecord {
     pub created_by: Option<UserId>,
 }
 
+/// A node of the cluster: a machine that runs instances for the Control
+/// Plane, known by its name (that of its certificate).
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "nodes")]
+pub struct NodeRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its name (`paris-1`), that of its certificate.
+    #[memoire(unique)]
+    pub name: String,
+    /// `registered` (never seen), `online`, `lost` or `revoked`.
+    pub state: String,
+    /// What it said it has free, in JSON.
+    pub capacity: String,
+    /// How many instances it said it runs.
+    pub instances: i64,
+    /// The version of its software.
+    pub software: Option<String>,
+    /// The version of the protocol it speaks with the Control Plane.
+    pub protocol: Option<i64>,
+    /// When it was registered.
+    pub registered_at: DateTime<Utc>,
+    /// When it was last heard from.
+    pub last_seen_at: Option<DateTime<Utc>>,
+    /// Who registered it.
+    pub registered_by: Option<UserId>,
+}
+
 /// The preview of a pull request: an environment of its own
 /// (`preview-<number>`), deployed at each push to it, deleted once closed
 /// or expired.

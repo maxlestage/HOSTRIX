@@ -395,6 +395,36 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Node",
+        object(
+            &["name", "state", "capacity", "instances", "software", "protocol", "registered_at", "last_seen_at"],
+            json!({
+                "name": { "type": "string" },
+                "state": { "type": "string", "enum": ["registered", "online", "lost", "revoked"] },
+                "capacity": { "type": "object", "description": "What it said it has free: `cpu_millis`, `memory_mib`, `disk_mib`, `ports`." },
+                "instances": { "type": "integer" },
+                "software": nullable("string"),
+                "protocol": { "type": ["integer", "null"], "description": "The version of the protocol agreed." },
+                "registered_at": date(),
+                "last_seen_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "Enrollment",
+        object(
+            &["node", "ca_pem", "cert_pem", "key_pem", "protocol_key", "control_name"],
+            json!({
+                "node": { "type": "string" },
+                "ca_pem": { "type": "string" },
+                "cert_pem": { "type": "string" },
+                "key_pem": { "type": "string", "writeOnly": true, "description": "Given once." },
+                "protocol_key": { "type": "string", "description": "64 hexadecimal digits, given once." },
+                "control_name": { "type": "string", "description": "The name of the Control Plane in its certificate." }
+            }),
+        ),
+    )
+    .schema(
         "TemplateSummary",
         object(
             &["name", "title", "stack", "files"],
@@ -651,6 +681,7 @@ pub fn spec() -> OpenApi {
             .tag("webhooks", "Deliveries of GitHub")
             .tag("github", "Repositories of the GitHub App")
             .tag("templates", "Projects ready to deploy")
+            .tag("nodes", "The nodes of the cluster")
             .security_scheme(
                 "bearer",
                 json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
@@ -1258,6 +1289,51 @@ fn describe(method: &str, path: &str) -> Operation {
                         "commit": { "type": ["string", "null"] }
                     }))),
             )),
+        )),
+        ("GET", "/v1/nodes") => ok(
+            op.summary("The nodes of the cluster")
+                .description(
+                    "Each node, its state (`registered`: never heard from, `online`, `lost`: \
+                     not heard from for `[cluster] heartbeat_timeout_secs`, `revoked`), what it \
+                     said it has free, its instances, when it was last heard from. 503 without \
+                     `[cluster] listen`.",
+                )
+                .tag("nodes")
+                .operation_id("listNodes")
+                .response_json(503, "No cluster", schema("Problem")),
+            "The nodes, by name",
+            list_of("Node"),
+        ),
+        ("POST", "/v1/nodes") => invalid(
+            op.summary("Registers a node")
+                .description(
+                    "Answers, once, what the node needs to join: the certificate of the authority \
+                     of the cluster, its own certificate and key (mutual TLS, it connects to \
+                     `[cluster] listen`), and the key of its messages. Nothing keeps a copy: \
+                     lost, the node is revoked and registered again. 409 when the name is taken. \
+                     Audited, without the keys.",
+                )
+                .tag("nodes")
+                .operation_id("registerNode")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, like `paris-1`." }
+                })))
+                .response_json(201, "What the node needs, once", schema("Enrollment"))
+                .response_json(409, "The name is taken", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+        ),
+        ("DELETE", "/v1/nodes/:name") => missing(ok(
+            op.summary("Revokes a node")
+                .description(
+                    "Its certificates go in the revocation list: it is refused from its next \
+                     connection, and its connection ends at its next message. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("revokeNode")
+                .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
+                .response_json(503, "No cluster", schema("Problem")),
+            "The node, revoked",
+            schema("Node"),
         )),
         ("GET", "/v1/templates") => ok(
             op.summary("The projects ready to deploy")

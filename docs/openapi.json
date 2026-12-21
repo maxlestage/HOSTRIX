@@ -548,6 +548,41 @@
         ],
         "type": "object"
       },
+      "Enrollment": {
+        "properties": {
+          "ca_pem": {
+            "type": "string"
+          },
+          "cert_pem": {
+            "type": "string"
+          },
+          "control_name": {
+            "description": "The name of the Control Plane in its certificate.",
+            "type": "string"
+          },
+          "key_pem": {
+            "description": "Given once.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "node": {
+            "type": "string"
+          },
+          "protocol_key": {
+            "description": "64 hexadecimal digits, given once.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "ca_pem",
+          "cert_pem",
+          "key_pem",
+          "protocol_key",
+          "control_name"
+        ],
+        "type": "object"
+      },
       "Environment": {
         "properties": {
           "current_release": {
@@ -676,6 +711,7 @@
               "rollback_requested",
               "deploy_requested",
               "environment_deleted",
+              "node_changed",
               "build_log",
               "instance_changed",
               "instance_restarting",
@@ -1039,6 +1075,64 @@
           "proposed_at",
           "items",
           "unused"
+        ],
+        "type": "object"
+      },
+      "Node": {
+        "properties": {
+          "capacity": {
+            "description": "What it said it has free: `cpu_millis`, `memory_mib`, `disk_mib`, `ports`.",
+            "type": "object"
+          },
+          "instances": {
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "description": "The version of the protocol agreed.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "registered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "software": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "registered",
+              "online",
+              "lost",
+              "revoked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "capacity",
+          "instances",
+          "software",
+          "protocol",
+          "registered_at",
+          "last_seen_at"
         ],
         "type": "object"
       },
@@ -6496,6 +6590,290 @@
         "x-hostrix-permission": "view_apps"
       }
     },
+    "/v1/nodes": {
+      "get": {
+        "description": "Each node, its state (`registered`: never heard from, `online`, `lost`: not heard from for `[cluster] heartbeat_timeout_secs`, `revoked`), what it said it has free, its instances, when it was last heard from. 503 without `[cluster] listen`.",
+        "operationId": "listNodes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Node"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The nodes, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The nodes of the cluster",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-minimum-role": "admin",
+        "x-hostrix-permission": "manage_settings"
+      },
+      "post": {
+        "description": "Answers, once, what the node needs to join: the certificate of the authority of the cluster, its own certificate and key (mutual TLS, it connects to `[cluster] listen`), and the key of its messages. Nothing keeps a copy: lost, the node is revoked and registered again. 409 when the name is taken. Audited, without the keys.",
+        "operationId": "registerNode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, like `paris-1`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrollment"
+                }
+              }
+            },
+            "description": "What the node needs, once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Registers a node",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-minimum-role": "admin",
+        "x-hostrix-permission": "manage_settings"
+      }
+    },
+    "/v1/nodes/{name}": {
+      "delete": {
+        "description": "Its certificates go in the revocation list: it is refused from its next connection, and its connection ends at its next message. Audited.",
+        "operationId": "revokeNode",
+        "parameters": [
+          {
+            "description": "The node, like `paris-1`",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Node"
+                }
+              }
+            },
+            "description": "The node, revoked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Revokes a node",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-minimum-role": "admin",
+        "x-hostrix-permission": "manage_settings"
+      }
+    },
     "/v1/status": {
       "get": {
         "description": "Checked now: each application against its release (instances running, unhealthy, crash loop), each certificate against its end, the backups against their interval and their last restore drill, the disk of the data. The worst first; `level` is the worst of all.",
@@ -7450,6 +7828,10 @@
     {
       "description": "Projects ready to deploy",
       "name": "templates"
+    },
+    {
+      "description": "The nodes of the cluster",
+      "name": "nodes"
     }
   ]
 }
