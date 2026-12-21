@@ -193,7 +193,9 @@ async fn commands_are_attached_to_the_cgroup_and_report_what_they_used() {
     assert_eq!(report.status, BuildStatus::Succeeded, "{:?}", report.error);
     let pid = std::fs::read_to_string(prepared.workspace.join("pid")).unwrap();
     assert_eq!(
-        std::fs::read_to_string(cgroup.path().join("cgroup.procs")).unwrap(),
+        std::fs::read_to_string(cgroup.path().join("cgroup.procs"))
+            .unwrap()
+            .trim(),
         pid.trim(),
         "the shell itself went into the cgroup"
     );
@@ -646,6 +648,13 @@ async fn delegated_limits_hold_for_real() {
     )
     .await;
     eprintln!("{seen:#?}");
+    // In the cgroup of its build, with its limits, from its first moment.
+    let here = seen
+        .iter()
+        .find_map(|l| l.trim().strip_prefix("cgroup="))
+        .unwrap_or_else(|| panic!("{seen:?}"));
+    assert!(here.contains("/builds/bld_"), "{seen:#?}");
+    assert!(seen.iter().any(|l| l.trim() == "pids.max=32"), "{seen:#?}");
     for name in ["cgroup.controllers", "cgroup.subtree_control"] {
         eprintln!(
             "{name} of {}: {:?}",
@@ -682,4 +691,28 @@ async fn delegated_limits_hold_for_real() {
         .map(|entry| entry.path())
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn a_command_enters_its_cgroup_before_it_runs() {
+    let root = fake_cgroups("cpuset cpu io memory hugetlb pids rdma misc\n");
+    let dir = tempfile::tempdir().unwrap();
+    let jailer = Jailer::new(None).with_cgroups(root.path(), Limits::default());
+    // What the command finds in its cgroup, first thing: itself.
+    let procs = format!("{}/builds/*/cgroup.procs", root.path().display());
+    let (report, lines) = jailed(
+        jailer,
+        dir.path(),
+        &format!("echo me=$$; echo there=$(cat {procs})"),
+        Cancel::default(),
+    )
+    .await;
+    assert_eq!(report.status, BuildStatus::Succeeded, "{lines:?}");
+    let value = |key: &str| {
+        lines
+            .iter()
+            .find_map(|l| l.trim().strip_prefix(key).map(str::to_owned))
+            .unwrap_or_else(|| panic!("{key}: {lines:?}"))
+    };
+    assert_eq!(value("me="), value("there="));
 }
