@@ -23,6 +23,7 @@ hostrix-metrics = { workspace = true }
 hostrix-monitor = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-storage = { workspace = true }
+hostrix-templates = { workspace = true }
 chrono = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }

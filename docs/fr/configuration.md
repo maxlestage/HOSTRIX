@@ -66,6 +66,8 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | `artifacts_kept` | `5` | Les artefacts les plus récents gardés par application |
 | `artifacts_max_age_days` | `0` | Les artefacts plus anciens partent (`0` : pas de limite) |
 | `artifacts_max_mib` | `0` | Ce que peuvent peser les artefacts d'une application, les plus anciens partant d'abord (`0` : pas de limite) ; le plus récent et ceux des versions en service restent toujours |
+| `previews` | `false` | Chaque pull request (jamais celle d'un fork) a son aperçu : un environnement `preview-<numéro>`, déployé à chaque push, à `preview-<numéro>-<app>.<domains.base>` |
+| `preview_ttl_hours` | `72` | Un aperçu sans push depuis ce temps est supprimé (il part aussi quand sa pull request est fermée) |
 
 ## `[runtimes]`
 

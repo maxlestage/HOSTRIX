@@ -1,0 +1,8 @@
+{
+    "name": "example/site",
+    "description": "A PHP site ready for HOSTRIX",
+    "type": "project",
+    "require": {
+        "php": ">=8.3"
+    }
+}

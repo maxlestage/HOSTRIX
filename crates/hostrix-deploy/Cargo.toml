@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX deployments: from a push to a running application, each step recorded and published"
 
 [dependencies]
+chrono = { workspace = true }
 hostrix-contracts = { workspace = true }
 async-trait = { workspace = true }
 hostrix-core = { workspace = true }
@@ -38,7 +39,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
 async-trait = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-git = { workspace = true, features = ["testing"] }

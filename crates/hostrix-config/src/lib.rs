@@ -308,6 +308,11 @@ pub struct Deployments {
     /// going first; 0: no limit. The newest artifact and those of the
     /// releases in use are always kept.
     pub artifacts_max_mib: u64,
+    /// Whether each pull request (never one from a fork) gets its preview:
+    /// an environment of its own, deployed at each push to it.
+    pub previews: bool,
+    /// A preview nothing was pushed to for this many hours is deleted.
+    pub preview_ttl_hours: u32,
 }
 
 impl Default for Deployments {
@@ -318,6 +323,8 @@ impl Default for Deployments {
             artifacts_kept: 5,
             artifacts_max_age_days: 0,
             artifacts_max_mib: 0,
+            previews: false,
+            preview_ttl_hours: 72,
         }
     }
 }
@@ -1080,6 +1087,9 @@ impl HostrixConfig {
         }
         if self.database.restore_required && !self.database.backup {
             out.push("database.restore_required needs database.backup".into());
+        }
+        if self.deployments.preview_ttl_hours == 0 {
+            out.push("deployments.preview_ttl_hours must be at least 1".into());
         }
         if self.deployments.artifacts_kept == 0 {
             out.push("deployments.artifacts_kept must be at least 1".into());

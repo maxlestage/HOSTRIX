@@ -395,6 +395,50 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "TemplateSummary",
+        object(
+            &["name", "title", "stack", "files"],
+            json!({
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "stack": { "type": "string" },
+                "files": { "type": "array", "items": { "type": "string" } }
+            }),
+        ),
+    )
+    .schema(
+        "Template",
+        object(
+            &["name", "title", "stack", "files"],
+            json!({
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "stack": { "type": "string" },
+                "files": { "type": "array", "items": object(&["path", "content"], json!({
+                    "path": { "type": "string" },
+                    "content": { "type": "string" }
+                })) }
+            }),
+        ),
+    )
+    .schema(
+        "Preview",
+        object(
+            &["number", "environment", "head_branch", "head_commit", "url", "health", "error", "updated_at", "expires_at"],
+            json!({
+                "number": { "type": "integer", "description": "The number of the pull request." },
+                "environment": { "type": "string", "description": "`preview-<number>`." },
+                "head_branch": { "type": "string" },
+                "head_commit": { "type": "string" },
+                "url": { "type": ["string", "null"], "description": "Null without a base domain." },
+                "health": { "type": "string", "enum": ["live", "deploying", "failed", "waiting"] },
+                "error": { "type": ["string", "null"], "description": "Why its last deployment failed." },
+                "updated_at": date(),
+                "expires_at": date()
+            }),
+        ),
+    )
+    .schema(
         "EnvironmentSettings",
         object(
             &[],
@@ -606,6 +650,7 @@ pub fn spec() -> OpenApi {
             .tag("events", "Live events")
             .tag("webhooks", "Deliveries of GitHub")
             .tag("github", "Repositories of the GitHub App")
+            .tag("templates", "Projects ready to deploy")
             .security_scheme(
                 "bearer",
                 json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
@@ -1213,6 +1258,41 @@ fn describe(method: &str, path: &str) -> Operation {
                         "commit": { "type": ["string", "null"] }
                     }))),
             )),
+        )),
+        ("GET", "/v1/templates") => ok(
+            op.summary("The projects ready to deploy")
+                .description(
+                    "Rust, Node.js, Python, Go, PHP, a static site and Rythme: each listens on \
+                     `$PORT`, answers `/health` and stops cleanly. Push one to a repository, then \
+                     link the repository to an application.",
+                )
+                .tag("templates")
+                .operation_id("listTemplates"),
+            "The templates",
+            list_of("TemplateSummary"),
+        ),
+        ("GET", "/v1/templates/:name") => missing(ok(
+            op.summary("A project ready to deploy, with its files")
+                .tag("templates")
+                .operation_id("getTemplate")
+                .path_param("name", "The template, like `rust-api`", json!({ "type": "string" })),
+            "The template and the content of its files",
+            schema("Template"),
+        )),
+        ("GET", "/v1/apps/:id/previews") => missing(ok(
+            app_id(
+                op.summary("The previews of the pull requests of an application")
+                    .description(
+                        "With `[deployments] previews`, each pull request (never one from a fork) \
+                         gets its environment `preview-<number>`, deployed at each push to it, at \
+                         `preview-<number>-<app>.<base>` when the server has a base domain. It goes \
+                         when the pull request is closed, or `preview_ttl_hours` after its last push.",
+                    )
+                    .tag("apps")
+                    .operation_id("listPreviews"),
+            ),
+            "The previews, by number",
+            list_of("Preview"),
         )),
         ("GET", "/v1/apps/:id/needs") => missing(ok(
             app_id(

@@ -15,7 +15,7 @@
 //! echo "$PASSWORD" | hostrixd --create-owner max@example.com --name Max   # the first account
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -84,10 +84,17 @@ struct Cli {
     /// The name of the owner made by --create-owner.
     #[arg(long, default_value = "Owner", requires = "create_owner")]
     name: String,
+    /// Writes a project ready to deploy into a folder, then stops:
+    /// `--template rust-api ./api` (`--template list` lists them).
+    #[arg(long, value_names = ["NAME", "FOLDER"], num_args = 1..=2)]
+    template: Option<Vec<String>>,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Some(args) = &cli.template {
+        return template_command(args);
+    }
     let path = cli.config.clone().or_else(|| {
         let default = PathBuf::from(DEFAULT_CONFIG);
         default.exists().then_some(default)
@@ -456,6 +463,13 @@ fn deployer(
         }),
         min_free_disk_mib: config.deployments.min_free_disk_mib,
         caches: hostrix_deploy::cache::Caches::new(usize::from(config.builds.max_parallel)),
+        previews: hostrix_deploy::previews::PreviewSettings {
+            enabled: config.deployments.previews,
+            ttl: std::time::Duration::from_secs(
+                u64::from(config.deployments.preview_ttl_hours) * 3600,
+            ),
+            base: config.domains.base.clone(),
+        },
         network: Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::open(
                 &paths.data_dir.join("network/services.json"),
@@ -1584,6 +1598,25 @@ async fn run(
     }
     #[cfg(not(unix))]
     let _ = &config_file;
+    if config.deployments.previews {
+        // The previews nothing was pushed to for their time go.
+        let deployer = deployer.clone();
+        let mut stop = stopped.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    _ = stop.wait_for(|s| *s) => break,
+                }
+                match deployer.expire_previews().await {
+                    Ok(0) => {}
+                    Ok(closed) => tracing::info!(closed, "expired previews deleted"),
+                    Err(error) => tracing::warn!(%error, "the previews were not checked"),
+                }
+            }
+        });
+    }
     tokio::spawn(deployer.follow(&events));
     api_state.github = github;
     if config.github.is_configured() {
@@ -1668,6 +1701,35 @@ async fn shutdown_signal() -> HostrixResult<&'static str> {
             .await
             .map(|()| "Ctrl-C")
             .context("listening for Ctrl-C")
+    }
+}
+
+/// `--template NAME FOLDER` and `--template list`.
+fn template_command(args: &[String]) -> ExitCode {
+    match args {
+        [list] if list == "list" => {
+            for template in hostrix_templates::TEMPLATES {
+                println!("{:<12} {}", template.name, template.title);
+            }
+            ExitCode::SUCCESS
+        }
+        [name, folder] => match hostrix_templates::write(name, Path::new(folder)) {
+            Ok(written) => {
+                for path in written {
+                    println!("{}", Path::new(folder).join(path).display());
+                }
+                println!("Push it to a repository, then link the repository to an application.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("hostrixd: {error}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("hostrixd: --template NAME FOLDER, or --template list");
+            ExitCode::from(2)
+        }
     }
 }
 

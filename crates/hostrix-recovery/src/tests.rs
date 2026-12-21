@@ -106,6 +106,7 @@ impl Server {
             room: None,
             min_free_disk_mib: 0,
             caches: Default::default(),
+            previews: Default::default(),
         };
         (deployer, bus, instances)
     }

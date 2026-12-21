@@ -145,6 +145,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         room: None,
         min_free_disk_mib: 0,
         caches: Default::default(),
+        previews: Default::default(),
         drain: std::time::Duration::from_millis(200),
     };
     setup(&mut deployer, &instances);
@@ -572,6 +573,7 @@ mod modes {
             room: None,
             min_free_disk_mib: 0,
             caches: Default::default(),
+            previews: Default::default(),
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -2363,4 +2365,131 @@ async fn each_environment_deploys_runs_and_goes_on_its_own() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_pull_request_gets_its_preview_until_it_is_closed_or_expires() {
+    let mut world = world().await;
+    let mut deployer = world.deployer.clone();
+    deployer.previews = hostrix_deploy_previews();
+    let first = world.origin.commits.last().unwrap().clone();
+
+    // Off: nothing.
+    assert!(
+        world
+            .deployer
+            .preview(world.app, 7, "feature", &first)
+            .await
+            .is_err()
+    );
+
+    // Opened: its environment, its address, deployed.
+    let deployed = deployer
+        .preview(world.app, 7, "feature", &first)
+        .await
+        .unwrap();
+    let environment = world
+        .stores
+        .environments()
+        .named(world.app, "preview-7")
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .stores
+            .releases()
+            .get(deployed.release)
+            .await
+            .unwrap()
+            .environment,
+        environment.id
+    );
+    let previews = world.stores.previews().of_app(world.app).await.unwrap();
+    assert_eq!(previews.len(), 1);
+    assert_eq!(previews[0].number, 7);
+    assert_eq!(previews[0].head_commit, first);
+    let url = previews[0].url.clone().unwrap();
+    let domain = world.stores.domains().by_hostname(&url).await.unwrap();
+    assert_eq!(url, "preview-7-shop.apps.example.com");
+    assert!(domain.verified);
+    assert_eq!(domain.environment, environment.id);
+    assert_eq!(live(&world).len(), 1);
+
+    // Pushed to: the same environment, the new commit, its time again.
+    let second = world.origin.commit("VERSION", "2");
+    deployer
+        .preview(world.app, 7, "feature", &second)
+        .await
+        .unwrap();
+    let previews = world.stores.previews().of_app(world.app).await.unwrap();
+    assert_eq!(previews.len(), 1);
+    assert_eq!(previews[0].head_commit, second);
+    assert!(
+        get(live(&world)[0].port, "/built.txt")
+            .await
+            .contains("built from 2")
+    );
+
+    // Another, which expires.
+    deployer
+        .preview(world.app, 8, "other", &second)
+        .await
+        .unwrap();
+    assert_eq!(live(&world).len(), 2);
+    assert_eq!(deployer.expire_previews().await.unwrap(), 0, "not yet");
+    // Their time passes.
+    for preview in world.stores.previews().of_app(world.app).await.unwrap() {
+        world
+            .stores
+            .previews()
+            .record(
+                world.app,
+                preview.environment,
+                preview.number,
+                &preview.head_branch,
+                &preview.head_commit,
+                preview.url.as_deref(),
+                world.stores.now() - chrono::Duration::seconds(1),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(deployer.expire_previews().await.unwrap(), 2);
+    assert!(live(&world).is_empty());
+    assert!(
+        world
+            .stores
+            .previews()
+            .of_app(world.app)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        world
+            .stores
+            .environments()
+            .named(world.app, "preview-7")
+            .await
+            .is_err()
+    );
+    assert!(world.stores.domains().by_hostname(&url).await.is_err());
+
+    // Closed: gone at once; closing again does nothing.
+    deployer
+        .preview(world.app, 9, "third", &second)
+        .await
+        .unwrap();
+    assert!(deployer.close_preview(world.app, 9).await.unwrap());
+    assert!(!deployer.close_preview(world.app, 9).await.unwrap());
+    assert!(live(&world).is_empty());
+}
+
+/// Previews on, a day long, under `apps.example.com`.
+fn hostrix_deploy_previews() -> crate::previews::PreviewSettings {
+    crate::previews::PreviewSettings {
+        enabled: true,
+        ttl: Duration::from_secs(72 * 3600),
+        base: Some("apps.example.com".into()),
+    }
 }

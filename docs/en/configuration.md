@@ -66,6 +66,8 @@ file works. The commented example is
 | `artifacts_kept` | `5` | The newest artifacts kept per application |
 | `artifacts_max_age_days` | `0` | Older artifacts go (`0`: no limit) |
 | `artifacts_max_mib` | `0` | What the artifacts of one application may weigh, the oldest going first (`0`: no limit); the newest one and those of the releases in use always stay |
+| `previews` | `false` | Each pull request (never one from a fork) gets its preview: an environment `preview-<number>`, deployed at each push, at `preview-<number>-<app>.<domains.base>` |
+| `preview_ttl_hours` | `72` | A preview nothing was pushed to for this long is deleted (it also goes when its pull request is closed) |
 
 ## `[runtimes]`
 

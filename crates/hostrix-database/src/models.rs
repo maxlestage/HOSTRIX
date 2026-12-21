@@ -384,6 +384,36 @@ pub struct SecretRecord {
     pub created_by: Option<UserId>,
 }
 
+/// The preview of a pull request: an environment of its own
+/// (`preview-<number>`), deployed at each push to it, deleted once closed
+/// or expired.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "previews")]
+pub struct Preview {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The number of the pull request.
+    pub number: i64,
+    /// The branch proposed.
+    pub head_branch: String,
+    /// The commit deployed last.
+    pub head_commit: String,
+    /// Where it answers, when the server has a base domain.
+    pub url: Option<String>,
+    /// When it goes, unless pushed to again.
+    #[memoire(index)]
+    pub expires_at: DateTime<Utc>,
+    /// When it was last pushed to.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// What an environment changes for its deployments: the branch it follows,
 /// whether a push deploys it, its resources and its plain variables (over
 /// those of `hostrix.toml`). Missing: as the application says.

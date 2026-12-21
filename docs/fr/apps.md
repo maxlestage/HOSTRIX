@@ -33,6 +33,16 @@ plante en boucle une fois en ligne est remplacée par la précédente
 (`deployments.auto_rollback`). Toute version peut être remise à la main :
 `POST /v1/apps/:id/rollback` avec `{"version": 3}`.
 
+## Modèles
+
+Des projets prêts à déployer : une API en Rust (axum), Node.js, Python (Flask
+et gunicorn) ou Go, un site PHP, un site statique et une application Facile.
+Chacun écoute sur `$PORT`, répond à `/health` et s'arrête proprement.
+`hostrixd --template list` les liste, `hostrixd --template rust-api ./api` en
+écrit un dans un dossier vide ; `GET /v1/templates` et
+`GET /v1/templates/:name` les donnent avec leurs fichiers. Poussez-en un dans
+un dépôt, liez le dépôt à une application : il se déploie tel quel.
+
 ## Natif ou conteneur
 
 Chaque application tourne en natif (un processus du serveur, en `hostrix`, avec
@@ -118,6 +128,12 @@ dessus ceux de `hostrix.toml`. Un push sur sa branche le déploie quand
 `auto_deploy` le dit ; `POST /v1/apps/:id/environments/:env/deploy` déploie un
 commit, ou le dernier de sa branche. `DELETE` en supprime un, sauf production :
 ses instances s'arrêtent, ses domaines et réglages partent.
+
+Avec `[deployments] previews`, chaque pull request a son environnement
+`preview-<numéro>`, déployé à chaque push, à
+`preview-<numéro>-<app>.<domains.base>` ; `GET /v1/apps/:id/previews` montre
+son adresse et sa santé. Il part quand la pull request est fermée, ou
+`preview_ttl_hours` après son dernier push. Le code d'un fork n'est jamais déployé.
 
 ## Ce dont le projet a besoin
 

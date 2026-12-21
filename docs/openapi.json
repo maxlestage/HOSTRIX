@@ -1042,6 +1042,67 @@
         ],
         "type": "object"
       },
+      "Preview": {
+        "properties": {
+          "environment": {
+            "description": "`preview-<number>`.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why its last deployment failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "head_branch": {
+            "type": "string"
+          },
+          "head_commit": {
+            "type": "string"
+          },
+          "health": {
+            "enum": [
+              "live",
+              "deploying",
+              "failed",
+              "waiting"
+            ],
+            "type": "string"
+          },
+          "number": {
+            "description": "The number of the pull request.",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Null without a base domain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "environment",
+          "head_branch",
+          "head_commit",
+          "url",
+          "health",
+          "error",
+          "updated_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "description": "An error, as Problem Details (RFC 9457).",
         "properties": {
@@ -1356,6 +1417,70 @@
           "at",
           "level",
           "checks"
+        ],
+        "type": "object"
+      },
+      "Template": {
+        "properties": {
+          "files": {
+            "items": {
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "stack",
+          "files"
+        ],
+        "type": "object"
+      },
+      "TemplateSummary": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "stack",
+          "files"
         ],
         "type": "object"
       },
@@ -4300,6 +4425,94 @@
         "x-hostrix-permission": "manage_apps"
       }
     },
+    "/v1/apps/{id}/previews": {
+      "get": {
+        "description": "With `[deployments] previews`, each pull request (never one from a fork) gets its environment `preview-<number>`, deployed at each push to it, at `preview-<number>-<app>.<base>` when the server has a base domain. It goes when the pull request is closed, or `preview_ttl_hours` after its last push.",
+        "operationId": "listPreviews",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Preview"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The previews, by number"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The previews of the pull requests of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
     "/v1/apps/{id}/releases": {
       "get": {
         "description": "In production, the newest first (`limit`, 50 by default, 500 at most). Each carries its configuration as it was frozen when it was made (artifact and digest, mode and why, port, limits, health check, variables, names of the secrets, volumes, commit) and the SHA-256 of that configuration.",
@@ -6357,6 +6570,157 @@
         "x-hostrix-permission": "view_apps"
       }
     },
+    "/v1/templates": {
+      "get": {
+        "description": "Rust, Node.js, Python, Go, PHP, a static site and Rythme: each listens on `$PORT`, answers `/health` and stops cleanly. Push one to a repository, then link the repository to an application.",
+        "operationId": "listTemplates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateSummary"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The templates"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The projects ready to deploy",
+        "tags": [
+          "templates"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/templates/{name}": {
+      "get": {
+        "operationId": "getTemplate",
+        "parameters": [
+          {
+            "description": "The template, like `rust-api`",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            },
+            "description": "The template and the content of its files"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A project ready to deploy, with its files",
+        "tags": [
+          "templates"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
     "/v1/tokens": {
       "get": {
         "operationId": "listTokens",
@@ -7082,6 +7446,10 @@
     {
       "description": "Repositories of the GitHub App",
       "name": "github"
+    },
+    {
+      "description": "Projects ready to deploy",
+      "name": "templates"
     }
   ]
 }

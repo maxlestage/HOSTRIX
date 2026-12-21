@@ -76,6 +76,7 @@ pub mod needs;
 pub mod openapi;
 pub mod secrets;
 pub mod status;
+pub mod templates;
 pub mod users;
 pub mod versions;
 pub mod volumes;
@@ -252,6 +253,17 @@ pub const ROUTES: &[RouteSpec] = &[
         "POST",
         "/v1/apps/:id/environments/:env/deploy",
         Access::Needs(Permission::Deploy),
+    ),
+    route("GET", "/v1/templates", Access::Needs(Permission::ViewApps)),
+    route(
+        "GET",
+        "/v1/templates/:name",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/previews",
+        Access::Needs(Permission::ViewApps),
     ),
     route(
         "GET",
@@ -645,6 +657,7 @@ pub fn app(state: ApiState) -> App {
     volumes::routes(&mut app);
     needs::routes(&mut app);
     environments::routes(&mut app);
+    templates::routes(&mut app);
     logs::routes(&mut app);
     metrics::routes(&mut app);
     status::routes(&mut app);

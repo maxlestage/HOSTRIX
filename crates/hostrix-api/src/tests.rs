@@ -385,7 +385,9 @@ async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, 
 }
 
 fn concrete(path: &str) -> String {
-    if path.starts_with("/v1/tokens/") || path.starts_with("/api/v2/tokens/") {
+    if path.contains("/templates/") {
+        path.replace(":name", "rust-api")
+    } else if path.starts_with("/v1/tokens/") || path.starts_with("/api/v2/tokens/") {
         path.replace(":id", &ApiTokenId::new().to_string())
     } else {
         path.replace(":id", &UserId::new().to_string())
@@ -3340,4 +3342,143 @@ async fn environments_are_added_changed_deployed_and_deleted() {
     ] {
         assert!(log.iter().any(|e| e.action == action), "{action}");
     }
+}
+
+#[tokio::test]
+async fn previews_are_listed_with_their_health() {
+    use hostrix_database::models::{RunStatus, Trigger};
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let commit = "c".repeat(40);
+    for number in [3, 4] {
+        let environment = stores
+            .environments()
+            .create(app_id, &format!("preview-{number}"))
+            .await
+            .unwrap();
+        stores
+            .previews()
+            .record(
+                app_id,
+                environment.id,
+                number,
+                "feature",
+                &commit,
+                (number == 3).then_some("preview-3-shop.apps.example.com"),
+                stores.now() + chrono::Duration::hours(72),
+            )
+            .await
+            .unwrap();
+        if number == 3 {
+            let deployment = stores
+                .deployments()
+                .create(environment.id, &commit, Trigger::Push, None)
+                .await
+                .unwrap();
+            stores
+                .deployments()
+                .finish(
+                    deployment.id,
+                    RunStatus::Failed,
+                    None,
+                    Some("the build failed"),
+                )
+                .await
+                .unwrap();
+        }
+    }
+    let res = client
+        .get("/v1/apps/shop/previews")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let previews: Value = res.json();
+    assert_eq!(previews[0]["number"], 3);
+    assert_eq!(
+        previews[0]["url"],
+        "https://preview-3-shop.apps.example.com"
+    );
+    assert_eq!(previews[0]["health"], "failed");
+    assert_eq!(previews[0]["error"], "the build failed");
+    assert_eq!(previews[1]["environment"], "preview-4");
+    assert_eq!(previews[1]["health"], "waiting");
+    assert_eq!(previews[1]["url"], Value::Null);
+}
+
+#[tokio::test]
+async fn templates_are_listed_and_read() {
+    let (_dir, client) = client_with_owner().await;
+    let token = format!("Bearer {}", sign_in(&client).await);
+    let res = client
+        .get("/v1/templates")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let listed: Value = res.json();
+    let names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "rust-api",
+            "node-api",
+            "python-api",
+            "go-api",
+            "php-site",
+            "static-site",
+            "rythme-app"
+        ]
+    );
+    assert_eq!(listed[0]["stack"], "rust");
+    assert!(
+        listed[0]["files"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("src/main.rs"))
+    );
+    let one: Value = client
+        .get("/v1/templates/go-api")
+        .header("authorization", &token)
+        .await
+        .json();
+    let main = one["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "main.go")
+        .unwrap();
+    assert!(main["content"].as_str().unwrap().contains("package main"));
+    assert_eq!(
+        client
+            .get("/v1/templates/cobol")
+            .header("authorization", &token)
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(client.get("/v1/templates").await.status(), 401);
 }
