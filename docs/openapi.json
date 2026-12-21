@@ -1420,6 +1420,70 @@
         ],
         "type": "object"
       },
+      "Template": {
+        "properties": {
+          "files": {
+            "items": {
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "stack",
+          "files"
+        ],
+        "type": "object"
+      },
+      "TemplateSummary": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "stack",
+          "files"
+        ],
+        "type": "object"
+      },
       "Ticket": {
         "properties": {
           "expires_in": {
@@ -6506,6 +6570,157 @@
         "x-hostrix-permission": "view_apps"
       }
     },
+    "/v1/templates": {
+      "get": {
+        "description": "Rust, Node.js, Python, Go, PHP, a static site and Rythme: each listens on `$PORT`, answers `/health` and stops cleanly. Push one to a repository, then link the repository to an application.",
+        "operationId": "listTemplates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateSummary"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The templates"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The projects ready to deploy",
+        "tags": [
+          "templates"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/templates/{name}": {
+      "get": {
+        "operationId": "getTemplate",
+        "parameters": [
+          {
+            "description": "The template, like `rust-api`",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            },
+            "description": "The template and the content of its files"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A project ready to deploy, with its files",
+        "tags": [
+          "templates"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
     "/v1/tokens": {
       "get": {
         "operationId": "listTokens",
@@ -7231,6 +7446,10 @@
     {
       "description": "Repositories of the GitHub App",
       "name": "github"
+    },
+    {
+      "description": "Projects ready to deploy",
+      "name": "templates"
     }
   ]
 }

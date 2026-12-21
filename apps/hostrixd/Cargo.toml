@@ -50,6 +50,7 @@ hostrix-recovery = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-snapshot = { workspace = true }
 hostrix-supervisor = { workspace = true }
+hostrix-templates = { workspace = true }
 hostrix-tasks = { workspace = true }
 
 clap = { workspace = true }

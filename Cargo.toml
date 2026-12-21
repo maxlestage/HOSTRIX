@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+# Projects of their own, copied by those who use them.
+exclude = ["templates"]
 
 # The binary HOSTRIX runs when it deploys itself.
 [workspace.metadata.hostrix]
@@ -62,6 +64,7 @@ hostrix-snapshot = { path = "crates/hostrix-snapshot" }
 hostrix-ssl = { path = "crates/hostrix-ssl" }
 hostrix-storage = { path = "crates/hostrix-storage" }
 hostrix-supervisor = { path = "crates/hostrix-supervisor" }
+hostrix-templates = { path = "crates/hostrix-templates" }
 hostrix-tasks = { path = "crates/hostrix-tasks" }
 hostrix-testkit = { path = "crates/hostrix-testkit" }
 hostrix-webhooks = { path = "crates/hostrix-webhooks" }

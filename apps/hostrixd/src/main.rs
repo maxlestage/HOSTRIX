@@ -15,7 +15,7 @@
 //! echo "$PASSWORD" | hostrixd --create-owner max@example.com --name Max   # the first account
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -84,10 +84,17 @@ struct Cli {
     /// The name of the owner made by --create-owner.
     #[arg(long, default_value = "Owner", requires = "create_owner")]
     name: String,
+    /// Writes a project ready to deploy into a folder, then stops:
+    /// `--template rust-api ./api` (`--template list` lists them).
+    #[arg(long, value_names = ["NAME", "FOLDER"], num_args = 1..=2)]
+    template: Option<Vec<String>>,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Some(args) = &cli.template {
+        return template_command(args);
+    }
     let path = cli.config.clone().or_else(|| {
         let default = PathBuf::from(DEFAULT_CONFIG);
         default.exists().then_some(default)
@@ -1694,6 +1701,35 @@ async fn shutdown_signal() -> HostrixResult<&'static str> {
             .await
             .map(|()| "Ctrl-C")
             .context("listening for Ctrl-C")
+    }
+}
+
+/// `--template NAME FOLDER` and `--template list`.
+fn template_command(args: &[String]) -> ExitCode {
+    match args {
+        [list] if list == "list" => {
+            for template in hostrix_templates::TEMPLATES {
+                println!("{:<12} {}", template.name, template.title);
+            }
+            ExitCode::SUCCESS
+        }
+        [name, folder] => match hostrix_templates::write(name, Path::new(folder)) {
+            Ok(written) => {
+                for path in written {
+                    println!("{}", Path::new(folder).join(path).display());
+                }
+                println!("Push it to a repository, then link the repository to an application.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("hostrixd: {error}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("hostrixd: --template NAME FOLDER, or --template list");
+            ExitCode::from(2)
+        }
     }
 }
 

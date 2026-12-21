@@ -385,7 +385,9 @@ async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, 
 }
 
 fn concrete(path: &str) -> String {
-    if path.starts_with("/v1/tokens/") || path.starts_with("/api/v2/tokens/") {
+    if path.contains("/templates/") {
+        path.replace(":name", "rust-api")
+    } else if path.starts_with("/v1/tokens/") || path.starts_with("/api/v2/tokens/") {
         path.replace(":id", &ApiTokenId::new().to_string())
     } else {
         path.replace(":id", &UserId::new().to_string())
@@ -3421,4 +3423,62 @@ async fn previews_are_listed_with_their_health() {
     assert_eq!(previews[1]["environment"], "preview-4");
     assert_eq!(previews[1]["health"], "waiting");
     assert_eq!(previews[1]["url"], Value::Null);
+}
+
+#[tokio::test]
+async fn templates_are_listed_and_read() {
+    let (_dir, client) = client_with_owner().await;
+    let token = format!("Bearer {}", sign_in(&client).await);
+    let res = client
+        .get("/v1/templates")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let listed: Value = res.json();
+    let names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "rust-api",
+            "node-api",
+            "python-api",
+            "go-api",
+            "php-site",
+            "static-site",
+            "rythme-app"
+        ]
+    );
+    assert_eq!(listed[0]["stack"], "rust");
+    assert!(
+        listed[0]["files"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from("src/main.rs"))
+    );
+    let one: Value = client
+        .get("/v1/templates/go-api")
+        .header("authorization", &token)
+        .await
+        .json();
+    let main = one["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "main.go")
+        .unwrap();
+    assert!(main["content"].as_str().unwrap().contains("package main"));
+    assert_eq!(
+        client
+            .get("/v1/templates/cobol")
+            .header("authorization", &token)
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(client.get("/v1/templates").await.status(), 401);
 }

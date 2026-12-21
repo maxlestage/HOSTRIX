@@ -30,6 +30,16 @@ a loop once live is replaced by the previous one (`deployments.auto_rollback`).
 Any release can be put back by hand: `POST /v1/apps/:id/rollback` with
 `{"version": 3}`.
 
+## Templates
+
+Projects ready to deploy: an API in Rust (axum), Node.js, Python (Flask and
+gunicorn) or Go, a PHP site, a static site and a Facile application. Each
+listens on `$PORT`, answers `/health` and stops cleanly.
+`hostrixd --template list` lists them, `hostrixd --template rust-api ./api`
+writes one into an empty folder; `GET /v1/templates` and
+`GET /v1/templates/:name` give them with their files. Push one to a
+repository, link the repository to an application: it deploys as it is.
+
 ## Native or container
 
 Each application runs natively (a process of the server, as `hostrix`, with

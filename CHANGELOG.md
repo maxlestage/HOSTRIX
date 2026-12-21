@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Templates ready to deploy (`templates/`, built into HOSTRIX): an API in
+  Rust, Node.js, Python or Go, a PHP site, a static site and a Facile
+  application, each answering `/health`; `hostrixd --template` writes one,
+  `GET /v1/templates` gives them.
 - A preview per pull request (`[deployments] previews`, never for a fork):
   its environment `preview-<number>`, deployed at each push, at
   `preview-<number>-<app>.<base>`, its health in `GET /v1/apps/:id/previews`;

@@ -3243,6 +3243,7 @@ dependencies = [
  "hostrix-runtime",
  "hostrix-secrets",
  "hostrix-storage",
+ "hostrix-templates",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -3994,6 +3995,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-templates"
+version = "0.1.0"
+dependencies = [
+ "hostrix-contracts",
+ "hostrix-detector",
+ "hostrix-manifest",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "hostrix-testkit"
 version = "0.1.0"
 dependencies = [
@@ -4060,6 +4072,7 @@ dependencies = [
  "hostrix-storage",
  "hostrix-supervisor",
  "hostrix-tasks",
+ "hostrix-templates",
  "hostrix-webhooks",
  "listenfd",
  "serde_json",
