@@ -390,25 +390,13 @@ fn deployer(
         storage,
     } = parts;
     let paths = &config.paths;
-    let native =
-        hostrix_native::NativeRuntime::new(paths.logs().join("instances"), Arc::clone(&clock));
-    let mut instances =
-        hostrix_runtime::Instances::new(Arc::new(native), events.clone(), Arc::clone(&clock));
-    // Containers when the server has a Docker (or Podman) socket.
-    let engine: Option<Arc<dyn hostrix_container::ContainerEngine>> =
-        match hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
-            Ok(engine) => Some(Arc::new(engine)),
-            Err(error) => {
-                tracing::info!(%error, "no container engine: applications run natively");
-                None
-            }
-        };
-    if let Some(engine) = &engine {
-        let containers =
-            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock))
-                .with_storage(storage);
-        instances = instances.with_containers(Arc::new(containers));
-    }
+    let hostrix_deploy::node::ThisMachine { node, engine } = hostrix_deploy::node::this_machine(
+        &paths.logs().join("instances"),
+        config.proxy.app_port_start..=config.proxy.app_port_end,
+        Some(storage),
+        events.clone(),
+        Arc::clone(&clock),
+    )?;
     let toolbox = hostrix_buildpacks::Toolbox {
         installer: installer(config)?,
         cache: Some(hostrix_dependency::DependencyCache::new(
@@ -421,18 +409,6 @@ fn deployer(
         )),
         confiner: confiner(config)?,
     };
-    let supervisor = hostrix_supervisor::Supervisor::new(
-        instances.clone(),
-        events.clone(),
-        Arc::clone(&clock),
-        Arc::new(hostrix_contracts::ports::NullLogs),
-        hostrix_supervisor::Policy::default(),
-    );
-    let node = hostrix_deploy::node::LocalNode::new(
-        instances,
-        hostrix_process::Ports::new(config.proxy.app_port_start..=config.proxy.app_port_end)?,
-    )
-    .with_supervisor(supervisor);
     let deployer = hostrix_deploy::Deployer {
         stores: stores.clone(),
         repositories,
@@ -496,26 +472,23 @@ struct HostRoom {
     data: PathBuf,
 }
 
-impl hostrix_deploy::room::Room for HostRoom {
-    fn free_disk_mib(&self) -> Option<u64> {
+impl HostRoom {
+    fn sample(&self) -> hostrix_metrics::HostSample {
         use hostrix_metrics::Probe as _;
-        let sample = self
-            .probe
+        self.probe
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .host(&self.data);
-        (sample.disk_total > 0).then(|| sample.disk_total.saturating_sub(sample.disk_used) >> 20)
+            .host(&self.data)
+    }
+}
+
+impl hostrix_deploy::room::Room for HostRoom {
+    fn free_disk_mib(&self) -> Option<u64> {
+        self.sample().free_disk_mib()
     }
 
     fn available_memory_mib(&self) -> Option<u64> {
-        use hostrix_metrics::Probe as _;
-        let sample = self
-            .probe
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .host(&self.data);
-        (sample.memory_total > 0)
-            .then(|| sample.memory_total.saturating_sub(sample.memory_used) >> 20)
+        self.sample().available_memory_mib()
     }
 }
 

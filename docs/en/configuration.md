@@ -159,6 +159,14 @@ The nodes of the cluster connect to the Control Plane with mutual TLS: each
 is registered (`POST /v1/nodes`), gets its certificate and its keys once, and
 can be revoked (`DELETE /v1/nodes/:name`). The nodes listen on nothing.
 
+On the machine of a node, `hostrix-node` (in the archive, with
+`hostrix-node.service`) runs with the enrollment saved as
+`/etc/hostrix/node.json` and `/etc/hostrix/node.env` holding
+`HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json` and
+`HOSTRIX_NODE_CONTROL=<host>:7443`. It runs instances with the same runtime
+as hostrixd, sends a heartbeat every 10 seconds, connects again by itself, and
+stops (code 3) when the Control Plane refuses it.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen` | none | Where the nodes connect (`0.0.0.0:7443`); none: no cluster |

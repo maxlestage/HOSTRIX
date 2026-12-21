@@ -161,6 +161,14 @@ Los nodos del clúster se conectan al Control Plane con TLS mutuo: cada uno
 se registra (`POST /v1/nodes`), recibe una vez su certificado y sus claves, y
 puede revocarse (`DELETE /v1/nodes/:name`). Los nodos no escuchan en nada.
 
+En la máquina de un nodo, `hostrix-node` (en el archivo, con
+`hostrix-node.service`) se ejecuta con la inscripción guardada en
+`/etc/hostrix/node.json` y `/etc/hostrix/node.env` que contiene
+`HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json` y
+`HOSTRIX_NODE_CONTROL=<host>:7443`. Ejecuta las instancias con el mismo
+runtime que hostrixd, envía un latido cada 10 segundos, se reconecta solo, y
+se detiene (código 3) cuando el Control Plane lo rechaza.
+
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `listen` | ninguna | Dónde se conectan los nodos (`0.0.0.0:7443`); ninguna: sin clúster |

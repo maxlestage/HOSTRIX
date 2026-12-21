@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- `hostrix-node`, the program of the remote nodes (in the archive, with its
+  systemd unit and its software bill of materials): it dials out to the
+  Control Plane with its enrollment, sends its heartbeats with what the
+  machine has free, runs what it is asked with the same runtime as hostrixd
+  (shared, not copied), connects again by itself, stops when refused.
 - Nodes (`[cluster] listen`, `/v1/nodes`): registered with their certificate
   and protocol key given once, welcomed when they speak a common version and
   are not revoked, their capacity and instances followed by heartbeats, lost

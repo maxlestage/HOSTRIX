@@ -2,6 +2,7 @@
 //! runs, behind [`DataPlane`]. The deployment engine asks it to reserve ports,
 //! start, check, keep and stop instances, and touches them in no other way.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -164,4 +165,70 @@ impl DataPlane for LocalNode {
     fn instances_of(&self, app: AppId) -> Vec<NodeInstance> {
         self.instances.of_app(app).into_iter().map(seen).collect()
     }
+
+    fn running(&self) -> usize {
+        self.instances
+            .all()
+            .iter()
+            .filter(|i| hostrix_runtime::is_alive(i.status.state))
+            .count()
+    }
+}
+
+/// What runs instances on this machine: its node, and its container engine
+/// when it has one.
+pub struct ThisMachine {
+    /// The node.
+    pub node: LocalNode,
+    /// The container engine (Docker or Podman), when the machine has one.
+    pub engine: Option<Arc<dyn hostrix_container::ContainerEngine>>,
+}
+
+impl std::fmt::Debug for ThisMachine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThisMachine")
+            .field("node", &self.node)
+            .field("containers", &self.engine.is_some())
+            .finish()
+    }
+}
+
+/// The node of this machine, as hostrixd and hostrix-node run it: native
+/// processes (their logs in `logs`), containers when a Docker socket
+/// answers (their volumes in `storage`), the ports of `ports`, crashed
+/// instances restarted by a supervisor.
+pub fn this_machine(
+    logs: &std::path::Path,
+    ports: std::ops::RangeInclusive<u16>,
+    storage: Option<hostrix_storage::Storage>,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+    clock: Arc<dyn hostrix_core::clock::Clock>,
+) -> HostrixResult<ThisMachine> {
+    let native = hostrix_native::NativeRuntime::new(logs.to_path_buf(), Arc::clone(&clock));
+    let mut instances = Instances::new(Arc::new(native), Arc::clone(&events), Arc::clone(&clock));
+    let engine: Option<Arc<dyn hostrix_container::ContainerEngine>> =
+        match hostrix_container::DockerEngine::connect(hostrix_container::DOCKER_SOCKET) {
+            Ok(engine) => Some(Arc::new(engine)),
+            Err(error) => {
+                tracing::info!(%error, "no container engine: applications run natively");
+                None
+            }
+        };
+    if let Some(engine) = &engine {
+        let mut containers =
+            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock));
+        if let Some(storage) = storage {
+            containers = containers.with_storage(storage);
+        }
+        instances = instances.with_containers(Arc::new(containers));
+    }
+    let supervisor = Supervisor::new(
+        instances.clone(),
+        events,
+        clock,
+        Arc::new(hostrix_contracts::ports::NullLogs),
+        hostrix_supervisor::Policy::default(),
+    );
+    let node = LocalNode::new(instances, Ports::new(ports)?).with_supervisor(supervisor);
+    Ok(ThisMachine { node, engine })
 }

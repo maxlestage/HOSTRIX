@@ -24,12 +24,14 @@ hostrix-events = { workspace = true }
 hostrix-git = { workspace = true }
 hostrix-health = { workspace = true }
 hostrix-manifest = { workspace = true }
+hostrix-native = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-release = { workspace = true }
 hostrix-repository = { workspace = true }
 hostrix-rollback = { workspace = true }
 hostrix-secrets = { workspace = true }
+hostrix-storage = { workspace = true }
 hostrix-supervisor = { workspace = true }
 hostrix-runtime = { workspace = true }
 serde = { workspace = true }
@@ -43,7 +45,6 @@ async-trait = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-git = { workspace = true, features = ["testing"] }
 hostrix-logs = { workspace = true }
-hostrix-native = { workspace = true }
 hostrix-webhooks = { workspace = true }
 paquets = { workspace = true }
 tempfile = { workspace = true }

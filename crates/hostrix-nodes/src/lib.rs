@@ -32,7 +32,7 @@ use hostrix_core::clock::SharedClock;
 use hostrix_core::id::UserId;
 use hostrix_database::models::NodeRecord;
 use hostrix_database::stores::Stores;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -40,7 +40,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 pub const CONTROL: &str = "control";
 
 /// What a node needs to join the cluster, given once at its registration.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Enrollment {
     /// Its name.
     pub node: String,
@@ -53,7 +53,40 @@ pub struct Enrollment {
     /// The key of its messages, in hexadecimal.
     pub protocol_key: String,
     /// The name of the Control Plane in its certificate.
-    pub control_name: &'static str,
+    pub control_name: String,
+}
+
+impl Enrollment {
+    /// The key of its messages.
+    pub fn protocol_key(&self) -> HostrixResult<[u8; 32]> {
+        let bad = || {
+            HostrixError::Config(
+                "the protocol key of the enrollment is not 64 hexadecimal digits".into(),
+            )
+        };
+        if self.protocol_key.len() != 64 {
+            return Err(bad());
+        }
+        let mut key = [0u8; 32];
+        for (i, byte) in key.iter_mut().enumerate() {
+            *byte = self
+                .protocol_key
+                .get(i * 2..i * 2 + 2)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+                .ok_or_else(bad)?;
+        }
+        Ok(key)
+    }
+
+    /// Its certificate and key, for the channel.
+    pub fn identity(&self) -> Identity {
+        Identity {
+            name: tls::node_name(&self.node),
+            cert_pem: self.cert_pem.clone(),
+            key_pem: self.key_pem.clone(),
+            serial: 0,
+        }
+    }
 }
 
 impl std::fmt::Debug for Enrollment {
@@ -183,7 +216,7 @@ impl Registry {
             cert_pem: identity.cert_pem,
             key_pem: identity.key_pem,
             protocol_key: hex(&self.key_of(name)),
-            control_name: tls::CONTROL_NAME,
+            control_name: tls::CONTROL_NAME.to_owned(),
         })
     }
 
@@ -362,6 +395,8 @@ impl Registry {
         Ok(())
     }
 }
+
+pub mod agent;
 
 #[cfg(test)]
 mod tests;

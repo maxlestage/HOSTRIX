@@ -1,0 +1,42 @@
+# A remote node of HOSTRIX, on a machine of the cluster (not that of
+# hostrixd): /etc/systemd/system/hostrix-node.service.
+#
+# It opens no port: it dials out to the Control Plane over mutual TLS.
+# /etc/hostrix/node.env says where (HOSTRIX_NODE_CONTROL=host:7443) and
+# with what (HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json, the answer of
+# POST /v1/nodes, readable by the user `hostrix` only). Refused by the
+# Control Plane, it stops with the code 3 and is not restarted.
+
+[Unit]
+Description=HOSTRIX node
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hostrix
+Group=hostrix
+EnvironmentFile=/etc/hostrix/node.env
+ExecStart=/usr/local/bin/hostrix-node --data-dir /var/lib/hostrix-node
+Restart=on-failure
+RestartPreventExitStatus=3
+RestartSec=5
+TimeoutStopSec=60
+KillMode=mixed
+LimitNOFILE=65536
+
+# No privilege at all: neither for it nor for the applications it starts.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hostrix-node
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

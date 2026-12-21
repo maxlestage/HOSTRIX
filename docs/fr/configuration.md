@@ -159,6 +159,14 @@ Les nœuds de la grappe se connectent au Control Plane en TLS mutuel : chacun
 est enregistré (`POST /v1/nodes`), reçoit une fois son certificat et ses clés,
 et peut être révoqué (`DELETE /v1/nodes/:name`). Les nœuds n'écoutent sur rien.
 
+Sur la machine d'un nœud, `hostrix-node` (dans l'archive, avec
+`hostrix-node.service`) tourne avec l'inscription enregistrée dans
+`/etc/hostrix/node.json` et `/etc/hostrix/node.env` qui contient
+`HOSTRIX_NODE_ENROLLMENT=/etc/hostrix/node.json` et
+`HOSTRIX_NODE_CONTROL=<hôte>:7443`. Il lance les instances avec le même
+runtime que hostrixd, envoie un battement de cœur toutes les 10 secondes, se
+reconnecte seul, et s'arrête (code 3) quand le Control Plane le refuse.
+
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `listen` | aucune | Où les nœuds se connectent (`0.0.0.0:7443`) ; aucune : pas de grappe |
