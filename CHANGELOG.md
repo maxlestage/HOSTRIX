@@ -1,16 +1,14 @@
 # Release notes
 
-Each version of HOSTRIX has its section here. To publish one: raise `version`
-in `Cargo.toml` (`[workspace.package]`), add its section below, `## X.Y.Z — date`,
-and push. Once the CI is green and the branch merged into master, the binaries
-of that commit are published as the GitHub release `vX.Y.Z`, with its section
-as notes (`scripts/release-notes.sh`, `scripts/publish-release.sh`). A version
-already published is never published again.
-
-Each release holds `hostrix-linux-x86_64.tar.gz` (`hostrixd`, `hostrix-agent`,
-the dashboard, the example configuration, the systemd units), its `SHA256SUMS`
-and `VERSION`: what `scripts/install.sh` installs and `hostrix-agent --update`
-reads.
+Each version of HOSTRIX has its section here. HOSTRIX is private (`LICENSE`):
+its versions are not published. To make one: raise `version` in `Cargo.toml`
+(`[workspace.package]`) and add its section below, `## X.Y.Z — date`. The CI
+builds and tests its archive (`hostrix-linux-x86_64.tar.gz`: `hostrixd`,
+`hostrix-agent`, the dashboard, the example configuration, the systemd units,
+with its `SHA256SUMS` and `VERSION`) and keeps it as an artifact of the run;
+it publishes it as a GitHub release of this repository only when the
+repository variable `PUBLISH_RELEASES` is `true`
+(`scripts/release-notes.sh`, `scripts/publish-release.sh`).
 
 ## Unreleased
 
