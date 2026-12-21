@@ -1,7 +1,7 @@
 //! Instances as systemd services, so they outlive `hostrixd` and start
 //! again with the server.
 //!
-//! - [`unit`] writes the service of an instance: its folder, its start
+//! - [`unit()`] writes the service of an instance: its folder, its start
 //!   command, its port, its limits (`CPUQuota`, `MemoryMax`, `TasksMax`),
 //!   a graceful stop of the whole control group, restarts on failure, and
 //!   the hardening systemd offers (`NoNewPrivileges`, `ProtectSystem`,

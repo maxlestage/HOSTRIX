@@ -4,7 +4,7 @@
 //!
 //! - [`Project`]: a temporary project on disk, written from a template
 //!   (`Project::rust_app()`, `Project::node_app()`…) or file by file;
-//! - [`FakeRuntime`]: a [`Runtime`] that starts nothing but keeps the states,
+//! - [`FakeRuntime`]: a [`Runtime`](hostrix_contracts::ports::Runtime) that starts nothing but keeps the states,
 //!   and can be told to crash an instance or to fail the next start;
 //! - [`MemoryProxy`], [`ScriptedHealth`]: a proxy that only remembers its routes,
 //!   health checks that answer what they are told;

@@ -239,7 +239,13 @@ fn a_power_cut_loses_nothing_acknowledged() {
                 })
             })
             .collect();
-        std::thread::sleep(Duration::from_millis(150 + 170 * round));
+        // Once something is acknowledged (a loaded machine is slow to give the
+        // first answer), cut at a moment that changes from round to round.
+        let since = std::time::Instant::now();
+        while done.lock().unwrap().is_empty() && since.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(20 + 170 * round));
         signal(&running.child.0, "KILL");
         let mut child = running.child;
         child.0.wait().unwrap();

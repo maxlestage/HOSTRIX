@@ -22,3 +22,6 @@ Cargo.lock.bak
 
 # The dashboard, built by scripts/build-dashboard.sh.
 /dist/
+
+# Software bills of materials, made by scripts/sbom.sh
+*.cdx.json

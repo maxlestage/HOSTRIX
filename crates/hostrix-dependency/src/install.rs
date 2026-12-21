@@ -586,7 +586,7 @@ impl Installer {
             .await?;
         let program = staging.join("bin").join(&unlisted.program);
         let args: Vec<&str> = unlisted.version_args.iter().map(String::as_str).collect();
-        let said = crate::choice::output_of(&program.display().to_string(), &args).await;
+        let said = said_by(&program, &args).await;
         let version = said.as_deref().and_then(crate::choice::version_in);
         let fits = version
             .as_ref()
@@ -749,6 +749,33 @@ impl ReleaseSource for FixedReleases {
     ) -> HostrixResult<Vec<Release>> {
         Ok(self.0.clone())
     }
+}
+
+/// What `program` says when run with `args` (both streams), within five
+/// seconds. A program just written can be refused for a moment ("text file
+/// busy") while a process forked at the same time still holds it open for
+/// writing: it is tried again then.
+async fn said_by(program: &Path, args: &[&str]) -> Option<String> {
+    for attempt in 0..20u64 {
+        let run = tokio::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        match tokio::time::timeout(std::time::Duration::from_secs(5), run).await {
+            Ok(Ok(output)) if output.status.success() => {
+                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.push('\n');
+                text.push_str(&String::from_utf8_lossy(&output.stderr));
+                return Some(text);
+            }
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                tokio::time::sleep(std::time::Duration::from_millis(25 * (attempt + 1))).await;
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Downloads over HTTPS.
