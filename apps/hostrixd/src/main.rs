@@ -405,6 +405,7 @@ fn deployer(
                 Arc::clone(&clock),
             )) as Arc<dyn hostrix_contracts::ports::Runtime>
         }),
+        Some(paths.data_dir.join("run/secrets")),
     )?;
     let toolbox = hostrix_buildpacks::Toolbox {
         installer: installer(config)?,

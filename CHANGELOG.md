@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Containers: secrets given as read-only files too (`/run/secrets/NAME`,
+  never in an image, deleted with the container); base images pulled again
+  at each build; the `HEALTHCHECK` of an image makes its instance unhealthy;
+  old images (beyond those of the last releases) and untagged ones removed
+  after each deployment.
 - Native applications isolated by systemd (`native_isolation = "systemd"`):
   each a service of its own, a Linux user of its own, its artifact read-only,
   one folder to write in, its own `/tmp`, the data of HOSTRIX out of sight, no

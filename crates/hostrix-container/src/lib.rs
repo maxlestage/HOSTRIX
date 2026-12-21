@@ -115,6 +115,10 @@ pub struct ContainerInfo {
     pub restarts: u32,
     /// Its labels.
     pub labels: BTreeMap<String, String>,
+    /// What the `HEALTHCHECK` of its image says (`starting`, `healthy`,
+    /// `unhealthy`), when it has one.
+    #[serde(default)]
+    pub health: Option<String>,
 }
 
 /// What a container uses.
@@ -159,8 +163,17 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo>;
     /// The containers carrying the label `key=value`.
     async fn list(&self, key: &str, value: &str) -> HostrixResult<Vec<ContainerInfo>>;
+    /// The tags of the images of `repository` (`hostrix/<app>`).
+    async fn images(&self, repository: &str) -> HostrixResult<Vec<String>>;
+    /// Removes the image `reference`; whether it was there. An image a
+    /// container uses is refused.
+    async fn remove_image(&self, reference: &str) -> HostrixResult<bool>;
+    /// Removes the images without a tag that no container uses; the bytes
+    /// given back.
+    async fn prune_images(&self) -> HostrixResult<u64>;
     /// Builds the image `tag` from the tar `context`, with its `dockerfile`,
-    /// writing the output of the build to `logs`.
+    /// writing the output of the build to `logs`. The base images are pulled
+    /// again: a build takes their updates.
     async fn build(
         &self,
         context: Vec<u8>,
@@ -258,6 +271,64 @@ impl ContainerEngine for DockerEngine {
             os: version.os.unwrap_or_default(),
             arch: version.arch.unwrap_or_default(),
         })
+    }
+
+    async fn images(&self, repository: &str) -> HostrixResult<Vec<String>> {
+        let filters = std::collections::HashMap::from([(
+            "reference".to_owned(),
+            vec![format!("{repository}:*")],
+        )]);
+        let options = bollard::query_parameters::ListImagesOptionsBuilder::default()
+            .filters(&filters)
+            .build();
+        let found = self
+            .client()
+            .await
+            .list_images(Some(options))
+            .await
+            .map_err(|e| docker_error(repository, e))?;
+        let prefix = format!("{repository}:");
+        let mut tags: Vec<String> = found
+            .into_iter()
+            .flat_map(|image| image.repo_tags)
+            .filter(|tag| tag.starts_with(&prefix))
+            .collect();
+        tags.sort();
+        Ok(tags)
+    }
+
+    async fn remove_image(&self, reference: &str) -> HostrixResult<bool> {
+        match self
+            .client()
+            .await
+            .remove_image(
+                reference,
+                None::<bollard::query_parameters::RemoveImageOptions>,
+                None,
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(false),
+            Err(e) => Err(docker_error(reference, e)),
+        }
+    }
+
+    async fn prune_images(&self) -> HostrixResult<u64> {
+        let filters =
+            std::collections::HashMap::from([("dangling".to_owned(), vec!["true".to_owned()])]);
+        let options = bollard::query_parameters::PruneImagesOptionsBuilder::default()
+            .filters(&filters)
+            .build();
+        let pruned = self
+            .client()
+            .await
+            .prune_images(Some(options))
+            .await
+            .map_err(|e| docker_error("the unused images", e))?;
+        Ok(u64::try_from(pruned.space_reclaimed.unwrap_or(0)).unwrap_or(0))
     }
 
     async fn has_image(&self, image: &str) -> HostrixResult<bool> {
@@ -525,6 +596,11 @@ impl ContainerEngine for DockerEngine {
                 .flatten(),
             restarts: u32::try_from(found.restart_count.unwrap_or(0)).unwrap_or(0),
             labels: labels_of(found.config.and_then(|c| c.labels)),
+            health: state
+                .health
+                .and_then(|h| h.status)
+                .map(|status| status.to_string())
+                .filter(|status| !status.is_empty() && status != "none"),
         })
     }
 
@@ -555,6 +631,7 @@ impl ContainerEngine for DockerEngine {
                     exit_code: None,
                     restarts: 0,
                     labels: labels_of(c.labels),
+                    health: None,
                 }
             })
             .collect())
@@ -572,6 +649,7 @@ impl ContainerEngine for DockerEngine {
             .t(tag)
             .rm(true)
             .forcerm(true)
+            .pull("true")
             .build();
         let mut progress = self.client().await.build_image(
             options,
@@ -612,6 +690,7 @@ struct MemoryState {
     builds: Vec<(String, String, Vec<String>)>,
     paused: std::collections::BTreeSet<String>,
     stats: BTreeMap<String, ContainerStats>,
+    dangling: u64,
 }
 
 impl MemoryEngine {
@@ -667,6 +746,23 @@ impl MemoryEngine {
     pub fn containers(&self) -> usize {
         self.lock().containers.len()
     }
+
+    /// Pretends the `HEALTHCHECK` of the container says `health`.
+    pub fn set_health(&self, id: &str, health: &str) {
+        if let Some((_, info)) = self.lock().containers.get_mut(id) {
+            info.health = Some(health.to_owned());
+        }
+    }
+
+    /// Pretends images without a tag hold `bytes`.
+    pub fn leave_dangling(&self, bytes: u64) {
+        self.lock().dangling += bytes;
+    }
+
+    /// Every image on the engine.
+    pub fn all_images(&self) -> Vec<String> {
+        self.lock().images.clone()
+    }
 }
 
 #[async_trait]
@@ -678,6 +774,42 @@ impl ContainerEngine for MemoryEngine {
             os: "linux".into(),
             arch: "amd64".into(),
         })
+    }
+
+    async fn images(&self, repository: &str) -> HostrixResult<Vec<String>> {
+        let prefix = format!("{repository}:");
+        let mut tags: Vec<String> = self
+            .lock()
+            .images
+            .iter()
+            .filter(|i| i.starts_with(&prefix))
+            .cloned()
+            .collect();
+        tags.sort();
+        tags.dedup();
+        Ok(tags)
+    }
+
+    async fn remove_image(&self, reference: &str) -> HostrixResult<bool> {
+        let mut state = self.lock();
+        if state
+            .containers
+            .values()
+            .any(|(spec, _)| spec.image == reference)
+        {
+            return Err(HostrixError::Conflict(format!(
+                "a container uses the image {reference}"
+            )));
+        }
+        let before = state.images.len();
+        state.images.retain(|i| i != reference);
+        Ok(state.images.len() != before)
+    }
+
+    async fn prune_images(&self) -> HostrixResult<u64> {
+        let mut state = self.lock();
+        let pruned = std::mem::take(&mut state.dangling);
+        Ok(pruned)
     }
 
     async fn has_image(&self, image: &str) -> HostrixResult<bool> {
@@ -721,6 +853,7 @@ impl ContainerEngine for MemoryEngine {
             exit_code: None,
             restarts: 0,
             labels: spec.labels.clone(),
+            health: None,
         };
         state.containers.insert(id.clone(), (spec.clone(), info));
         Ok(id)
@@ -857,6 +990,32 @@ pub fn volume_name(app: hostrix_core::id::AppId, name: &str) -> String {
     format!("hostrix-{app}-{name}")
 }
 
+/// Removes the images HOSTRIX built for `app` but those of `keep` (the
+/// releases running, and those to roll back to), then the images without a
+/// tag; the tags removed. An image still used by a container stays.
+pub async fn clean_images(
+    engine: &dyn ContainerEngine,
+    app: hostrix_core::id::AppId,
+    keep: &[String],
+) -> HostrixResult<Vec<String>> {
+    let mut removed = Vec::new();
+    for tag in engine.images(&format!("hostrix/{app}")).await? {
+        if keep.contains(&tag) {
+            continue;
+        }
+        match engine.remove_image(&tag).await {
+            Ok(true) => removed.push(tag),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%tag, %error, "an old image stays"),
+        }
+    }
+    let freed = engine.prune_images().await?;
+    if !removed.is_empty() || freed > 0 {
+        tracing::info!(%app, removed = removed.len(), freed, "old images removed");
+    }
+    Ok(removed)
+}
+
 /// Runs instances as containers.
 #[derive(Clone)]
 pub struct ContainerRuntime {
@@ -865,7 +1024,11 @@ pub struct ContainerRuntime {
     ids: Arc<Mutex<HashMap<InstanceId, String>>>,
     user: Option<String>,
     storage: Option<hostrix_storage::Storage>,
+    secrets_dir: Option<std::path::PathBuf>,
 }
+
+/// Where a container finds its secrets, one file each, read-only.
+pub const SECRETS_MOUNT: &str = "/run/secrets";
 
 impl std::fmt::Debug for ContainerRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -884,6 +1047,58 @@ impl ContainerRuntime {
             ids: Arc::default(),
             user: Some(DEFAULT_USER.to_owned()),
             storage: None,
+            secrets_dir: None,
+        }
+    }
+
+    /// The same runtime, giving each container its secrets as files too
+    /// (`/run/secrets/NAME`, read-only), kept in `dir` on the server
+    /// (readable by HOSTRIX only) while it runs: never in an image.
+    pub fn with_secrets_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.secrets_dir = Some(dir.into());
+        self
+    }
+
+    /// Writes the secrets of `spec` as files; the folder to mount.
+    fn write_secrets(&self, spec: &InstanceSpec) -> HostrixResult<Option<std::path::PathBuf>> {
+        let Some(root) = &self.secrets_dir else {
+            return Ok(None);
+        };
+        if spec.secrets.is_empty() {
+            return Ok(None);
+        }
+        std::fs::create_dir_all(root)?;
+        let dir = root.join(spec.instance.to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            // HOSTRIX alone reaches them on the server; in the container, its
+            // user reads them, whoever it is.
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))?;
+        }
+        for name in &spec.secrets {
+            let valid =
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            let Some(value) = spec.env.get(name).filter(|_| valid) else {
+                continue;
+            };
+            let file = dir.join(name);
+            std::fs::write(&file, value)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444))?;
+            }
+        }
+        Ok(Some(dir))
+    }
+
+    fn forget_secrets(&self, instance: InstanceId) {
+        if let Some(root) = &self.secrets_dir {
+            let _ = std::fs::remove_dir_all(root.join(instance.to_string()));
         }
     }
 
@@ -914,7 +1129,10 @@ impl ContainerRuntime {
         let id = self.id_of(instance);
         let state = match self.engine.inspect(&id).await {
             Ok(info) => {
-                let state = if info.running || info.restarting {
+                let state = if info.running && info.health.as_deref() == Some("unhealthy") {
+                    // The HEALTHCHECK of its image says so.
+                    InstanceState::Unhealthy
+                } else if info.running || info.restarting {
                     InstanceState::Starting
                 } else {
                     match info.exit_code {
@@ -1000,7 +1218,19 @@ impl Runtime for ContainerRuntime {
             // The server, for the service ports of the other applications.
             extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],
         };
-        let id = self.engine.create(&container).await?;
+        let mut container = container;
+        if let Some(dir) = self.write_secrets(spec)? {
+            container
+                .volumes
+                .push((dir.display().to_string(), format!("{SECRETS_MOUNT}:ro")));
+        }
+        let id = match self.engine.create(&container).await {
+            Ok(id) => id,
+            Err(error) => {
+                self.forget_secrets(spec.instance);
+                return Err(error);
+            }
+        };
         self.ids
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1021,6 +1251,7 @@ impl Runtime for ContainerRuntime {
         self.engine.stop(&id, grace_secs).await?;
         let status = self.status_of(instance).await?;
         self.engine.remove(&id).await?;
+        self.forget_secrets(instance);
         self.ids
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

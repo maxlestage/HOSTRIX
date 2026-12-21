@@ -199,7 +199,8 @@ impl std::fmt::Debug for ThisMachine {
 
 /// The node of this machine, as hostrixd and hostrix-node run it: native
 /// processes (their logs in `logs`), or `native` when given (systemd
-/// services), containers when a Docker socket
+/// services), containers given their secrets as files kept in
+/// `secrets_dir`, containers when a Docker socket
 /// answers (their volumes in `storage`), the ports of `ports`, crashed
 /// instances restarted by a supervisor.
 pub fn this_machine(
@@ -209,6 +210,7 @@ pub fn this_machine(
     events: Arc<dyn hostrix_contracts::events::EventSink>,
     clock: Arc<dyn hostrix_core::clock::Clock>,
     native: Option<Arc<dyn hostrix_contracts::ports::Runtime>>,
+    secrets_dir: Option<std::path::PathBuf>,
 ) -> HostrixResult<ThisMachine> {
     let native = native.unwrap_or_else(|| {
         Arc::new(hostrix_native::NativeRuntime::new(
@@ -230,6 +232,9 @@ pub fn this_machine(
             hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock));
         if let Some(storage) = storage {
             containers = containers.with_storage(storage);
+        }
+        if let Some(dir) = secrets_dir {
+            containers = containers.with_secrets_dir(dir);
         }
         instances = instances.with_containers(Arc::new(containers));
     }

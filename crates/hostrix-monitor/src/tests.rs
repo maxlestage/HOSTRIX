@@ -105,6 +105,7 @@ async fn start(w: &World) -> InstanceId {
         env: BTreeMap::new(),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     };
     w.instances.start(&spec, &NullLogs).await.unwrap();
     w.instances.health(spec.instance, true).unwrap();

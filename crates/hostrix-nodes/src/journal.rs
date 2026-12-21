@@ -316,6 +316,7 @@ pub(crate) mod tests {
                 env: [("API_KEY".to_owned(), "s3cr3t".to_owned())].into(),
                 limits: ResourceLimits::default(),
                 volumes: Vec::new(),
+                secrets: Default::default(),
             },
             HealthWatch {
                 check: HealthCheck::Tcp,

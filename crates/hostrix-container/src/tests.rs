@@ -27,6 +27,7 @@ fn spec(image: &str, port: u16) -> InstanceSpec {
         env: BTreeMap::from([("GREETING".to_owned(), "bonjour".to_owned())]),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     }
 }
 
@@ -150,6 +151,8 @@ struct Api {
     created: Vec<Value>,
     running: bool,
     built: Vec<(String, Vec<String>)>,
+    build_queries: Vec<String>,
+    health: Option<String>,
 }
 
 /// One HTTP/1.1 response.
@@ -182,6 +185,24 @@ fn answer(api: &Mutex<Api>, method: &str, target: &str, body: &[u8]) -> String {
             let tag = query.split('&').find_map(|p| p.strip_prefix("tag=")).unwrap_or("latest");
             api.images.push(format!("{}:{tag}", from.replace("%2F", "/")));
             response("200 OK", "{\"status\":\"Pulling from library\"}\n{\"status\":\"Download complete\"}\n")
+        }
+        ("GET", "images/json") => {
+            let list: Vec<Value> = api
+                .images
+                .iter()
+                .map(|i| json!({"Id": format!("sha256:{i}"), "ParentId": "", "RepoTags": [i], "RepoDigests": [], "Created": 1, "Size": 10, "SharedSize": 0, "Labels": {}, "Containers": 0}))
+                .collect();
+            response("200 OK", &Value::Array(list).to_string())
+        }
+        ("POST", "images/prune") => response("200 OK", "{\"ImagesDeleted\":[],\"SpaceReclaimed\":4096}"),
+        ("DELETE", p) if p.starts_with("images/") => {
+            let name = p.trim_start_matches("images/").replace("%2F", "/").replace("%3A", ":");
+            if api.images.contains(&name) {
+                api.images.retain(|i| *i != name);
+                response("200 OK", &json!([{"Untagged": name}]).to_string())
+            } else {
+                response("404 Not Found", "{\"message\":\"No such image\"}")
+            }
         }
         ("GET", p) if p.starts_with("images/") && p.ends_with("/json") => {
             let name = p.trim_start_matches("images/").trim_end_matches("/json").replace("%2F", "/");
@@ -219,7 +240,7 @@ fn answer(api: &Mutex<Api>, method: &str, target: &str, body: &[u8]) -> String {
             &json!({
                 "Id": "c0ffee",
                 "RestartCount": 1,
-                "State": {"Running": api.running, "Restarting": false, "ExitCode": 0},
+                "State": {"Running": api.running, "Restarting": false, "ExitCode": 0, "Health": {"Status": api.health.clone().unwrap_or_else(|| "none".to_owned())}},
                 "Config": {"Labels": {"dev.hostrix.app": "x"}}
             })
             .to_string(),
@@ -230,6 +251,7 @@ fn answer(api: &Mutex<Api>, method: &str, target: &str, body: &[u8]) -> String {
             for entry in archive.entries().unwrap() {
                 files.push(entry.unwrap().path().unwrap().to_string_lossy().into_owned());
             }
+            api.build_queries.push(query.to_owned());
             let dockerfile = query.split('&').find_map(|p| p.strip_prefix("dockerfile=")).unwrap_or_default();
             api.built.push((dockerfile.to_owned(), files));
             response(
@@ -735,4 +757,164 @@ async fn limits_reach_the_docker_api() {
         host["Binds"],
         json!([format!("{}:/srv/uploads", volume_name(spec.app, "uploads"))])
     );
+}
+
+#[tokio::test]
+async fn the_healthcheck_of_the_image_is_heard() {
+    let engine = MemoryEngine::new();
+    engine.add_image("shop:1");
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    let spec = spec("shop:1", 41_100);
+    let started = runtime.start(&spec, &NullLogs).await.unwrap();
+    let id = started.handle.unwrap();
+    assert_eq!(started.state, InstanceState::Starting);
+    engine.set_health(&id, "healthy");
+    assert_eq!(
+        runtime.status(spec.instance).await.unwrap().state,
+        InstanceState::Starting,
+        "running; HOSTRIX says when it is healthy"
+    );
+    engine.set_health(&id, "unhealthy");
+    assert_eq!(
+        runtime.status(spec.instance).await.unwrap().state,
+        InstanceState::Unhealthy
+    );
+}
+
+#[tokio::test]
+async fn secrets_reach_the_container_as_files_never_the_image() {
+    let engine = MemoryEngine::new();
+    engine.add_image("shop:1");
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()))
+        .with_secrets_dir(dir.path().join("secrets"));
+    let mut spec = spec("shop:1", 41_101);
+    spec.env.insert("API_KEY".into(), "s3cr3t".into());
+    spec.secrets.insert("API_KEY".into());
+    let started = runtime.start(&spec, &NullLogs).await.unwrap();
+    let created = engine.spec_of(&started.handle.unwrap()).unwrap();
+    let folder = dir.path().join("secrets").join(spec.instance.to_string());
+    assert!(
+        created
+            .volumes
+            .contains(&(folder.display().to_string(), "/run/secrets:ro".to_owned())),
+        "{:?}",
+        created.volumes
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("API_KEY")).unwrap(),
+        "s3cr3t"
+    );
+    assert!(
+        !folder.join("GREETING").exists(),
+        "plain variables stay variables"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode(&dir.path().join("secrets")),
+            0o700,
+            "HOSTRIX alone on the server"
+        );
+        assert_eq!(mode(&folder.join("API_KEY")), 0o444);
+    }
+    assert!(
+        engine.builds().is_empty(),
+        "nothing built: no image holds it"
+    );
+    runtime.stop(spec.instance, 1).await.unwrap();
+    assert!(!folder.exists(), "gone with the container");
+
+    // Without a folder for secrets: variables only, as before.
+    let plain = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    let other = spec.clone();
+    let started = plain.start(&other, &NullLogs).await.unwrap();
+    assert!(
+        engine
+            .spec_of(&started.handle.unwrap())
+            .unwrap()
+            .volumes
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn old_images_go_but_those_kept_and_those_in_use() {
+    let engine = MemoryEngine::new();
+    let app = AppId::new();
+    let tags: Vec<String> = (0..4).map(|_| image::tag(app, BuildId::new())).collect();
+    for tag in &tags {
+        engine.add_image(tag);
+    }
+    let other_app = image::tag(AppId::new(), BuildId::new());
+    engine.add_image(&other_app);
+    engine.add_image("nginx:1.29");
+    // The oldest runs (a container uses it); the newest is kept.
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()));
+    runtime
+        .start(&spec(&tags[0], 41_102), &NullLogs)
+        .await
+        .unwrap();
+    engine.leave_dangling(4096);
+
+    let removed = clean_images(engine.as_ref(), app, &[tags[3].clone()])
+        .await
+        .unwrap();
+    assert_eq!(removed, {
+        let mut r = vec![tags[1].clone(), tags[2].clone()];
+        r.sort();
+        r
+    });
+    let left = engine.all_images();
+    for kept in [&tags[0], &tags[3], &other_app, &"nginx:1.29".to_owned()] {
+        assert!(left.contains(kept), "{kept}");
+    }
+    assert_eq!(engine.prune_images().await.unwrap(), 0, "pruned already");
+}
+
+#[tokio::test]
+async fn images_and_health_reach_the_docker_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let api = Arc::new(Mutex::new(Api::default()));
+    tokio::spawn(serve(listener, api.clone()));
+    let engine = DockerEngine::connect(socket.to_str().unwrap()).unwrap();
+    let app = AppId::new();
+    let old = image::tag(app, BuildId::new());
+    let new = image::tag(app, BuildId::new());
+    api.lock().unwrap().images = vec![old.clone(), new.clone(), "nginx:1.29".into()];
+
+    let mut listed = engine.images(&format!("hostrix/{app}")).await.unwrap();
+    listed.sort();
+    let mut expected = vec![old.clone(), new.clone()];
+    expected.sort();
+    assert_eq!(listed, expected);
+    assert!(engine.remove_image(&old).await.unwrap());
+    assert!(!engine.remove_image(&old).await.unwrap());
+    assert_eq!(engine.prune_images().await.unwrap(), 4096);
+
+    // A build pulls its base images again.
+    let mut context = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(12);
+    header.set_cksum();
+    context
+        .append_data(&mut header, "Dockerfile", &b"FROM busybox"[..])
+        .unwrap();
+    engine
+        .build(context.into_inner().unwrap(), "Dockerfile", &new, &NullLogs)
+        .await
+        .unwrap();
+    let query = api.lock().unwrap().build_queries[0].clone();
+    assert!(query.contains("pull=true"), "{query}");
+
+    // What its HEALTHCHECK says.
+    api.lock().unwrap().health = Some("unhealthy".into());
+    let info = engine.inspect("c0ffee").await.unwrap();
+    assert_eq!(info.health.as_deref(), Some("unhealthy"));
+    api.lock().unwrap().health = None;
+    assert_eq!(engine.inspect("c0ffee").await.unwrap().health, None);
 }

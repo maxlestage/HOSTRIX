@@ -894,6 +894,13 @@ impl Deployer {
             in_use.push(self.stores.releases().get(previous).await?.build);
         }
         let cleaned = self.artifacts.clean(app, &in_use).await?;
+        // The images of the builds no release keeps go too.
+        if let Some(engine) = &self.engine {
+            let keep = self.images_kept(app, &in_use).await?;
+            if let Err(error) = hostrix_container::clean_images(engine.as_ref(), app, &keep).await {
+                tracing::warn!(%app, %error, "old images stay");
+            }
+        }
         if let Some(cache) = &self.toolbox.build_cache {
             let _ = cache.forget(app, &cleaned.removed);
         }
@@ -935,6 +942,29 @@ impl Deployer {
             "needs proposed"
         );
         Ok(())
+    }
+
+    /// The images of `app` kept: those of `in_use`, and those of the last
+    /// releases of each of its environments (to roll back to), as many as
+    /// the artifacts kept.
+    async fn images_kept(
+        &self,
+        app: AppId,
+        in_use: &[hostrix_core::id::BuildId],
+    ) -> HostrixResult<Vec<String>> {
+        let mut keep: Vec<String> = in_use.iter().map(|b| image::tag(app, *b)).collect();
+        let last = u64::try_from(self.artifacts.retention().keep).unwrap_or(5);
+        for environment in self.stores.environments().of_app(app).await? {
+            for release in self
+                .stores
+                .releases()
+                .of_environment(environment.id, last)
+                .await?
+            {
+                keep.push(image::tag(app, release.build));
+            }
+        }
+        Ok(keep)
     }
 
     /// The names and versions of the secrets of `app`.
