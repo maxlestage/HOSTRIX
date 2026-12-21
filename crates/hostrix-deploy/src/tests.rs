@@ -20,6 +20,8 @@ use hostrix_native::NativeRuntime;
 use paquets::test::TestClient;
 
 use super::*;
+use hostrix_process::Ports;
+use hostrix_runtime::Instances;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const SECRET: &str = "webhook-secret";
@@ -65,11 +67,31 @@ struct World {
 }
 
 async fn world() -> World {
-    world_with(|_| {}).await
+    world_with(|_, _| {}).await
 }
 
 /// A world whose deployer is set up by `setup` before it follows events.
-async fn world_with(setup: impl FnOnce(&mut Deployer)) -> World {
+/// A range of ports of its own: worlds of tests running at once must not hand
+/// out the same port (a server has one `Ports` for everything).
+fn fresh_ports() -> Ports {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(42100);
+    let start = NEXT.fetch_add(20, std::sync::atomic::Ordering::Relaxed);
+    Ports::new(start..=start + 19).unwrap()
+}
+
+/// This machine as the node of a test: `instances` on fresh ports.
+fn node_of(
+    instances: &Instances,
+    supervisor: Option<hostrix_supervisor::Supervisor>,
+) -> Arc<dyn hostrix_contracts::node::DataPlane> {
+    let node = node::LocalNode::new(instances.clone(), fresh_ports());
+    Arc::new(match supervisor {
+        Some(supervisor) => node.with_supervisor(supervisor),
+        None => node,
+    })
+}
+
+async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut options = DatabaseOptions::new(root.join("db"), root.join("key"));
@@ -109,14 +131,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer)) -> World {
         toolbox: Toolbox::bare(root.join("packaged")),
         workspaces: root.join("workspaces"),
         artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
-        instances: instances.clone(),
-        // A range of its own: worlds of tests running at once must not hand
-        // out the same port (a server has one Ports for everything).
-        ports: {
-            static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(42100);
-            let start = NEXT.fetch_add(20, std::sync::atomic::Ordering::Relaxed);
-            Ports::new(start..=start + 19).unwrap()
-        },
+        node: node_of(&instances, None),
         events: bus.clone(),
         clock,
         default_grace: Duration::from_secs(30),
@@ -125,14 +140,13 @@ async fn world_with(setup: impl FnOnce(&mut Deployer)) -> World {
         proxy: None,
         turns: Arc::default(),
         secrets: None,
-        supervisor: None,
         auto_rollback: true,
         network: None,
         room: None,
         min_free_disk_mib: 0,
         drain: std::time::Duration::from_millis(200),
     };
-    setup(&mut deployer);
+    setup(&mut deployer, &instances);
     deployer.clone().follow(&bus);
     World {
         deployer,
@@ -498,6 +512,7 @@ mod modes {
         Deployer,
         tokio::net::TcpListener,
         String,
+        Instances,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -539,8 +554,10 @@ mod modes {
             toolbox: Toolbox::bare(root.join("packaged")),
             workspaces: root.join("workspaces"),
             artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
-            instances,
-            ports: Ports::with_probe(port..=port, |_| true).unwrap(),
+            node: Arc::new(node::LocalNode::new(
+                instances.clone(),
+                Ports::with_probe(port..=port, |_| true).unwrap(),
+            )),
             events: Arc::new(hostrix_contracts::events::NoEvents),
             clock,
             default_grace: Duration::from_secs(5),
@@ -549,7 +566,6 @@ mod modes {
             proxy: None,
             turns: Arc::default(),
             secrets: None,
-            supervisor: None,
             auto_rollback: true,
             network: None,
             room: None,
@@ -557,7 +573,7 @@ mod modes {
             drain: std::time::Duration::from_millis(200),
         };
         (
-            origin, dir, engine, stores, created.id, deployer, listener, commit,
+            origin, dir, engine, stores, created.id, deployer, listener, commit, instances,
         )
     }
 
@@ -585,11 +601,14 @@ mod modes {
             "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\n[env]\nGREETING = \"bonjour\"\n{HEALTH}"
         );
         let files = [("hostrix.toml", manifest.as_str()), ("app.py", "")];
-        let (_origin, _dir, engine, stores, app, mut deployer, listener, commit) =
+        let (_origin, _dir, engine, stores, app, mut deployer, listener, commit, instances) =
             container_world(&files, Some(ExecutionMode::Container)).await;
         drop(listener);
         let port = two_ports().await;
-        deployer.ports = Ports::with_probe(port..=port + 1, |_| true).unwrap();
+        deployer.node = Arc::new(node::LocalNode::new(
+            instances.clone(),
+            Ports::with_probe(port..=port + 1, |_| true).unwrap(),
+        ));
 
         let first = deployer
             .deploy(app, &commit, Trigger::Manual)
@@ -597,8 +616,7 @@ mod modes {
             .unwrap();
         let first_spec = engine
             .spec_of(
-                &deployer
-                    .instances
+                &instances
                     .get(first.instance)
                     .unwrap()
                     .status
@@ -615,7 +633,7 @@ mod modes {
             .unwrap()
             .unwrap();
         assert_eq!(
-            deployer.instances.get(native.instance).unwrap().mode,
+            instances.get(native.instance).unwrap().mode,
             ExecutionMode::Native
         );
         assert_eq!(
@@ -637,15 +655,7 @@ mod modes {
             .unwrap()
             .unwrap();
         let back_spec = engine
-            .spec_of(
-                &deployer
-                    .instances
-                    .get(back.instance)
-                    .unwrap()
-                    .status
-                    .handle
-                    .unwrap(),
-            )
+            .spec_of(&instances.get(back.instance).unwrap().status.handle.unwrap())
             .unwrap();
         assert_eq!(back_spec.env["GREETING"], "bonjour");
         assert_eq!(back_spec.volumes, first_spec.volumes);
@@ -657,11 +667,14 @@ mod modes {
             "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\nvolumes = {{ data = \"/data\" }}\n{HEALTH}"
         );
         let files = [("hostrix.toml", manifest.as_str())];
-        let (_origin, _dir, _engine, stores, app, mut deployer, listener, commit) =
+        let (_origin, _dir, _engine, stores, app, mut deployer, listener, commit, instances) =
             container_world(&files, Some(ExecutionMode::Container)).await;
         drop(listener);
         let port = two_ports().await;
-        deployer.ports = Ports::with_probe(port..=port + 1, |_| true).unwrap();
+        deployer.node = Arc::new(node::LocalNode::new(
+            instances.clone(),
+            Ports::with_probe(port..=port + 1, |_| true).unwrap(),
+        ));
         let running = deployer
             .deploy(app, &commit, Trigger::Manual)
             .await
@@ -709,7 +722,7 @@ mod modes {
             ("Dockerfile", "FROM busybox\nCMD [\"httpd\", \"-f\"]\n"),
             ("hostrix.toml", manifest.as_str()),
         ];
-        let (_origin, _dir, engine, stores, app, deployer, listener, commit) =
+        let (_origin, _dir, engine, stores, app, deployer, listener, commit, _instances) =
             container_world(&files, None).await;
         tokio::spawn(answer_200(listener));
         let deployed = deployer
@@ -741,7 +754,7 @@ mod modes {
             "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\n{HEALTH}"
         );
         let files = [("hostrix.toml", manifest.as_str()), ("app.py", "")];
-        let (_origin, _dir, engine, stores, app, deployer, listener, commit) =
+        let (_origin, _dir, engine, stores, app, deployer, listener, commit, _instances) =
             container_world(&files, Some(ExecutionMode::Container)).await;
         tokio::spawn(answer_200(listener));
         let deployed = deployer
@@ -1320,7 +1333,7 @@ async fn a_live_instance_that_dies_is_started_again() {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let supervising = tokio::spawn(supervisor.clone().run(stopped));
     let mut deployer = world.deployer.clone();
-    deployer.supervisor = Some(supervisor.clone());
+    deployer.node = node_of(&world.instances, Some(supervisor.clone()));
 
     let first = world.origin.commits.last().unwrap().clone();
     let deployed = deployer
@@ -1397,9 +1410,10 @@ async fn a_live_instance_that_dies_is_started_again() {
 
 #[tokio::test]
 async fn a_release_that_crashes_in_a_loop_gives_way_to_the_last_healthy_one() {
-    let mut world = world_with(|d| {
-        d.supervisor = Some(hostrix_supervisor::Supervisor::new(
-            d.instances.clone(),
+    let mut kept = None;
+    let mut world = world_with(|d, instances| {
+        let supervisor = hostrix_supervisor::Supervisor::new(
+            instances.clone(),
             Arc::clone(&d.events),
             Arc::new(SystemClock),
             Arc::new(hostrix_contracts::ports::NullLogs),
@@ -1410,11 +1424,13 @@ async fn a_release_that_crashes_in_a_loop_gives_way_to_the_last_healthy_one() {
                 check_every: Duration::from_millis(10),
                 ..hostrix_supervisor::Policy::default()
             },
-        ));
+        );
+        d.node = node_of(instances, Some(supervisor.clone()));
+        kept = Some(supervisor);
     })
     .await;
     let deployer = world.deployer.clone();
-    let supervisor = deployer.supervisor.clone().unwrap();
+    let supervisor = kept.unwrap();
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let supervising = tokio::spawn(supervisor.clone().run(stopped));
 
@@ -1612,7 +1628,7 @@ async fn the_routes_follow_the_domains() {
 
 #[tokio::test]
 async fn applications_reach_each_other_on_their_service_port() {
-    let mut world = world_with(|d| {
+    let mut world = world_with(|d, _| {
         d.network = Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::in_memory(23400..=23409),
             vec![std::net::IpAddr::from([127, 0, 0, 1])],
@@ -1733,7 +1749,7 @@ impl room::Room for Short {
 
 #[tokio::test]
 async fn a_deployment_the_server_cannot_take_is_refused_before_the_build() {
-    let world = world_with(|deployer| {
+    let world = world_with(|deployer, _| {
         deployer.room = Some(Arc::new(Short));
         deployer.min_free_disk_mib = 1024;
     })
@@ -1829,7 +1845,7 @@ async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
                 checksums_url: None,
             }])),
         );
-    let world = world_with(|deployer| {
+    let world = world_with(|deployer, _| {
         deployer.toolbox.installer = Some(installer);
         deployer.probe = Arc::new(hostrix_dependency::choice::FixedProbe(
             hostrix_dependency::Capabilities {
@@ -1877,7 +1893,7 @@ async fn a_runtime_the_server_has_is_not_installed_again() {
         dir.path(),
         Arc::new(LocalFiles(dir.path().into())),
     );
-    let world = world_with(|deployer| deployer.toolbox.installer = Some(installer)).await;
+    let world = world_with(|deployer, _| deployer.toolbox.installer = Some(installer)).await;
     let commit = world.origin.commits.last().unwrap().clone();
     let deployed = world
         .deployer
@@ -1887,4 +1903,128 @@ async fn a_runtime_the_server_has_is_not_installed_again() {
     let release = world.stores.releases().get(deployed.release).await.unwrap();
     let frozen = ReleaseConfig::parse(&release.config).unwrap();
     assert!(!frozen.env.contains_key("PATH"), "{:?}", frozen.env);
+}
+
+/// A node that says what it is asked, around this machine's.
+struct Recording {
+    inner: node::LocalNode,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl Recording {
+    fn said(&self, call: &str) {
+        self.calls.lock().unwrap().push(call.to_owned());
+    }
+}
+
+#[async_trait::async_trait]
+impl hostrix_contracts::node::DataPlane for Recording {
+    fn node(&self) -> hostrix_contracts::node::NodeInfo {
+        self.inner.node()
+    }
+    fn ports_free(&self, wanted: usize) -> bool {
+        self.inner.ports_free(wanted)
+    }
+    fn port_range(&self) -> (u16, u16) {
+        self.inner.port_range()
+    }
+    fn reserve(&self, app: AppId, instance: InstanceId) -> HostrixResult<u16> {
+        self.said("reserve");
+        self.inner.reserve(app, instance)
+    }
+    async fn start(&self, spec: &hostrix_contracts::model::InstanceSpec) -> HostrixResult<()> {
+        self.said("start");
+        self.inner.start(spec).await
+    }
+    async fn wait_healthy(
+        &self,
+        instance: InstanceId,
+        port: u16,
+        watch: &hostrix_contracts::node::HealthWatch,
+    ) -> HostrixResult<()> {
+        self.said("wait_healthy");
+        self.inner.wait_healthy(instance, port, watch).await
+    }
+    fn keep(
+        &self,
+        spec: hostrix_contracts::model::InstanceSpec,
+        watch: hostrix_contracts::node::HealthWatch,
+    ) {
+        self.said("keep");
+        self.inner.keep(spec, watch);
+    }
+    async fn retire(&self, instance: InstanceId, grace: Duration) {
+        self.said("retire");
+        self.inner.retire(instance, grace).await;
+    }
+    fn forget(&self, instance: InstanceId) {
+        self.said("forget");
+        self.inner.forget(instance);
+    }
+    fn instance(&self, id: InstanceId) -> HostrixResult<hostrix_contracts::node::NodeInstance> {
+        self.inner.instance(id)
+    }
+    fn instances_of(&self, app: AppId) -> Vec<hostrix_contracts::node::NodeInstance> {
+        self.inner.instances_of(app)
+    }
+}
+
+#[tokio::test]
+async fn the_engine_reaches_the_node_only_through_the_data_plane() {
+    let recording = Arc::new(Recording {
+        inner: node::LocalNode::new(
+            Instances::new(
+                Arc::new(NativeRuntime::new(
+                    tempfile::tempdir().unwrap().keep().join("logs"),
+                    Arc::new(SystemClock),
+                )),
+                Arc::new(hostrix_contracts::events::NoEvents),
+                Arc::new(SystemClock),
+            ),
+            fresh_ports(),
+        ),
+        calls: std::sync::Mutex::default(),
+    });
+    let on_node = Arc::clone(&recording);
+    let mut world = world_with(move |d, _| d.node = on_node).await;
+    let first = world.origin.commits.last().unwrap().clone();
+    world
+        .deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(
+        *recording.calls.lock().unwrap(),
+        ["reserve", "start", "wait_healthy", "keep"]
+    );
+
+    // A new version: the same, the old instance retired (step 16) before the
+    // new one is kept (step 17).
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    let deployed = world
+        .deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(
+        *recording.calls.lock().unwrap(),
+        [
+            "reserve",
+            "start",
+            "wait_healthy",
+            "keep",
+            "reserve",
+            "start",
+            "wait_healthy",
+            "retire",
+            "keep"
+        ]
+    );
+    let live = recording.instances_of(world.app);
+    assert!(live.iter().any(|i| i.id == deployed.instance
+        && i.status.state == hostrix_contracts::model::InstanceState::Running));
+    for instance in live {
+        recording.retire(instance.id, Duration::from_secs(5)).await;
+    }
 }

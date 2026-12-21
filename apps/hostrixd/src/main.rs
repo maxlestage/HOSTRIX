@@ -364,8 +364,11 @@ struct Parts {
     storage: hostrix_storage::Storage,
 }
 
-/// What deploys pushes: native instances, the tools of the server, the
-/// caches and folders of `data_dir`.
+/// What deploys pushes (the Control Plane), and this machine as the node that
+/// runs the instances (the Data Plane, [`hostrix_deploy::node::LocalNode`]):
+/// the deployment engine reaches the node only through
+/// [`hostrix_contracts::node::DataPlane`]. The node is returned too, for what
+/// watches its instances on this machine (logs, metrics, monitoring).
 fn deployer(
     config: &HostrixConfig,
     stores: &Stores,
@@ -373,7 +376,7 @@ fn deployer(
     events: &Arc<EventBus>,
     clock: SharedClock,
     parts: Parts,
-) -> HostrixResult<hostrix_deploy::Deployer> {
+) -> HostrixResult<(hostrix_deploy::Deployer, hostrix_deploy::node::LocalNode)> {
     let Parts {
         secrets,
         proxy,
@@ -418,7 +421,12 @@ fn deployer(
         Arc::new(hostrix_contracts::ports::NullLogs),
         hostrix_supervisor::Policy::default(),
     );
-    Ok(hostrix_deploy::Deployer {
+    let node = hostrix_deploy::node::LocalNode::new(
+        instances,
+        hostrix_process::Ports::new(config.proxy.app_port_start..=config.proxy.app_port_end)?,
+    )
+    .with_supervisor(supervisor);
+    let deployer = hostrix_deploy::Deployer {
         stores: stores.clone(),
         repositories,
         url_of: {
@@ -428,10 +436,7 @@ fn deployer(
         toolbox,
         workspaces: paths.builds().join("workspaces"),
         artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock)),
-        instances,
-        ports: hostrix_process::Ports::new(
-            config.proxy.app_port_start..=config.proxy.app_port_end,
-        )?,
+        node: Arc::new(node.clone()),
         events: events.clone(),
         clock,
         default_grace: std::time::Duration::from_secs(60),
@@ -441,7 +446,6 @@ fn deployer(
         turns: Arc::default(),
         drain: std::time::Duration::from_secs(5),
         secrets: Some(secrets),
-        supervisor: Some(supervisor),
         auto_rollback: config.deployments.auto_rollback,
         room: hostrix_metrics::SystemProbe::new().map(|probe| {
             Arc::new(HostRoom {
@@ -462,7 +466,8 @@ fn deployer(
                 .filter_map(|a| a.parse().ok())
                 .collect(),
         )),
-    })
+    };
+    Ok((deployer, node))
 }
 
 /// The backups of the server: snapshots (containers paused while their
@@ -1397,7 +1402,7 @@ async fn run(
         }
     }
     // Pushes marked to deploy become running applications.
-    let deployer = deployer(
+    let (deployer, node) = deployer(
         &config,
         &stores,
         repositories.clone(),
@@ -1434,7 +1439,7 @@ async fn run(
     let metrics = hostrix_metrics::SystemProbe::new().map(|probe| {
         Arc::new(hostrix_metrics::Metrics::new(
             Box::new(probe),
-            deployer.instances.clone(),
+            node.instances().clone(),
             deployer.engine.clone(),
             Some(storage.clone()),
             config.paths.data_dir.clone(),
@@ -1451,11 +1456,11 @@ async fn run(
     // gets worse, and when it is fine again.
     let mut monitor = hostrix_monitor::Monitor::new(
         stores.clone(),
-        deployer.instances.clone(),
+        node.instances().clone(),
         events.clone(),
         Arc::clone(&clock),
     );
-    if let Some(supervisor) = &deployer.supervisor {
+    if let Some(supervisor) = node.supervisor() {
         monitor = monitor.with_supervisor(supervisor.clone());
     }
     if let Some(backups) = backed_up {
@@ -1476,7 +1481,7 @@ async fn run(
     tokio::spawn(
         hostrix_logs::Collector::new(
             config.paths.logs().join("instances"),
-            deployer.instances.clone(),
+            node.instances().clone(),
             logs.clone(),
         )
         .run(std::time::Duration::from_secs(1), stopped.clone()),
@@ -1490,9 +1495,9 @@ async fn run(
         stopped.clone(),
     ));
     // Crashed instances start again, crash loops are left alone.
-    let supervising = deployer
-        .supervisor
-        .clone()
+    let supervising = node
+        .supervisor()
+        .cloned()
         .map(|supervisor| tokio::spawn(supervisor.run(stopped.clone())));
     // The domains of the applications that go live get their certificates;
     // they are renewed every day. Listening before the recovery: what it

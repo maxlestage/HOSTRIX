@@ -10,6 +10,7 @@ description = "HOSTRIX deployments: from a push to a running application, each s
 
 [dependencies]
 hostrix-contracts = { workspace = true }
+async-trait = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-artifacts = { workspace = true }
 hostrix-build = { workspace = true }

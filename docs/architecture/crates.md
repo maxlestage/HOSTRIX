@@ -125,9 +125,13 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 
 - `hostrixd` uses 35 crates: expected, it is where everything is assembled.
 - `hostrix-deploy` uses 20: the deployment engine drives the build, the
-  runtime, the network and the data. The Control Plane / Data Plane split
-  (21.4) goes through it first: what starts and stops instances must reach a
-  node through an interface, not a direct call.
+  runtime, the network and the data. Since 21.4 it reaches the instances only
+  through `hostrix_contracts::node::DataPlane` (reserve a port, start, wait
+  for health, keep, retire, forget, list), implemented for this machine by
+  `hostrix_deploy::node::LocalNode`; a test checks that a deployment asks the
+  node nothing else. The proxy, the internal network and the image builds are
+  still called directly: they run beside the Control Plane until the nodes
+  come (24.x).
 - `hostrix-api` uses 16, `hostrix-release` and `hostrix-rollback` among them:
   it checks a rollback itself (to answer a mistake at once) and leaves the
   work to the engine through an event. No duplicated logic, but a second
