@@ -2,8 +2,23 @@
 //!
 //! Each migration has a number that never changes once released; they run in
 //! order, each in its own transaction, and are recorded in the database. A
-//! migration already applied is never run again; a database migrated by a newer
-//! HOSTRIX is refused instead of being misread.
+//! migration already applied is never run again.
+//!
+//! **Expand, then contract**, so that going back to the previous HOSTRIX
+//! stays possible (an update put back by `hostrix-agent`):
+//!
+//! - an *expand* change ([`Change::expand`]) only adds: tables, columns. An
+//!   older HOSTRIX still runs on the database, ignoring what it does not know;
+//! - a *contract* change ([`Change::contract`]) removes what an earlier expand
+//!   replaced, once no HOSTRIX in use needs it any more. It names the expand it
+//!   completes. Only a contract keeps an older HOSTRIX from starting: a database
+//!   migrated by a newer one that removed something is refused instead of
+//!   being misread.
+//!
+//! The kind is written in the name of the migration (`expand:…`,
+//! `contract:…`), so that a HOSTRIX that does not know a migration can still
+//! tell whether it may run beside it. The first six migrations, from before
+//! this rule, are known to every HOSTRIX.
 
 use std::collections::BTreeSet;
 
@@ -17,9 +32,128 @@ use crate::models::{
 };
 use crate::{Database, db_error};
 
-/// Every migration of HOSTRIX, in order. Add new ones at the end, with the next number.
+/// The name of an expand migration starts with this.
+pub const EXPAND: &str = "expand:";
+
+/// The name of a contract migration starts with this.
+pub const CONTRACT: &str = "contract:";
+
+/// Words an expand change must not use: they remove or rename.
+const REMOVING: &[&str] = &["drop ", "delete ", "truncate ", "rename "];
+
+/// A change of the schema, of its kind.
+#[derive(Debug)]
+pub struct Change {
+    migration: Migration,
+    kind: Kind,
+    sql: Vec<String>,
+}
+
+/// What a change does to the versions around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Adds only: an older HOSTRIX still runs on the database.
+    Expand,
+    /// Removes what the expand of version `.0` replaced.
+    Contract(i64),
+}
+
+impl Change {
+    /// A change that only adds.
+    pub fn expand(version: i64, name: &str) -> Self {
+        Change {
+            migration: Migration::new(version, format!("{EXPAND}{name}")),
+            kind: Kind::Expand,
+            sql: Vec::new(),
+        }
+    }
+
+    /// A change that removes what the expand change `after` replaced.
+    pub fn contract(version: i64, name: &str, after: i64) -> Self {
+        Change {
+            migration: Migration::new(version, format!("{CONTRACT}{name}")),
+            kind: Kind::Contract(after),
+            sql: Vec::new(),
+        }
+    }
+
+    /// Creates the table of `M`.
+    pub fn create_table<M: memoire_orm::Model>(mut self) -> Self {
+        self.migration = self.migration.create_table::<M>();
+        self
+    }
+
+    /// Drops a table: a contract change only ([`check`] refuses it elsewhere).
+    pub fn drop_table(mut self, name: &str) -> Self {
+        self.sql.push(format!("drop table {name}"));
+        self.migration = self.migration.drop_table(name);
+        self
+    }
+
+    /// Runs `sql`.
+    pub fn sql(mut self, sql: &str) -> Self {
+        self.sql.push(sql.to_owned());
+        self.migration = self.migration.sql(sql);
+        self
+    }
+
+    /// Its kind.
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// Its migration.
+    pub fn into_migration(self) -> Migration {
+        self.migration
+    }
+}
+
+/// Checks that each change keeps to its kind: an expand removes nothing, a
+/// contract completes an earlier expand.
+pub fn check(changes: &[Change]) -> HostrixResult<()> {
+    let expands: BTreeSet<i64> = changes
+        .iter()
+        .filter(|c| c.kind == Kind::Expand)
+        .map(|c| c.migration.version())
+        .collect();
+    for change in changes {
+        let (version, name) = (change.migration.version(), change.migration.name());
+        match change.kind {
+            Kind::Expand => {
+                if let Some(word) = change.sql.iter().find_map(|sql| {
+                    let lower = format!("{} ", sql.to_ascii_lowercase());
+                    REMOVING.iter().find(|w| lower.contains(*w))
+                }) {
+                    return Err(HostrixError::invalid(format!(
+                        "migration {version} `{name}` is an expand but removes ({}): make it a \
+                         contract, after the expand it completes",
+                        word.trim()
+                    )));
+                }
+            }
+            Kind::Contract(after) => {
+                if !(expands.contains(&after) && after < version) {
+                    return Err(HostrixError::invalid(format!(
+                        "migration {version} `{name}` contracts after {after}, which is not an \
+                         earlier expand"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The changes since the rule of expand and contract, in order. Add new ones
+/// at the end, with the next number.
+pub fn changes() -> Vec<Change> {
+    Vec::new()
+}
+
+/// Every migration of HOSTRIX, in order: the six from before the rule, then
+/// [`changes`].
 pub fn migrations() -> Vec<Migration> {
-    vec![
+    let mut all = vec![
         Migration::new(1, "create_core_tables")
             .create_table::<User>()
             .create_table::<App>()
@@ -35,7 +169,9 @@ pub fn migrations() -> Vec<Migration> {
         Migration::new(4, "create_recovery_codes").create_table::<RecoveryCode>(),
         Migration::new(5, "create_webhook_deliveries").create_table::<WebhookDelivery>(),
         Migration::new(6, "create_secrets").create_table::<SecretRecord>(),
-    ]
+    ];
+    all.extend(changes().into_iter().map(Change::into_migration));
+    all
 }
 
 /// The state of the migrations of a database.
@@ -54,11 +190,20 @@ pub async fn migrate_with(db: &Database, migrations: Vec<Migration>) -> HostrixR
         .into_iter()
         .fold(Migrator::new(), |m, migration| m.add(migration));
     let applied = migrator.applied(db.db()).await.map_err(db_error)?;
-    if let Some(newer) = applied.iter().find(|m| !known.contains(&m.version)) {
+    let newer: Vec<_> = applied
+        .iter()
+        .filter(|m| !known.contains(&m.version))
+        .collect();
+    // What a newer HOSTRIX only added is ignored; what it removed is not.
+    if let Some(removed) = newer.iter().find(|m| !m.name.starts_with(EXPAND)) {
         return Err(HostrixError::Conflict(format!(
-            "the database was migrated by a newer HOSTRIX (migration {} `{}`): update hostrixd instead of going back",
-            newer.version, newer.name
+            "the database was migrated by a newer HOSTRIX that changed what this one needs \
+             (migration {} `{}`): update hostrixd instead of going back",
+            removed.version, removed.name
         )));
+    }
+    for added in &newer {
+        tracing::warn!(version = added.version, name = %added.name, "a newer HOSTRIX added to the database: this one runs beside it, ignoring what it added");
     }
     let done = migrator
         .run(db.db())
@@ -177,11 +322,15 @@ mod tests {
             .await
             .unwrap();
         }
-        // The next version of HOSTRIX, with one more migration.
+        // The next version of HOSTRIX, with one more migration: an expand.
         let db = open(dir.path());
         let mut next = migrations();
         let version = next.len() as i64 + 1;
-        next.push(Migration::new(version, "later").create_table::<Later>());
+        next.push(
+            Change::expand(version, "later")
+                .create_table::<Later>()
+                .into_migration(),
+        );
         assert_eq!(migrate_with(&db, next).await.unwrap(), [version]);
         assert_eq!(
             crate::models::App::query()
@@ -199,14 +348,80 @@ mod tests {
         .await
         .unwrap();
 
-        // Going back to the older binary is refused.
+        // Going back to the older binary: it only added, the older one runs
+        // beside it, its rows there, the new table ignored.
+        assert!(migrate(&db).await.unwrap().is_empty());
+        assert_eq!(
+            crate::models::App::query()
+                .all(db.db())
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Once a newer one removes something, going back is refused.
+        let mut after = migrations();
+        after.push(
+            Change::expand(version, "later")
+                .create_table::<Later>()
+                .into_migration(),
+        );
+        after.push(
+            Change::contract(version + 1, "drop_later", version)
+                .drop_table("later_table")
+                .into_migration(),
+        );
+        assert_eq!(migrate_with(&db, after).await.unwrap(), [version + 1]);
         let err = migrate(&db).await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Conflict);
         assert!(
-            err.to_string()
-                .contains(&format!("newer HOSTRIX (migration {version} `later`)")),
+            err.to_string().contains(&format!(
+                "newer HOSTRIX that changed what this one needs (migration {} `contract:drop_later`)",
+                version + 1
+            )),
             "{err}"
         );
+    }
+
+    #[test]
+    fn each_change_keeps_to_its_kind() {
+        // The changes of HOSTRIX do.
+        check(&changes()).unwrap();
+        let fine = [
+            Change::expand(7, "add").create_table::<Later>(),
+            Change::expand(8, "add_column").sql("alter table later_table add column x text"),
+            Change::contract(9, "remove", 7).drop_table("later_table"),
+        ];
+        check(&fine).unwrap();
+        assert_eq!(fine[2].kind(), Kind::Contract(7));
+
+        let removing = [Change::expand(7, "sneaky").drop_table("apps")];
+        let said = check(&removing).unwrap_err().to_string();
+        assert!(said.contains("is an expand but removes (drop)"), "{said}");
+        let deleting = [Change::expand(7, "purge").sql("DELETE FROM sessions")];
+        assert!(check(&deleting).is_err());
+
+        let orphan = [Change::contract(7, "remove", 3)];
+        assert!(
+            check(&orphan)
+                .unwrap_err()
+                .to_string()
+                .contains("not an earlier expand")
+        );
+        let early = [
+            Change::contract(7, "remove", 8),
+            Change::expand(8, "add").create_table::<Later>(),
+        ];
+        assert!(check(&early).is_err());
+    }
+
+    #[test]
+    fn names_say_the_kind() {
+        let expand = Change::expand(7, "add").into_migration();
+        let contract = Change::contract(8, "remove", 7).into_migration();
+        assert_eq!(expand.name(), "expand:add");
+        assert_eq!(contract.name(), "contract:remove");
     }
 
     #[test]

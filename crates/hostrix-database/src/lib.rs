@@ -32,6 +32,7 @@ use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 pub use memoire_orm;
 pub mod audit;
+pub mod capabilities;
 pub mod migrations;
 pub mod models;
 pub mod stores;

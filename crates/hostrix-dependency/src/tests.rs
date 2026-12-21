@@ -1222,6 +1222,68 @@ mod install {
         }
     }
 
+    #[tokio::test]
+    async fn offline_only_what_is_intact_is_used_and_a_refusal_says_why() {
+        let (net, _) = node_world();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net);
+        installer
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap();
+        net.offline.store(true, Ordering::SeqCst);
+
+        // Intact: used, without the network.
+        let node = installer
+            .install(&request(Runtime::Node, ">=20"))
+            .await
+            .unwrap();
+        assert_eq!(node.version, Version::new(22, 12, 0));
+
+        // Asked for what is not here: refused, and said.
+        let error = installer
+            .install(&request(Runtime::Node, "23"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unavailable);
+        let said = error.to_string();
+        for part in [
+            "node 23 (test asks it) cannot be installed",
+            "its source cannot be reached",
+            "offline",
+            "installed here: 22.12.0: does not fit 23",
+            "try again once the network is back",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+
+        // Changed since it was installed: no longer used.
+        std::fs::write(node.home.join("bin/node"), "#!/bin/sh\necho changed\n").unwrap();
+        let error = installer
+            .install(&request(Runtime::Node, ">=20"))
+            .await
+            .unwrap_err();
+        let said = error.to_string();
+        assert!(
+            said.contains("22.12.0: it is no longer what was installed (bin/node changed)"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_with_nothing_here_says_so() {
+        let net = rythme_bucket();
+        net.offline.store(true, Ordering::SeqCst);
+        let dir = tempfile::tempdir().unwrap();
+        let error = bucket_installer(dir.path(), &net)
+            .install(&request(Runtime::Rythme, ">=2"))
+            .await
+            .unwrap_err();
+        let said = error.to_string();
+        assert!(said.contains("rythme >=2 (test asks it)"), "{said}");
+        assert!(said.contains("nothing is installed here"), "{said}");
+    }
+
     #[test]
     fn bucket_releases_are_named_by_platform() {
         let facile = BucketReleases::facile("https://bucket.example");

@@ -151,6 +151,10 @@ redémarre hostrixd. Les ports 80 et 443 restent ouverts pendant ce temps
 nouveau hostrixd ne répond pas avec sa nouvelle version dans
 `health_timeout_secs`, la version précédente est remise. Avec
 `[updates] auto = true`, l'agent le fait toutes les `check_every_hours`.
+Le retour arrière reste possible après une migration de la base : les
+changements d'une nouvelle version ne font qu'ajouter (tables, colonnes), et la
+précédente tourne à côté ; ce qui retire vient dans une version ultérieure
+(`migrations/README.md`).
 
 ## Versions
 

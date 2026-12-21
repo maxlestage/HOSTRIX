@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod lifecycle;
+pub mod offline;
 
 use crate::{Runtime, RuntimeRequest, Version};
 
@@ -447,17 +448,10 @@ impl Installer {
         }
         let releases = match source.releases(self.fetch.as_ref(), self.platform).await {
             Ok(releases) => releases,
-            Err(error) => {
-                // Offline: a version already here that fits will do.
-                if let Some(found) = request
-                    .resolve(&local)
-                    .and_then(|version| self.ready(runtime, version))
-                {
-                    tracing::warn!(%runtime, %error, version = %found.version, "the index cannot be read: using an installed version");
-                    return Ok(found);
-                }
-                return Err(error);
-            }
+            // Offline: a version already here that fits, its files checked, or
+            // a refusal that says why.
+            Err(error) if offline::unreachable(&error) => return self.offline(request, &error),
+            Err(error) => return Err(error),
         };
         // A version held back is not chosen again.
         let versions: Vec<Version> = releases
@@ -600,6 +594,9 @@ impl Installer {
                 std::fs::create_dir_all(staging_path.join("bin"))?;
                 extract_whole(&archive_path, &staging_path.join("bin"))?;
             }
+            // The list of its files, to check them when the source is out of
+            // reach.
+            offline::write_files(&staging_path)?;
             std::fs::write(staging_path.join(COMPLETE), &actual)?;
             Ok(actual)
         })
@@ -685,7 +682,11 @@ impl Installer {
             return Ok(found);
         }
         let file = unlisted.url.rsplit('/').next().unwrap_or(&unlisted.url);
-        let expected = self.published_sum(&unlisted.checksums_url, file).await?;
+        let expected = match self.published_sum(&unlisted.checksums_url, file).await {
+            Ok(sum) => sum,
+            Err(error) if offline::unreachable(&error) => return self.offline(request, &error),
+            Err(error) => return Err(error),
+        };
         let staging = self
             .unpacked(runtime, &label, &unlisted.url, expected, false)
             .await?;
