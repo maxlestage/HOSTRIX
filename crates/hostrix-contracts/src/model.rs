@@ -196,6 +196,19 @@ pub enum InstanceState {
     Crashed,
 }
 
+impl InstanceState {
+    /// Whether an instance in this state holds its port and its process.
+    pub const fn is_alive(self) -> bool {
+        matches!(
+            self,
+            InstanceState::Starting
+                | InstanceState::Running
+                | InstanceState::Unhealthy
+                | InstanceState::Stopping
+        )
+    }
+}
+
 /// What a runtime knows about an instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStatus {

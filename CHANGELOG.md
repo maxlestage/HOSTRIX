@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- A node goes on without the Control Plane: the instances it was told to
+  keep are journaled on its disk and started again if it restarts alone; its
+  events are queued (append-only, bounded, losses said); connected again it
+  sends what it runs and its events, published once and acknowledged.
 - Placement over the nodes, every check made before a node is asked
   anything: secrets set, volumes kept on their node, labels matched, room
   for memory, CPU and ports; otherwise spread to the roomiest nodes, every

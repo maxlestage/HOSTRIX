@@ -14,12 +14,17 @@ use tokio::io::DuplexStream;
 use super::*;
 
 #[derive(Default)]
-struct Seen(std::sync::Mutex<Vec<(String, String)>>);
+struct Seen(
+    std::sync::Mutex<Vec<(String, String)>>,
+    std::sync::Mutex<Vec<Event>>,
+);
 
 impl EventSink for Seen {
     fn publish(&self, event: Event) {
-        if let EventKind::NodeChanged { node, state } = event.kind {
-            self.0.lock().unwrap().push((node, state));
+        if let EventKind::NodeChanged { node, state } = &event.kind {
+            self.0.lock().unwrap().push((node.clone(), state.clone()));
+        } else {
+            self.1.lock().unwrap().push(event);
         }
     }
 }
@@ -370,6 +375,10 @@ mod agent {
             clock: Arc::new(world.clock.clone()),
             heartbeat: Duration::from_millis(50),
             software: "test".into(),
+            journal: Arc::new(
+                crate::journal::Journal::open(&world._dir.path().join(format!("journal-{name}")))
+                    .unwrap(),
+            ),
         }
     }
 
@@ -611,4 +620,236 @@ async fn placement_follows_drains_incidents_labels_and_volumes() {
     // Revoked: never reintegrated.
     world.registry.revoke("paris-2").await.unwrap();
     assert!(world.registry.reintegrate("paris-2").await.is_err());
+}
+
+mod alone {
+    use std::sync::Mutex;
+
+    use hostrix_agent_protocol::Command;
+    use hostrix_contracts::model::{InstanceSpec, InstanceState, InstanceStatus};
+    use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
+    use hostrix_core::id::{AppId, InstanceId};
+
+    use super::*;
+    use crate::agent::{Ended, FixedCapacity, NodeAgent};
+    use crate::journal::Journal;
+
+    /// A Data Plane that runs what it is asked, in memory.
+    #[derive(Default)]
+    struct Machine {
+        running: Mutex<Vec<NodeInstance>>,
+        next_port: Mutex<u16>,
+    }
+
+    #[async_trait::async_trait]
+    impl DataPlane for Machine {
+        fn node(&self) -> NodeInfo {
+            NodeInfo::local()
+        }
+        fn ports_free(&self, _: usize) -> bool {
+            true
+        }
+        fn port_range(&self) -> (u16, u16) {
+            (22_000, 22_999)
+        }
+        fn reserve(&self, _: AppId, _: InstanceId) -> HostrixResult<u16> {
+            let mut next = self.next_port.lock().unwrap();
+            *next += 1;
+            Ok(22_000 + *next)
+        }
+        async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
+            self.running.lock().unwrap().push(NodeInstance {
+                id: spec.instance,
+                app: spec.app,
+                release: spec.release,
+                port: spec.port,
+                status: InstanceStatus {
+                    instance: spec.instance,
+                    state: InstanceState::Running,
+                    handle: None,
+                    since: chrono::Utc::now(),
+                    restarts: 0,
+                },
+            });
+            Ok(())
+        }
+        async fn wait_healthy(&self, _: InstanceId, _: u16, _: &HealthWatch) -> HostrixResult<()> {
+            Ok(())
+        }
+        fn keep(&self, _: InstanceSpec, _: HealthWatch) {}
+        async fn retire(&self, id: InstanceId, _: Duration) {
+            self.running.lock().unwrap().retain(|i| i.id != id);
+        }
+        fn forget(&self, id: InstanceId) {
+            self.running.lock().unwrap().retain(|i| i.id != id);
+        }
+        fn instance(&self, id: InstanceId) -> HostrixResult<NodeInstance> {
+            self.running
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|i| i.id == id)
+                .cloned()
+                .ok_or_else(|| HostrixError::not_found("instance", id))
+        }
+        fn instances_of(&self, app: AppId) -> Vec<NodeInstance> {
+            self.all_instances()
+                .into_iter()
+                .filter(|i| i.app == app)
+                .collect()
+        }
+        fn all_instances(&self) -> Vec<NodeInstance> {
+            self.running.lock().unwrap().clone()
+        }
+        fn running(&self) -> usize {
+            self.running.lock().unwrap().len()
+        }
+    }
+
+    fn agent(world: &World, name: &str, machine: Arc<Machine>, journal: Arc<Journal>) -> NodeAgent {
+        NodeAgent {
+            name: name.into(),
+            key: world.registry.key_of(name),
+            node: machine,
+            capacity: Arc::new(FixedCapacity(Capacity::default())),
+            clock: Arc::new(world.clock.clone()),
+            heartbeat: Duration::from_millis(30),
+            software: "test".into(),
+            journal,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_node_alone_keeps_its_applications_and_resynchronizes() {
+        let world = world().await;
+        world.registry.register("lyon-1", None).await.unwrap();
+        let state = world._dir.path().join("lyon-1-state");
+        let journal = Arc::new(Journal::open(&state).unwrap());
+        let machine = Arc::new(Machine::default());
+
+        // Connected: the Control Plane has it start and keep an instance.
+        let (mut control_end, node_end) = tokio::io::duplex(64 * 1024);
+        let running = tokio::spawn({
+            let agent = agent(&world, "lyon-1", Arc::clone(&machine), Arc::clone(&journal));
+            async move { agent.run(node_end).await }
+        });
+        let key = world.registry.key_of("lyon-1");
+        let now = || world.clock.now().timestamp_millis();
+        let mut receiver = Receiver::new(key, "lyon-1");
+        let mut sender = Sender::new(key, CONTROL, 1).unwrap();
+        frame::read(&mut control_end).await.unwrap().unwrap();
+        let welcome = sender
+            .seal(&Message::Welcome { version: 1 }, now())
+            .unwrap();
+        frame::write(&mut control_end, &welcome).await.unwrap();
+        let first = frame::read(&mut control_end).await.unwrap().unwrap();
+        assert!(matches!(
+            receiver.open(&first, now()).unwrap(),
+            Message::Inventory { instances } if instances.is_empty()
+        ));
+        let (spec, watch) = crate::journal::tests::spec();
+        for (id, command) in [
+            (
+                1,
+                Command::Start {
+                    spec: Box::new(spec.clone()),
+                },
+            ),
+            (
+                2,
+                Command::Keep {
+                    spec: Box::new(spec.clone()),
+                    watch: watch.clone(),
+                },
+            ),
+        ] {
+            let sealed = sender
+                .seal(&Message::Command { id, command }, now())
+                .unwrap();
+            frame::write(&mut control_end, &sealed).await.unwrap();
+        }
+        let mut done = 0;
+        while done < 2 {
+            let envelope = frame::read(&mut control_end).await.unwrap().unwrap();
+            if matches!(
+                receiver.open(&envelope, now()).unwrap(),
+                Message::Done { .. }
+            ) {
+                done += 1;
+            }
+        }
+        assert_eq!(journal.kept().len(), 1, "validated: kept on the disk");
+
+        // The Control Plane goes: the node is alone.
+        drop(control_end);
+        assert_eq!(running.await.unwrap().unwrap(), Ended::Closed);
+
+        // The node restarts while alone: nothing runs, its journal remains.
+        let machine = Arc::new(Machine::default());
+        let journal = Arc::new(Journal::open(&state).unwrap());
+        let alone = agent(&world, "lyon-1", Arc::clone(&machine), Arc::clone(&journal));
+        assert_eq!(alone.restore().await.unwrap(), 1);
+        assert_eq!(machine.running(), 1, "its application runs again");
+        assert_eq!(alone.restore().await.unwrap(), 0, "once");
+        // What happened meanwhile is queued.
+        for state in [InstanceState::Crashed, InstanceState::Running] {
+            journal.publish(Event::new(
+                &world.clock,
+                Some(spec.app),
+                EventKind::InstanceChanged {
+                    instance: spec.instance,
+                    state,
+                },
+            ));
+        }
+        assert_eq!(journal.waiting(), 2);
+
+        // Back with the Control Plane: inventory, events published once,
+        // acknowledged, dropped.
+        world.clock.advance(Duration::from_secs(60));
+        world.registry.sweep().await.unwrap();
+        let (control_end, node_end) = tokio::io::duplex(64 * 1024);
+        let registry = world.registry.clone();
+        let served = tokio::spawn(async move { registry.serve("lyon-1", control_end).await });
+        let running = tokio::spawn(async move { alone.run(node_end).await });
+        for _ in 0..100 {
+            if journal.waiting() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(journal.waiting(), 0, "acknowledged");
+        assert_eq!(
+            world.stores.nodes().get("lyon-1").await.unwrap().instances,
+            1
+        );
+        let republished: Vec<InstanceState> = world
+            .seen
+            .1
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EventKind::InstanceChanged { state, .. } => Some(*state),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            republished,
+            [InstanceState::Crashed, InstanceState::Running]
+        );
+        running.abort();
+        let _ = served.await;
+
+        // An event sent again (its acknowledgement lost) is published once.
+        let again = journal.pending(0, 10);
+        assert!(again.is_empty());
+        let before = world.seen.1.lock().unwrap().len();
+        let resent = vec![hostrix_agent_protocol::QueuedEvent {
+            seq: 1,
+            event: Event::new(&world.clock, None, EventKind::AppCreated),
+        }];
+        assert_eq!(world.registry.republish("lyon-1", resent), 2);
+        assert_eq!(world.seen.1.lock().unwrap().len(), before);
+    }
 }

@@ -432,9 +432,7 @@ impl Updater {
     /// The new programs tried before anything is replaced.
     async fn preflight(&self, staged: &Path, version: &str) -> HostrixResult<()> {
         for program in PROGRAMS {
-            let output = tokio::process::Command::new(staged.join(program))
-                .arg("--version")
-                .output()
+            let output = run_fresh(&staged.join(program), &["--version".as_ref()])
                 .await
                 .map_err(|e| HostrixError::other(format!("the new {program} cannot run: {e}")))?;
             let said = String::from_utf8_lossy(&output.stdout);
@@ -445,12 +443,15 @@ impl Updater {
                 )));
             }
         }
-        let output = tokio::process::Command::new(staged.join("hostrixd"))
-            .arg("--config")
-            .arg(&self.config)
-            .arg("--check-config")
-            .output()
-            .await?;
+        let output = run_fresh(
+            &staged.join("hostrixd"),
+            &[
+                "--config".as_ref(),
+                self.config.as_os_str(),
+                "--check-config".as_ref(),
+            ],
+        )
+        .await?;
         if !output.status.success() {
             return Err(HostrixError::other(format!(
                 "the new hostrixd does not take the configuration: {}",
@@ -567,6 +568,32 @@ impl Updater {
             from: self.current.clone(),
             to: version,
         })
+    }
+}
+
+/// Runs `program`, just written, with `args`. Another thread forking while
+/// it was being written may still hold it open for a moment (`ETXTBSY`):
+/// tried again, a little later, a few times.
+async fn run_fresh(
+    program: &Path,
+    args: &[&std::ffi::OsStr],
+) -> std::io::Result<std::process::Output> {
+    let mut attempt = 0u64;
+    loop {
+        match tokio::process::Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .await
+        {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 20 =>
+            {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(25 * attempt)).await;
+            }
+            other => return other,
+        }
     }
 }
 

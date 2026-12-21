@@ -20,6 +20,9 @@
 //! - **Drained** ([`Registry::drain`]): it takes no new instance.
 //! - **Placed** ([`Registry::place`], [`placement`]): secrets, volumes,
 //!   labels and room checked before a node is asked anything.
+//! - **Resynchronized**: connected again, a node says what it runs
+//!   (`Inventory`) and sends the events it queued while alone, each
+//!   published once and acknowledged (`Ack`).
 //! - **Revoked** ([`Registry::revoke`]): its certificates go in the
 //!   revocation list; it is refused at its next connection.
 
@@ -111,6 +114,9 @@ pub struct Registry {
     clock: SharedClock,
     events: Arc<dyn EventSink>,
     timeout: Duration,
+    /// The highest event number taken from each node: an event sent again
+    /// (its acknowledgement lost) is not published twice.
+    seen_events: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -176,6 +182,7 @@ impl Registry {
             clock,
             events,
             timeout,
+            seen_events: Arc::default(),
         })
     }
 
@@ -414,9 +421,16 @@ impl Registry {
                     self.heartbeat(node, &capacity, instances).await?;
                     None
                 }
-                Message::Heartbeat { .. } => {
+                Message::Inventory { instances } if welcomed => {
+                    self.inventory(node, &instances).await?;
+                    None
+                }
+                Message::Events { events } if welcomed => Some(Message::Ack {
+                    upto: self.republish(node, events),
+                }),
+                Message::Heartbeat { .. } | Message::Inventory { .. } | Message::Events { .. } => {
                     return Err(HostrixError::Unauthenticated(format!(
-                        "{node} sent a heartbeat before its hello"
+                        "{node} spoke before its hello"
                     )));
                 }
                 Message::Unknown => Some(Message::Unsupported { seq: envelope.seq }),
@@ -465,6 +479,46 @@ impl Registry {
         Ok(version)
     }
 
+    /// What `node` runs, said at its connection: the Control Plane takes
+    /// it as the truth of the node.
+    async fn inventory(
+        &self,
+        node: &str,
+        instances: &[hostrix_contracts::node::NodeInstance],
+    ) -> HostrixResult<()> {
+        let mut record = self.stores.nodes().get(node).await?;
+        let alive = instances
+            .iter()
+            .filter(|i| i.status.state.is_alive())
+            .count();
+        record.instances = i64::try_from(alive).unwrap_or(i64::MAX);
+        self.stores.nodes().save(&record).await?;
+        tracing::info!(
+            node,
+            instances = instances.len(),
+            alive,
+            "node resynchronized"
+        );
+        Ok(())
+    }
+
+    /// Publishes the events `node` queued, each once; the highest number
+    /// taken, to acknowledge.
+    fn republish(&self, node: &str, events: Vec<hostrix_agent_protocol::QueuedEvent>) -> u64 {
+        let mut seen = self
+            .seen_events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let highest = seen.entry(node.to_owned()).or_default();
+        for queued in events {
+            if queued.seq > *highest {
+                *highest = queued.seq;
+                self.events.publish(queued.event);
+            }
+        }
+        *highest
+    }
+
     /// A node lost and heard from again: nothing new until reintegrated.
     async fn back_after_incident(&self, node: &str) -> HostrixResult<()> {
         let mut settings = self.stores.nodes().settings(node).await?;
@@ -504,6 +558,7 @@ impl Registry {
 }
 
 pub mod agent;
+pub mod journal;
 pub mod placement;
 
 #[cfg(test)]

@@ -7,7 +7,12 @@
 //! - it sends a heartbeat every [`NodeAgent::heartbeat`]: what it has free
 //!   ([`CapacityProbe`]) and how many instances it runs;
 //! - it executes each command in a task of its own (a health check that
-//!   waits never delays a heartbeat) and answers it with its outcome.
+//!   waits never delays a heartbeat) and answers it with its outcome;
+//! - alone ([`crate::journal`]): it keeps on its disk the instances it was
+//!   told to keep and starts them again when it restarts
+//!   ([`NodeAgent::restore`]); it queues its events; connected again, it
+//!   sends what it runs ([`Message::Inventory`]) and its events, dropped once
+//!   acknowledged ([`Message::Ack`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +27,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
 use crate::CONTROL;
+use crate::journal::Journal;
 
 /// What the machine has free.
 pub trait CapacityProbe: Send + Sync {
@@ -96,7 +102,13 @@ pub struct NodeAgent {
     pub heartbeat: Duration,
     /// The version of its software.
     pub software: String,
+    /// What it keeps on its disk: its last validated configuration, its
+    /// events.
+    pub journal: Arc<Journal>,
 }
+
+/// The most events sent in one message.
+const EVENTS_PER_MESSAGE: usize = 500;
 
 impl std::fmt::Debug for NodeAgent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -122,8 +134,29 @@ impl NodeAgent {
     }
 
     /// Talks with the Control Plane on `stream` until it closes it, or
-    /// refuses the node.
+    /// refuses the node. A connection cut while the node writes is closed
+    /// too, not an error.
     pub async fn run<S>(&self, stream: S) -> HostrixResult<Ended>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        match self.session(stream).await {
+            Err(HostrixError::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                Ok(Ended::Closed)
+            }
+            other => other,
+        }
+    }
+
+    async fn session<S>(&self, stream: S) -> HostrixResult<Ended>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -153,6 +186,28 @@ impl NodeAgent {
         }
         tracing::info!(node = %self.name, "welcomed by the Control Plane");
 
+        // Resynchronized: what runs here, then what happened while alone.
+        let lost = self.journal.take_lost()?;
+        if lost > 0 {
+            self.journal.push(hostrix_contracts::events::Event::new(
+                self.clock.as_ref(),
+                None,
+                hostrix_contracts::events::EventKind::Alert {
+                    severity: hostrix_contracts::events::Severity::Warning,
+                    message: format!(
+                        "{lost} events of the node {} were lost while it was alone (queue full)",
+                        self.name
+                    ),
+                },
+            ))?;
+        }
+        let inventory = Message::Inventory {
+            instances: self.node.all_instances(),
+        };
+        frame::write(&mut writer, &sender.seal(&inventory, self.now_ms())?).await?;
+        let mut sent_upto = 0;
+        self.flush(&mut writer, &mut sender, &mut sent_upto).await?;
+
         // Frames read in a task of their own: reading is not cancellable.
         let (incoming_tx, mut incoming) = mpsc::channel(64);
         let _reading = AbortOnDrop(tokio::spawn(async move {
@@ -174,6 +229,7 @@ impl NodeAgent {
                         instances: u32::try_from(self.node.running()).unwrap_or(u32::MAX),
                     };
                     frame::write(&mut writer, &sender.seal(&beat, self.now_ms())?).await?;
+                    self.flush(&mut writer, &mut sender, &mut sent_upto).await?;
                 }
                 Some(answer) = done.recv() => {
                     frame::write(&mut writer, &sender.seal(&answer, self.now_ms())?).await?;
@@ -186,6 +242,16 @@ impl NodeAgent {
                     };
                     match receiver.open(&envelope, self.now_ms())? {
                         Message::Command { id, command } => {
+                            // The configuration validated: kept on the disk.
+                            match &command {
+                                Command::Keep { spec, watch } => {
+                                    self.journal.keep((**spec).clone(), watch.clone())?;
+                                }
+                                Command::Retire { instance, .. } | Command::Forget { instance } => {
+                                    self.journal.drop_instance(*instance)?;
+                                }
+                                _ => {}
+                            }
                             let node = Arc::clone(&self.node);
                             let done_tx = done_tx.clone();
                             tokio::spawn(async move {
@@ -194,6 +260,7 @@ impl NodeAgent {
                             });
                         }
                         Message::Refused { reason, .. } => break Ok(Ended::Refused(reason)),
+                        Message::Ack { upto } => self.journal.ack(upto)?,
                         Message::Unknown => {
                             let answer = Message::Unsupported { seq: envelope.seq };
                             frame::write(&mut writer, &sender.seal(&answer, self.now_ms())?).await?;
@@ -203,6 +270,64 @@ impl NodeAgent {
                 }
             }
         }
+    }
+}
+
+impl NodeAgent {
+    /// Sends the events queued after `sent_upto`, if any.
+    async fn flush<W>(
+        &self,
+        writer: &mut W,
+        sender: &mut Sender,
+        sent_upto: &mut u64,
+    ) -> HostrixResult<()>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let events = self.journal.pending(*sent_upto, EVENTS_PER_MESSAGE);
+        let Some(last) = events.last() else {
+            return Ok(());
+        };
+        *sent_upto = last.seq;
+        let message = Message::Events { events };
+        frame::write(writer, &sender.seal(&message, self.now_ms())?).await
+    }
+
+    /// Starts again what the node keeps and does not run (it restarted,
+    /// alone or not): its applications go on without the Control Plane.
+    /// Answers how many were started.
+    pub async fn restore(&self) -> HostrixResult<usize> {
+        let mut started = 0;
+        for kept in self.journal.kept() {
+            let id = kept.spec.instance;
+            if self
+                .node
+                .instance(id)
+                .is_ok_and(|i| i.status.state.is_alive())
+            {
+                continue;
+            }
+            let mut spec = kept.spec;
+            let outcome = async {
+                spec.port = self.node.reserve(spec.app, id)?;
+                self.node.start(&spec).await?;
+                self.node.wait_healthy(id, spec.port, &kept.watch).await?;
+                self.node.keep(spec.clone(), kept.watch.clone());
+                self.journal.keep(spec.clone(), kept.watch.clone())
+            }
+            .await;
+            match outcome {
+                Ok(()) => {
+                    tracing::info!(instance = %id, port = spec.port, "started again from the journal");
+                    started += 1;
+                }
+                Err(error) => {
+                    tracing::warn!(instance = %id, %error, "not started again");
+                    self.node.forget(id);
+                }
+            }
+        }
+        Ok(started)
     }
 }
 
