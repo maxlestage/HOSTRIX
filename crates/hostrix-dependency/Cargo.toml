@@ -16,6 +16,7 @@ async-trait = { workspace = true }
 flate2 = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
+pgp = { workspace = true }
 tar = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

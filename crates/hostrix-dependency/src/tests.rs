@@ -1062,6 +1062,166 @@ mod install {
         assert_eq!(history[6].sha256, history[0].sha256);
     }
 
+    /// Node 22.99.0, published with a list of checksums signed by a test key
+    /// (`testdata/`, made once with gpg; only its public half is kept).
+    fn signed_node() -> Arc<FakeNet> {
+        let net = Arc::new(FakeNet::default());
+        let base = "https://nodejs.org/dist";
+        net.serve(
+            &format!("{base}/index.json"),
+            r#"[{"version":"v22.99.0","files":["linux-x64"],"lts":"Jod"}]"#,
+        );
+        net.serve(
+            &format!("{base}/v22.99.0/SHASUMS256.txt"),
+            &include_bytes!("../testdata/signed-SHASUMS256.txt")[..],
+        );
+        net.serve(
+            &format!("{base}/v22.99.0/SHASUMS256.txt.sig"),
+            &include_bytes!("../testdata/signed-SHASUMS256.txt.sig")[..],
+        );
+        net.serve(
+            &format!("{base}/v22.99.0/node-v22.99.0-linux-x64.tar.gz"),
+            &include_bytes!("../testdata/node-v22.99.0-linux-x64.tar.gz")[..],
+        );
+        net
+    }
+
+    fn test_releaser() -> crate::signature::Keyring {
+        crate::signature::Keyring::from_armored(
+            "Node.js",
+            &[include_str!("../testdata/test-releaser.asc")],
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_list_signed_by_a_publisher_is_trusted_and_said() {
+        use crate::provider::{InstallRequest, RuntimeProvider};
+        let net = signed_node();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = installer(dir.path(), &net).with_keyring(Runtime::Node, test_releaser());
+        let report = RuntimeProvider::install(
+            &installer,
+            &InstallRequest {
+                target: Platform::LINUX_X64,
+                ..InstallRequest::for_this_server(&request(Runtime::Node, "22"))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.version, Version::new(22, 99, 0));
+        let fingerprint = include_str!("../testdata/test-releaser.fingerprint").trim();
+        assert_eq!(
+            report
+                .signed_by
+                .as_deref()
+                .map(str::to_ascii_uppercase)
+                .as_deref(),
+            Some(fingerprint)
+        );
+        assert!(
+            report.lines()[0].contains("signed by"),
+            "{:?}",
+            report.lines()
+        );
+        // The inventory says it too.
+        let sbom = installer.sbom();
+        assert_eq!(sbom["bomFormat"], "CycloneDX");
+        let node = &sbom["components"][0];
+        assert_eq!(node["name"], "node");
+        assert_eq!(node["version"], "22.99.0");
+        assert_eq!(
+            node["hashes"][0]["content"].as_str().map(str::len),
+            Some(64)
+        );
+        let said: Vec<&str> = node["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(said, ["hostrix:held", "hostrix:signed_by"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_unverified_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // A list changed after it was signed: refused before any download.
+        let net = signed_node();
+        net.serve(
+            "https://nodejs.org/dist/v22.99.0/SHASUMS256.txt",
+            format!("{}  node-v22.99.0-linux-x64.tar.gz\n", "1".repeat(64)),
+        );
+        let signed = installer(dir.path(), &net).with_keyring(Runtime::Node, test_releaser());
+        let error = signed
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("signature"), "{error}");
+        // The signature only: never the archive.
+        assert_eq!(net.downloads.load(Ordering::SeqCst), 1);
+
+        // Signed, but not by the publishers we know.
+        let net = signed_node();
+        let strangers = installer(dir.path(), &net)
+            .with_keyring(Runtime::Node, crate::signature::Keyring::node().unwrap());
+        let error = strangers
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("none of the keys"), "{error}");
+
+        // Its signature missing.
+        let net = Arc::new(FakeNet::default());
+        for (path, body) in [
+            (
+                "index.json",
+                r#"[{"version":"v22.99.0","files":["linux-x64"],"lts":"Jod"}]"#.as_bytes(),
+            ),
+            (
+                "v22.99.0/SHASUMS256.txt",
+                &include_bytes!("../testdata/signed-SHASUMS256.txt")[..],
+            ),
+        ] {
+            net.serve(&format!("https://nodejs.org/dist/{path}"), body);
+        }
+        let error = installer(dir.path(), &net)
+            .with_keyring(Runtime::Node, test_releaser())
+            .install(&request(Runtime::Node, "22"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be fetched"), "{error}");
+
+        // No checksum published at all.
+        let net = Arc::new(FakeNet::default());
+        let tarball = archive("python", &[("bin/python3", "py")], &[]);
+        net.serve("https://example.com/python.tar.gz", tarball);
+        let unchecked = Installer::new(dir.path(), net).with_source(
+            Runtime::Python,
+            Arc::new(FixedReleases(vec![Release {
+                version: Version::new(3, 13, 1),
+                url: "https://example.com/python.tar.gz".into(),
+                sha256: None,
+                checksums_url: None,
+                signature_url: None,
+            }])),
+        );
+        let error = unchecked
+            .install(&request(Runtime::Python, "3.13"))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("no published checksum"),
+            "{error}"
+        );
+
+        // Nothing of all this was left in place.
+        for runtime in [Runtime::Node, Runtime::Python] {
+            assert!(signed.every_installed(runtime).is_empty());
+        }
+    }
+
     #[test]
     fn bucket_releases_are_named_by_platform() {
         let facile = BucketReleases::facile("https://bucket.example");
@@ -1125,6 +1285,7 @@ mod install {
             url: "https://example.com/python-3.13.1.tar.gz".into(),
             sha256: Some(sha256(&tarball).to_uppercase()),
             checksums_url: None,
+            signature_url: None,
         }]);
         let dir = tempfile::tempdir().unwrap();
         let installer =

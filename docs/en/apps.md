@@ -40,7 +40,9 @@ A native application runs with the runtime versions it asks for
 (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). The server's own are used when they fit; otherwise
 HOSTRIX installs Node.js, Go, Rythme and Facile itself, from where they are
-published, the SHA-256 checked before anything is unpacked, in
+published, the SHA-256 checked before anything is unpacked (and, for
+Node.js, its list of checksums signed by one of its releasers, whose keys
+HOSTRIX carries), in
 `data_dir/runtimes`, then reused. A release keeps them first in its `PATH`;
 restored on a new server, it is built again. Another runtime missing: a
 container ([`[runtimes]`](configuration.md#runtimes)).

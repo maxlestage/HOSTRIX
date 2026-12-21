@@ -45,6 +45,7 @@ pub mod cache;
 pub mod choice;
 pub mod install;
 pub mod provider;
+pub mod signature;
 pub mod version;
 
 pub use cache::{DependencyCache, Ecosystem};
@@ -85,6 +86,22 @@ pub enum Runtime {
 }
 
 impl Runtime {
+    /// Every runtime.
+    pub const ALL: [Runtime; 12] = [
+        Runtime::Node,
+        Runtime::Bun,
+        Runtime::Deno,
+        Runtime::Python,
+        Runtime::Rust,
+        Runtime::Go,
+        Runtime::Ruby,
+        Runtime::Php,
+        Runtime::Java,
+        Runtime::Dotnet,
+        Runtime::Rythme,
+        Runtime::Facile,
+    ];
+
     /// Its name in files such as `.tool-versions`.
     pub const fn name(self) -> &'static str {
         match self {

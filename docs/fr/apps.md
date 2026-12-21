@@ -42,7 +42,9 @@ Une application native tourne avec les versions d'environnement qu'elle
 demande (`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
 `.rythme-version`…). Celles du serveur servent quand elles conviennent ;
 sinon HOSTRIX installe lui-même Node.js, Go, Rythme et Facile, depuis là où
-ils sont publiés, le SHA-256 vérifié avant toute extraction, dans
+ils sont publiés, le SHA-256 vérifié avant toute extraction (et, pour Node.js, sa
+liste de sommes signée par l'un de ses publieurs, dont HOSTRIX porte les
+clés), dans
 `data_dir/runtimes`, puis les réutilise. Une version les garde en tête de son
 `PATH` ; restaurée sur un serveur neuf, elle est reconstruite. Un autre
 environnement manque : un conteneur ([`[runtimes]`](configuration.md#runtimes)).
