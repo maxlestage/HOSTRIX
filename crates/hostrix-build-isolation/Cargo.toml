@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX build isolation: a dedicated user, a disposable folder, CPU, memory and process limits (cgroups v2)"
+description = "HOSTRIX build isolation: a bubblewrap sandbox (namespaces, seccomp, read-only system, network cut on demand) and limits in cgroups delegated by systemd"
 
 [dependencies]
 hostrix-core = { workspace = true }

@@ -13,7 +13,7 @@ monolith.
             ┌──────────────────────────────┐
             │          hostrix-core         │  error, result, config, prelude
             └───────────────┬──────────────┘
-                            │ (every crate depends on core)
+                            │ (every crate but the dashboard depends on core)
    ┌────────────────────────┼─────────────────────────────┐
    ▼                        ▼                               ▼
 domain crates            domain crates                 domain crates
@@ -47,6 +47,11 @@ domain crates            domain crates                 domain crates
 * **`apps/`** are the only composition roots. Each binary (`hostrixd`,
   `hostrix-agent`) wires the domain crates it needs together. This is where
   behaviour lives; crates stay dependency-free and testable.
+
+
+Each crate, its layer, its dependencies and its dependents:
+[`architecture/crates.md`](architecture/crates.md), checked against the
+`Cargo.toml` files by `apps/hostrixd/tests/crates.rs`.
 
 ## Crate groups
 

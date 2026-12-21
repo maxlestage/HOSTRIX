@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX events: Typed event bus and pub/sub core"
+description = "HOSTRIX events: a typed event bus, subscriptions by filter, a bounded history"
 
 [dependencies]
 hostrix-core = { workspace = true }

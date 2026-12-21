@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX scheduler: Cron/interval task scheduling"
+description = "HOSTRIX scheduler: periodic jobs (cron expressions, intervals), never run twice at once"
 
 [dependencies]
 hostrix-core = { workspace = true }
