@@ -21,6 +21,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The artifacts kept as `[deployments]` says: the newest ones
+  (`artifacts_kept`), younger than `artifacts_max_age_days`, within
+  `artifacts_max_mib` per application, the one running always kept. Shared
+  between nodes behind an interface (`ArtifactPeer`): a node that lacks an
+  artifact obtains it from another as a bundle, refused unless its record,
+  its links, its size and its SHA-256 are those expected.
 - Nothing done twice: the plan of a git tree is read once; a build made
   from the same files with the same settings (plan, mode, runtimes, versions
   of the secrets, HOSTRIX) is reused, its artifact checked first, instead of

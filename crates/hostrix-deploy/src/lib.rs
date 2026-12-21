@@ -102,9 +102,6 @@ pub const STEPS: [&str; 19] = [
     "record the result",
 ];
 
-/// How many artifacts of an application are kept (besides those in use).
-pub const ARTIFACTS_KEPT: usize = 5;
-
 /// Where a repository is fetched from.
 pub type UrlOf = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
@@ -875,7 +872,7 @@ impl Deployer {
         if let Some(previous) = previous_release {
             in_use.push(self.stores.releases().get(previous).await?.build);
         }
-        let cleaned = self.artifacts.cleanup(app, ARTIFACTS_KEPT, &in_use).await?;
+        let cleaned = self.artifacts.clean(app, &in_use).await?;
         if let Some(cache) = &self.toolbox.build_cache {
             let _ = cache.forget(app, &cleaned.removed);
         }

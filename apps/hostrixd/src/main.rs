@@ -435,7 +435,8 @@ fn deployer(
         },
         toolbox,
         workspaces: paths.builds().join("workspaces"),
-        artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock)),
+        artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
+            .with_retention(retention(&config.deployments)),
         node: Arc::new(node.clone()),
         events: events.clone(),
         clock,
@@ -1667,6 +1668,18 @@ async fn shutdown_signal() -> HostrixResult<&'static str> {
             .await
             .map(|()| "Ctrl-C")
             .context("listening for Ctrl-C")
+    }
+}
+
+/// What the artifacts of each application keep, from `[deployments]`.
+fn retention(deployments: &hostrix_config::Deployments) -> hostrix_artifacts::Retention {
+    hostrix_artifacts::Retention {
+        keep: usize::try_from(deployments.artifacts_kept).unwrap_or(5),
+        max_age: (deployments.artifacts_max_age_days > 0).then(|| {
+            std::time::Duration::from_secs(u64::from(deployments.artifacts_max_age_days) * 86_400)
+        }),
+        max_bytes: (deployments.artifacts_max_mib > 0)
+            .then(|| deployments.artifacts_max_mib.saturating_mul(1024 * 1024)),
     }
 }
 

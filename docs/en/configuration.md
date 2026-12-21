@@ -63,6 +63,9 @@ file works. The commented example is
 | --- | --- | --- |
 | `auto_rollback` | `true` | A release crashing in a loop once live (5 crashes in 5 minutes) is replaced by the last release that went live |
 | `min_free_disk_mib` | `1024` | The free disk kept to build; below it, a deployment is refused before anything is built |
+| `artifacts_kept` | `5` | The newest artifacts kept per application |
+| `artifacts_max_age_days` | `0` | Older artifacts go (`0`: no limit) |
+| `artifacts_max_mib` | `0` | What the artifacts of one application may weigh, the oldest going first (`0`: no limit); the newest one and those of the releases in use always stay |
 
 ## `[runtimes]`
 

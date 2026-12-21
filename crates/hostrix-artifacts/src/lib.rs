@@ -10,9 +10,13 @@
 //!   same digest);
 //! - [`ArtifactStore::verify`] computes the digest again before a
 //!   deployment: a corrupted or altered artifact is never started;
-//! - [`ArtifactStore::cleanup`] keeps the newest artifacts of each
-//!   application and those still in use (the running release, the one to
-//!   roll back to), and removes the rest.
+//! - [`ArtifactStore::cleanup_with`] applies a [`Retention`]: the newest
+//!   artifacts of each application, those younger than a maximum age,
+//!   within a size per application; the newest one and those still in use
+//!   (the running release, the one to roll back to) are always kept;
+//! - [`peer`]: artifacts shared between nodes, behind an interface
+//!   ([`peer::ArtifactPeer`]): a node that lacks one fetches it from
+//!   another, as a bundle whose digest it checks before keeping it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -124,20 +128,62 @@ pub struct Cleanup {
     pub freed_bytes: u64,
 }
 
+/// Which artifacts of an application are kept. Whatever it says, the
+/// newest one and those in use are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retention {
+    /// How many of the newest are kept.
+    pub keep: usize,
+    /// Older than this, an artifact goes (beyond the newest one).
+    pub max_age: Option<std::time::Duration>,
+    /// What all of them may weigh, in bytes: past it, the oldest go first.
+    pub max_bytes: Option<u64>,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Retention {
+            keep: 5,
+            max_age: None,
+            max_bytes: None,
+        }
+    }
+}
+
 /// The artifacts, under one folder.
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     root: PathBuf,
     clock: Arc<dyn Clock>,
+    retention: Retention,
 }
 
 impl ArtifactStore {
-    /// A store under `root`.
+    /// A store under `root`, keeping artifacts as [`Retention::default`]
+    /// says.
     pub fn new(root: impl Into<PathBuf>, clock: Arc<dyn Clock>) -> Self {
         ArtifactStore {
             root: root.into(),
             clock,
+            retention: Retention::default(),
         }
+    }
+
+    /// The same store, keeping artifacts as `retention` says.
+    #[must_use]
+    pub fn with_retention(mut self, retention: Retention) -> Self {
+        self.retention = retention;
+        self
+    }
+
+    /// What the store keeps.
+    pub fn retention(&self) -> Retention {
+        self.retention
+    }
+
+    /// Where the store is.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     fn dir(&self, app: AppId, build: BuildId) -> PathBuf {
@@ -271,17 +317,63 @@ impl ArtifactStore {
         keep: usize,
         in_use: &[BuildId],
     ) -> HostrixResult<Cleanup> {
+        let retention = Retention {
+            keep,
+            ..self.retention
+        };
+        self.cleanup_with(app, retention, in_use).await
+    }
+
+    /// Applies the retention of the store to `app`, keeping those of
+    /// `in_use`.
+    pub async fn clean(&self, app: AppId, in_use: &[BuildId]) -> HostrixResult<Cleanup> {
+        self.cleanup_with(app, self.retention, in_use).await
+    }
+
+    /// Keeps of the artifacts of `app` what `retention` says, the newest
+    /// one and those of `in_use`; removes the others.
+    pub async fn cleanup_with(
+        &self,
+        app: AppId,
+        retention: Retention,
+        in_use: &[BuildId],
+    ) -> HostrixResult<Cleanup> {
         let store = self.clone();
         let in_use: BTreeSet<BuildId> = in_use.iter().copied().collect();
+        let now = self.clock.now();
         tokio::task::spawn_blocking(move || {
             let mut report = Cleanup::default();
+            let mut kept: Vec<StoredArtifact> = Vec::new();
             for (index, artifact) in store.list_blocking(app)?.into_iter().enumerate() {
-                if index < keep || in_use.contains(&artifact.build) {
+                let protected = index == 0 || in_use.contains(&artifact.build);
+                let too_old = retention.max_age.is_some_and(|max| {
+                    (now - artifact.created_at)
+                        .to_std()
+                        .is_ok_and(|age| age > max)
+                });
+                if protected || (index < retention.keep && !too_old) {
+                    kept.push(artifact);
                     continue;
                 }
                 std::fs::remove_dir_all(store.dir(app, artifact.build))?;
                 report.freed_bytes += artifact.bytes;
                 report.removed.push(artifact.build);
+            }
+            // Within the size: the oldest go first.
+            if let Some(max) = retention.max_bytes {
+                let mut total: u64 = kept.iter().map(|a| a.bytes).sum();
+                for (index, artifact) in kept.iter().enumerate().rev() {
+                    if total <= max {
+                        break;
+                    }
+                    if index == 0 || in_use.contains(&artifact.build) {
+                        continue;
+                    }
+                    std::fs::remove_dir_all(store.dir(app, artifact.build))?;
+                    total -= artifact.bytes;
+                    report.freed_bytes += artifact.bytes;
+                    report.removed.push(artifact.build);
+                }
             }
             // Folders without their record are leftovers of a crash.
             for entry in std::fs::read_dir(store.root.join(app.to_string()))
@@ -317,6 +409,8 @@ fn copy_tree(from: &Path, to: &Path) -> HostrixResult<()> {
     }
     Ok(())
 }
+
+pub mod peer;
 
 #[cfg(test)]
 mod tests;

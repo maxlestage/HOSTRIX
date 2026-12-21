@@ -63,6 +63,9 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `auto_rollback` | `true` | Une version qui plante en boucle une fois en ligne (5 plantages en 5 minutes) est remplacée par la dernière version passée en ligne |
 | `min_free_disk_mib` | `1024` | Le disque libre gardé pour construire ; en dessous, un déploiement est refusé avant toute construction |
+| `artifacts_kept` | `5` | Les artefacts les plus récents gardés par application |
+| `artifacts_max_age_days` | `0` | Les artefacts plus anciens partent (`0` : pas de limite) |
+| `artifacts_max_mib` | `0` | Ce que peuvent peser les artefacts d'une application, les plus anciens partant d'abord (`0` : pas de limite) ; le plus récent et ceux des versions en service restent toujours |
 
 ## `[runtimes]`
 

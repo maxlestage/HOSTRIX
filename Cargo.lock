@@ -3257,11 +3257,14 @@ dependencies = [
 name = "hostrix-artifacts"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "flate2",
  "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "tracing",
