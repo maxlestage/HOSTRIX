@@ -192,10 +192,9 @@ destructive demande une validation humaine. Les lignes qui demandent un vrai VPS
 plusieurs machines ou du matériel Apple et Android restent `⏸` jusqu'à ce qu'ils existent ;
 tout le reste est écrit derrière une interface et testé avec une version simulée.
 
-**À noter :** le cahier des charges présente PAQUETS comme gestionnaire des dépendances.
-Paquets est aujourd'hui le framework web de HOSTRIX (API, WebSockets) ; l'installation
-des runtimes reste dans `hostrix-dependency`, derrière une interface où un adaptateur
-PAQUETS pourra se brancher (22.5, à confirmer).
+**Décision (21 décembre 2026) :** Paquets reste tel qu'il est, le framework web de
+HOSTRIX (API, WebSockets). L'installation des runtimes reste dans `hostrix-dependency`,
+derrière l'interface `RuntimeProvider` (22.1).
 
 ### Phase 21 · Architecture et consolidation
 - [x] 21.1 Revue des 48 crates : responsabilités, dépendances, doublons ; `docs/architecture/crates.md` vérifié par un test
@@ -210,10 +209,10 @@ PAQUETS pourra se brancher (22.5, à confirmer).
 - [x] 22.2 Historique des installations, désinstallation propre, mise à jour contrôlée, retour à la version précédente
 - [x] 22.3 Signatures des archives quand la source les publie, SBOM des runtimes installés, aucune installation non vérifiée
 - [x] 22.4 Hors ligne : caches vérifiés utilisés, installation refusée avec la raison exacte
-- [ ] 22.5 ⏸ Adaptateur PAQUETS pour les dépendances (à confirmer : Paquets est aujourd'hui le framework web, pas un gestionnaire de paquets)
+- [x] 22.5 Adaptateur PAQUETS pour les dépendances : décidé que non, Paquets reste le framework web ; les runtimes passent par `RuntimeProvider` (22.1)
 - [x] 22.6 Adaptateurs NUAGE et MEMOIRE dans `hostrix-database` : capacités réelles des versions utilisées vérifiées au démarrage
 - [x] 22.7 Migrations versionnées testées, en « extension puis contraction » pour garder le retour arrière possible
-- [ ] 22.8 Parcours NUAGE : base, écritures, transaction, instantané, arrêt brutal, redémarrage, intégrité, restauration
+- [x] 22.8 Parcours NUAGE : base, écritures, transaction, instantané, arrêt brutal, redémarrage, intégrité, restauration
 
 ### Phase 23 · Deployment Intelligence
 - [ ] 23.1 Détection avancée : variables d'environnement attendues, besoins de stockage, de réseau et de ressources, proposés puis acceptés ou modifiés
