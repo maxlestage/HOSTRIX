@@ -55,5 +55,7 @@ fn par_nom(nom) = match nom
   "cle" -> cle
   "base" -> base
   "pouls" -> pouls
+  "serveur" -> serveur
+  "telecharger" -> telecharger
   _ -> code
 end

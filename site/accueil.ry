@@ -25,7 +25,7 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
   div({class: "hero-rings" "aria-hidden": "true"} [span([]) span([]) span([])])
   div({class: "wrap hero-inner"} [
     div({class: "hero-copy"} [
-      a({class: "badge" href: textes.depot rel: "noopener"} [span({class: "badge-tag"} t.badge) span(t.badge_texte) icones.fleche])
+      a({class: "badge" href: textes.depot + "/releases/latest" rel: "noopener"} [span({class: "badge-tag"} t.badge) span(t.badge_texte) icones.fleche])
       h1({id: "titre-heros" class: "hero-title"} [
         span({class: "hero-line"} _mots("Deploy. Run."))
         span({class: "hero-line gradient-text"} _mots("Manage. Recover."))
@@ -84,7 +84,7 @@ fn philosophie(t) = section({class: "section" id: "philosophie"} [
 ])
 
 ## The phase of each of the 19 steps.
-fn _phase(i) = if i < 4 then 0 else if i < 7 then 1 else if i < 10 then 2 else if i < 13 then 3 else 4
+fn _phase(i) = if i < 3 then 0 else if i < 6 then 1 else if i < 10 then 2 else if i < 13 then 3 else 4
 
 fn pipeline(t) = section({class: "section" id: "pipeline"} [
   div({class: "wrap"} [
@@ -156,7 +156,7 @@ fn demos(t) = section({class: "section" id: "essayer"} [
         span({class: "live"} [span({class: "pulse"} []) "UUID v4"])
         h3(t.dom_titre)
         p(t.dom_texte)
-        island(domaines.component {..t.dom_props graine: 20261219})
+        island(domaines.component t.dom_props)
       ])
       article({class: "demo rv" style: {"--d": 2}} [
         span({class: "live"} [span({class: "pulse"} []) "Offline"])
@@ -215,7 +215,7 @@ fn sauvegardes(t) = section({class: "section" id: "sauvegardes"} [
         div({class: "retention"} t.retention.enumerate.map { |[i [nom duree largeur]]|
           div({class: "ret-row" style: {"--w": "{largeur}%" "--i": i}} [span({class: "ret-name"} nom) div({class: "ret-track"} [span({class: "ret-bar"} [])]) span({class: "ret-val"} duree)])
         })
-        div({class: "r2"} [icones.nuage span("Cloudflare R2 · AES · optional")])
+        div({class: "r2"} [icones.nuage span("Cloudflare R2 · S3 · XChaCha20-Poly1305")])
       ])
       div({class: "card rv" style: {"--d": 1}} [
         h3(t.restauration_titre)
@@ -228,14 +228,43 @@ fn sauvegardes(t) = section({class: "section" id: "sauvegardes"} [
 fn feuille_de_route(t) = section({class: "section" id: "feuille-de-route"} [
   div({class: "wrap"} [
     _intro(t.roadmap_eyebrow t.roadmap_titre t.roadmap_lead "center")
-    ol({class: "road"} t.jalons.enumerate.map { |[i [v texte]]|
-      li({class: if v == "1.0" then "road-item rv road-final" else "road-item rv" style: {"--i": i "--d": i % 3}} [span({class: "road-v"} v) span({class: "road-t"} texte)])
+    ol({class: "road"} t.jalons.enumerate.map { |[i [v texte fait]]|
+      li({class: if fait then "road-item rv road-done" else "road-item rv road-final" style: {"--i": i "--d": i % 3}} [
+        span({class: "road-v"} v)
+        span({class: "road-t"} texte)
+        span({class: "road-s"} if fait then [icones.coche t.road_fait] else [t.road_attente])
+      ])
     })
     h("details" {class: "phases-list rv"} [
       h("summary" [t.phases_titre span({class: "plus"} [])])
       ol(t.phases_liste.enumerate.map { |[i n]| li([span({class: "phase-num"} pad_left(text(i + 1) 2 "0")) span(n)]) })
     ])
     div({class: "after rv"} [h3(t.apres_titre) ul({class: "chips"} t.apres.map { |n| li({class: "chip"} [icones.fusee n]) })])
+  ])
+])
+
+## The command that installs HOSTRIX.
+commande_installation = "curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | sudo bash"
+
+fn installer(t lang) = section({class: "section" id: "installer"} [
+  div({class: "wrap"} [
+    _intro(t.inst_eyebrow t.inst_titre t.inst_lead "center")
+    div({class: "install install-wide rv"} [
+      span({class: "install-label"} t.install_label)
+      code([span({class: "t-prompt"} "$ ") commande_installation])
+    ])
+    div({class: "grid grid-3 inst-grid"} t.inst_cartes.enumerate.map { |[i [ic titre points]]|
+      article({class: "card rv" style: {"--d": i % 3}} [
+        div({class: "icon"} icones.par_nom(ic))
+        h3(titre)
+        ul({class: "inst-list"} points.map { |x| li([icones.coche span(x)]) })
+      ])
+    })
+    div({class: "cta cta-center rv"} [
+      a({class: "btn btn-primary btn-shine" href: textes.depot + "/releases/latest" rel: "noopener"} [icones.telecharger t.inst_telecharger])
+      a({class: "btn" href: textes.depot + "/releases" rel: "noopener"} [icones.rss t.inst_notes])
+      a({class: "btn" href: textes.depot + "/blob/master/docs/{lang}/install.md" rel: "noopener"} [icones.livre t.inst_doc])
+    ])
   ])
 ])
 
@@ -265,11 +294,11 @@ fn appel(t) = section({class: "section final-section"} [
       p(t.final_texte)
       div({class: "install"} [
         span({class: "install-label"} t.install_label)
-        code([span({class: "t-prompt"} "$ ") "sudo ./scripts/install-ovh-vps.sh"])
+        code([span({class: "t-prompt"} "$ ") commande_installation])
       ])
       div({class: "cta cta-center"} [
         a({class: "btn btn-primary btn-shine" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
-        a({class: "btn" href: "#pipeline"} ["Pipeline" icones.fleche])
+        a({class: "btn" href: "#installer"} [t.inst_eyebrow icones.fleche])
       ])
     ])
   ])
@@ -304,6 +333,7 @@ fn page_accueil(lang) = do
     securite(t)
     sauvegardes(t)
     feuille_de_route(t)
+    installer(t lang)
     ecosysteme(t)
     faq(t)
     appel(t)

@@ -8,18 +8,18 @@ textes = {
   aller_au_contenu: "Skip to content"
   menu: "Menu"
   langue: "Language"
-  nav: [["#concept" "Concept"] ["#pipeline" "Pipeline"] ["#architecture" "Architecture"] ["#modules" "Modules"] ["#securite" "Security"] ["#feuille-de-route" "Roadmap"] ["#faq" "FAQ"]]
-  badge: "Specification 1.0"
-  badge_texte: "Reference architecture approved"
+  nav: [["#concept" "Concept"] ["#pipeline" "Pipeline"] ["#modules" "Modules"] ["#securite" "Security"] ["#feuille-de-route" "Roadmap"] ["#installer" "Install"] ["#faq" "FAQ"]]
+  badge: "Version 0.1.0"
+  badge_texte: "First release published"
   hero_sous: "Your VPS. Your Apps. Your Infrastructure."
   hero_lead: "HOSTRIX is an independent platform to host, build and deploy web applications. Connect a GitHub repository: HOSTRIX detects the technology, installs the dependencies, builds, picks the runtime and puts your application online, right on your VPS."
   cta_decouvrir: "Discover HOSTRIX"
   cta_github: "View on GitHub"
-  stats: [[47 "" "specialized Rust crates"] [19 "" "automated deployment steps"] [100 "%" "Rust, from core to dashboard"] [0 "" "mandatory PaaS"]]
+  stats: [[48 "" "specialized Rust crates"] [19 "" "checked deployment steps"] [596 "" "tests on every change"] [0 "" "mandatory PaaS"]]
   terminal_titre: "hostrix — deployment"
-  terminal_commande: "hostrix deploy github.com/acme/shop --branch main"
-  terminal_fin: "Application live at https://shop-9f3c2a7e.com"
-  etapes: ["Connect to GitHub" "Select the repository" "Select the branch" "Clone locally" "Detect language and framework" "Detect dependencies" "Install the tools" "Isolated build environment" "Build" "Verify artifacts" "Create the release" "Select the runtime" "Prepare the configuration" "Create the domain" "Assign the internal port" "Start the application" "Health check" "Enable routing" "Update the dashboard"]
+  terminal_commande: "git push origin main"
+  terminal_fin: "Live at https://shop.apps.example.com"
+  etapes: ["Wait for its turn" "Fetch the code" "Read the manifest" "Analyze the project" "Choose the mode" "Install the runtimes" "Build" "Run the tests" "Store the artifact" "Verify the artifact" "Freeze the release" "Reserve a port" "Start the instances" "Check the health" "Route the traffic" "Stop the previous instances" "Go live" "Clean up" "Record the result"]
   alternatives_titre: "A self-hosted alternative to"
   concept_eyebrow: "The concept"
   concept_titre: "Your own hosting platform."
@@ -37,7 +37,7 @@ textes = {
   ]
   pipeline_eyebrow: "The pipeline"
   pipeline_titre: "From push to production, in 19 steps."
-  pipeline_lead: "Every deployment follows the same path, checked at each step. If anything fails, the previous version stays online."
+  pipeline_lead: "Every push follows the same path, checked at each step. The server is checked before building (disk, memory, ports); if anything fails, the previous version stays online."
   phases: ["Source" "Analysis" "Build" "Release" "Go live"]
   archi_eyebrow: "Architecture"
   archi_titre: "Seven layers, one modular monolith."
@@ -57,22 +57,22 @@ textes = {
   modules_titre: "Everything a hosting platform needs."
   modules_lead: "Each responsibility has its module, and each module its Rust crate. No duplication, no circular dependency."
   modules: [
-    ["github" "GitHub integration" "GitHub App or personal token, private repositories, signed webhooks and automatic deployment on every push to a watched branch."]
-    ["loupe" "Project Detector" "Language, framework, lockfiles, build and start commands, listening port, monorepos: everything is detected, everything stays editable."]
-    ["boite" "Hybrid dependencies" "Automatic, manual or hybrid: locked versions, controlled cache, and HOSTRIX's own system tools never touched."]
-    ["puce" "Isolated Build Engine" "Unprivileged user, namespaces, cgroups v2, seccomp, Landlock, restricted network, memory, CPU and time limits."]
-    ["couches" "Two runtimes" "Native Linux execution or Docker/OCI containers, picked automatically for each project, or forced by the administrator."]
-    ["eclair" "Zero downtime" "The new version starts, passes its health checks, then the proxy switches. If it fails, the previous one stays live."]
-    ["reseau" "Native reverse proxy" "HTTP, HTTPS, IPv4, IPv6, WebSockets, domain routing, rate limiting. No Nginx or Traefik required."]
-    ["globe" "Automatic domains" "Each application gets its slug-uuid address on your domains, or your custom domains, with optional OVHcloud DNS."]
-    ["cadenas" "Automatic SSL" "ACME HTTP-01 and DNS-01, wildcard certificates, automatic renewal and expiry monitoring."]
-    ["cle" "Encrypted secrets" "Authenticated and envelope encryption, rotation, revocation, per-application permissions, masked in logs."]
-    ["base" "Built-in nuage database" "Users, builds, releases, domains, events: everything is stored locally in nuage, with no external database."]
-    ["pouls" "Monitoring and alerts" "CPU, RAM, disk, network, builds, certificates, backups: real-time logs, filters, local alerts."]
+    ["github" "GitHub integration" "GitHub App, private repositories, signed webhooks, a deployment on each push to the watched branch, and the state of each deployment reported back to GitHub."]
+    ["loupe" "Project Detector" "Language, framework, lockfiles, build and start commands, port, monorepos: everything is detected and explained, everything can be changed in hostrix.toml."]
+    ["boite" "Runtimes installed" "Node.js, Go, Rythme and Facile installed at the version asked for, SHA-256 checked before anything is unpacked; dependencies cached by lockfile."]
+    ["puce" "Sandboxed builds" "bubblewrap: namespaces, seccomp (44 calls refused), read-only system, network that can be cut, and limits on processor, memory, processes, disk and time."]
+    ["couches" "Two runtimes" "A native Linux process or a Docker container, chosen per project and explained, or set by the administrator, without losing the configuration."]
+    ["eclair" "Zero downtime" "The new version starts, passes its health checks, then the proxy switches. If it fails, the old one stays online; automatic rollback if the new one crashes in a loop."]
+    ["reseau" "Native reverse proxy" "HTTP/1.1, HTTP/2, WebSockets, compression, limits, routing by domain, reloaded live without dropping a connection. No Nginx, no Traefik."]
+    ["globe" "Automatic domains" "Each application gets <name>.<your domain> as soon as it is live; your custom domains are checked through DNS before they are routed."]
+    ["cadenas" "Automatic HTTPS" "Let's Encrypt certificates (ACME HTTP-01), renewed on their own, expirations watched; HTTP redirected to HTTPS."]
+    ["cle" "Encrypted secrets" "Envelope encryption (XChaCha20-Poly1305), rotation, given to builds and instances, masked in logs, never shown again."]
+    ["base" "Built-in nuage database" "Users, builds, releases, domains, events: everything is stored locally in nuage, encrypted, checked at startup."]
+    ["pouls" "Monitoring and alerts" "Processor, memory, disk and network per application and for the server, live logs and search, alerts by e-mail or webhook."]
   ]
   tech_eyebrow: "Project Detector"
-  tech_titre: "Eight technologies recognized from day one."
-  tech_lead: "A manifest is enough. HOSTRIX picks the tools, the versions and the start command."
+  tech_titre: "Eleven technologies recognized from day one."
+  tech_lead: "A manifest is enough. HOSTRIX picks the tools, the versions and the start command, and installs what the server lacks."
   demo_eyebrow: "Live"
   demo_titre: "Try HOSTRIX's mechanisms."
   demo_lead: "These demos run in your browser, written in Rythme and compiled to WebAssembly."
@@ -87,11 +87,12 @@ textes = {
     fini: "Done, without a single second of downtime."
   }
   dom_titre: "Automatic domains"
-  dom_texte: "Each application gets a unique UUID v4. Change the name, generate an address."
+  dom_texte: "Each application gets its address on your domain, and an HTTPS certificate as soon as it is live."
   dom_props: {
     label: "Application name"
-    bouton: "Generate an address"
-    note: "On .fr or .com domains that you own."
+    bouton: "Go live"
+    note: "Under your base domain: a wildcard *.apps.example.com pointing to the server."
+    certificat: "Let's Encrypt certificate"
   }
   mon_titre: "Real-time monitoring"
   mon_texte: "VPS resources and service health, updated continuously."
@@ -116,34 +117,34 @@ textes = {
   }
   secu_eyebrow: "Security"
   secu_titre: "Security in every layer."
-  secu_lead: "Least privilege everywhere. A degraded mode is never presented as secure, and every essential protection is checked before any build."
-  protections: ["Unprivileged user" "Namespaces" "Cgroups v2" "Seccomp" "Landlock" "Isolated directory" "Restricted network" "Memory and CPU limits" "Process limit" "Time limit" "Automatic cleanup" "nftables firewall" "Deny by default" "Encrypted secrets" "Signed webhooks" "Operations audit"]
+  secu_lead: "Least privilege everywhere. Every build runs in a bubblewrap sandbox, its limits in cgroups delegated by systemd; the server is guarded by an nftables firewall."
+  protections: ["Unprivileged user" "Linux namespaces" "Delegated cgroups" "Seccomp: 44 calls refused" "Read-only system" "Throwaway build folder" "Network that can be cut" "Memory and CPU limits" "Process limit" "Disk quota" "Time limit" "nftables firewall" "SSH bans" "Encrypted secrets" "Signed webhooks" "Verified audit log"]
   interdits_titre: "A build can never reach"
-  interdits: ["HOSTRIX's secrets" "Other applications' data" "Sensitive system files" "Administration sockets" "The Docker socket" "TLS private keys"]
+  interdits: ["The secrets of HOSTRIX" "The data of other applications" "The configuration of the server" "Files outside its folder" "Root privileges" "The other processes of the server"]
   roles_titre: "Four roles, per-application permissions"
   roles: [["Owner" "Full control"] ["Administrator" "General administration"] ["Developer" "Repositories, builds and deployments"] ["Viewer" "Read only"]]
   backup_eyebrow: "Backups"
   backup_titre: "Your data, protected and restorable."
-  backup_lead: "Mandatory, consistent local backups, an optional encrypted export to Cloudflare R2, and a restore that never destroys the only data available."
-  retention: [["Hourly" "24 snapshots" 100] ["Daily" "7 days" 70] ["Weekly" "4 weeks" 50] ["Monthly" "3 months" 35] ["Before migration" "until validated" 20]]
+  backup_lead: "An encrypted backup of the database and the volumes every 24 hours, on disk or on Cloudflare R2, with the configuration and the keys sealed by a passphrase: a new server is restored with it alone."
+  retention: [["nuage database" "hourly snapshot" 100] ["Full backup" "every 24 h" 75] ["Kept" "the latest 7" 55] ["Checksums" "SHA-256 verified" 40] ["Keys" "Argon2id, XChaCha20" 25]]
   restauration_titre: "Restore, step by step"
-  restauration: ["Detect the incident" "Isolate the affected data" "Preserve the damaged data" "Diagnose" "Pick a healthy snapshot" "Restore into a temporary space" "Check integrity" "Validate the data" "Bring services back" "Write a report"]
+  restauration: ["Pick a backup" "Check its SHA-256 manifest" "Open the keys with the passphrase" "Decrypt" "Restore the database" "Restore the volumes" "Restore the configuration" "Check integrity" "Rebuild what is missing from the commit" "Bring the applications back online"]
   dash_eyebrow: "Dashboard"
   dash_titre: "Your whole infrastructure, one screen."
   dash_lead: "The dashboard is written in Rust with Egui, compiled to WebAssembly and served by HOSTRIX itself. Dark mode, charts, global search, quick actions."
   dash_pages: ["Overview" "Applications" "GitHub" "Deployments" "Builds" "Releases" "Runtimes" "Containers" "Dependencies" "Domains" "SSL" "Storage" "Databases" "Snapshots" "Backups" "Recovery" "Secrets" "Logs" "Monitoring" "Security" "Users" "Permissions" "Settings"]
   dash_apps: [["shop" "live"] ["customers-api" "live"] ["blog" "building"] ["mail-worker" "live"]]
   roadmap_eyebrow: "Roadmap"
-  roadmap_titre: "Twenty phases to HOSTRIX 1.0."
-  roadmap_lead: "Foundations first: the technical contracts of paquets and nuage, then each module, up to an autonomous and secure production."
-  jalons: [["0.1" "Foundations, Core, nuage and paquets"] ["0.2" "GitHub and repositories"] ["0.3" "Detection and dependencies"] ["0.4" "Build Engine and isolation"] ["0.5" "Native Runtime"] ["0.6" "Docker Runtime"] ["0.7" "Automatic deployment"] ["0.8" "Proxy, domains and HTTPS"] ["0.9" "Dashboard, monitoring and backups"] ["1.0" "Autonomous, secure production"]]
+  roadmap_titre: "Twenty phases, nineteen delivered."
+  roadmap_lead: "Everything is written and tested on every change: 596 tests, fuzzing, simulated failures, the whole journey end to end. What remains is a run on a real OVHcloud VPS before 1.0."
+  jalons: [["0.1" "Foundations, Core, nuage and paquets" true] ["0.2" "GitHub and repositories" true] ["0.3" "Detection and dependencies" true] ["0.4" "Build Engine and isolation" true] ["0.5" "Native Runtime" true] ["0.6" "Docker Runtime" true] ["0.7" "Automatic deployment" true] ["0.8" "Proxy, domains and HTTPS" true] ["0.9" "Dashboard, monitoring and backups" true] ["1.0" "Autonomous, secure production" false]]
   phases_titre: "The 20 development phases"
-  phases_liste: ["Rust foundations and workspace" "HOSTRIX Core and nuage integration" "paquets API and authentication" "GitHub integration" "Repository Manager" "Project Detector" "Hybrid Dependency Manager" "Build Engine and Build Isolation" "Native Runtime" "Container Runtime" "Hybrid Execution Selector" "Deployment Engine and Releases" "Supervisor and Recovery Engine" "Reverse Proxy, domains and SSL" "Storage, Snapshots and Backups" "Monitoring, Logs and Alerts" "Egui web dashboard" "VPS installation and Firewall" "Advanced security and production tests" "HOSTRIX 1.0"]
-  apres_titre: "After 1.0"
-  apres: ["Multi-node and high availability" "Blue/Green and Canary" "Autoscaling" "Branch previews" "Organizations and teams" "Optional CLI and SDK"]
+  phases_liste: ["Rust foundations and workspace" "HOSTRIX Core and nuage integration" "paquets API and authentication" "GitHub integration" "Repository Manager" "Project Detector" "Hybrid Dependency Manager" "Build Engine and Build Isolation" "Native Runtime" "Container Runtime" "Hybrid Execution Selector" "Deployment Engine and Releases" "Supervisor and Recovery Engine" "Reverse proxy, domains and SSL" "Storage, Snapshots and Backups" "Monitoring, Logs and Alerts" "Egui web dashboard" "VPS installation and firewall (a run on a real VPS to come)" "Advanced security and production tests" "HOSTRIX 1.0: documentation, published releases, its own site"]
+  apres_titre: "Next: HOSTRIX 2.0, in twelve phases"
+  apres: ["Architecture and consolidation" "Dependencies and data" "Deployment Intelligence" "Orchestrator and nodes" "Advanced runtimes" "Blue-green and canary" "Self-Healing" "Security 2.0" "Observability 2.0" "Mobile, CLI and SDK" "Disaster recovery" "HOSTRIX 2.0 in production"]
   eco_eyebrow: "Ecosystem"
   eco_titre: "Built on bricks we control."
-  eco_lead: "HOSTRIX builds on independent projects written in Rust. And this very site is written in Rythme."
+  eco_lead: "HOSTRIX builds on independent projects written in Rust. And this site is written in Rythme, ready to be hosted by HOSTRIX itself."
   eco: [
     ["Paquets" "The official server framework: HOSTRIX's REST API and WebSockets." "https://github.com/maxlestage/Paquets"]
     ["nuage" "The built-in database: local persistence, migrations, snapshots." "https://github.com/maxlestage/Nuage"]
@@ -154,18 +155,19 @@ textes = {
   faq_eyebrow: "FAQ"
   faq_titre: "Frequently asked questions."
   faq: [
-    ["Does HOSTRIX depend on an external service?" "No. OVHcloud provides the VPS, the network and, if you want, DNS. GitHub is used to fetch source code. Cloudflare R2 is an optional off-site backup. No PaaS or SaaS is needed day to day."]
-    ["What happens if GitHub goes down?" "Cloned repositories, releases, artifacts and configurations are kept locally: deployed applications keep running, and rollbacks remain available."]
-    ["Is Docker required?" "No. Docker Engine is only needed if you enable the container runtime. HOSTRIX stays fully functional in native Linux mode."]
-    ["Which technologies are supported?" "Rust, Node.js, Python, PHP, Go, Java, Ruby and .NET, detected from their manifest. Language, version, commands and port can all be set by hand."]
-    ["Can I use my own domains?" "Yes: custom domains, subdomains and automatic slug-uuid domains, on DNS zones you control, with automatic HTTPS certificates."]
-    ["How is my data protected?" "Consistent nuage snapshots, local backups with hourly to monthly retention, an optional encrypted export to R2, and a ten-step restore procedure that always preserves damaged data."]
-    ["Do I need the command line?" "Only for the initial installation, automated by a script. After that, everything happens in the web dashboard."]
+    ["Can I install it today?" "Yes: version 0.1.0 installs in one command on Debian 13 or Ubuntu 26.04 (x86_64). It is tested on every change but has not run on a real VPS yet: 1.0 will come after that run."]
+    ["Does HOSTRIX depend on an external service?" "No. The VPS is yours; GitHub provides the source code, Let's Encrypt the certificates, and Cloudflare R2 is an optional backup destination. No PaaS or SaaS is needed day to day."]
+    ["What happens if GitHub goes down?" "Repositories, releases and artifacts are kept on the server: applications already deployed keep running, and rollbacks remain possible."]
+    ["Do I need Docker?" "No. Docker is only needed for applications in containers. HOSTRIX works fully on native Linux, and installs Node.js, Go, Rythme and Facile itself."]
+    ["Which technologies are supported?" "Rust, Node.js, Python, PHP, Go, Java, Ruby, .NET, static sites, Rythme and Facile, and any project with a Dockerfile. Language, version, commands and port can be changed in hostrix.toml."]
+    ["Can I use my own domains?" "Yes: each application gets <name>.<your domain>, and your custom domains are checked through DNS, then served over HTTPS with a Let's Encrypt certificate renewed automatically."]
+    ["How is my data protected?" "Database snapshots every hour, a full encrypted backup every 24 hours (the latest 7 kept), on disk or R2. Every restore checks the SHA-256 checksums first; a damaged database is detected at startup and set aside, never overwritten."]
+    ["Do I need the command line?" "Only to install: one command. After that, each push deploys, and everything is managed from the web dashboard, on a phone too."]
   ]
   final_titre: "Deploy. Run. Manage. Recover."
   final_texte: "An autonomous, secure, scalable platform you control, to host your applications without depending on a PaaS provider."
-  install_label: "Install on an OVHcloud VPS"
-  footer_texte: "Independent application hosting platform, 100% Rust. Designed for OVHcloud Linux VPS, in France."
+  install_label: "Install on Debian 13 or Ubuntu 26.04"
+  footer_texte: "An independent application hosting platform, 100% Rust, for Linux VPS. Designed in France."
   footer_produit: "Product"
   footer_plateforme: "Platform"
   footer_eco: "Ecosystem"
@@ -181,12 +183,12 @@ textes = {
   mentions: "Legal notice"
   confidentialite: "Privacy"
   licence: "MIT or Apache-2.0 license"
-  statut: "Reference architecture approved"
+  statut: "Version 0.1.0 published"
   fait_avec: "Site written in Rythme with Facile, published on GitHub Pages"
   droits: "Open source project"
   haut: "Back to top"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
-  version: "Specification 1.0 · December 2026"
+  version: "HOSTRIX 0.1.0 · December 2026"
   hors_ligne_titre: "You are offline"
   hors_ligne_texte: "This page has not been visited yet. Pages you already opened stay available offline."
   introuvable_titre: "Page not found"
@@ -198,7 +200,7 @@ textes = {
     ["Publisher" "This site presents HOSTRIX, an open source project published on GitHub by maxlestage (github.com/maxlestage). For any question, open an issue on the project's repository."]
     ["Hosting" "The site is hosted by GitHub Pages, a service of GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States. It is written with Facile, then exported as static pages by GitHub Actions."]
     ["Intellectual property" "HOSTRIX's code is distributed under the MIT or Apache-2.0 license, at your option. The names Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare and Docker belong to their respective owners and are only mentioned for comparison or integration."]
-    ["Project status" "HOSTRIX is being designed. The features described on this site are those of the 1.0 specification and the reference architecture; not all of them are implemented yet."]
+    ["Project status" "HOSTRIX 0.1.0 is published and tested on every change, but has not run on a real VPS yet: use it knowingly. Version 1.0 will come after that run."]
   ]
   privacy_titre: "Privacy"
   privacy_intro: "This site does not track you. Here is exactly what happens when you visit it."
@@ -208,4 +210,19 @@ textes = {
     ["Installable app" "If you install the site as an app, your browser keeps a copy of the visited pages on your device to show them offline. You can delete it at any time by uninstalling the app or clearing the site's data."]
     ["Your rights" "Under the GDPR, you can ask to access, correct or erase data about you by opening an issue on the project's GitHub repository."]
   ]
+  inst_eyebrow: "Install"
+  inst_titre: "Online in one command."
+  inst_lead: "Version 0.1.0: hostrixd, hostrix-agent, the dashboard and the systemd services, in an archive checked by SHA-256 before it is installed."
+  inst_cartes: [
+    ["serveur" "Requirements" ["Debian 13 or Ubuntu 26.04 LTS" "x86_64 processor" "Root access" "Ports 22, 80 and 443"]]
+    ["engrenage" "Options" ["HOSTRIX_EMAIL: the owner account" "HOSTRIX_DOCKER=1: containers" "HOSTRIX_FIREWALL=1: the firewall" "Running it again upgrades"]]
+    ["bouee" "Updates" ["hostrix-agent --update" "Archive checked, then tried" "No connection refused" "Rolled back if it fails"]]
+  ]
+  inst_telecharger: "Download 0.1.0"
+  inst_notes: "Release notes"
+  inst_doc: "Installation guide"
+  road_fait: "delivered"
+  road_attente: "VPS run to come"
+  documentation: "Documentation"
+  notes_version: "Release notes"
 }

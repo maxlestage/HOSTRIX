@@ -82,6 +82,8 @@ fn pied(lang actuel) = do
           ["RYFORGE" "https://github.com/maxlestage/RYFORGE"]
         ])
         _colonne(t.footer_ressources [
+          [t.documentation textes.depot + "/blob/master/docs/{lang}/README.md"]
+          [t.notes_version textes.depot + "/releases"]
           [t.depot textes.depot]
           [t.architecture_doc textes.depot + "/blob/master/docs/ARCHITECTURE.md"]
           [t.commits textes.depot + "/commits/master"]
