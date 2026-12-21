@@ -15,7 +15,7 @@ fn _langues(lang actuel classe) = div({class: classe role: "group" "aria-label":
   a({href: textes.lien(l actuel) hreflang: l lang: l "aria-current": if l == lang then "true" else ()} [upper(l)])
 })
 
-fn _ancre(lang actuel ancre) = if actuel == "/" then ancre else textes.lien(lang "/") + ancre
+fn _ancre(lang actuel ancre) = if starts_with(ancre "/") then textes.lien(lang ancre) else if actuel == "/" then ancre else textes.lien(lang "/") + ancre
 
 fn entete(lang actuel) = do
   t = textes.textes(lang)

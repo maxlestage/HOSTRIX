@@ -7,6 +7,7 @@
 use textes
 use accueil
 use pages
+use feuille
 
 fn _accueil(lang) = fn(req) = accueil.page_accueil(lang)
 
@@ -16,7 +17,7 @@ fn introuvable(req) = pages.introuvable(textes.langue_du_chemin(req.path))
 
 fn robots(req) = "User-agent: *\nAllow: /\nSitemap: {textes.site_url}/sitemap.xml\n"
 
-chemins = ["/" "/legal" "/privacy"]
+chemins = ["/" "/roadmap" "/legal" "/privacy"]
 
 fn _url(lang chemin) = do
   liens = textes.langues.map { |l| "    <xhtml:link rel=\"alternate\" hreflang=\"{l}\" href=\"{textes.site_url}{textes.lien(l chemin)}\"/>" }.join("\n")
@@ -40,6 +41,7 @@ fn sante(req) = {status: "ok" site: "HOSTRIX" langage: "Rythme" framework: "Faci
 ## Every page, in every language.
 fn _routes(application lang) = application
   |> on_get(textes.lien(lang "/") _accueil(lang))
+  |> on_get(textes.lien(lang "/roadmap") _page(feuille.page lang))
   |> on_get(textes.lien(lang "/legal") _page(pages.mentions lang))
   |> on_get(textes.lien(lang "/privacy") _page(pages.vie_privee lang))
   |> on_get(textes.lien(lang "/offline") _page(pages.hors_ligne lang))

@@ -8,7 +8,7 @@ textes = {
   aller_au_contenu: "Ir al contenido"
   menu: "Menú"
   langue: "Idioma"
-  nav: [["#concept" "Concepto"] ["#pipeline" "Pipeline"] ["#modules" "Módulos"] ["#securite" "Seguridad"] ["#feuille-de-route" "Hoja de ruta"] ["#installer" "Instalar"] ["#faq" "FAQ"]]
+  nav: [["#concept" "Concepto"] ["#pipeline" "Pipeline"] ["#modules" "Módulos"] ["#securite" "Seguridad"] ["/roadmap" "Hoja de ruta"] ["#installer" "Instalar"] ["#faq" "FAQ"]]
   badge: "Versión 0.1.0"
   badge_texte: "Primera versión publicada"
   hero_sous: "Tu VPS. Tus aplicaciones. Tu infraestructura."
@@ -225,4 +225,16 @@ textes = {
   road_attente: "prueba en VPS pendiente"
   documentation: "Documentación"
   notes_version: "Notas de la versión"
+  rm_titre: "Hoja de ruta"
+  rm_lead: "Cada versión, fase y tarea de HOSTRIX, y en qué punto está. Se mantiene en el repositorio y se publica aquí en cada cambio."
+  rm_avancement: "de las tareas hechas"
+  rm_faites: "hechas"
+  rm_restantes: "por hacer"
+  rm_pauses: "en pausa"
+  rm_faite: "hecha"
+  rm_a_faire: "por hacer"
+  rm_en_pause: "en pausa"
+  rm_langue: "Las tareas están escritas en francés, como en el repositorio."
+  rm_source: "ROADMAP.md en GitHub"
+  rm_voir: "Toda la hoja de ruta"
 }

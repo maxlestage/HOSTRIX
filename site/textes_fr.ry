@@ -8,7 +8,7 @@ textes = {
   aller_au_contenu: "Aller au contenu"
   menu: "Menu"
   langue: "Langue"
-  nav: [["#concept" "Concept"] ["#pipeline" "Pipeline"] ["#modules" "Modules"] ["#securite" "Sécurité"] ["#feuille-de-route" "Feuille de route"] ["#installer" "Installer"] ["#faq" "FAQ"]]
+  nav: [["#concept" "Concept"] ["#pipeline" "Pipeline"] ["#modules" "Modules"] ["#securite" "Sécurité"] ["/roadmap" "Feuille de route"] ["#installer" "Installer"] ["#faq" "FAQ"]]
   badge: "Version 0.1.0"
   badge_texte: "Première version publiée"
   hero_sous: "Votre VPS. Vos applications. Votre infrastructure."
@@ -225,4 +225,16 @@ textes = {
   road_attente: "essai sur VPS à venir"
   documentation: "Documentation"
   notes_version: "Notes de version"
+  rm_titre: "Feuille de route"
+  rm_lead: "Chaque version, chaque phase, chaque tâche de HOSTRIX, et où elle en est. Tenue dans le dépôt, publiée ici à chaque modification."
+  rm_avancement: "des tâches faites"
+  rm_faites: "faites"
+  rm_restantes: "à faire"
+  rm_pauses: "en pause"
+  rm_faite: "faite"
+  rm_a_faire: "à faire"
+  rm_en_pause: "en pause"
+  rm_langue: ""
+  rm_source: "ROADMAP.md sur GitHub"
+  rm_voir: "Toute la feuille de route"
 }

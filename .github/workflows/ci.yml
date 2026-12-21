@@ -64,10 +64,11 @@ jobs:
         name: Does this push touch the site?
         run: |
           # master publishes the site: always tested there. Elsewhere, only when the
-          # site, its scripts or this workflow differ from master.
+          # site, its scripts, this workflow or ROADMAP.md (the roadmap page)
+          # differ from master.
           if [ "$GITHUB_REF_NAME" = master ] || ! git rev-parse -q --verify origin/master >/dev/null; then
             echo "site=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet origin/master HEAD -- site scripts .github; then
+          elif git diff --quiet origin/master HEAD -- site scripts .github ROADMAP.md; then
             echo "site=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Site::unchanged from master, its tests are skipped"
           else
@@ -195,6 +196,8 @@ jobs:
           done
           echo "$HOME/bin" >> "$GITHUB_PATH"
       - run: facile version
+      - name: The roadmap page, from ROADMAP.md
+        run: ../scripts/roadmap-site.sh
       - run: facile check
       - run: rythme fmt --check .
       - run: facile test
@@ -272,7 +275,7 @@ jobs:
             echo "::notice title=Auto-merge::$BRANCH merged into master"
             # Publishes the site when it changed: a workflow started by
             # workflow_dispatch does run (a push made here would not).
-            if git diff --quiet "$before" HEAD -- site scripts .github; then
+            if git diff --quiet "$before" HEAD -- site scripts .github ROADMAP.md; then
               echo "The site did not change: nothing to publish."
             else
               gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=master

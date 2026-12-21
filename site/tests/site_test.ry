@@ -50,7 +50,7 @@ end
 test "robots, sitemap and health"
   assert(client.get("/robots.txt").body.contains("Sitemap:") "robots.txt points to the sitemap")
   plan = client.get("/sitemap.xml").body
-  assert_eq(occurrences(plan "<loc>") 9)
+  assert_eq(occurrences(plan "<loc>") 12)
   assert_eq(client.get("/health").json.status "ok")
 end
 
@@ -64,4 +64,15 @@ test "the home page says what HOSTRIX is today: its version, how to install it"
     assert_eq(b.contains("install-ovh-vps") false)
     assert_eq(b.contains("hostrix deploy") false)
   end
+end
+
+test "the roadmap is on the site, in each language, made from ROADMAP.md"
+  for chemin in ["/roadmap" "/en/roadmap" "/es/roadmap"] do
+    r = client.get(chemin)
+    assert_eq(r.status 200)
+    assert(r.body.contains("rm-phase") "the phases: {chemin}")
+    assert(r.body.contains("21.1") "the tasks of 2.0: {chemin}")
+    assert(r.body.contains("ROADMAP.md") "where it comes from: {chemin}")
+  end
+  assert(client.get("/").body.contains("href=\"/roadmap\"") "the home page leads to it")
 end

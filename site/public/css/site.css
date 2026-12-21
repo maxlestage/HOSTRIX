@@ -810,6 +810,47 @@ facile-island { display: block; min-width: 0; }
 
 .page-hero { position: relative; padding: 70px 0 30px; overflow: hidden; text-align: center; }
 .page-title { font-size: clamp(2.2rem, 11vw, 4.2rem); font-weight: 900; letter-spacing: -.04em; margin-bottom: 16px; }
+/* ───────── Roadmap page ───────── */
+.rm-summary { display: grid; gap: 12px; max-width: 520px; margin: 26px auto 0; padding: 18px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); }
+.rm-big { display: flex; align-items: baseline; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.rm-big strong { font-size: clamp(2.2rem, 12vw, 3.2rem); font-weight: 900; letter-spacing: -.03em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.rm-big span { color: var(--muted); }
+.rm-bar { position: relative; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.rm-bar-fill { position: absolute; inset: 0 auto 0 0; width: var(--p); border-radius: inherit; background: var(--grad-loop); background-size: 200% 100%; animation: grow-x 1.2s var(--ease) both, shimmer 6s linear infinite; transform-origin: left; }
+.rm-counts { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
+.rm-counts li { display: flex; gap: 6px; align-items: baseline; }
+.rm-counts strong { color: var(--fg); font-size: 1.05rem; }
+.rm-counts .done strong { color: var(--green); }
+.rm-counts .paused strong { color: var(--amber); }
+.rm-note { margin-top: 14px; font-size: .85rem; color: var(--dim); }
+.rm { display: grid; gap: 34px; padding-bottom: 90px; }
+.rm-version-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.rm-version-head h2 { flex: 1; min-width: 0; font-size: clamp(1.1rem, 5vw, 1.5rem); }
+.rm-version-c { flex: none; font: 700 .8rem var(--mono); color: var(--cyan); }
+.rm-phases { display: grid; gap: 10px; }
+.rm-phase { border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); overflow: hidden; transition: border-color .3s, background .3s; }
+.rm-phase[open] { border-color: rgba(16, 185, 129, .45); background: var(--surface-2); }
+.rm-phase summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 14px 16px; cursor: pointer; list-style: none; }
+.rm-phase summary::-webkit-details-marker { display: none; }
+.rm-phase summary .rm-bar { grid-column: 1 / -1; height: 5px; }
+.rm-phase-n { display: grid; place-items: center; min-width: 34px; height: 28px; padding: 0 6px; border-radius: 8px; font: 800 .8rem var(--mono); background: var(--surface-2); border: 1px solid var(--line-2); }
+.rm-phase.finished .rm-phase-n { color: var(--green); border-color: rgba(52, 211, 153, .45); }
+.rm-phase-t { font-weight: 700; font-size: .95rem; min-width: 0; }
+.rm-phase-c { font: 600 .75rem var(--mono); color: var(--dim); }
+.rm-tasks { display: grid; padding: 0 16px 14px; }
+.rm-task { display: grid; grid-template-columns: 1.4em auto minmax(0, 1fr); gap: 4px 10px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); font-size: .9rem; color: var(--fg); }
+.rm-task.done { color: var(--muted); }
+.rm-task.paused { color: var(--dim); }
+.rm-mark { display: inline-grid; place-items: center; width: 1.3em; height: 1.3em; border-radius: 50%; border: 1px solid var(--line-2); font-size: .7rem; }
+.rm-task.done .rm-mark { border-color: transparent; background: rgba(52, 211, 153, .18); color: var(--green); }
+.rm-task.done .rm-mark .ico { width: .9em; height: .9em; }
+.rm-task.paused .rm-mark { border-style: dashed; color: var(--amber); }
+.rm-id { font: 700 .75rem var(--mono); color: var(--cyan); }
+.rm-task.done .rm-id { color: var(--green); }
+.rm-text { min-width: 0; overflow-wrap: anywhere; }
+.rm-text code { font: .82em var(--mono); padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, .06); }
+@keyframes grow-x { from { transform: scaleX(0); } }
+
 .prose { display: grid; gap: 14px; padding-bottom: 90px; }
 .prose-card h2 { display: flex; align-items: center; gap: 12px; font-size: 1.2rem; margin-bottom: 10px; }
 .prose-n { font: 700 .8rem var(--mono); color: var(--cyan); }
