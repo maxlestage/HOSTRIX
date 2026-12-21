@@ -3482,3 +3482,100 @@ async fn templates_are_listed_and_read() {
     );
     assert_eq!(client.get("/v1/templates").await.status(), 401);
 }
+
+#[tokio::test]
+async fn nodes_are_registered_listed_and_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock = ManualClock::default();
+    let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+    let mut state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+
+    // No cluster: said so.
+    let without = TestClient::new(app(ApiState::new(stores.clone())));
+    assert_eq!(
+        without
+            .get("/v1/nodes")
+            .header("authorization", &token)
+            .await
+            .status(),
+        503
+    );
+
+    state.nodes = Some(
+        hostrix_nodes::Registry::open(
+            &dir.path().join("cluster"),
+            stores.clone(),
+            Arc::new(clock.clone()),
+            state.events.clone(),
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap(),
+    );
+    let client = TestClient::new(app(state));
+    let register = |name: &str| {
+        client
+            .post("/v1/nodes")
+            .header("authorization", &token)
+            .json(&serde_json::json!({ "name": name }))
+    };
+    let res = register("paris-1").await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    let enrollment: Value = res.json();
+    assert_eq!(enrollment["node"], "paris-1");
+    assert_eq!(enrollment["control_name"], "control.hostrix.internal");
+    assert!(
+        enrollment["key_pem"]
+            .as_str()
+            .unwrap()
+            .contains("PRIVATE KEY")
+    );
+    assert_eq!(enrollment["protocol_key"].as_str().unwrap().len(), 64);
+    assert_eq!(register("paris-1").await.status(), 409);
+    assert_eq!(register("Not A Name").await.status(), 400);
+
+    let listed: Value = client
+        .get("/v1/nodes")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(listed[0]["name"], "paris-1");
+    assert_eq!(listed[0]["state"], "registered");
+
+    let res = client
+        .delete("/v1/nodes/paris-1")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    assert_eq!(res.json::<Value>()["state"], "revoked");
+    assert_eq!(
+        client
+            .delete("/v1/nodes/nowhere")
+            .header("authorization", &token)
+            .await
+            .status(),
+        404
+    );
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "node.register"));
+    assert!(log.iter().any(|e| e.action == "node.revoke"));
+    assert!(
+        log.iter()
+            .all(|e| !e.details.to_string().contains("PRIVATE KEY")),
+        "never the keys"
+    );
+}

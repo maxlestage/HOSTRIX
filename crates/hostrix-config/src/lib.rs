@@ -67,6 +67,8 @@ pub struct HostrixConfig {
     pub alerts: AlertsSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
+    /// The nodes of the cluster.
+    pub cluster: ClusterSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -653,6 +655,26 @@ pub struct DomainSettings {
     pub server_addresses: Vec<String>,
 }
 
+/// The nodes of the cluster, which connect to the Control Plane with mutual
+/// TLS; none without `listen`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClusterSettings {
+    /// Where the nodes connect (`0.0.0.0:7443`); none: no node.
+    pub listen: Option<std::net::SocketAddr>,
+    /// A node not heard from for this many seconds is lost.
+    pub heartbeat_timeout_secs: u32,
+}
+
+impl Default for ClusterSettings {
+    fn default() -> Self {
+        Self {
+            listen: None,
+            heartbeat_timeout_secs: 30,
+        }
+    }
+}
+
 /// The cache of fetched repositories (`paths.data_dir/repos`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1087,6 +1109,9 @@ impl HostrixConfig {
         }
         if self.database.restore_required && !self.database.backup {
             out.push("database.restore_required needs database.backup".into());
+        }
+        if self.cluster.heartbeat_timeout_secs < 5 {
+            out.push("cluster.heartbeat_timeout_secs must be at least 5".into());
         }
         if self.deployments.preview_ttl_hours == 0 {
             out.push("deployments.preview_ttl_hours must be at least 1".into());

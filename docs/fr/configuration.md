@@ -153,6 +153,17 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `keep_unused_days` | `14` | Un dépôt inutilisé depuis ce délai est supprimé |
 | `max_cache_mib` | `10240` | Au-delà de cette taille, les moins récemment utilisés partent d'abord |
 
+## `[cluster]`
+
+Les nœuds de la grappe se connectent au Control Plane en TLS mutuel : chacun
+est enregistré (`POST /v1/nodes`), reçoit une fois son certificat et ses clés,
+et peut être révoqué (`DELETE /v1/nodes/:name`). Les nœuds n'écoutent sur rien.
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `listen` | aucune | Où les nœuds se connectent (`0.0.0.0:7443`) ; aucune : pas de grappe |
+| `heartbeat_timeout_secs` | `30` | Un nœud silencieux depuis ce temps est perdu |
+
 ## `[log]`
 
 | Clé | Par défaut | Sens |

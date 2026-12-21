@@ -1,0 +1,367 @@
+//! # Hostrix hostrix-nodes
+//!
+//! The nodes of the cluster, as the Control Plane knows them.
+//!
+//! - **Registered** ([`Registry::register`]): a node gets a name, its
+//!   certificate from the authority of the cluster and a protocol key of its
+//!   own, in one [`Enrollment`] given once.
+//! - **Authenticated**: a node connects with mutual TLS
+//!   ([`Registry::accept`]); who it is comes from its certificate, and each
+//!   of its messages must say the same and carry its MAC.
+//! - **Introduced** ([`Message::Hello`]): a registered node, not revoked,
+//!   speaking a version both sides speak, is welcomed and online; any
+//!   other is refused, saying why.
+//! - **Followed** ([`Message::Heartbeat`]): what it has free and how many
+//!   instances it runs.
+//! - **Lost** ([`Registry::sweep`]): a node not heard from for the
+//!   heartbeat timeout is lost (a `node_changed` event says so), and online
+//!   again at its next heartbeat.
+//! - **Revoked** ([`Registry::revoke`]): its certificates go in the
+//!   revocation list; it is refused at its next connection.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hmac::{Hmac, KeyInit, Mac};
+use hostrix_agent_protocol::tls::{self, ClusterCa, Identity};
+use hostrix_agent_protocol::{Message, Receiver, Sender, VERSIONS, frame, negotiate};
+use hostrix_contracts::events::{Event, EventKind, EventSink};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::clock::SharedClock;
+use hostrix_core::id::UserId;
+use hostrix_database::models::NodeRecord;
+use hostrix_database::stores::Stores;
+use serde::Serialize;
+use sha2::Sha256;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+/// The name the Control Plane signs its messages with.
+pub const CONTROL: &str = "control";
+
+/// What a node needs to join the cluster, given once at its registration.
+#[derive(Clone, Serialize)]
+pub struct Enrollment {
+    /// Its name.
+    pub node: String,
+    /// The certificate of the authority of the cluster.
+    pub ca_pem: String,
+    /// Its certificate.
+    pub cert_pem: String,
+    /// Its private key.
+    pub key_pem: String,
+    /// The key of its messages, in hexadecimal.
+    pub protocol_key: String,
+    /// The name of the Control Plane in its certificate.
+    pub control_name: &'static str,
+}
+
+impl std::fmt::Debug for Enrollment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Enrollment")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The nodes of the cluster, and the authority that vouches for them.
+#[derive(Clone)]
+pub struct Registry {
+    stores: Stores,
+    ca: Arc<ClusterCa>,
+    control: Arc<Identity>,
+    secret: [u8; 32],
+    clock: SharedClock,
+    events: Arc<dyn EventSink>,
+    timeout: Duration,
+}
+
+impl std::fmt::Debug for Registry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Registry")
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Reads or makes the secret the protocol keys derive from.
+fn secret(dir: &Path) -> HostrixResult<[u8; 32]> {
+    let file = dir.join("protocol.key");
+    match std::fs::read(&file) {
+        Ok(bytes) => bytes
+            .try_into()
+            .map_err(|_| HostrixError::Config(format!("{} is damaged", file.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut key = [0u8; 32];
+            getrandom::fill(&mut key)
+                .map_err(|e| HostrixError::other(format!("no randomness for a key: {e}")))?;
+            #[cfg(unix)]
+            {
+                use std::io::Write as _;
+                use std::os::unix::fs::OpenOptionsExt as _;
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&file)?;
+                out.write_all(&key)?;
+                out.sync_all()?;
+            }
+            #[cfg(not(unix))]
+            std::fs::write(&file, key)?;
+            Ok(key)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+impl Registry {
+    /// The registry of the cluster whose authority is kept in `dir`;
+    /// a node not heard from for `timeout` is lost.
+    pub fn open(
+        dir: &Path,
+        stores: Stores,
+        clock: SharedClock,
+        events: Arc<dyn EventSink>,
+        timeout: Duration,
+    ) -> HostrixResult<Self> {
+        let ca = ClusterCa::open(dir)?;
+        let control = ca.control_identity()?;
+        Ok(Registry {
+            stores,
+            control: Arc::new(control),
+            ca: Arc::new(ca),
+            secret: secret(dir)?,
+            clock,
+            events,
+            timeout,
+        })
+    }
+
+    /// The protocol key of the node `name` (and of the Control Plane
+    /// towards it).
+    pub fn key_of(&self, name: &str) -> [u8; 32] {
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.secret)
+            .unwrap_or_else(|_| unreachable!());
+        mac.update(b"hostrix node protocol key\n");
+        mac.update(name.as_bytes());
+        mac.finalize().into_bytes().into()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.clock.now().timestamp_millis()
+    }
+
+    fn publish(&self, node: &str, state: &str) {
+        self.events.publish(Event::new(
+            self.clock.as_ref(),
+            None,
+            EventKind::NodeChanged {
+                node: node.to_owned(),
+                state: state.to_owned(),
+            },
+        ));
+    }
+
+    /// Registers the node `name`: its certificate, its key, given once.
+    pub async fn register(&self, name: &str, by: Option<UserId>) -> HostrixResult<Enrollment> {
+        if self.stores.nodes().get(name).await.is_ok() {
+            return Err(HostrixError::Conflict(format!(
+                "the node {name} is already registered: revoke it first"
+            )));
+        }
+        let identity = self.ca.issue(name)?;
+        self.stores.nodes().register(name, by).await?;
+        tracing::info!(node = %name, serial = identity.serial, "node registered");
+        Ok(Enrollment {
+            node: name.to_owned(),
+            ca_pem: self.ca.cert_pem().to_owned(),
+            cert_pem: identity.cert_pem,
+            key_pem: identity.key_pem,
+            protocol_key: hex(&self.key_of(name)),
+            control_name: tls::CONTROL_NAME,
+        })
+    }
+
+    /// Revokes the node `name`: refused from its next connection.
+    pub async fn revoke(&self, name: &str) -> HostrixResult<NodeRecord> {
+        let mut node = self.stores.nodes().get(name).await?;
+        self.ca.revoke(name)?;
+        node.state = "revoked".to_owned();
+        self.stores.nodes().save(&node).await?;
+        self.publish(name, "revoked");
+        Ok(node)
+    }
+
+    /// Every node.
+    pub async fn nodes(&self) -> HostrixResult<Vec<NodeRecord>> {
+        self.stores.nodes().list().await
+    }
+
+    /// What the Control Plane serves to the nodes, with the revocations of
+    /// now.
+    pub fn server_config(&self) -> HostrixResult<Arc<tokio_rustls::rustls::ServerConfig>> {
+        tls::server_config(self.ca.cert_pem(), &self.control, self.ca.crl()?)
+    }
+
+    /// Marks lost the nodes online but not heard from for the timeout;
+    /// their names.
+    pub async fn sweep(&self) -> HostrixResult<Vec<String>> {
+        let limit = self.clock.now()
+            - chrono::Duration::from_std(self.timeout).unwrap_or(chrono::Duration::MAX);
+        let mut lost = Vec::new();
+        for mut node in self.stores.nodes().list().await? {
+            if node.state == "online" && node.last_seen_at.is_none_or(|at| at < limit) {
+                node.state = "lost".to_owned();
+                self.stores.nodes().save(&node).await?;
+                tracing::warn!(node = %node.name, "node lost");
+                self.publish(&node.name, "lost");
+                lost.push(node.name);
+            }
+        }
+        Ok(lost)
+    }
+
+    /// Accepts the nodes that connect to `listener`, each in its own task,
+    /// until the listener fails.
+    pub async fn accept(&self, listener: tokio::net::TcpListener) -> HostrixResult<()> {
+        loop {
+            let (socket, address) = listener.accept().await?;
+            let registry = self.clone();
+            tokio::spawn(async move {
+                let outcome = async {
+                    let acceptor = tokio_rustls::TlsAcceptor::from(registry.server_config()?);
+                    let stream = acceptor.accept(socket).await.map_err(|e| {
+                        HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
+                    })?;
+                    let node = {
+                        let (_, connection) = stream.get_ref();
+                        tls::peer_node(connection.peer_certificates().unwrap_or_default())?
+                    };
+                    registry.serve(&node, stream).await
+                }
+                .await;
+                if let Err(error) = outcome {
+                    tracing::warn!(%address, %error, "a node connection ended");
+                }
+            });
+        }
+    }
+
+    /// Talks with the node `node` (proved by its channel) on `stream`,
+    /// until it closes it.
+    pub async fn serve<S>(&self, node: &str, mut stream: S) -> HostrixResult<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let key = self.key_of(node);
+        let mut receiver = Receiver::new(key, node);
+        let mut sender = Sender::new(key, CONTROL, VERSIONS[VERSIONS.len() - 1])?;
+        let mut welcomed = false;
+        while let Some(envelope) = frame::read(&mut stream).await? {
+            tls::bound(&envelope, node)?;
+            let message = receiver.open(&envelope, self.now_ms())?;
+            let answer = match message {
+                Message::Hello {
+                    versions, software, ..
+                } => match self.hello(node, &versions, &software).await {
+                    Ok(version) => {
+                        welcomed = true;
+                        sender.speak(version);
+                        Some(Message::Welcome { version })
+                    }
+                    Err(reason) => {
+                        let refused = Message::Refused {
+                            reason,
+                            versions: VERSIONS.to_vec(),
+                        };
+                        let envelope = sender.seal(&refused, self.now_ms())?;
+                        frame::write(&mut stream, &envelope).await?;
+                        return Ok(());
+                    }
+                },
+                Message::Heartbeat {
+                    capacity,
+                    instances,
+                } if welcomed => {
+                    self.heartbeat(node, &capacity, instances).await?;
+                    None
+                }
+                Message::Heartbeat { .. } => {
+                    return Err(HostrixError::Unauthenticated(format!(
+                        "{node} sent a heartbeat before its hello"
+                    )));
+                }
+                Message::Unknown => Some(Message::Unsupported { seq: envelope.seq }),
+                _ => None,
+            };
+            if let Some(answer) = answer {
+                let envelope = sender.seal(&answer, self.now_ms())?;
+                frame::write(&mut stream, &envelope).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The hello of `node`: the version agreed, or why it is refused.
+    async fn hello(&self, node: &str, versions: &[u16], software: &str) -> Result<u16, String> {
+        let mut record = self
+            .stores
+            .nodes()
+            .get(node)
+            .await
+            .map_err(|_| format!("{node} is not registered"))?;
+        if record.state == "revoked" {
+            return Err(format!("{node} is revoked"));
+        }
+        let version = negotiate(VERSIONS, versions).ok_or_else(|| {
+            format!("no version in common: {versions:?} there, {VERSIONS:?} here")
+        })?;
+        let was = record.state.clone();
+        record.state = "online".to_owned();
+        record.software = Some(software.chars().take(64).collect());
+        record.protocol = Some(i64::from(version));
+        record.last_seen_at = Some(self.clock.now());
+        self.stores
+            .nodes()
+            .save(&record)
+            .await
+            .map_err(|e| e.to_string())?;
+        if was != "online" {
+            tracing::info!(node, version, "node online");
+            self.publish(node, "online");
+        }
+        Ok(version)
+    }
+
+    async fn heartbeat(
+        &self,
+        node: &str,
+        capacity: &hostrix_agent_protocol::Capacity,
+        instances: u32,
+    ) -> HostrixResult<()> {
+        let mut record = self.stores.nodes().get(node).await?;
+        if record.state == "revoked" {
+            return Err(HostrixError::Unauthenticated(format!("{node} is revoked")));
+        }
+        let back = record.state == "lost";
+        record.state = "online".to_owned();
+        record.capacity =
+            serde_json::to_string(capacity).map_err(|e| HostrixError::other(e.to_string()))?;
+        record.instances = i64::from(instances);
+        record.last_seen_at = Some(self.clock.now());
+        self.stores.nodes().save(&record).await?;
+        if back {
+            tracing::info!(node, "node back");
+            self.publish(node, "online");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

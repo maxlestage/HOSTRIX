@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Nodes (`[cluster] listen`, `/v1/nodes`): registered with their certificate
+  and protocol key given once, welcomed when they speak a common version and
+  are not revoked, their capacity and instances followed by heartbeats, lost
+  when silent past `heartbeat_timeout_secs` and back at their next heartbeat
+  (`node_changed` events), revoked at once.
 - Mutual TLS between the Control Plane and its nodes (TLS 1.3): an
   authority per cluster issues each node a certificate of its own and can
   revoke it (a signed revocation list, checked at each connection); each side

@@ -3257,6 +3257,7 @@ dependencies = [
  "hostrix-manifest",
  "hostrix-metrics",
  "hostrix-monitor",
+ "hostrix-nodes",
  "hostrix-permissions",
  "hostrix-release",
  "hostrix-rollback",
@@ -3750,6 +3751,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-nodes"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "getrandom 0.4.4",
+ "hmac",
+ "hostrix-agent-protocol",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "hostrix-permissions"
 version = "0.1.0"
 dependencies = [
@@ -4080,6 +4101,7 @@ dependencies = [
  "hostrix-monitor",
  "hostrix-native",
  "hostrix-network",
+ "hostrix-nodes",
  "hostrix-process",
  "hostrix-proxy",
  "hostrix-proxy-ha",

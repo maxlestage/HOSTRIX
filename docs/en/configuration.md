@@ -153,6 +153,17 @@ See [Operations](operations.md#backups).
 | `keep_unused_days` | `14` | A repository unused by any build for this long is removed |
 | `max_cache_mib` | `10240` | Past this size, the least recently used go first |
 
+## `[cluster]`
+
+The nodes of the cluster connect to the Control Plane with mutual TLS: each
+is registered (`POST /v1/nodes`), gets its certificate and its keys once, and
+can be revoked (`DELETE /v1/nodes/:name`). The nodes listen on nothing.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | none | Where the nodes connect (`0.0.0.0:7443`); none: no cluster |
+| `heartbeat_timeout_secs` | `30` | A node not heard from for this long is lost |
+
 ## `[log]`
 
 | Key | Default | Meaning |
