@@ -17,6 +17,9 @@ use crate::{API_VERSION, Access, ROUTES};
 /// Where the document is served.
 pub const PATH: &str = "/v1/openapi.json";
 
+/// Where the document of the version 2 is served.
+pub const PATH_V2: &str = "/api/v2/openapi.json";
+
 fn schema(name: &str) -> Value {
     json!({ "$ref": format!("#/components/schemas/{name}") })
 }
@@ -1262,9 +1265,35 @@ pub fn document(app: &App) -> Value {
 /// Serves the document of the routes added so far, built once.
 pub fn serve(app: &mut App) {
     let doc = document(app);
+    let v2 = document_v2(&doc);
     app.get(PATH, move |_req: Request| {
         let doc = doc.clone();
         async move { Json(doc) }
     })
     .doc(Operation::new().hidden());
+    app.get(PATH_V2, move |_req: Request| {
+        let doc = v2.clone();
+        async move { Json(doc) }
+    })
+    .doc(Operation::new().hidden());
+}
+
+/// The document of the version 2, from the one of v1: the same operations,
+/// under `/api/v2/…` (`/health` has no version).
+pub fn document_v2(v1: &Value) -> Value {
+    let mut doc = v1.clone();
+    doc["info"]["version"] = json!("v2");
+    if let Some(paths) = v1["paths"].as_object() {
+        let renamed: serde_json::Map<String, Value> = paths
+            .iter()
+            .map(|(path, item)| {
+                (
+                    crate::versions::v2_path(path).unwrap_or_else(|| path.clone()),
+                    item.clone(),
+                )
+            })
+            .collect();
+        doc["paths"] = Value::Object(renamed);
+    }
+    doc
 }

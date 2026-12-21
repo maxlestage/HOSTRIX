@@ -55,8 +55,9 @@ use serde::Serialize;
 /// The version of the API served by this HOSTRIX.
 pub const API_VERSION: &str = "v1";
 
-/// Every version of the API this HOSTRIX serves, oldest first.
-pub const SUPPORTED_VERSIONS: &[&str] = &["v1"];
+/// Every version of the API this HOSTRIX serves, oldest first: `/v1/…`, and
+/// `/api/v2/…` ([`versions`]).
+pub const SUPPORTED_VERSIONS: &[&str] = &["v1", "v2"];
 
 /// The header that says which version of the API answered.
 pub const VERSION_HEADER: &str = "hostrix-api-version";
@@ -74,6 +75,7 @@ pub mod openapi;
 pub mod secrets;
 pub mod status;
 pub mod users;
+pub mod versions;
 pub mod volumes;
 pub mod webhooks;
 
@@ -511,17 +513,28 @@ async fn info(req: Request) -> ApiResult<Info> {
 
 /// The version in a path (`/v2/apps` → `v2`), if it starts with one.
 fn path_version(path: &str) -> Option<&str> {
+    let path = path.strip_prefix("/api").unwrap_or(path);
     let first = path.trim_start_matches('/').split('/').next()?;
     let digits = first.strip_prefix('v')?;
     (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(first)
 }
 
+/// Whether `path` is under a version this HOSTRIX serves, where it serves
+/// it: `/v1/…` and `/api/v2/…`.
+fn served(path: &str) -> bool {
+    let under = |prefix: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    under("/v1") || under(versions::V2_PREFIX)
+}
+
 async fn not_found(req: Request) -> Response {
     let path = req.path().to_string();
     match path_version(&path) {
-        Some(version) if !SUPPORTED_VERSIONS.contains(&version) => Problem::new(404)
+        Some(version) if !served(&path) => Problem::new(404)
             .detail(format!(
-                "this HOSTRIX does not serve the API {version}; it serves {}",
+                "this HOSTRIX does not serve the API {version} there; it serves {} (/v1/…, /api/v2/…)",
                 SUPPORTED_VERSIONS.join(", ")
             ))
             .extension("code", "unsupported_version")
@@ -556,10 +569,13 @@ pub fn app(state: ApiState) -> App {
             // A push to GitHub can weigh up to 25 MiB; the rest stays small.
             .guard(
                 BodyLimit::new(1024 * 1024)
-                    .route("/v1/webhooks/", hostrix_webhooks::MAX_BODY_BYTES as u64),
+                    .route("/v1/webhooks/", hostrix_webhooks::MAX_BODY_BYTES as u64)
+                    .route("/api/v2/webhooks/", hostrix_webhooks::MAX_BODY_BYTES as u64),
             )
             .build(),
     );
+    // `/api/v2/…` answered by the routes of `/v1/…`.
+    app.middleware(versions::V2);
     // The dashboard's files, before the routes (which never answer them).
     if let Some(dir) = dashboard_dir {
         app.middleware(dashboard::DashboardFiles::new(dir));
@@ -568,7 +584,10 @@ pub fn app(state: ApiState) -> App {
         problem.extension("code", code_for_status(err.status().as_u16()))
     });
     app.on_response(|res| {
-        if let Ok(value) = API_VERSION.parse() {
+        // `/api/v2/…` said its own version already.
+        if !res.headers().contains_key(VERSION_HEADER)
+            && let Ok(value) = API_VERSION.parse()
+        {
             res.headers_mut().insert(VERSION_HEADER, value);
         }
     });

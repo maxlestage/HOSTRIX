@@ -31,6 +31,16 @@ code de secours. Envoyez ensuite `Authorization: Bearer <jeton>`. Pour des
 scripts, créez plutôt un jeton d'API : `POST /v1/tokens` avec
 `{"name":"ci","valid_for_days":90}`.
 
+## Versions
+
+L'API est servie deux fois, côte à côte : `/v1/…`, et `/api/v2/…`, qui répond
+à chaque route de v1 de la même façon (`/api/v2/apps` est `/v1/apps`), avec
+l'en-tête `hostrix-api-version: v2` ; son document est sur
+`GET /api/v2/openapi.json`. Quand v2 s'écartera de v1, elle aura ses propres
+routes ; d'ici là, un test vérifie que les deux répondent pareil. Une autre
+version (`/v3/…`, `/api/v3/…`) reçoit une 404 `unsupported_version` avec les
+versions servies (`supported`) ; `GET /v1/info` les donne aussi.
+
 ## Événements en direct
 
 `GET /v1/events` ouvre un WebSocket sur lequel chaque événement arrive quand il

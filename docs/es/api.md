@@ -31,6 +31,16 @@ de recuperación. Después envíe `Authorization: Bearer <token>`. Para scripts,
 cree mejor un token de API: `POST /v1/tokens` con
 `{"name":"ci","valid_for_days":90}`.
 
+## Versiones
+
+La API se sirve dos veces, una junto a otra: `/v1/…`, y `/api/v2/…`, que
+responde a cada ruta de v1 de la misma forma (`/api/v2/apps` es `/v1/apps`),
+con la cabecera `hostrix-api-version: v2`; su documento está en
+`GET /api/v2/openapi.json`. Cuando v2 se aparte de v1, tendrá rutas propias;
+hasta entonces, una prueba comprueba que ambas responden igual. Otra versión
+(`/v3/…`, `/api/v3/…`) recibe un 404 `unsupported_version` con las versiones
+servidas (`supported`); `GET /v1/info` también las da.
+
 ## Eventos en directo
 
 `GET /v1/events` abre un WebSocket por el que llega cada evento en cuanto ocurre
