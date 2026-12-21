@@ -152,24 +152,17 @@ nouveau hostrixd ne répond pas avec sa nouvelle version dans
 `health_timeout_secs`, la version précédente est remise. Avec
 `[updates] auto = true`, l'agent le fait toutes les `check_every_hours`.
 
-## Versions publiées
+## Versions
 
-Chaque version est une release GitHub, `vX.Y.Z`
-(https://github.com/maxlestage/HOSTRIX/releases) : `hostrix-linux-x86_64.tar.gz`,
-son `SHA256SUMS` et `VERSION`, et ses notes, aussi dans
-[`CHANGELOG.md`](../../CHANGELOG.md). `hostrixd --version` et
-`hostrix-agent --version` disent laquelle tourne. La CI publie une release
-quand la version de `Cargo.toml` est nouvelle, à partir des binaires construits
-et testés sur ce commit ; une version publiée n'est jamais remplacée.
+HOSTRIX est privé (`LICENSE`) : ses versions ne sont pas publiées.
+`hostrixd --version` et `hostrix-agent --version` disent laquelle tourne. La CI
+construit et teste l'archive de chaque version (`hostrix-linux-x86_64.tar.gz`,
+son `SHA256SUMS` et `VERSION`, ses notes dans `CHANGELOG.md`) et la garde comme
+artefact de son exécution. Elle ne la publie comme release du dépôt privé que
+si la variable du dépôt `PUBLISH_RELEASES` vaut `true`.
 
-Pour installer une version précise ou y rester, donnez à l'installateur ou à
-l'agent son dossier plutôt que la dernière :
-
-```sh
-HOSTRIX_URL=https://github.com/maxlestage/HOSTRIX/releases/download/v0.1.0 bash install.sh
-```
-
-et dans `hostrix.toml`, `[updates] url = "https://github.com/maxlestage/HOSTRIX/releases/download/v0.1.0"`.
+Pour installer une archive précise, donnez-la à l'installateur (`HOSTRIX_ARCHIVE=/chemin/hostrix-linux-x86_64.tar.gz`) ;
+pour mettre à jour depuis un dossier à vous, `[updates] url = "file:///srv/hostrix-releases"`.
 
 ## Dépannage
 

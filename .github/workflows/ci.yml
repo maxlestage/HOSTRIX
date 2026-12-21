@@ -2,7 +2,9 @@
 # written in Rythme with Facile, published on GitHub Pages). Everything can be
 # driven from a phone.
 #
-# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, then the
+# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (the
+#   architecture too: the layers of docs/architecture/crates.md respected, no
+#   cycle between the crates; apps/hostrixd/tests/crates.rs), then the
 #   release binaries (hostrixd, hostrix-agent) for Linux x86_64, and the
 #   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh), then
 #   the archive of scripts/package.sh, installed by scripts/install.sh in
@@ -20,11 +22,12 @@
 #   workflow, so when the site changed the merge then starts this workflow on
 #   master (workflow_dispatch), which publishes it;
 # - pages: master is published on GitHub Pages (actions/deploy-pages);
-# - release: once merged into master, a version not yet published (the version
-#   of Cargo.toml) becomes the GitHub release vX.Y.Z: the archive built by the
-#   rust job of this run, its SHA256SUMS and VERSION, the notes of CHANGELOG.md
-#   (scripts/publish-release.sh). What scripts/install.sh and
-#   `hostrix-agent --update` download.
+# - release: off. HOSTRIX is private (LICENSE) and is not distributed. Only
+#   when the repository variable PUBLISH_RELEASES is "true": once merged into
+#   master, a version not yet published (the version of Cargo.toml) becomes
+#   the GitHub release vX.Y.Z of this repository: the archive built by the
+#   rust job of this run, its SHA256SUMS and VERSION, the notes of
+#   CHANGELOG.md (scripts/publish-release.sh).
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
 # "GitHub Actions". The site is then at https://OWNER.github.io/REPO/.
@@ -285,10 +288,10 @@ jobs:
   release:
     name: Publish the release (a new version only)
     needs: [rust, dependencies, fuzz, test, merge]
-    # Once merged into master (a branch), or on master itself; never for a
-    # pull request.
+    # Only when asked (PUBLISH_RELEASES): HOSTRIX is private. Then once merged
+    # into master (a branch), or on master itself; never for a pull request.
     if: >-
-      always() && needs.rust.result == 'success' &&
+      always() && vars.PUBLISH_RELEASES == 'true' && needs.rust.result == 'success' &&
       needs.dependencies.result == 'success' && needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped') &&
       ((github.event_name == 'push' && github.ref_name != 'master' && needs.merge.result == 'success') ||

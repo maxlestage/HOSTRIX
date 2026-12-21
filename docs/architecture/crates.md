@@ -9,8 +9,10 @@ with `UPDATE_CRATES_DOC=1 cargo test -p hostrixd --test crates`.
 
 ## Layers
 
-Each crate sits in one layer. A layer may use the layers above it in this
-table, and its own; 21.2 turns this rule into a test of the CI.
+Each crate sits in one layer. A crate may use the layers above it in this
+table, and its own; its tests may reach any layer. No dependency of any kind,
+tests included, may form a cycle. `apps/hostrixd/tests/crates.rs` checks both
+on every run, in the CI too.
 
 | Layer | Crates |
 | --- | --- |
