@@ -353,10 +353,17 @@ mod plan {
 
     #[test]
     fn hostrix_plans_its_own_deployment() {
+        // Its hostrix.toml: the site in site/, not the Rust workspace
+        // around it.
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let plan = plan_for(&repo).unwrap();
-        assert_eq!(plan.run.as_deref(), Some("./target/release/hostrixd"));
-        assert_eq!(plan.root, ".");
+        assert_eq!(plan.root, "site");
+        assert_eq!(plan.stack, Stack::Rythme);
+        assert_eq!(plan.mode, ExecutionMode::Native);
+        assert_eq!(plan.build.as_deref(), Some("facile check"));
+        assert_eq!(plan.run.as_deref(), Some("facile serve"));
+        assert_eq!(plan.run_limits.memory_mib, Some(256));
+        assert_eq!(plan.deploy_branch.as_deref(), Some("master"));
     }
 }
 

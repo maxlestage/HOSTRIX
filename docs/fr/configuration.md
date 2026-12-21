@@ -64,6 +64,13 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | `auto_rollback` | `true` | Une version qui plante en boucle une fois en ligne (5 plantages en 5 minutes) est remplacée par la dernière version passée en ligne |
 | `min_free_disk_mib` | `1024` | Le disque libre gardé pour construire ; en dessous, un déploiement est refusé avant toute construction |
 
+## `[runtimes]`
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `install` | `true` | HOSTRIX installe les versions d'environnement d'exécution qui manquent au serveur (Node.js, Go, Rythme, Facile), sommes de contrôle vérifiées, dans `data_dir/runtimes` ; `false` : seulement celles du serveur |
+| `rythme_facile_url` | `https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev` | Où Rythme et Facile sont publiés (`https://`) |
+
 ## `[domains]`
 
 | Clé | Par défaut | Sens |

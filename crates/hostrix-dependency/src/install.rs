@@ -11,7 +11,10 @@
 //!   marker holding the checksum: a crash never leaves a half installed
 //!   runtime that would be taken for a whole one;
 //! - an installed version is reused; two builds asking for the same one
-//!   at once download it once.
+//!   at once download it once;
+//! - a runtime published without an index ([`BucketReleases`]: Rythme,
+//!   Facile) is taken from its newest release, or the version asked, and its
+//!   version read from its program once unpacked.
 
 use std::collections::HashMap;
 use std::io::Read as _;
@@ -96,6 +99,97 @@ pub trait Fetch: Send + Sync + std::fmt::Debug {
 pub trait ReleaseSource: Send + Sync + std::fmt::Debug {
     /// The releases of `runtime` for `platform`.
     async fn releases(&self, fetch: &dyn Fetch, platform: Platform) -> HostrixResult<Vec<Release>>;
+
+    /// For a source without an index: where its newest release is (or
+    /// `version`), for `platform`. `None`: [`ReleaseSource::releases`] lists
+    /// them.
+    fn unlisted(&self, platform: Platform, version: Option<&Version>) -> Option<Unlisted> {
+        let _ = (platform, version);
+        None
+    }
+}
+
+/// A release found without an index: its archive holds its programs at its
+/// root, and its version is what its program says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlisted {
+    /// Where its archive (`.tar.gz`) is.
+    pub url: String,
+    /// Where its `SHA256SUMS` is.
+    pub checksums_url: String,
+    /// The program that says the version (`rythme`).
+    pub program: String,
+    /// Its arguments for that (`--version`).
+    pub version_args: Vec<String>,
+}
+
+/// The releases of a runtime kept in a bucket without an index, as Rythme
+/// and Facile publish theirs: `<base>/latest/<name>-<os>-<arch>.tar.gz` and
+/// `<base>/v<version>/…`, each folder with its `SHA256SUMS`, each archive
+/// holding the program alone.
+#[derive(Debug, Clone)]
+pub struct BucketReleases {
+    /// The folder of the releases (`https://…/releases`).
+    pub base: String,
+    /// The name of the archives and of the program (`rythme`).
+    pub name: String,
+    /// The arguments that make the program say its version.
+    pub version_args: Vec<String>,
+}
+
+/// Where Rythme and Facile are published.
+pub const RYTHME_FACILE_BUCKET: &str = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev";
+
+impl BucketReleases {
+    /// Rythme, from `bucket` (`…/releases/`).
+    pub fn rythme(bucket: &str) -> Self {
+        BucketReleases {
+            base: format!("{}/releases", bucket.trim_end_matches('/')),
+            name: "rythme".to_owned(),
+            version_args: vec!["--version".to_owned()],
+        }
+    }
+
+    /// Facile, from `bucket` (`…/facile/`).
+    pub fn facile(bucket: &str) -> Self {
+        BucketReleases {
+            base: format!("{}/facile", bucket.trim_end_matches('/')),
+            name: "facile".to_owned(),
+            version_args: vec!["version".to_owned()],
+        }
+    }
+}
+
+#[async_trait]
+impl ReleaseSource for BucketReleases {
+    async fn releases(
+        &self,
+        _fetch: &dyn Fetch,
+        _platform: Platform,
+    ) -> HostrixResult<Vec<Release>> {
+        Ok(Vec::new())
+    }
+
+    fn unlisted(&self, platform: Platform, version: Option<&Version>) -> Option<Unlisted> {
+        let os = if platform.os == "darwin" {
+            "macos"
+        } else {
+            platform.os
+        };
+        let arch = if platform.arch == "x64" {
+            "x86_64"
+        } else {
+            platform.arch
+        };
+        let folder = version.map_or_else(|| "latest".to_owned(), |v| format!("v{v}"));
+        let base = format!("{}/{folder}", self.base);
+        Some(Unlisted {
+            url: format!("{base}/{}-{os}-{arch}.tar.gz", self.name),
+            checksums_url: format!("{base}/SHA256SUMS"),
+            program: self.name.clone(),
+            version_args: self.version_args.clone(),
+        })
+    }
 }
 
 /// A runtime ready to use.
@@ -144,6 +238,16 @@ fn sha256_of(path: &Path) -> HostrixResult<String> {
 /// Extracts the `.tar.gz` at `archive` into `dest`, dropping the top
 /// folder of every path.
 pub fn extract(archive: &Path, dest: &Path) -> HostrixResult<()> {
+    unpack(archive, dest, true)
+}
+
+/// Extracts `archive` into `dest` as it is, its top entries included (an
+/// archive holding programs alone), with the checks of [`extract`].
+pub fn extract_whole(archive: &Path, dest: &Path) -> HostrixResult<()> {
+    unpack(archive, dest, false)
+}
+
+fn unpack(archive: &Path, dest: &Path, strip: bool) -> HostrixResult<()> {
     let file = std::fs::File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
     tar.set_preserve_permissions(true);
@@ -152,15 +256,21 @@ pub fn extract(archive: &Path, dest: &Path) -> HostrixResult<()> {
         let mut entry = entry?;
         let path = entry.path()?.into_owned();
         let mut parts = path.components();
+        let mut whole = parts.clone();
         match parts.next() {
             Some(Component::Normal(_)) => {}
             Some(Component::CurDir) => {
                 // `./node-v22/bin/node`: drop the `.` and the folder.
+                whole = parts.clone();
                 parts.next();
             }
             _ => return Err(refused(&format!("{} is not relative", path.display()))),
         }
-        let inner: PathBuf = parts.as_path().to_path_buf();
+        let inner: PathBuf = if strip {
+            parts.as_path().to_path_buf()
+        } else {
+            whole.as_path().to_path_buf()
+        };
         if inner.as_os_str().is_empty() {
             continue;
         }
@@ -222,6 +332,11 @@ impl Installer {
         self
     }
 
+    /// Where the runtimes are installed.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Whether this installer knows where to find `runtime`.
     pub fn installs(&self, runtime: Runtime) -> bool {
         self.sources.contains_key(&runtime)
@@ -270,6 +385,11 @@ impl Installer {
         let source = self.sources.get(&runtime).ok_or_else(|| {
             HostrixError::NotImplemented(format!("HOSTRIX does not install {runtime} yet"))
         })?;
+        if source.unlisted(self.platform, None).is_some() {
+            return self
+                .install_unlisted(request, source.as_ref(), &local)
+                .await;
+        }
         let releases = match source.releases(self.fetch.as_ref(), self.platform).await {
             Ok(releases) => releases,
             Err(error) => {
@@ -315,30 +435,54 @@ impl Installer {
                 let url = release.checksums_url.as_deref().ok_or_else(|| {
                     HostrixError::invalid(format!("{} has no published checksum", release.url))
                 })?;
-                let sums = self.fetch.text(url).await?;
-                sums.lines()
-                    .find_map(|line| {
-                        let (sum, name) = line.split_once(char::is_whitespace)?;
-                        (name.trim().trim_start_matches('*') == release.file_name())
-                            .then(|| sum.to_ascii_lowercase())
-                    })
-                    .ok_or_else(|| {
-                        HostrixError::invalid(format!("{} is not in {url}", release.file_name()))
-                    })?
+                self.published_sum(url, release.file_name()).await?
             }
         };
+        let staging = self
+            .unpacked(
+                runtime,
+                &release.version.to_string(),
+                &release.url,
+                expected,
+                true,
+            )
+            .await?;
+        self.settle(runtime, &release.version, &staging).await
+    }
+
+    /// The SHA-256 of `file` in the list of checksums at `url`.
+    async fn published_sum(&self, url: &str, file: &str) -> HostrixResult<String> {
+        let sums = self.fetch.text(url).await?;
+        sums.lines()
+            .find_map(|line| {
+                let (sum, name) = line.split_once(char::is_whitespace)?;
+                (name.trim().trim_start_matches('*') == file).then(|| sum.to_ascii_lowercase())
+            })
+            .ok_or_else(|| HostrixError::invalid(format!("{file} is not in {url}")))
+    }
+
+    /// Downloads `url` next to the installations of `runtime`, compares its
+    /// SHA-256 with `expected`, and unpacks it into a staging directory
+    /// marked complete (its top folder dropped when `strip`): where it is.
+    async fn unpacked(
+        &self,
+        runtime: Runtime,
+        label: &str,
+        url: &str,
+        expected: String,
+        strip: bool,
+    ) -> HostrixResult<PathBuf> {
         let parent = self.root.join(runtime.name());
         tokio::fs::create_dir_all(&parent).await?;
-        let version = release.version.to_string();
-        let archive = parent.join(format!(".{version}.download"));
-        let staging = parent.join(format!(".{version}.partial"));
+        let archive = parent.join(format!(".{label}.download"));
+        let staging = parent.join(format!(".{label}.partial"));
         let cleanup = || async {
             let _ = tokio::fs::remove_file(&archive).await;
             let _ = tokio::fs::remove_dir_all(&staging).await;
         };
         cleanup().await;
 
-        if let Err(error) = self.fetch.download(&release.url, &archive).await {
+        if let Err(error) = self.fetch.download(url, &archive).await {
             cleanup().await;
             return Err(error);
         }
@@ -350,28 +494,126 @@ impl Installer {
                     "the checksum of the download does not match: expected {expected}, got {actual}"
                 )));
             }
-            std::fs::create_dir_all(&staging_path)?;
-            extract(&archive_path, &staging_path)?;
+            if strip {
+                std::fs::create_dir_all(&staging_path)?;
+                extract(&archive_path, &staging_path)?;
+            } else {
+                // The programs alone: into bin/.
+                std::fs::create_dir_all(staging_path.join("bin"))?;
+                extract_whole(&archive_path, &staging_path.join("bin"))?;
+            }
             std::fs::write(staging_path.join(COMPLETE), &actual)?;
             Ok(actual)
         })
         .await
-        .map_err(|e| HostrixError::other(format!("the installation failed: {e}")))?;
-        if let Err(error) = checked {
-            cleanup().await;
-            return Err(error);
-        }
-        let home = self.home(runtime, &release.version);
-        let _ = tokio::fs::remove_dir_all(&home).await;
-        tokio::fs::rename(&staging, &home).await?;
+        .map_err(|e| HostrixError::other(format!("the installation failed: {e}")));
         let _ = tokio::fs::remove_file(&archive).await;
-        tracing::info!(%runtime, version = %release.version, "runtime installed");
+        match checked {
+            Ok(Ok(_)) => Ok(staging),
+            Ok(Err(error)) | Err(error) => {
+                cleanup().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Renames `staging` into the place of `runtime` `version`.
+    async fn settle(
+        &self,
+        runtime: Runtime,
+        version: &Version,
+        staging: &Path,
+    ) -> HostrixResult<Installed> {
+        let home = self.home(runtime, version);
+        let _ = tokio::fs::remove_dir_all(&home).await;
+        tokio::fs::rename(staging, &home).await?;
+        tracing::info!(%runtime, %version, "runtime installed");
         Ok(Installed {
             runtime,
-            version: release.version.clone(),
+            version: version.clone(),
             bin: home.join("bin"),
             home,
         })
+    }
+
+    /// A runtime whose source has no index: an installed version that fits
+    /// is used as it is (a newer one comes when it is asked for); otherwise
+    /// the version asked, or else the newest, is downloaded, and its version
+    /// read from its program.
+    async fn install_unlisted(
+        &self,
+        request: &RuntimeRequest,
+        source: &dyn ReleaseSource,
+        local: &[Version],
+    ) -> HostrixResult<Installed> {
+        let runtime = request.runtime;
+        if let Some(found) = request
+            .resolve(local)
+            .and_then(|version| self.ready(runtime, version))
+        {
+            return Ok(found);
+        }
+        // A whole version (`2.2.0`) has its folder; `2.2` is the newest, if it fits.
+        let exact = request
+            .requirement
+            .to_string()
+            .parse::<Version>()
+            .ok()
+            .filter(|v| v.patch.is_some());
+        let unlisted = source
+            .unlisted(self.platform, exact.as_ref())
+            .ok_or_else(|| HostrixError::other(format!("{runtime} has no release")))?;
+        let label = exact
+            .as_ref()
+            .map_or_else(|| "latest".to_owned(), Version::to_string);
+        let lock = {
+            let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+            Arc::clone(locks.entry((runtime, label.clone())).or_default())
+        };
+        let _guard = lock.lock().await;
+        // Installed meanwhile by another build.
+        if let Some(found) = request
+            .resolve(&self.installed(runtime))
+            .and_then(|version| self.ready(runtime, version))
+        {
+            return Ok(found);
+        }
+        let file = unlisted.url.rsplit('/').next().unwrap_or(&unlisted.url);
+        let expected = self.published_sum(&unlisted.checksums_url, file).await?;
+        let staging = self
+            .unpacked(runtime, &label, &unlisted.url, expected, false)
+            .await?;
+        let program = staging.join("bin").join(&unlisted.program);
+        let args: Vec<&str> = unlisted.version_args.iter().map(String::as_str).collect();
+        let said = crate::choice::output_of(&program.display().to_string(), &args).await;
+        let version = said.as_deref().and_then(crate::choice::version_in);
+        let fits = version
+            .as_ref()
+            .is_some_and(|v| request.resolve(std::slice::from_ref(v)).is_some());
+        let Some(version) = version.clone().filter(|_| fits) else {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+            return Err(match version {
+                None => HostrixError::invalid(format!(
+                    "{} does not say its version ({} {})",
+                    unlisted.url,
+                    unlisted.program,
+                    unlisted.version_args.join(" ")
+                )),
+                Some(version) => HostrixError::not_found(
+                    "runtime version",
+                    format!(
+                        "{runtime} {} ({}): the newest is {version}",
+                        request.requirement, request.source
+                    ),
+                ),
+            });
+        };
+        if let Some(found) = self.ready(runtime, &version) {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+            return Ok(found);
+        }
+        self.settle(runtime, &version, &staging).await
     }
 }
 

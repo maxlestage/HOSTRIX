@@ -64,6 +64,13 @@ auto_rollback = true
 # saying what is missing.
 min_free_disk_mib = 1024
 
+[runtimes]
+# The runtime versions the server lacks (Node.js, Go, Rythme, Facile) are
+# installed by HOSTRIX, checksums verified, in data_dir/runtimes; false: only
+# those of the server.
+install = true
+rythme_facile_url = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev"
+
 [domains]
 # Each application gets <name>.<base> (its wildcard *.<base> pointing to the
 # server), routed and given a certificate once live.

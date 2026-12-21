@@ -303,6 +303,7 @@ fn the_jail_binds_hides_and_cuts() {
         .unwrap()
         .hiding("/var/lib/hostrix")
         .hiding("/etc/hostrix")
+        .reading("/var/lib/hostrix/runtimes")
         .writing("/var/lib/hostrix/builds/dependencies/tools");
     let dir = Path::new("/var/lib/hostrix/builds/b1/project");
     let args = jail.args(dir).join(" ");
@@ -312,7 +313,7 @@ fn the_jail_binds_hides_and_cuts() {
         "--cap-drop ALL",
         "--ro-bind / /",
         "--unshare-net",
-        "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --chdir /var/lib/hostrix/builds/b1/project",
+        "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --ro-bind-try /var/lib/hostrix/runtimes /var/lib/hostrix/runtimes --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --chdir /var/lib/hostrix/builds/b1/project",
     ] {
         assert!(args.contains(wanted), "{wanted}: {args}");
     }
@@ -383,9 +384,13 @@ async fn a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix() {
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::create_dir_all(data.join("secrets")).unwrap();
     std::fs::write(data.join("secrets/master.key"), "the keys of everything").unwrap();
+    let runtimes = data.join("runtimes");
+    std::fs::create_dir_all(&runtimes).unwrap();
+    std::fs::write(runtimes.join("rythme"), "installed").unwrap();
     let jail = Jail::new(bwrap, Network::None)
         .unwrap()
         .hiding(&data)
+        .reading(&runtimes)
         .writing(&cache);
     let secret = data.join("secrets/master.key").display().to_string();
     let script = format!(
@@ -395,6 +400,8 @@ echo cached > {cache}/npm.txt
 echo $GREETING
 if cat {secret} 2>/dev/null; then echo SECRET-$((40+2)); fi
 if touch /etc/hostrix-was-here 2>/dev/null; then echo SYSTEM-$((40+2)); fi
+echo runtime=$(cat {runtimes}/rythme)
+if touch {runtimes}/changed 2>/dev/null; then echo RUNTIME-$((40+2)); fi
 echo tmp > /tmp/x && cat /tmp/x
 echo interfaces=$(grep -c : /proc/net/dev)
 echo processes=$(ls /proc | grep -c '^[0-9]')
@@ -402,7 +409,8 @@ grep -E '^(Seccomp|NoNewPrivs|CapEff):' /proc/self/status | tr -s '\\t ' ' '
 if unshare -r true 2>/dev/null; then echo NAMESPACE-$((40+2)); fi
 if mount -t tmpfs none /tmp 2>/dev/null; then echo MOUNTED-$((40+2)); fi
 echo uid=$(id -u)",
-        cache = cache.display()
+        cache = cache.display(),
+        runtimes = runtimes.display()
     );
     let (report, lines) = jailed(
         Jailer::new(Some(jail)),
@@ -430,10 +438,17 @@ echo uid=$(id -u)",
         "Seccomp: 2",
         "NoNewPrivs: 1",
         "CapEff: 0000000000000000",
+        "runtime=installed",
     ] {
         assert!(text.contains(wanted), "{wanted}:\n{text}");
     }
-    for unwanted in ["SECRET-42", "SYSTEM-42", "NAMESPACE-42", "MOUNTED-42"] {
+    for unwanted in [
+        "SECRET-42",
+        "SYSTEM-42",
+        "NAMESPACE-42",
+        "MOUNTED-42",
+        "RUNTIME-42",
+    ] {
         assert!(!text.contains(unwanted), "{unwanted}:\n{text}");
     }
     let processes: usize = text

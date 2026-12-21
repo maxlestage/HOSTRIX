@@ -419,7 +419,15 @@ fn own_pin(dir: &Path, runtime: Runtime) -> HostrixResult<Option<(String, String
                     .map(str::to_owned)
             })
             .map(|v| (v, "global.json".to_owned())),
-        Runtime::Deno | Runtime::Rythme | Runtime::Facile => None,
+        Runtime::Rythme => read(dir, ".rythme-version")?
+            .as_deref()
+            .and_then(first_line)
+            .map(|v| (v, ".rythme-version".to_owned())),
+        Runtime::Facile => read(dir, ".facile-version")?
+            .as_deref()
+            .and_then(first_line)
+            .map(|v| (v, ".facile-version".to_owned())),
+        Runtime::Deno => None,
     };
     Ok(found)
 }

@@ -504,6 +504,9 @@ impl Deployer {
         )?
         .redacting(secrets.values().cloned());
         let native = selection.mode == ExecutionMode::Native;
+        // The runtimes HOSTRIX installs, first in the PATH of the build and
+        // of the instances.
+        let mut runtime_bins: Vec<String> = Vec::new();
 
         // 6. Install the runtimes.
         t.begin().await?;
@@ -511,13 +514,28 @@ impl Deployer {
         // The build sees the secrets (a private registry token…); the log
         // hides them.
         env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
+        // What the server lacks and HOSTRIX can install; the rest is the
+        // server's.
+        let to_install: Vec<&hostrix_dependency::RuntimeRequest> = requests
+            .iter()
+            .filter(|r| {
+                !capabilities
+                    .runtimes
+                    .get(&r.runtime)
+                    .is_some_and(|version| r.requirement.matches(version))
+            })
+            .filter(|r| installer.as_ref().is_some_and(|i| i.installs(r.runtime)))
+            .collect();
         match (&self.toolbox.installer, native) {
             (_, false) => t.skip("the image brings its runtime"),
             (None, true) => t.skip("the runtimes of the server are used"),
             (Some(_), true) if requests.is_empty() => t.skip("no runtime needed"),
+            (Some(_), true) if to_install.is_empty() => {
+                t.skip("the runtimes of the server are used")
+            }
             (Some(installer), true) => {
                 let mut bins = Vec::new();
-                for request in &requests {
+                for request in to_install {
                     let installed = installer.install(request).await?;
                     log.line(&format!(
                         "{} {} ready",
@@ -525,6 +543,7 @@ impl Deployer {
                     ));
                     bins.push(installed.bin.display().to_string());
                 }
+                runtime_bins.clone_from(&bins);
                 bins.push(
                     env.get("PATH")
                         .cloned()
@@ -702,7 +721,7 @@ impl Deployer {
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
-        let frozen = ReleaseConfig::freeze(
+        let mut frozen = ReleaseConfig::freeze(
             &plan,
             built.artifact,
             ReleaseOrigin {
@@ -713,6 +732,16 @@ impl Deployer {
             },
             secrets.keys().cloned().collect(),
         );
+        if !runtime_bins.is_empty() {
+            let rest = frozen
+                .env
+                .get("PATH")
+                .cloned()
+                .unwrap_or_else(|| hostrix_build::command::DEFAULT_PATH.to_owned());
+            frozen
+                .env
+                .insert("PATH".into(), format!("{}:{rest}", runtime_bins.join(":")));
+        }
         let release = self
             .stores
             .releases()
@@ -1139,7 +1168,17 @@ impl Deployer {
     /// its image.
     async fn still_built(&self, app: AppId, frozen: &ReleaseConfig) -> bool {
         match frozen.mode {
-            ExecutionMode::Native => self.artifacts.get(app, frozen.artifact.build).await.is_ok(),
+            ExecutionMode::Native => {
+                // The runtimes it was built with must be here too.
+                let runtimes = self.toolbox.installer.as_ref().map(|i| i.root());
+                let installed = frozen.env.get("PATH").is_none_or(|path| {
+                    path.split(':')
+                        .map(std::path::Path::new)
+                        .filter(|dir| runtimes.is_some_and(|root| dir.starts_with(root)))
+                        .all(std::path::Path::is_dir)
+                });
+                installed && self.artifacts.get(app, frozen.artifact.build).await.is_ok()
+            }
             ExecutionMode::Container => match &self.engine {
                 Some(engine) => engine
                     .has_image(&frozen.artifact.location)

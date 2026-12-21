@@ -1760,3 +1760,131 @@ async fn a_deployment_the_server_cannot_take_is_refused_before_the_build() {
     assert_eq!((failed.status, failed.step), (RunStatus::Failed, 5));
     assert!(world.instances.of_app(world.app).is_empty());
 }
+
+/// Serves the files of a folder as downloads.
+#[derive(Debug)]
+struct LocalFiles(std::path::PathBuf);
+
+#[async_trait::async_trait]
+impl hostrix_dependency::install::Fetch for LocalFiles {
+    async fn text(&self, url: &str) -> HostrixResult<String> {
+        Ok(std::fs::read_to_string(
+            self.0.join(url.rsplit('/').next().unwrap()),
+        )?)
+    }
+
+    async fn download(&self, url: &str, dest: &std::path::Path) -> HostrixResult<()> {
+        std::fs::copy(self.0.join(url.rsplit('/').next().unwrap()), dest)?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_runtime_hostrix_installs_serves_the_build_and_the_instances() {
+    use hostrix_dependency::install::{FixedReleases, Installer, Release};
+    // The server has no Python: HOSTRIX installs one, a python3 that says
+    // it is the one installed, then runs the real one.
+    let system = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .map(|dir| std::path::Path::new(dir).join("python3"))
+        .find(|p| p.is_file())
+        .expect("python3");
+    let downloads = tempfile::tempdir().unwrap();
+    let top = downloads.path().join("python-3.13.0/bin");
+    std::fs::create_dir_all(&top).unwrap();
+    std::fs::write(
+        top.join("python3"),
+        format!(
+            "#!/bin/sh\necho \"$0\" > installed-python\nexec {} \"$@\"\n",
+            system.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        top.join("python3"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let packed = std::process::Command::new("tar")
+        .args(["-czf", "python.tar.gz", "python-3.13.0"])
+        .current_dir(downloads.path())
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let sum = std::process::Command::new("sha256sum")
+        .arg("python.tar.gz")
+        .current_dir(downloads.path())
+        .output()
+        .unwrap();
+    let sum = String::from_utf8(sum.stdout).unwrap()[..64].to_owned();
+    let runtimes = downloads.path().join("runtimes");
+    let installer = Installer::new(&runtimes, Arc::new(LocalFiles(downloads.path().into())))
+        .with_source(
+            hostrix_dependency::Runtime::Python,
+            Arc::new(FixedReleases(vec![Release {
+                version: hostrix_dependency::Version::new(3, 13, 0),
+                url: "https://example.com/python.tar.gz".into(),
+                sha256: Some(sum),
+                checksums_url: None,
+            }])),
+        );
+    let world = world_with(|deployer| {
+        deployer.toolbox.installer = Some(installer);
+        deployer.probe = Arc::new(hostrix_dependency::choice::FixedProbe(
+            hostrix_dependency::Capabilities {
+                runtimes: Default::default(),
+                ..python_server()
+            },
+        ));
+    })
+    .await;
+    let commit = world.origin.commits.last().unwrap().clone();
+    let deployed = world
+        .deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+
+    // The release keeps it first in its PATH; the instance ran it.
+    let release = world.stores.releases().get(deployed.release).await.unwrap();
+    let frozen = ReleaseConfig::parse(&release.config).unwrap();
+    let bin = runtimes.join("python/3.13.0/bin");
+    assert!(
+        frozen.env["PATH"].starts_with(&format!("{}:", bin.display())),
+        "{}",
+        frozen.env["PATH"]
+    );
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    let said = get(running[0].port, "/installed-python").await;
+    assert!(
+        said.contains(&bin.join("python3").display().to_string()),
+        "{said}"
+    );
+
+    // Its runtime gone (a new server), the release counts as not built.
+    assert!(world.deployer.still_built(world.app, &frozen).await);
+    std::fs::remove_dir_all(runtimes.join("python")).unwrap();
+    assert!(!world.deployer.still_built(world.app, &frozen).await);
+}
+
+#[tokio::test]
+async fn a_runtime_the_server_has_is_not_installed_again() {
+    // An installer that knows no Python: the server's is used.
+    let dir = tempfile::tempdir().unwrap();
+    let installer = hostrix_dependency::install::Installer::new(
+        dir.path(),
+        Arc::new(LocalFiles(dir.path().into())),
+    );
+    let world = world_with(|deployer| deployer.toolbox.installer = Some(installer)).await;
+    let commit = world.origin.commits.last().unwrap().clone();
+    let deployed = world
+        .deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let release = world.stores.releases().get(deployed.release).await.unwrap();
+    let frozen = ReleaseConfig::parse(&release.config).unwrap();
+    assert!(!frozen.env.contains_key("PATH"), "{:?}", frozen.env);
+}

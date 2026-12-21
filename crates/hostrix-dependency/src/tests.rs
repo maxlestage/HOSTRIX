@@ -348,6 +348,27 @@ fn facile_applications_need_rythme_and_facile() {
         .map(|r| r.runtime)
         .collect();
     assert_eq!(runtimes, [Runtime::Rythme, Runtime::Facile]);
+
+    let pinned = project(&[
+        ("app.ry", ""),
+        (".facile-version", "0.6.0\n"),
+        (".rythme-version", "2.2\n"),
+    ]);
+    assert_eq!(
+        summary(pinned.path(), Stack::Rythme),
+        [
+            (
+                Runtime::Rythme,
+                "2.2".to_owned(),
+                ".rythme-version".to_owned()
+            ),
+            (
+                Runtime::Facile,
+                "0.6.0".to_owned(),
+                ".facile-version".to_owned()
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -650,6 +671,181 @@ mod install {
         assert_eq!(
             std::fs::read_to_string(go.home.join("VERSION")).unwrap(),
             "go1.25.3"
+        );
+    }
+
+    /// A `.tar.gz` holding one program at its root, which says `said`.
+    fn program(name: &str, said: &str) -> Vec<u8> {
+        let script = format!("#!/bin/sh\necho '{said}'\n");
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(script.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append_data(&mut header, name, script.as_bytes())
+            .unwrap();
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// A bucket of Rythme releases: `latest` (2.2.0) and `v2.1.0`.
+    fn rythme_bucket() -> Arc<FakeNet> {
+        let net = Arc::new(FakeNet::default());
+        for (folder, said) in [("latest", "rythme 2.2.0"), ("v2.1.0", "rythme 2.1.0")] {
+            let tarball = program("rythme", said);
+            let base = format!("https://bucket.example/releases/{folder}");
+            net.serve(
+                &format!("{base}/SHA256SUMS"),
+                format!(
+                    "{}  rythme-linux-x86_64.tar.gz\n{}  rythme-macos-arm64.tar.gz\n",
+                    sha256(&tarball),
+                    "0".repeat(64)
+                ),
+            );
+            net.serve(&format!("{base}/rythme-linux-x86_64.tar.gz"), tarball);
+        }
+        net
+    }
+
+    fn bucket_installer(dir: &Path, net: &Arc<FakeNet>) -> Installer {
+        Installer::new(dir, net.clone())
+            .for_platform(Platform::LINUX_X64)
+            .with_source(
+                Runtime::Rythme,
+                Arc::new(BucketReleases::rythme("https://bucket.example/")),
+            )
+    }
+
+    #[tokio::test]
+    async fn a_runtime_without_an_index_says_its_version_once_unpacked() {
+        let net = rythme_bucket();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = bucket_installer(dir.path(), &net);
+        let rythme = installer
+            .install(&request(Runtime::Rythme, ">=2"))
+            .await
+            .unwrap();
+        assert_eq!(rythme.version, Version::new(2, 2, 0));
+        assert_eq!(rythme.home, dir.path().join("rythme/2.2.0"));
+        let output = std::process::Command::new(rythme.bin.join("rythme"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "rythme 2.2.0\n");
+        assert_eq!(
+            installer.installed(Runtime::Rythme),
+            [Version::new(2, 2, 0)]
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("rythme"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers, ["2.2.0"], "nothing else left behind");
+
+        // Installed: used as it is, without the network.
+        net.offline.store(true, Ordering::SeqCst);
+        let again = installer
+            .install(&request(Runtime::Rythme, ">=2"))
+            .await
+            .unwrap();
+        assert_eq!(again.version, Version::new(2, 2, 0));
+        assert_eq!(net.downloads.load(Ordering::SeqCst), 1);
+
+        // A version asked for comes from its own folder.
+        net.offline.store(false, Ordering::SeqCst);
+        let older = installer
+            .install(&request(Runtime::Rythme, "2.1.0"))
+            .await
+            .unwrap();
+        assert_eq!(older.version, Version::new(2, 1, 0));
+        assert_eq!(
+            installer.installed(Runtime::Rythme),
+            [Version::new(2, 2, 0), Version::new(2, 1, 0)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_runtime_without_an_index_asked_by_its_minor_comes_from_the_newest() {
+        let net = rythme_bucket();
+        let dir = tempfile::tempdir().unwrap();
+        let rythme = bucket_installer(dir.path(), &net)
+            .install(&request(Runtime::Rythme, "2.2"))
+            .await
+            .unwrap();
+        assert_eq!(rythme.version, Version::new(2, 2, 0));
+    }
+
+    #[tokio::test]
+    async fn a_runtime_without_an_index_is_refused_when_it_does_not_fit() {
+        let net = rythme_bucket();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = bucket_installer(dir.path(), &net);
+        let error = installer
+            .install(&request(Runtime::Rythme, ">=3"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert!(error.to_string().contains("the newest is 2.2.0"), "{error}");
+        assert!(installer.installed(Runtime::Rythme).is_empty());
+
+        // An archive that is not the one published.
+        net.serve(
+            "https://bucket.example/releases/latest/rythme-linux-x86_64.tar.gz",
+            program("rythme", "rythme 6.6.6"),
+        );
+        let error = installer
+            .install(&request(Runtime::Rythme, ">=2"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("does not match"), "{error}");
+
+        // A program that does not say its version.
+        let mute = program("rythme", "hello");
+        net.serve(
+            "https://bucket.example/releases/latest/SHA256SUMS",
+            format!("{}  rythme-linux-x86_64.tar.gz\n", sha256(&mute)),
+        );
+        net.serve(
+            "https://bucket.example/releases/latest/rythme-linux-x86_64.tar.gz",
+            mute,
+        );
+        let error = installer
+            .install(&request(Runtime::Rythme, ">=2"))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("does not say its version"),
+            "{error}"
+        );
+        assert!(installer.installed(Runtime::Rythme).is_empty());
+        let leftovers = std::fs::read_dir(dir.path().join("rythme"))
+            .unwrap()
+            .count();
+        assert_eq!(leftovers, 0, "nothing left behind");
+    }
+
+    #[test]
+    fn bucket_releases_are_named_by_platform() {
+        let facile = BucketReleases::facile("https://bucket.example");
+        let mac = Platform {
+            os: "darwin",
+            arch: "arm64",
+        };
+        let latest = facile.unlisted(mac, None).unwrap();
+        assert_eq!(
+            latest.url,
+            "https://bucket.example/facile/latest/facile-macos-arm64.tar.gz"
+        );
+        assert_eq!(
+            latest.checksums_url,
+            "https://bucket.example/facile/latest/SHA256SUMS"
+        );
+        assert_eq!(latest.version_args, ["version"]);
+        let pinned = facile
+            .unlisted(Platform::LINUX_X64, Some(&Version::new(0, 6, 0)))
+            .unwrap();
+        assert_eq!(
+            pinned.url,
+            "https://bucket.example/facile/v0.6.0/facile-linux-x86_64.tar.gz"
         );
     }
 

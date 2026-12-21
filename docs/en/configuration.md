@@ -64,6 +64,13 @@ file works. The commented example is
 | `auto_rollback` | `true` | A release crashing in a loop once live (5 crashes in 5 minutes) is replaced by the last release that went live |
 | `min_free_disk_mib` | `1024` | The free disk kept to build; below it, a deployment is refused before anything is built |
 
+## `[runtimes]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `install` | `true` | HOSTRIX installs the runtime versions the server lacks (Node.js, Go, Rythme, Facile), checksums verified, in `data_dir/runtimes`; `false`: only those of the server |
+| `rythme_facile_url` | `https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev` | Where Rythme and Facile are published (`https://`) |
+
 ## `[domains]`
 
 | Key | Default | Meaning |

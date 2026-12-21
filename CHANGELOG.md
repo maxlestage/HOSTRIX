@@ -12,6 +12,17 @@ the dashboard, the example configuration, the systemd units), its `SHA256SUMS`
 and `VERSION`: what `scripts/install.sh` installs and `hostrix-agent --update`
 reads.
 
+## Unreleased
+
+- HOSTRIX hosts its own site: the `hostrix.toml` at the root of its
+  repository deploys `site/` (Rythme served by Facile).
+- hostrixd now installs the runtimes a server lacks (`[runtimes]`): Node.js
+  and Go, and Rythme and Facile too, checksums verified, readable in the
+  build sandbox, first in the `PATH` of the instances; `.facile-version` and
+  `.rythme-version` pin them. A runtime the server has is not installed again.
+- Fixed: on a new server, the first build in the sandbox failed (a folder of
+  the caches not made yet).
+
 ## 0.1.0 — 2026-12-21
 
 The first published version: the whole journey of an application, from a

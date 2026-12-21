@@ -34,6 +34,17 @@ limits) or in a Docker container (`HOSTRIX_DOCKER=1` at installation). The
 detection chooses; `[app] mode` in the manifest or `POST /v1/apps/:id/mode`
 decides.
 
+## Runtimes
+
+A native application runs with the runtime versions it asks for
+(`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
+`.rythme-version`…). The server's own are used when they fit; otherwise
+HOSTRIX installs Node.js, Go, Rythme and Facile itself, from where they are
+published, the SHA-256 checked before anything is unpacked, in
+`data_dir/runtimes`, then reused. A release keeps them first in its `PATH`;
+restored on a new server, it is built again. Another runtime missing: a
+container ([`[runtimes]`](configuration.md#runtimes)).
+
 ## `hostrix.toml` of a repository
 
 Optional, at the root of the repository, to say what detection cannot guess.
@@ -116,3 +127,16 @@ What an application in a container declares in `[run] volumes` is kept across it
 `data_dir`, within `storage.volume_quota_mib`. `GET /v1/apps/:id/volumes` lists
 them; `DELETE /v1/apps/:id/volumes/:name` removes one (and what it holds), and
 is kept to the roles allowed to delete applications.
+
+## HOSTRIX's own site
+
+HOSTRIX hosts its own site: the `hostrix.toml` at the root of its repository
+points at `site/` (Rythme served by Facile). On a server, create the
+application from `maxlestage/HOSTRIX`, branch `master`, and give it its domain:
+
+```sh
+curl -X POST https://hostrix.example.com/v1/apps -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"name":"hostrix","repository":"maxlestage/HOSTRIX","branch":"master"}'
+```
+
+Each push to `master` then deploys it, Rythme and Facile installed by HOSTRIX.
