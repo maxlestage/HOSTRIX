@@ -333,7 +333,7 @@ impl NodeAgent {
 
 /// A task stopped when its guard goes, however `run` ends (an error, or
 /// the agent itself stopped): the connection is never left half open.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
+pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {

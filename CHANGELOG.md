@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The Control Plane sends its commands to a node through the connection the
+  node opened (`Registry::command`, answered or timed out); a cluster
+  simulated on one machine (three `hostrix-node` programs) is tested: spread,
+  one killed and lost, the others untouched, back and held out, reintegrated.
 - A node goes on without the Control Plane: the instances it was told to
   keep are journaled on its disk and started again if it restarts alone; its
   events are queued (append-only, bounded, losses said); connected again it
