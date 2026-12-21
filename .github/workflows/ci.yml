@@ -93,6 +93,7 @@ jobs:
           NFT_REQUIRED: "1"
           FAILURES_REQUIRED: "1"
           BWRAP_REQUIRED: "1"
+          HOME_SITE_REQUIRED: "1"
       - name: Build limits, in a cgroup delegated by systemd as in production
         run: |
           sudo systemd-run --wait --pipe --collect --quiet -p Delegate=yes \

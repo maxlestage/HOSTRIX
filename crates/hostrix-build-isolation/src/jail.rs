@@ -170,13 +170,14 @@ pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
     Ok(None)
 }
 
-/// The jail of builds: bubblewrap, the network allowed, what is hidden and
-/// what may be written.
+/// The jail of builds: bubblewrap, the network allowed, what is hidden, what
+/// may still be read inside it, and what may be written.
 #[derive(Debug, Clone)]
 pub struct Jail {
     bwrap: PathBuf,
     network: Network,
     hidden: Vec<PathBuf>,
+    readable: Vec<PathBuf>,
     writable: Vec<PathBuf>,
     filter: Option<Arc<Vec<u8>>>,
 }
@@ -188,6 +189,7 @@ impl Jail {
             bwrap: bwrap.into(),
             network,
             hidden: Vec::new(),
+            readable: Vec::new(),
             writable: Vec::new(),
             filter: seccomp_filter()?.map(Arc::new),
         })
@@ -208,6 +210,13 @@ impl Jail {
     /// HOSTRIX, its configuration).
     pub fn hiding(mut self, dir: impl Into<PathBuf>) -> Self {
         self.hidden.push(dir.into());
+        self
+    }
+
+    /// The same jail, `dir` readable, not writable, though it lies in a
+    /// hidden one (the runtimes HOSTRIX installs).
+    pub fn reading(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.readable.push(dir.into());
         self
     }
 
@@ -274,6 +283,10 @@ impl Jail {
         // Hidden first: what is bound afterwards may lie inside.
         for dir in &self.hidden {
             args.extend(["--tmpfs".to_owned(), path(dir)]);
+        }
+        for dir in &self.readable {
+            // `--ro-bind-try`: nothing installed yet is no failure.
+            args.extend(["--ro-bind-try".to_owned(), path(dir), path(dir)]);
         }
         for dir in self.writable.iter().map(PathBuf::as_path).chain([dir]) {
             args.extend(["--bind".to_owned(), path(dir), path(dir)]);

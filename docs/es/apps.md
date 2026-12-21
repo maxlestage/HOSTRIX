@@ -36,6 +36,17 @@ con límites) o en un contenedor Docker (`HOSTRIX_DOCKER=1` en la instalación).
 La detección elige; `[app] mode` en el manifiesto o `POST /v1/apps/:id/mode`
 decide.
 
+## Entornos de ejecución
+
+Una aplicación nativa se ejecuta con las versiones de entorno que pide
+(`.nvmrc`, `.python-version`, `go.mod`, `.facile-version`,
+`.rythme-version`…). Se usan las del servidor cuando sirven; si no, HOSTRIX
+instala él mismo Node.js, Go, Rythme y Facile, desde donde se publican, con el
+SHA-256 comprobado antes de extraer nada, en `data_dir/runtimes`, y luego los
+reutiliza. Una versión los mantiene primero en su `PATH`; restaurada en un
+servidor nuevo, se vuelve a construir. Si falta otro entorno: un contenedor
+([`[runtimes]`](configuration.md#runtimes)).
+
 ## El `hostrix.toml` de un repositorio
 
 Opcional, en la raíz del repositorio, para decir lo que la detección no puede
@@ -121,3 +132,16 @@ Lo que una aplicación en contenedor declara en `[run] volumes` se conserva
 entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
 `GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
 uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.
+
+## El sitio de HOSTRIX
+
+HOSTRIX aloja su propio sitio: el `hostrix.toml` en la raíz de su repositorio
+apunta a `site/` (Rythme servido por Facile). En un servidor, cree la
+aplicación desde `maxlestage/HOSTRIX`, rama `master`, y dele su dominio:
+
+```sh
+curl -X POST https://hostrix.example.com/v1/apps -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"name":"hostrix","repository":"maxlestage/HOSTRIX","branch":"master"}'
+```
+
+Cada push a `master` lo despliega entonces, con Rythme y Facile instalados por HOSTRIX.

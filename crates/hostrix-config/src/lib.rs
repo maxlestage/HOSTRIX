@@ -49,6 +49,8 @@ pub struct HostrixConfig {
     pub builds: Builds,
     /// The deployments.
     pub deployments: Deployments,
+    /// The runtimes HOSTRIX installs for the applications.
+    pub runtimes: RuntimesSettings,
     /// The domains of the applications.
     pub domains: DomainSettings,
     /// The internal network of the applications.
@@ -153,6 +155,11 @@ impl Paths {
     /// The local snapshots and backups.
     pub fn backups(&self) -> PathBuf {
         self.data_dir.join("backups")
+    }
+
+    /// The runtimes HOSTRIX installs.
+    pub fn runtimes(&self) -> PathBuf {
+        self.data_dir.join("runtimes")
     }
 
     /// The keys made by HOSTRIX (readable by its user only).
@@ -581,6 +588,27 @@ impl Default for UpdatesSettings {
     }
 }
 
+/// The runtimes HOSTRIX installs when the server lacks the version an
+/// application asks for (Node.js, Go, Rythme, Facile), checksums verified,
+/// under `paths.data_dir/runtimes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RuntimesSettings {
+    /// Whether HOSTRIX installs them (`false`: only those of the server).
+    pub install: bool,
+    /// Where Rythme and Facile are published (`https://`).
+    pub rythme_facile_url: String,
+}
+
+impl Default for RuntimesSettings {
+    fn default() -> Self {
+        Self {
+            install: true,
+            rythme_facile_url: "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev".to_owned(),
+        }
+    }
+}
+
 /// Whether `text` is an address or a network (`198.51.100.0/24`).
 fn is_network(text: &str) -> bool {
     match text.split_once('/') {
@@ -979,6 +1007,9 @@ impl HostrixConfig {
         {
             out.push("backups.passphrase must have 12 characters or more".into());
         }
+        if !self.runtimes.rythme_facile_url.starts_with("https://") {
+            out.push("runtimes.rythme_facile_url must start with https://".into());
+        }
         let u = &self.updates;
         if u.url.trim().is_empty() || u.check_every_hours == 0 || u.health_timeout_secs < 5 {
             out.push(
@@ -1372,6 +1403,26 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("builds.network is `lan`"), "{err}");
+    }
+
+    #[test]
+    fn runtimes_are_installed_unless_said_otherwise() {
+        let config = HostrixConfig::default();
+        assert!(config.runtimes.install);
+        assert!(config.runtimes.rythme_facile_url.starts_with("https://"));
+        assert_eq!(
+            config.paths.runtimes(),
+            PathBuf::from("/var/lib/hostrix/runtimes")
+        );
+        let err = HostrixConfig::from_toml_str("[runtimes]\nrythme_facile_url = \"http://x\"")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("rythme_facile_url must start with https://"),
+            "{err}"
+        );
+        let off = HostrixConfig::from_toml_str("[runtimes]\ninstall = false").unwrap();
+        assert!(!off.runtimes.install);
     }
 
     #[test]

@@ -1,0 +1,27 @@
+# HOSTRIX hosts its own site. This repository, deployed by HOSTRIX, is its
+# presentation site, in site/: Rythme served by Facile, both installed by
+# HOSTRIX ([runtimes]). The Rust workspace around it is HOSTRIX itself,
+# published as releases (CHANGELOG.md); without this file, it is what
+# detection would build.
+#
+# Proved by apps/hostrixd/tests/home.rs: the real hostrixd deploys it, from a
+# push to HTTPS.
+
+[app]
+stack = "rythme"
+mode = "native"
+root = "site"
+
+[build]
+command = "facile check"
+
+[run]
+command = "facile serve"
+memory_mib = 256
+
+[health]
+path = "/"
+grace_secs = 60
+
+[deploy]
+branch = "master"

@@ -400,7 +400,7 @@ fn deployer(
         instances = instances.with_containers(Arc::new(containers));
     }
     let toolbox = hostrix_buildpacks::Toolbox {
-        installer: None,
+        installer: installer(config)?,
         cache: Some(hostrix_dependency::DependencyCache::new(
             paths.builds().join("dependencies"),
         )),
@@ -500,6 +500,25 @@ impl hostrix_deploy::room::Room for HostRoom {
 
 /// What confines the commands of builds: bubblewrap, HOSTRIX's data and
 /// configuration hidden, the shared download caches writable.
+/// What installs the runtimes the server lacks: Node.js and Go from their
+/// official indexes, Rythme and Facile from where they are published.
+fn installer(config: &HostrixConfig) -> HostrixResult<Option<hostrix_dependency::Installer>> {
+    use hostrix_dependency::Runtime;
+    use hostrix_dependency::install::{BucketReleases, GoReleases, HttpFetch, NodeReleases};
+    if !config.runtimes.install {
+        tracing::info!("runtimes: only those of the server ([runtimes] install = false)");
+        return Ok(None);
+    }
+    let bucket = &config.runtimes.rythme_facile_url;
+    Ok(Some(
+        hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?))
+            .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
+            .with_source(Runtime::Go, Arc::new(GoReleases::default()))
+            .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
+            .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))),
+    ))
+}
+
 fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {
     let network = match config.builds.network.as_str() {
         "none" => hostrix_build_isolation::Network::None,
@@ -515,9 +534,13 @@ fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_buil
     let jail = match found {
         Some(bwrap) => {
             let paths = &config.paths;
+            // Bound into every build: it must exist before the first one.
+            let tools = paths.builds().join("dependencies").join("tools");
+            std::fs::create_dir_all(&tools)?;
             let mut jail = hostrix_build_isolation::Jail::new(bwrap, network)?
                 .hiding(&paths.data_dir)
-                .writing(paths.builds().join("dependencies").join("tools"));
+                .reading(paths.runtimes())
+                .writing(tools);
             if std::path::Path::new(DEFAULT_CONFIG_DIR).is_dir() {
                 jail = jail.hiding(DEFAULT_CONFIG_DIR);
             }

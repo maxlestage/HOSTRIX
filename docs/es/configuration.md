@@ -66,6 +66,13 @@ archivo vacío funciona. El ejemplo comentado es
 | `auto_rollback` | `true` | Una versión que cae en bucle una vez en línea (5 caídas en 5 minutos) se sustituye por la última versión que estuvo en línea |
 | `min_free_disk_mib` | `1024` | El disco libre reservado para construir; por debajo, un despliegue se rechaza antes de construir nada |
 
+## `[runtimes]`
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `install` | `true` | HOSTRIX instala las versiones de entorno de ejecución que le faltan al servidor (Node.js, Go, Rythme, Facile), con sumas de comprobación verificadas, en `data_dir/runtimes`; `false`: solo las del servidor |
+| `rythme_facile_url` | `https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev` | Dónde se publican Rythme y Facile (`https://`) |
+
 ## `[domains]`
 
 | Clave | Por defecto | Significado |

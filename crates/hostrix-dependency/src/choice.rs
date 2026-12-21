@@ -231,7 +231,7 @@ pub struct SystemProbe;
 
 /// Runs `program args`, answering its output (both streams) when it
 /// succeeds within five seconds.
-async fn output_of(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) async fn output_of(program: &str, args: &[&str]) -> Option<String> {
     let run = tokio::process::Command::new(program)
         .args(args)
         .stdin(std::process::Stdio::null())
