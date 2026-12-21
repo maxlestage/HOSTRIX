@@ -1,0 +1,95 @@
+# The roadmap page (/roadmap): every version, phase and task of ROADMAP.md,
+# with what is done, what remains and what is set aside. Its data comes from
+# feuille_donnees.ry, made from ROADMAP.md by scripts/roadmap-site.sh.
+
+use textes
+use icones
+use mise_en_page
+use feuille_donnees
+
+fn _taches(phases) = phases.flat_map { |[_ _ taches]| taches }
+
+fn _faites(taches) = len(taches.filter { |[_ fait _ _]| fait })
+
+fn _en_pause(taches) = len(taches.filter { |[_ fait pause _]| pause and not fait })
+
+fn _pourcent(faites total) = if total == 0 then 0 else faites * 100 // total
+
+## A task, its `code` shown as code, its **bold** marks dropped.
+fn _texte(texte) = split(replace(texte "**" "") "`").enumerate.map { |[i bout]|
+  if i % 2 == 1 then code(bout) else span(bout)
+}
+
+fn _barre(faites total) = div({class: "rm-bar" role: "img" "aria-label": "{faites}/{total}"} [
+  span({class: "rm-bar-fill" style: {"--p": "{_pourcent(faites total)}%"}} [])
+])
+
+fn _tache(t [id fait pause texte]) = li({class: if fait then "rm-task done" else if pause then "rm-task paused" else "rm-task"} [
+  span({class: "rm-mark" "aria-hidden": "true"} if fait then icones.coche else if pause then "⏸" else "")
+  span({class: "rm-id"} id)
+  span({class: "rm-text"} _texte(texte))
+  span({class: "sr-only"} if fait then t.rm_faite else if pause then t.rm_en_pause else t.rm_a_faire)
+])
+
+fn _phase(t [numero titre taches]) = do
+  faites = _faites(taches)
+  total = len(taches)
+  finie = faites == total
+  h("details" {class: if finie then "rm-phase finished" else "rm-phase" open: if finie then () else "open"} [
+    h("summary" [
+      span({class: "rm-phase-n"} numero)
+      span({class: "rm-phase-t"} titre)
+      span({class: "rm-phase-c"} "{faites}/{total}")
+      _barre(faites total)
+    ])
+    ol({class: "rm-tasks"} taches.map { |x| _tache(t x) })
+  ])
+end
+
+fn _version(t i [nom titre phases]) = do
+  taches = _taches(phases)
+  faites = _faites(taches)
+  section({class: "rm-version rv" style: {"--d": i % 3}} [
+    div({class: "rm-version-head"} [
+      span({class: "road-v"} nom)
+      h2(titre)
+      span({class: "rm-version-c"} "{_pourcent(faites len(taches))} %")
+    ])
+    div({class: "rm-phases"} phases.map { |p| _phase(t p) })
+  ])
+end
+
+fn page(lang) = do
+  t = textes.textes(lang)
+  taches = feuille_donnees.versions.flat_map { |[_ _ phases]| _taches(phases) }
+  faites = _faites(taches)
+  pause = _en_pause(taches)
+  total = len(taches)
+  mise_en_page.document(lang "/roadmap" mise_en_page.reglages({title: "{t.rm_titre} · HOSTRIX" description: t.rm_lead}) [
+    section({class: "page-hero"} [
+      div({class: "hero-grid" "aria-hidden": "true"} [])
+      div({class: "wrap narrow"} [
+        span({class: "eyebrow rv"} "HOSTRIX")
+        h1({class: "page-title gradient-text"} t.rm_titre)
+        p({class: "section-lead"} t.rm_lead)
+        div({class: "rm-summary"} [
+          div({class: "rm-big"} [strong("{_pourcent(faites total)} %") span(t.rm_avancement)])
+          _barre(faites total)
+          ul({class: "rm-counts"} [
+            li({class: "done"} [strong(text(faites)) span(t.rm_faites)])
+            li([strong(text(total - faites - pause)) span(t.rm_restantes)])
+            li({class: "paused"} [strong(text(pause)) span(t.rm_pauses)])
+          ])
+        ])
+        if t.rm_langue == "" then fragment([]) else p({class: "rm-note"} t.rm_langue)
+      ])
+    ])
+    div({class: "wrap rm"} [
+      ..feuille_donnees.versions.enumerate.map { |[i v]| _version(t i v) }
+      div({class: "cta cta-center"} [
+        a({class: "btn btn-primary" href: textes.depot + "/blob/master/ROADMAP.md" rel: "noopener"} [icones.github t.rm_source])
+        a({class: "btn" href: textes.lien(lang "/")} [t.retour icones.fleche])
+      ])
+    ])
+  ])
+end

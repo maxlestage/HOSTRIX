@@ -225,7 +225,7 @@ fn sauvegardes(t) = section({class: "section" id: "sauvegardes"} [
   ])
 ])
 
-fn feuille_de_route(t) = section({class: "section" id: "feuille-de-route"} [
+fn feuille_de_route(t lang) = section({class: "section" id: "feuille-de-route"} [
   div({class: "wrap"} [
     _intro(t.roadmap_eyebrow t.roadmap_titre t.roadmap_lead "center")
     ol({class: "road"} t.jalons.enumerate.map { |[i [v texte fait]]|
@@ -239,6 +239,7 @@ fn feuille_de_route(t) = section({class: "section" id: "feuille-de-route"} [
       h("summary" [t.phases_titre span({class: "plus"} [])])
       ol(t.phases_liste.enumerate.map { |[i n]| li([span({class: "phase-num"} pad_left(text(i + 1) 2 "0")) span(n)]) })
     ])
+    div({class: "cta cta-center rv"} [a({class: "btn btn-primary btn-shine" href: textes.lien(lang "/roadmap")} [t.rm_voir icones.fleche])])
     div({class: "after rv"} [h3(t.apres_titre) ul({class: "chips"} t.apres.map { |n| li({class: "chip"} [icones.fusee n]) })])
   ])
 ])
@@ -332,7 +333,7 @@ fn page_accueil(lang) = do
     dashboard(t)
     securite(t)
     sauvegardes(t)
-    feuille_de_route(t)
+    feuille_de_route(t lang)
     installer(t lang)
     ecosysteme(t)
     faq(t)
