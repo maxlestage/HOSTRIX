@@ -634,15 +634,16 @@ async fn delegated_limits_hold_for_real() {
         "{error}\n{lines:?}"
     );
 
-    // Processes: no more than 32 at once.
-    let (report, lines) = jailed(
-        jailer(),
-        dir.path(),
-        "for i in $(seq 1 100); do sleep 5 & done; wait",
-        Cancel::default(),
-    )
-    .await;
+    // Processes: no more than 32 at once; the 33rd is refused.
+    let forks = "python3 -c '\nimport os, sys, time\nn = 0\ntry:\n    for i in range(100):\n        if os.fork() == 0:\n            time.sleep(3)\n            os._exit(0)\n        n += 1\nexcept OSError:\n    print(\"refused after\", n)\n    sys.exit(3)\nprint(\"forked\", n)\n'";
+    let (report, lines) = jailed(jailer(), dir.path(), forks, Cancel::default()).await;
     assert_eq!(report.status, BuildStatus::Failed, "{lines:?}");
+    let refused: usize = lines
+        .iter()
+        .find_map(|l| l.trim().strip_prefix("refused after "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    assert!(refused < 32, "{refused}");
 
     // Within the limits, a build goes well; its cgroup is gone after.
     let (report, lines) = jailed(jailer(), dir.path(), "echo fine", Cancel::default()).await;
