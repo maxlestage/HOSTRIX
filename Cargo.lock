@@ -3234,6 +3234,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-github",
  "hostrix-logs",
+ "hostrix-manifest",
  "hostrix-metrics",
  "hostrix-monitor",
  "hostrix-permissions",
@@ -3256,11 +3257,14 @@ dependencies = [
 name = "hostrix-artifacts"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "flate2",
  "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "tracing",
@@ -3504,6 +3508,7 @@ dependencies = [
  "paquets",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tracing",
@@ -3652,6 +3657,7 @@ dependencies = [
  "hostrix-core",
  "hostrix-detector",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
 ]

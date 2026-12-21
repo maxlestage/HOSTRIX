@@ -845,6 +845,126 @@
         ],
         "type": "object"
       },
+      "Need": {
+        "properties": {
+          "area": {
+            "enum": [
+              "env",
+              "secret",
+              "storage",
+              "service",
+              "memory",
+              "cpu"
+            ],
+            "type": "string"
+          },
+          "decision": {
+            "description": "Null while nobody decided.",
+            "oneOf": [
+              {
+                "properties": {
+                  "choice": {
+                    "enum": [
+                      "accepted",
+                      "modified",
+                      "refused"
+                    ],
+                    "type": "string"
+                  },
+                  "decided_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "decided_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "choice",
+                  "value",
+                  "decided_at",
+                  "decided_by"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`.",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether the application fails without it (variables).",
+            "type": "boolean"
+          },
+          "value": {
+            "description": "What is proposed: an example value (empty when none), a path, a variable name, a number.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "area",
+          "value",
+          "required",
+          "reason",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "Needs": {
+        "properties": {
+          "commit": {
+            "description": "Read from this commit; null before the first deployment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            },
+            "type": "array"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unused": {
+            "description": "Decisions whose item is no longer proposed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commit",
+          "proposed_at",
+          "items",
+          "unused"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "description": "An error, as Problem Details (RFC 9457).",
         "properties": {
@@ -3200,6 +3320,308 @@
           }
         },
         "summary": "Switches an application to another mode",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/apps/{id}/needs": {
+      "get": {
+        "description": "Read at its last deployment: the variables it expects, the data it keeps, the services it talks to and the resources it takes, each with why, and what people decided about it. Nothing applies before a decision. Empty before the first deployment.",
+        "operationId": "listNeeds",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Needs"
+                }
+              }
+            },
+            "description": "The proposal and the decisions"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What the project of an application seems to need",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/apps/{id}/needs/{key}": {
+      "delete": {
+        "description": "The item is proposed again, and no longer applies. Audited.",
+        "operationId": "forgetNeed",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item, like `env.DATABASE_URL` or `resources.memory_mib`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Forgets a decision",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "manage_apps"
+      },
+      "put": {
+        "description": "From the next deployment: an accepted variable with a value is set, a required one (or a secret) is checked to be given; a volume is mounted; a service's variable is expected; resources become the limits of an instance. A modified value must fit its item (a path, a variable name, MiB, thousandths of a CPU); a secret is never given a value here. Audited.",
+        "operationId": "decideNeed",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item, like `env.DATABASE_URL` or `resources.memory_mib`",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "choice": {
+                    "enum": [
+                      "accepted",
+                      "modified",
+                      "refused"
+                    ],
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "With `modified` only.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "choice"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Need"
+                }
+              }
+            },
+            "description": "The item and its decision"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Accepts, modifies or refuses what was proposed",
         "tags": [
           "apps"
         ],

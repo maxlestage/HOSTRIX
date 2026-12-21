@@ -6,6 +6,8 @@
 //!   it): read, checked, planned;
 //! - [`webhook`]: a delivery of GitHub (whoever reaches the server sends
 //!   one): its signature checked, then, signed, its payload read;
+//! - [`needs`]: a file of a repository read for what the project needs
+//!   (source code, an example file of variables, a Dockerfile);
 //! - [`Api::request`]: a request to the API (whoever reaches the server
 //!   sends one), signed in or not, on any route, with any body.
 //!
@@ -63,8 +65,48 @@ pub fn manifest(data: &[u8]) {
         monorepo: false,
         ambiguous: false,
         confidence: 0,
+        needs: Default::default(),
     };
     let _ = hostrix_manifest::plan::plan(Some(&manifest), &nothing_recognized);
+}
+
+/// The files read for the needs of a project, the first byte choosing which.
+const NEED_FILES: [&str; 10] = [
+    "server.js",
+    "app.py",
+    "main.rs",
+    "main.go",
+    "index.php",
+    "app.rb",
+    "App.java",
+    "Program.cs",
+    ".env.example",
+    "Dockerfile",
+];
+
+/// A file of a repository, read for what its project needs: what comes out
+/// is a variable name found in the file, or an absolute path.
+pub fn needs(data: &[u8]) {
+    let mut input = Input(data);
+    let file = NEED_FILES[usize::from(input.byte()) % NEED_FILES.len()];
+    let text = String::from_utf8_lossy(input.rest());
+    let (variables, volumes) = hostrix_detector::needs::read_file(file, &text);
+    for (name, _) in &variables {
+        assert!(
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                && text.contains(name.as_str()),
+            "{name:?} read in {file}"
+        );
+    }
+    for path in &volumes {
+        assert!(
+            path.starts_with('/') && path != "/" && !path.contains(".."),
+            "{path:?} read in {file}"
+        );
+    }
 }
 
 /// A delivery of GitHub: a secret, headers and a body taken from `data`.

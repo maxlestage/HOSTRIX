@@ -580,3 +580,29 @@ fn a_file_is_read_without_a_checkout() {
         "too large"
     );
 }
+
+#[test]
+fn the_same_files_have_the_same_tree_whatever_the_commit() {
+    let mut origin = origin();
+    let first = origin.commit("CHANGING", "a\n");
+    let second = origin.commit("CHANGING", "b\n");
+    let back = origin.commit("CHANGING", "a\n");
+    let cache = tempfile::tempdir().unwrap();
+    let repo = cache.path().join("app.git");
+    let stop = AtomicBool::new(false);
+    fetch(
+        &repo,
+        &FetchRequest::branch(&origin.url, "main").with_depth(0),
+        &stop,
+    )
+    .unwrap();
+    let tree = |commit: &str| tree_of(&repo, commit).unwrap();
+    assert_eq!(tree(&first), tree(&back));
+    assert_ne!(tree(&first), tree(&second));
+    assert_eq!(tree(&first).len(), 40);
+    assert_eq!(
+        tree(&first),
+        git(&repo, &["rev-parse", &format!("{first}^{{tree}}")])
+    );
+    assert!(tree_of(&repo, &"0".repeat(40)).is_err());
+}

@@ -1,0 +1,824 @@
+//! What a project needs around it, read from its files: the environment
+//! variables it expects, the data it keeps, the services it talks to and
+//! the resources it takes. These are proposals: HOSTRIX shows them, and
+//! people accept them, change them or refuse them before they apply
+//! (`hostrix-manifest`'s proposal).
+//!
+//! - **Variables**: the example files (`.env.example`, `.env.sample`,
+//!   `.env.template`, `.env.dist`, `example.env`) and the source code
+//!   (`process.env.X`, `os.getenv("X")`, `env::var("X")`, `os.Getenv("X")`,
+//!   `getenv('X')`, `ENV["X"]`, `System.getenv("X")`…). A variable read
+//!   without a fallback is required; one whose name looks like a secret is
+//!   proposed as a secret. What HOSTRIX gives itself (`PORT`, `PATH`,
+//!   `HOSTRIX_*`) and what the system has (`HOME`…) are left out.
+//! - **Storage**: SQLite, the uploads of Laravel, Rails and Django, an
+//!   `uploads/` folder, the `VOLUME`s of a Dockerfile.
+//! - **Services**: PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ and SMTP,
+//!   from the dependencies, each with the variable that gives its address.
+//! - **Resources**: the memory and CPU an instance of this stack and
+//!   framework usually takes.
+//!
+//! Reading stays bounded: at most [`MAX_FILES`] files of at most 256 KiB,
+//! [`MAX_DEPTH`] folders deep, never in dependencies or build outputs.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use hostrix_contracts::model::{Detection, Stack};
+use hostrix_contracts::prelude::HostrixResult;
+use serde::{Deserialize, Serialize};
+
+use crate::{Hints, read_text};
+
+/// At most this many source files are read.
+pub const MAX_FILES: usize = 3000;
+/// Folders deeper than this are not read.
+pub const MAX_DEPTH: usize = 8;
+/// Source files larger than this are not read.
+const MAX_SOURCE: u64 = 256 * 1024;
+/// Where a variable was found: at most this many places are kept.
+const MAX_PLACES: usize = 5;
+
+/// The files that show what variables a project expects.
+const EXAMPLE_FILES: &[&str] = &[
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    "example.env",
+];
+
+/// Variables HOSTRIX or the system gives every instance.
+const PROVIDED: &[&str] = &[
+    "PORT", "PATH", "HOME", "PWD", "USER", "HOSTNAME", "LANG", "TZ", "TERM", "SHELL", "TMPDIR",
+];
+
+/// The files that list dependencies.
+const DEPENDENCY_FILES: &[&str] = &[
+    "package.json",
+    "Cargo.toml",
+    "requirements.txt",
+    "pyproject.toml",
+    "Pipfile",
+    "go.mod",
+    "composer.json",
+    "Gemfile",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+];
+
+/// What a project needs around it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needs {
+    /// The variables it expects, by name.
+    pub env: Vec<EnvNeed>,
+    /// The data it keeps, which a release must not lose.
+    pub storage: Vec<StorageNeed>,
+    /// The services it talks to.
+    pub services: Vec<ServiceNeed>,
+    /// What an instance usually takes; `None` when nothing runs (static
+    /// files).
+    pub resources: Option<ResourceNeed>,
+}
+
+impl Needs {
+    /// Whether nothing was found.
+    pub fn is_empty(&self) -> bool {
+        self.env.is_empty()
+            && self.storage.is_empty()
+            && self.services.is_empty()
+            && self.resources.is_none()
+    }
+}
+
+/// A variable the project expects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvNeed {
+    /// Its name.
+    pub name: String,
+    /// Whether the project fails without it (read without a fallback, or
+    /// left empty in an example file).
+    pub required: bool,
+    /// Whether its name looks like a secret (a key, a token, a password,
+    /// the address of a database): it belongs in the secrets.
+    pub secret: bool,
+    /// The value of the example file, never for a secret.
+    pub example: Option<String>,
+    /// Where it was found (`.env.example`, `src/db.js`), at most five.
+    pub found_in: Vec<String>,
+}
+
+/// Data the project keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageNeed {
+    /// The name of the volume proposed.
+    pub name: String,
+    /// Where it is mounted in the container.
+    pub path: String,
+    /// Why.
+    pub reason: String,
+}
+
+/// A service the project talks to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Service {
+    /// PostgreSQL.
+    Postgresql,
+    /// MySQL or MariaDB.
+    Mysql,
+    /// Redis or Valkey.
+    Redis,
+    /// MongoDB.
+    Mongodb,
+    /// RabbitMQ (AMQP).
+    Rabbitmq,
+    /// A mail server (SMTP).
+    Smtp,
+}
+
+impl Service {
+    /// Every service, in order.
+    pub const ALL: [Service; 6] = [
+        Service::Postgresql,
+        Service::Mysql,
+        Service::Redis,
+        Service::Mongodb,
+        Service::Rabbitmq,
+        Service::Smtp,
+    ];
+
+    /// Its key (`postgresql`).
+    pub const fn key(self) -> &'static str {
+        match self {
+            Service::Postgresql => "postgresql",
+            Service::Mysql => "mysql",
+            Service::Redis => "redis",
+            Service::Mongodb => "mongodb",
+            Service::Rabbitmq => "rabbitmq",
+            Service::Smtp => "smtp",
+        }
+    }
+
+    /// The service of `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// Its name for people.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Service::Postgresql => "PostgreSQL",
+            Service::Mysql => "MySQL",
+            Service::Redis => "Redis",
+            Service::Mongodb => "MongoDB",
+            Service::Rabbitmq => "RabbitMQ",
+            Service::Smtp => "a mail server (SMTP)",
+        }
+    }
+
+    /// The variable that usually gives its address.
+    pub const fn variable(self) -> &'static str {
+        match self {
+            Service::Postgresql | Service::Mysql => "DATABASE_URL",
+            Service::Redis => "REDIS_URL",
+            Service::Mongodb => "MONGODB_URI",
+            Service::Rabbitmq => "AMQP_URL",
+            Service::Smtp => "SMTP_URL",
+        }
+    }
+
+    /// The packages that give it away, lower case.
+    const fn packages(self) -> &'static [&'static str] {
+        match self {
+            Service::Postgresql => &[
+                "pg",
+                "postgres",
+                "postgresql",
+                "psycopg",
+                "psycopg2",
+                "psycopg2-binary",
+                "asyncpg",
+                "tokio-postgres",
+                "github.com/lib/pq",
+                "github.com/jackc/pgx/v5",
+                "org.postgresql",
+                "npgsql",
+            ],
+            Service::Mysql => &[
+                "mysql",
+                "mysql2",
+                "mysqlclient",
+                "pymysql",
+                "mysql_async",
+                "github.com/go-sql-driver/mysql",
+                "mysql-connector-j",
+                "mariadb",
+            ],
+            Service::Redis => &[
+                "redis",
+                "ioredis",
+                "github.com/redis/go-redis/v9",
+                "predis/predis",
+                "spring-boot-starter-data-redis",
+                "stackexchange.redis",
+                "valkey",
+            ],
+            Service::Mongodb => &[
+                "mongodb",
+                "mongoose",
+                "pymongo",
+                "motor",
+                "go.mongodb.org/mongo-driver",
+                "mongodb/mongodb",
+                "spring-boot-starter-data-mongodb",
+            ],
+            Service::Rabbitmq => &[
+                "amqplib",
+                "pika",
+                "lapin",
+                "github.com/rabbitmq/amqp091-go",
+                "bunny",
+                "spring-boot-starter-amqp",
+            ],
+            Service::Smtp => &[
+                "nodemailer",
+                "lettre",
+                "symfony/mailer",
+                "phpmailer/phpmailer",
+                "spring-boot-starter-mail",
+            ],
+        }
+    }
+}
+
+/// A service the project talks to, and why it is thought so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceNeed {
+    /// The service.
+    pub service: Service,
+    /// The variable proposed for its address.
+    pub variable: String,
+    /// Why.
+    pub reason: String,
+}
+
+/// What an instance usually takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceNeed {
+    /// Its memory, in MiB.
+    pub memory_mib: u32,
+    /// Its CPU, in thousandths (1000 = one CPU).
+    pub cpu_millis: u32,
+    /// Why.
+    pub reason: String,
+}
+
+/// What the project in `dir`, recognized as `detection`, needs.
+pub fn detect(dir: &Path, detection: &Detection, hints: &Hints) -> HostrixResult<Needs> {
+    let files = sources(dir);
+    let deps = dependencies(dir)?;
+    let mut needs = Needs {
+        env: variables(dir, &files)?,
+        storage: storage(dir, detection, &deps)?,
+        services: services(&deps),
+        resources: resources(detection, hints),
+    };
+    // A service's address is a variable the project needs, as a secret.
+    for service in &needs.services {
+        if let Some(env) = needs.env.iter_mut().find(|e| e.name == service.variable) {
+            env.secret = true;
+            env.example = None;
+        }
+    }
+    needs.env.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(needs)
+}
+
+/// The files of the project worth reading, relative to `dir`, sorted.
+fn sources(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), String::new(), 0usize)];
+    while let Some((path, rel, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            if found.len() >= MAX_FILES {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < MAX_DEPTH
+                    && !name.starts_with('.')
+                    && !crate::analysis::SKIPPED.contains(&name.as_str())
+                {
+                    stack.push((entry.path(), child, depth + 1));
+                }
+            } else if kind.is_file()
+                && language(&name).is_some()
+                && entry.metadata().is_ok_and(|m| m.len() <= MAX_SOURCE)
+            {
+                found.push(child);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The languages whose way of reading a variable is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Language {
+    JavaScript,
+    Python,
+    Rust,
+    Go,
+    Php,
+    Ruby,
+    Java,
+    CSharp,
+}
+
+fn language(name: &str) -> Option<Language> {
+    let extension = name.rsplit_once('.')?.1;
+    Some(match extension {
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "vue" | "svelte" => {
+            Language::JavaScript
+        }
+        "py" => Language::Python,
+        "rs" => Language::Rust,
+        "go" => Language::Go,
+        "php" => Language::Php,
+        "rb" => Language::Ruby,
+        "java" | "kt" => Language::Java,
+        "cs" => Language::CSharp,
+        _ => return None,
+    })
+}
+
+/// How a language reads a variable: what comes before its name.
+#[derive(Debug, Clone, Copy)]
+enum Read {
+    /// `process.env.NAME`.
+    Member(&'static str),
+    /// `getenv("NAME"…)`: a fallback when a second argument follows.
+    Call(&'static str),
+    /// `os.LookupEnv("NAME")`: the code handles its absence.
+    Lookup(&'static str),
+    /// `ENV["NAME"]`.
+    Index(&'static str),
+}
+
+fn reads(language: Language) -> &'static [Read] {
+    match language {
+        Language::JavaScript => &[Read::Member("process.env."), Read::Index("process.env[")],
+        Language::Python => &[
+            Read::Call("getenv("),
+            Read::Call("environ.get("),
+            Read::Index("environ["),
+        ],
+        Language::Rust => &[Read::Call("env::var("), Read::Call("env::var_os(")],
+        Language::Go => &[Read::Call("os.Getenv("), Read::Lookup("os.LookupEnv(")],
+        Language::Php => &[Read::Call("env("), Read::Index("$_ENV[")],
+        Language::Ruby => &[Read::Call("ENV.fetch("), Read::Index("ENV[")],
+        Language::Java => &[Read::Call("System.getenv(")],
+        Language::CSharp => &[Read::Call("GetEnvironmentVariable(")],
+    }
+}
+
+/// A name of variable worth proposing: upper case, digits and `_`.
+fn variable_name(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && !PROVIDED.contains(&name)
+        && !name.starts_with("HOSTRIX_")
+}
+
+/// Whether a name looks like a secret.
+pub fn looks_secret(name: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "SECRET",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "PASSPHRASE",
+        "PRIVATE",
+        "CREDENTIAL",
+        "KEY",
+        "DSN",
+        "SALT",
+    ];
+    const ADDRESSES: &[&str] = &[
+        "DATABASE", "DB", "POSTGRES", "MYSQL", "REDIS", "MONGO", "AMQP", "RABBIT", "SMTP", "MAIL",
+    ];
+    WORDS.iter().any(|w| name.contains(w))
+        || ((name.ends_with("_URL") || name.ends_with("_URI"))
+            && ADDRESSES.iter().any(|a| name.contains(a)))
+}
+
+/// The name in quotes at the start of `text`, and what follows it.
+fn quoted(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let quote = text.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let rest = &text[1..];
+    let end = rest.find(quote)?;
+    Some((&rest[..end], &rest[end + 1..]))
+}
+
+/// Whether what follows the read of a variable gives a fallback.
+fn falls_back(after: &str) -> bool {
+    let after = after.trim_start();
+    [
+        "||",
+        "??",
+        "or ",
+        ".unwrap_or",
+        ".ok()",
+        ".is_ok()",
+        ".is_err()",
+    ]
+    .iter()
+    .any(|f| after.starts_with(f))
+}
+
+/// The variables read in `text`, each with whether it has a fallback.
+fn read_in(text: &str, language: Language) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    for read in reads(language) {
+        let (Read::Member(prefix)
+        | Read::Call(prefix)
+        | Read::Lookup(prefix)
+        | Read::Index(prefix)) = *read;
+        for (at, _) in text.match_indices(prefix) {
+            let rest = &text[at + prefix.len()..];
+            let (name, optional) = match read {
+                Read::Member(_) => {
+                    let end = rest
+                        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .unwrap_or(rest.len());
+                    (&rest[..end], falls_back(&rest[end..]))
+                }
+                Read::Call(_) => {
+                    let Some((name, after)) = quoted(rest) else {
+                        continue;
+                    };
+                    let after = after.trim_start();
+                    let optional =
+                        after.starts_with(',') || after.strip_prefix(')').is_some_and(falls_back);
+                    (name, optional)
+                }
+                Read::Lookup(_) => {
+                    let Some((name, _)) = quoted(rest) else {
+                        continue;
+                    };
+                    (name, true)
+                }
+                Read::Index(_) => {
+                    let Some((name, after)) = quoted(rest) else {
+                        continue;
+                    };
+                    let after = after.trim_start();
+                    let Some(after) = after.strip_prefix(']') else {
+                        continue;
+                    };
+                    (name, falls_back(after))
+                }
+            };
+            if variable_name(name) {
+                found.push((name.to_owned(), optional));
+            }
+        }
+    }
+    found
+}
+
+/// A line of an example file: its name and value.
+fn example_line(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if line.starts_with('#') {
+        return None;
+    }
+    let line = line.strip_prefix("export ").unwrap_or(line);
+    let (name, value) = line.split_once('=')?;
+    let name = name.trim();
+    let mut value = value.trim();
+    if let Some((before, _)) = value.split_once(" #") {
+        value = before.trim_end();
+    }
+    for quote in ['"', '\''] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|v| v.strip_suffix(quote))
+        {
+            value = inner;
+        }
+    }
+    Some((name, value))
+}
+
+fn variables(dir: &Path, files: &[String]) -> HostrixResult<Vec<EnvNeed>> {
+    let mut found: BTreeMap<String, EnvNeed> = BTreeMap::new();
+    let mut note = |name: &str, required: bool, example: Option<&str>, place: &str| {
+        let need = found.entry(name.to_owned()).or_insert_with(|| EnvNeed {
+            name: name.to_owned(),
+            required: false,
+            secret: looks_secret(name),
+            example: None,
+            found_in: Vec::new(),
+        });
+        need.required |= required;
+        if need.example.is_none() && !need.secret {
+            need.example = example.filter(|v| !v.is_empty()).map(str::to_owned);
+        }
+        if need.found_in.len() < MAX_PLACES && !need.found_in.iter().any(|p| p == place) {
+            need.found_in.push(place.to_owned());
+        }
+    };
+    for file in EXAMPLE_FILES {
+        if let Some(text) = read_text(dir, file)? {
+            for (name, value) in text.lines().filter_map(example_line) {
+                if variable_name(name) {
+                    note(name, value.is_empty(), Some(value), file);
+                }
+            }
+        }
+    }
+    for file in files {
+        let Some(language) = language(file) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
+            continue;
+        };
+        for (name, optional) in read_in(&text, language) {
+            note(&name, !optional, None, file);
+        }
+    }
+    Ok(found.into_values().collect())
+}
+
+/// The packages the project depends on, lower case, and the file of each.
+fn dependencies(dir: &Path) -> HostrixResult<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    let mut files: Vec<String> = DEPENDENCY_FILES.iter().map(|f| (*f).to_owned()).collect();
+    files.extend(crate::files_ending(dir, ".csproj"));
+    for file in files {
+        if let Some(text) = read_text(dir, &file)? {
+            for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_.-/@".contains(c))) {
+                let token = token.trim_matches(|c| c == '.' || c == '/');
+                if !token.is_empty() {
+                    found
+                        .entry(token.to_ascii_lowercase())
+                        .or_insert_with(|| file.clone());
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn services(deps: &BTreeMap<String, String>) -> Vec<ServiceNeed> {
+    Service::ALL
+        .into_iter()
+        .filter_map(|service| {
+            let (package, file) = service
+                .packages()
+                .iter()
+                .find_map(|p| deps.get(*p).map(|file| (*p, file)))?;
+            Some(ServiceNeed {
+                service,
+                variable: service.variable().to_owned(),
+                reason: format!("{package} in {file}"),
+            })
+        })
+        .collect()
+}
+
+fn storage(
+    dir: &Path,
+    detection: &Detection,
+    deps: &BTreeMap<String, String>,
+) -> HostrixResult<Vec<StorageNeed>> {
+    const SQLITE: &[&str] = &[
+        "sqlite",
+        "sqlite3",
+        "better-sqlite3",
+        "rusqlite",
+        "libsqlite3-sys",
+        "aiosqlite",
+        "github.com/mattn/go-sqlite3",
+        "modernc.org/sqlite",
+        "microsoft.data.sqlite",
+        "sqlite-jdbc",
+    ];
+    let mut found: Vec<StorageNeed> = Vec::new();
+    let mut add = |name: &str, path: &str, reason: String| {
+        if !found.iter().any(|s| s.path == path || s.name == name) {
+            found.push(StorageNeed {
+                name: name.to_owned(),
+                path: path.to_owned(),
+                reason,
+            });
+        }
+    };
+    let framework = detection
+        .framework
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    let sqlite_file = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.ends_with(".sqlite") || n.ends_with(".sqlite3") || n.ends_with(".db"));
+    let django_sqlite = crate::python::settings_text(dir)?
+        .is_some_and(|text| text.contains("django.db.backends.sqlite3"));
+    let rails_sqlite =
+        read_text(dir, "config/database.yml")?.is_some_and(|text| text.contains("sqlite3"));
+    let sqlite_reason =
+        if let Some((package, file)) = SQLITE.iter().find_map(|p| deps.get(*p).map(|f| (*p, f))) {
+            Some(format!("{package} in {file}"))
+        } else if django_sqlite {
+            Some("the Django settings use SQLite".to_owned())
+        } else if rails_sqlite {
+            Some("config/database.yml uses SQLite".to_owned())
+        } else {
+            sqlite_file.map(|file| format!("{file} in the repository"))
+        };
+    if let Some(why) = sqlite_reason {
+        add(
+            "data",
+            "/app/data",
+            format!(
+                "a SQLite database ({why}): keep its file in /app/data, or it is lost at each release"
+            ),
+        );
+    }
+
+    if framework.contains("laravel") {
+        add(
+            "storage",
+            "/app/storage",
+            "Laravel keeps uploads, sessions and logs in storage/".to_owned(),
+        );
+    }
+    if framework.contains("rails")
+        && read_text(dir, "config/storage.yml")?.is_some_and(|text| text.contains("Disk"))
+    {
+        add(
+            "storage",
+            "/app/storage",
+            "Active Storage keeps files on disk (config/storage.yml)".to_owned(),
+        );
+    }
+    if framework.contains("django")
+        && crate::python::settings_text(dir)?.is_some_and(|text| text.contains("MEDIA_ROOT"))
+    {
+        add(
+            "media",
+            "/app/media",
+            "the Django settings set MEDIA_ROOT: the files people upload".to_owned(),
+        );
+    }
+    for folder in ["uploads", "public/uploads", "storage/uploads"] {
+        if dir.join(folder).is_dir() {
+            add(
+                "uploads",
+                &format!("/app/{folder}"),
+                format!("an {folder}/ folder: the files people upload"),
+            );
+        }
+    }
+    if let Some(text) = read_text(dir, "Dockerfile")? {
+        for path in dockerfile_volumes(&text) {
+            let name: String = path
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .take(32)
+                .collect();
+            let name = if name.is_empty() {
+                "data".to_owned()
+            } else {
+                name
+            };
+            add(&name, &path, format!("VOLUME {path} in the Dockerfile"));
+        }
+    }
+    Ok(found)
+}
+
+/// What one file of a project, named `name`, says: the variables it reads
+/// (each with whether it is required) and, for a Dockerfile, its volumes.
+/// The variables of an example file are required when left empty.
+pub fn read_file(name: &str, text: &str) -> (Vec<(String, bool)>, Vec<String>) {
+    if name == "Dockerfile" {
+        return (Vec::new(), dockerfile_volumes(text));
+    }
+    if EXAMPLE_FILES.contains(&name) {
+        let variables = text
+            .lines()
+            .filter_map(example_line)
+            .filter(|(name, _)| variable_name(name))
+            .map(|(name, value)| (name.to_owned(), value.is_empty()))
+            .collect();
+        return (variables, Vec::new());
+    }
+    let variables = language(name)
+        .map(|language| {
+            read_in(text, language)
+                .into_iter()
+                .map(|(name, optional)| (name, !optional))
+                .collect()
+        })
+        .unwrap_or_default();
+    (variables, Vec::new())
+}
+
+/// The paths of the `VOLUME` instructions of a Dockerfile.
+fn dockerfile_volumes(text: &str) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line
+            .split_once(char::is_whitespace)
+            .filter(|(word, _)| word.eq_ignore_ascii_case("VOLUME"))
+            .map(|(_, rest)| rest.trim())
+        else {
+            continue;
+        };
+        let paths: Vec<String> = if rest.starts_with('[') {
+            serde_json::from_str(rest).unwrap_or_default()
+        } else {
+            rest.split_whitespace().map(str::to_owned).collect()
+        };
+        for path in paths {
+            if path.starts_with('/') && path != "/" && !path.contains("..") && !path.contains(':') {
+                found.insert(path);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// What an instance of `detection` usually takes.
+fn resources(detection: &Detection, hints: &Hints) -> Option<ResourceNeed> {
+    if detection.stack == Stack::Static || (hints.run.is_none() && hints.output.is_some()) {
+        return None;
+    }
+    let framework = detection
+        .framework
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let heavy = |names: &[&str]| names.iter().any(|n| framework.contains(n));
+    let (memory_mib, cpu_millis, what) = match detection.stack {
+        Stack::Rust | Stack::Go | Stack::Rythme => (128, 500, "a compiled program"),
+        Stack::Node if heavy(&["next", "nuxt", "nest", "remix", "sveltekit", "react-router"]) => {
+            (512, 1000, "a Node.js framework that renders on the server")
+        }
+        Stack::Node => (256, 500, "a Node.js server"),
+        Stack::Python if heavy(&["django"]) => (384, 500, "a Django application and its workers"),
+        Stack::Python => (256, 500, "a Python server and its workers"),
+        Stack::Php if heavy(&["laravel", "symfony"]) => (384, 500, "a PHP framework"),
+        Stack::Php => (256, 500, "a PHP server"),
+        Stack::Ruby if heavy(&["rails"]) => (512, 1000, "a Rails application"),
+        Stack::Ruby => (384, 500, "a Ruby server"),
+        Stack::Java if heavy(&["quarkus", "micronaut"]) => (512, 1000, "a compact Java framework"),
+        Stack::Java => (1024, 1000, "a Java virtual machine"),
+        Stack::Dotnet => (384, 1000, "an ASP.NET Core application"),
+        Stack::Docker => (256, 500, "a container whose needs are unknown"),
+        Stack::Static => return None,
+    };
+    Some(ResourceNeed {
+        memory_mib,
+        cpu_millis,
+        reason: format!(
+            "{what} usually takes about {memory_mib} MiB and {} CPU",
+            f64::from(cpu_millis) / 1000.0
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests;

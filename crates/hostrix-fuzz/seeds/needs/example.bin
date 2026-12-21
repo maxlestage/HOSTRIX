@@ -1,0 +1,4 @@
+# Variables
+DATABASE_URL=
+export LOG_LEVEL="info" # comment
+SECRET=

@@ -14,7 +14,10 @@
      Rythme, a static site or a Dockerfile), or reads `hostrix.toml`;
    - **checks** the server can take it: the free disk (`deployments.min_free_disk_mib`), the memory of the new instances (`run.memory_mib` × `run.instances`, 128 MiB each when not said), the ports; if not, it stops there and says what is missing;
    - **builds** it, isolated, within the limits of `[builds]`, and runs the
-     tests if the manifest asks for it (a failure stops the deployment);
+     tests if the manifest asks for it (a failure stops the deployment); at
+     most `builds.max_parallel` builds at once, the others wait. The same
+     files (the same git tree) with the same settings are built once: a
+     redeployment, or a revert, reuses the artifact, once checked;
    - **starts** the new release next to the old one, waits for it to be
      healthy, **switches** the traffic, then stops the old one: no request is
      lost;
@@ -96,6 +99,24 @@ RUST_LOG = "info"
 - The variables of `[env]`, then the secrets of the application.
 - `HOSTRIX_SERVICE_<NAME>`: where each other application is
   (`127.0.0.1:<port>`, stable across releases), to call it without the proxy.
+
+## What the project needs
+
+At each deployment, HOSTRIX reads what the project seems to need and proposes
+it, with why: the variables it expects (from `.env.example` and the code:
+`process.env.X`, `os.getenv("X")`, `env::var("X")`…; required when read
+without a fallback, a secret when the name says so), the data it keeps
+(SQLite, uploads, the `VOLUME`s of a Dockerfile), the services it talks to
+(PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP) and the memory and CPU an
+instance usually takes. What `hostrix.toml` already says is not proposed.
+
+Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
+proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,
+`{"choice": "modified", "value": "…"}` or `{"choice": "refused"}` decides,
+from the next deployment (`DELETE` forgets the decision). A variable accepted
+with a value is set; a required one, or a secret, accepted is checked: the
+deployment stops before building, naming what is missing, until it is in the
+secrets or in `[env]`. A secret is never given a value here.
 
 ## Domains and certificates
 

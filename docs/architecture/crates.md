@@ -42,8 +42,8 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | Crate | What it does | Depends on | Used by |
 | --- | --- | --- | --- |
 | `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `hostrixd` |
-| `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `alerts`, `auth`, `contracts`, `core`, `database`, `domains`, `events`, `github`, `logs`, `metrics`, `monitor`, `permissions`, `release`, `rollback`, `secrets`, `storage`, `webhooks` | `fuzz`, `hostrixd` |
-| `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, cleaned up | `contracts`, `core` | `buildpacks`, `deploy`, `hostrixd` |
+| `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `alerts`, `auth`, `contracts`, `core`, `database`, `domains`, `events`, `github`, `logs`, `manifest`, `metrics`, `monitor`, `permissions`, `release`, `rollback`, `secrets`, `storage`, `webhooks` | `fuzz`, `hostrixd` |
+| `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `hostrixd` |
 | `hostrix-auth` | Argon2id passwords, sessions, revocable API tokens | `contracts`, `core`, `database` | `api`, `fuzz`, `hostrixd` |
 | `hostrix-backup` | snapshots packed, encrypted by chunks, sent to a folder or a Cloudflare R2 (S3) bucket on a schedule, kept by number, fetched back | `contracts`, `core`, `database`, `snapshot`, `storage` | `monitor`, `hostrixd` |
 | `hostrix-build` | a pipeline of steps, the live log, the duration of each step | `contracts`, `core` | `build-isolation`, `buildpacks`, `deploy`, `hostrixd` |
@@ -57,7 +57,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-database` | nuage embedded and encrypted, its models and migrations | `contracts`, `core` | `alerts`, `api`, `auth`, `backup`, `deploy`, `domains`, `fuzz`, `monitor`, `permissions`, `recovery`, `release`, `rollback`, `secrets`, `snapshot`, `hostrixd` |
 | `hostrix-dependency` | the runtimes a project needs and the versions it asks for | `contracts`, `core` | `buildpacks`, `container`, `deploy`, `hostrixd` |
 | `hostrix-deploy` | from a push to a running application, each step recorded and published | `artifacts`, `build`, `buildpacks`, `container`, `contracts`, `core`, `database`, `dependency`, `detector`, `events`, `git`, `health`, `manifest`, `network`, `process`, `release`, `repository`, `rollback`, `runtime`, `secrets`, `supervisor` | `recovery`, `hostrixd` |
-| `hostrix-detector` | what a project is (stack, framework, binary to run), and why | `contracts`, `core` | `deploy`, `fuzz`, `manifest` |
+| `hostrix-detector` | what a project is (stack, framework, binary to run), why, and what it needs around it | `contracts`, `core` | `deploy`, `fuzz`, `manifest` |
 | `hostrix-domains` | custom domains verified by DNS, automatic sub-domains under a base domain | `contracts`, `core`, `database` | `api`, `hostrixd` |
 | `hostrix-events` | a typed event bus, subscriptions by filter, a bounded history | `contracts`, `core` | `alerts`, `api`, `deploy`, `github`, `hostrixd` |
 | `hostrix-firewall` | nftables rules (SSH, 80, 443), SSH rate limits and bans of the addresses failing to come in | `contracts`, `core` | `agent` |
@@ -66,7 +66,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-github` | the GitHub App (JWT, installation tokens) and the API client | `contracts`, `core`, `events` | `api`, `repository`, `hostrixd` |
 | `hostrix-health` | HTTP, TCP and command checks, time limits and thresholds, watched all along | `contracts`, `core`, `manifest`, `runtime` | `deploy` |
 | `hostrix-logs` | the output of the instances collected per application, rotated and compressed, searched, followed live | `contracts`, `core`, `runtime` | `api`, `hostrixd` |
-| `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked | `contracts`, `core`, `detector` | `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository` |
+| `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked; the needs proposed, then decided | `contracts`, `core`, `detector` | `api`, `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository` |
 | `hostrix-metrics` | CPU, memory, disk and network of the server and of each application, sampled and kept a day | `container`, `contracts`, `core`, `runtime`, `storage` | `api`, `monitor`, `hostrixd` |
 | `hostrix-monitor` | the state of the applications, the certificates, the backups and the disk in one report, alerts when it gets worse | `backup`, `contracts`, `core`, `database`, `metrics`, `release`, `runtime`, `supervisor` | `api`, `hostrixd` |
 | `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `hostrixd` |

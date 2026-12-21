@@ -45,6 +45,8 @@ pub enum Origin {
     Detected,
     /// A default of HOSTRIX.
     Default,
+    /// A proposal people accepted (or modified).
+    Accepted,
 }
 
 impl Origin {
@@ -54,6 +56,7 @@ impl Origin {
             Origin::Manifest => "from hostrix.toml",
             Origin::Detected => "detected",
             Origin::Default => "default",
+            Origin::Accepted => "proposed, then accepted",
         }
     }
 }
@@ -126,12 +129,16 @@ pub struct Plan {
     pub env: BTreeMap<String, String>,
     /// Plain variables for the build only.
     pub build_env: BTreeMap<String, String>,
+    /// Variables the application cannot start without, given by `[env]` or
+    /// the secrets: from the proposals accepted.
+    #[serde(default)]
+    pub expected_env: std::collections::BTreeSet<String>,
     /// The branch deployed, when the manifest names it.
     pub deploy_branch: Option<String>,
     /// Whether a push deploys, when the manifest says so.
     pub auto_deploy: Option<bool>,
     /// Where each value came from (`stack`, `mode`, `root`, `build`,
-    /// `run`, `port`, `health`).
+    /// `run`, `port`, `health`, `memory`, `cpu`).
     pub origins: BTreeMap<String, Origin>,
     /// How sure HOSTRIX is, from 0 to 100.
     pub confidence: u8,
@@ -222,6 +229,14 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         )));
     }
 
+    for (field, set) in [
+        ("memory", m.run.memory_mib.is_some()),
+        ("cpu", m.run.cpu_millis.is_some()),
+    ] {
+        if set {
+            origins.insert(field.to_owned(), Origin::Manifest);
+        }
+    }
     let (port, port_origin) = pick(m.run.port, hints.port);
     origins.insert("port".to_owned(), port_origin);
 
@@ -325,6 +340,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         runtime_version: hints.runtime_version.clone(),
         env: m.env.clone(),
         build_env: m.build.env.clone(),
+        expected_env: std::collections::BTreeSet::new(),
         deploy_branch: m.deploy.branch.clone(),
         auto_deploy: m.deploy.auto,
         origins,
@@ -401,6 +417,13 @@ impl Plan {
         }
         if let Some(version) = &self.runtime_version {
             let _ = writeln!(text, "Version: {version}.");
+        }
+        if let Some(memory) = self.run_limits.memory_mib {
+            let _ = writeln!(text, "Memory: {memory} MiB ({}).", self.origin("memory"));
+        }
+        if !self.expected_env.is_empty() {
+            let names: Vec<&str> = self.expected_env.iter().map(String::as_str).collect();
+            let _ = writeln!(text, "Expects: {}.", names.join(", "));
         }
         for warning in &self.warnings {
             let _ = writeln!(text, "Note: {warning}.");

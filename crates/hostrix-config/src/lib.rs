@@ -300,6 +300,14 @@ pub struct Deployments {
     /// The free disk kept to build, in MiB: below it, a deployment is
     /// refused before anything is built, saying so.
     pub min_free_disk_mib: u64,
+    /// How many of the newest artifacts of each application are kept.
+    pub artifacts_kept: u32,
+    /// Older than this many days, an artifact goes; 0: no limit.
+    pub artifacts_max_age_days: u32,
+    /// What the artifacts of one application may weigh, in MiB, the oldest
+    /// going first; 0: no limit. The newest artifact and those of the
+    /// releases in use are always kept.
+    pub artifacts_max_mib: u64,
 }
 
 impl Default for Deployments {
@@ -307,6 +315,9 @@ impl Default for Deployments {
         Self {
             auto_rollback: true,
             min_free_disk_mib: 1024,
+            artifacts_kept: 5,
+            artifacts_max_age_days: 0,
+            artifacts_max_mib: 0,
         }
     }
 }
@@ -1070,6 +1081,9 @@ impl HostrixConfig {
         if self.database.restore_required && !self.database.backup {
             out.push("database.restore_required needs database.backup".into());
         }
+        if self.deployments.artifacts_kept == 0 {
+            out.push("deployments.artifacts_kept must be at least 1".into());
+        }
         if self.builds.max_parallel == 0 {
             out.push("builds.max_parallel must be at least 1".into());
         }
@@ -1231,12 +1245,13 @@ mod tests {
     #[test]
     fn every_problem_is_listed() {
         let err = HostrixConfig::from_toml_str(
-            "[paths]\ndata_dir = \"relative\"\n[proxy]\nhttp_port = 41000\nacme_email = \"nobody\"\n[builds]\nmax_parallel = 0\n[github]\napp_id = 12\n",
+            "[paths]\ndata_dir = \"relative\"\n[proxy]\nhttp_port = 41000\nacme_email = \"nobody\"\n[builds]\nmax_parallel = 0\n[deployments]\nartifacts_kept = 0\n[github]\napp_id = 12\n",
         )
         .unwrap_err();
         let text = err.to_string();
         assert_eq!(err.kind(), ErrorKind::Config);
-        assert!(text.contains("5 problem(s)"), "{text}");
+        assert!(text.contains("6 problem(s)"), "{text}");
+        assert!(text.contains("deployments.artifacts_kept"), "{text}");
         assert!(text.contains("paths.data_dir"));
         assert!(text.contains("proxy.http_port (41000)"));
         assert!(text.contains("acme_email"));

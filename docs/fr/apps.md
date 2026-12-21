@@ -15,7 +15,11 @@
      Rythme, un site statique ou un Dockerfile), ou lit `hostrix.toml` ;
    - **vérifie** que le serveur peut l'accueillir : le disque libre (`deployments.min_free_disk_mib`), la mémoire des nouvelles instances (`run.memory_mib` × `run.instances`, 128 Mio chacune si rien n'est dit), les ports ; sinon, il s'arrête là et dit ce qui manque ;
    - la **construit**, isolée, dans les limites de `[builds]`, et lance les
-     tests si le manifeste le demande (un échec arrête le déploiement) ;
+     tests si le manifeste le demande (un échec arrête le déploiement) ; au
+     plus `builds.max_parallel` constructions à la fois, les autres attendent.
+     Les mêmes fichiers (le même arbre git) avec les mêmes réglages ne sont
+     construits qu'une fois : un redéploiement, ou un retour en arrière,
+     réutilise l'artefact, une fois vérifié ;
    - **démarre** la nouvelle version à côté de l'ancienne, attend qu'elle soit
      en bonne santé, **bascule** le trafic, puis arrête l'ancienne : aucune
      requête n'est perdue ;
@@ -100,6 +104,26 @@ RUST_LOG = "info"
 - `HOSTRIX_SERVICE_<NOM>` : où se trouve chaque autre application
   (`127.0.0.1:<port>`, stable d'une version à l'autre), pour l'appeler sans
   passer par le proxy.
+
+## Ce dont le projet a besoin
+
+À chaque déploiement, HOSTRIX lit ce dont le projet semble avoir besoin et le
+propose, avec la raison : les variables qu'il attend (dans `.env.example` et le
+code : `process.env.X`, `os.getenv("X")`, `env::var("X")`… ; requises quand
+elles sont lues sans valeur de repli, secrètes quand le nom le dit), les
+données qu'il garde (SQLite, fichiers envoyés, les `VOLUME` d'un Dockerfile),
+les services qu'il utilise (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP)
+et la mémoire et le processeur que prend d'ordinaire une instance. Ce que dit
+déjà `hostrix.toml` n'est pas proposé.
+
+Rien ne s'applique avant une décision : `GET /v1/apps/:id/needs` montre la
+proposition ; `PUT /v1/apps/:id/needs/:key` avec `{"choice": "accepted"}`,
+`{"choice": "modified", "value": "…"}` ou `{"choice": "refused"}` décide, dès
+le déploiement suivant (`DELETE` oublie la décision). Une variable acceptée
+avec une valeur est définie ; une variable requise, ou un secret, acceptée est
+vérifiée : le déploiement s'arrête avant la compilation, en nommant ce qui
+manque, tant qu'elle n'est pas dans les secrets ou dans `[env]`. Un secret ne
+reçoit jamais de valeur ici.
 
 ## Domaines et certificats
 

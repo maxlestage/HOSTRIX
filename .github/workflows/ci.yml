@@ -16,8 +16,8 @@
 #   positive is marked `pragma: allowlist secret` on its line);
 # - the rust job also writes the software bill of materials of hostrixd and
 #   hostrix-agent (CycloneDX, scripts/sbom.sh), kept with the archive;
-# - fuzz: the manifests, the webhooks and the API given anything, a minute
-#   each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the seeds of
+# - fuzz: the manifests, the webhooks, the API and the files read for the
+#   needs of a project given anything, a minute each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the seeds of
 #   crates/hostrix-fuzz; an input that breaks one is kept as an artifact;
 # - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
 #   site in Chromium at phone and desktop widths (no horizontal scrolling, no
@@ -172,7 +172,7 @@ jobs:
         run: ripsecrets
 
   fuzz:
-    name: Fuzzing (manifests, webhooks, API)
+    name: Fuzzing (manifests, webhooks, API, needs)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -187,7 +187,7 @@ jobs:
       - name: A minute each, from the seeds
         working-directory: fuzz
         run: |
-          for target in manifest webhook api; do
+          for target in manifest webhook api needs; do
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
             # The target said: a cargo-fuzz built for musl would take musl.

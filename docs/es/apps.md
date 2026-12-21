@@ -17,6 +17,10 @@
    - **comprueba** que el servidor puede acogerla: el disco libre (`deployments.min_free_disk_mib`), la memoria de las nuevas instancias (`run.memory_mib` × `run.instances`, 128 MiB cada una si no se indica), los puertos; si no, se detiene ahí y dice lo que falta;
    - la **construye**, aislada, dentro de los límites de `[builds]`, y ejecuta
      las pruebas si el manifiesto lo pide (un fallo detiene el despliegue);
+     como mucho `builds.max_parallel` construcciones a la vez, las demás
+     esperan. Los mismos archivos (el mismo árbol git) con los mismos ajustes
+     se construyen una sola vez: un nuevo despliegue, o una reversión,
+     reutiliza el artefacto, una vez comprobado;
    - **arranca** la nueva versión junto a la anterior, espera a que esté sana,
      **cambia** el tráfico, y después detiene la anterior: no se pierde ninguna
      petición;
@@ -99,6 +103,25 @@ RUST_LOG = "info"
 - `HOSTRIX_SERVICE_<NOMBRE>`: dónde está cada otra aplicación
   (`127.0.0.1:<puerto>`, estable entre versiones), para llamarla sin pasar por
   el proxy.
+
+## Lo que necesita el proyecto
+
+En cada despliegue, HOSTRIX lee lo que el proyecto parece necesitar y lo
+propone, con el motivo: las variables que espera (en `.env.example` y el
+código: `process.env.X`, `os.getenv("X")`, `env::var("X")`…; obligatorias
+cuando se leen sin valor de respaldo, secretas cuando el nombre lo indica),
+los datos que guarda (SQLite, archivos subidos, los `VOLUME` de un
+Dockerfile), los servicios que usa (PostgreSQL, MySQL, Redis, MongoDB,
+RabbitMQ, SMTP) y la memoria y la CPU que suele tomar una instancia. Lo que ya
+dice `hostrix.toml` no se propone.
+
+Nada se aplica antes de una decisión: `GET /v1/apps/:id/needs` muestra la
+propuesta; `PUT /v1/apps/:id/needs/:key` con `{"choice": "accepted"}`,
+`{"choice": "modified", "value": "…"}` o `{"choice": "refused"}` decide, desde
+el siguiente despliegue (`DELETE` olvida la decisión). Una variable aceptada
+con un valor se define; una obligatoria, o un secreto, aceptada se comprueba:
+el despliegue se detiene antes de compilar, nombrando lo que falta, hasta que
+esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 
 ## Dominios y certificados
 

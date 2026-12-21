@@ -1,0 +1,4 @@
+import os
+A = os.environ["SECRET_KEY"]
+B = os.environ.get("DEBUG", "0")
+C = os.getenv("REDIS_URL")

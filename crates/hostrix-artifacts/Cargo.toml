@@ -6,14 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX artifacts: versioned per application, SHA-256 verified before deploying, cleaned up"
+description = "HOSTRIX artifacts: versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes"
 
 [dependencies]
+async-trait = { workspace = true }
+flate2 = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tar = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 

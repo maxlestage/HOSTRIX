@@ -21,6 +21,23 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The artifacts kept as `[deployments]` says: the newest ones
+  (`artifacts_kept`), younger than `artifacts_max_age_days`, within
+  `artifacts_max_mib` per application, the one running always kept. Shared
+  between nodes behind an interface (`ArtifactPeer`): a node that lacks an
+  artifact obtains it from another as a bundle, refused unless its record,
+  its links, its size and its SHA-256 are those expected.
+- Nothing done twice: the plan of a git tree is read once; a build made
+  from the same files with the same settings (plan, mode, runtimes, versions
+  of the secrets, HOSTRIX) is reused, its artifact checked first, instead of
+  built again; at most `builds.max_parallel` builds at once on the server.
+- What a project needs, proposed before it applies: the variables it expects
+  (example files and the code of eight languages; required, secret), the data
+  it keeps (SQLite, uploads, `VOLUME`s), the services it talks to and the
+  resources an instance takes, each with why. `GET /v1/apps/:id/needs` shows
+  them; each is accepted, modified or refused (`PUT …/needs/:key`), from the
+  next deployment; a required variable accepted and not given stops the
+  deployment before the build, saying which. Fuzzed.
 - The database through a whole life, in one test: encrypted, migrated,
   written, a failed transaction leaving nothing, a backup, the process killed
   while it writes, every acknowledged write found again with sound pages, then

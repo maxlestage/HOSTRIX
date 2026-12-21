@@ -65,6 +65,9 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `auto_rollback` | `true` | Una versión que cae en bucle una vez en línea (5 caídas en 5 minutos) se sustituye por la última versión que estuvo en línea |
 | `min_free_disk_mib` | `1024` | El disco libre reservado para construir; por debajo, un despliegue se rechaza antes de construir nada |
+| `artifacts_kept` | `5` | Los artefactos más recientes que se guardan por aplicación |
+| `artifacts_max_age_days` | `0` | Los artefactos más antiguos se van (`0`: sin límite) |
+| `artifacts_max_mib` | `0` | Lo que pueden pesar los artefactos de una aplicación, los más antiguos primero (`0`: sin límite); el más reciente y los de las versiones en servicio se quedan siempre |
 
 ## `[runtimes]`
 

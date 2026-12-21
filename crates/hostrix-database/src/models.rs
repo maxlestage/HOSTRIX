@@ -384,6 +384,71 @@ pub struct SecretRecord {
     pub created_by: Option<UserId>,
 }
 
+/// The fingerprint of what a build was made from (the tree of its commit
+/// and every setting that shapes it): a later build with the same one
+/// reuses its artifact.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "build_fingerprints")]
+pub struct BuildFingerprint {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The build.
+    #[memoire(unique)]
+    pub build: BuildId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The fingerprint (SHA-256, hex).
+    #[memoire(index)]
+    pub fingerprint: String,
+    /// When it was recorded.
+    pub created_at: DateTime<Utc>,
+}
+
+/// What was last proposed for an application (`hostrix-manifest`'s
+/// proposal, in JSON): the variables, storage, services and resources its
+/// project seems to need. Only the latest is kept.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "proposals")]
+pub struct ProposalRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// The commit it was read from.
+    pub commit: String,
+    /// The proposal, in JSON.
+    pub body: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// What people decided about one item of a proposal: accepted, modified (with
+/// its new value) or refused. It applies to every later deployment.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "need_decisions", unique(app, key))]
+pub struct NeedDecision {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The item (`env.DATABASE_URL`, `resources.memory_mib`).
+    pub key: String,
+    /// `accepted`, `modified` or `refused`.
+    pub choice: String,
+    /// The value chosen instead, when modified.
+    pub value: Option<String>,
+    /// Who decided.
+    pub decided_by: Option<UserId>,
+    /// When.
+    pub decided_at: DateTime<Utc>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

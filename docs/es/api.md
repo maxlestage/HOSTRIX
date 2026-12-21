@@ -98,6 +98,9 @@ roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
 | `GET /v1/apps/:id/metrics` | view_apps |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `GET /v1/apps/:id/needs` | view_apps |
+| `PUT /v1/apps/:id/needs/:key` | manage_apps |
+| `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_apps |
 | `GET /v1/status` | view_apps |
 | `GET /v1/alerts` | manage_settings |

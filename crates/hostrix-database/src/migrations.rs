@@ -27,8 +27,8 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, Build, Deployment, Domain, Environment, RecoveryCode, Release, SecretRecord,
-    Session, User, WebhookDelivery,
+    ApiToken, App, Build, BuildFingerprint, Deployment, Domain, Environment, NeedDecision,
+    ProposalRecord, RecoveryCode, Release, SecretRecord, Session, User, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -147,7 +147,12 @@ pub fn check(changes: &[Change]) -> HostrixResult<()> {
 /// The changes since the rule of expand and contract, in order. Add new ones
 /// at the end, with the next number.
 pub fn changes() -> Vec<Change> {
-    Vec::new()
+    vec![
+        Change::expand(7, "proposals_and_need_decisions")
+            .create_table::<ProposalRecord>()
+            .create_table::<NeedDecision>(),
+        Change::expand(8, "build_fingerprints").create_table::<BuildFingerprint>(),
+    ]
 }
 
 /// Every migration of HOSTRIX, in order: the six from before the rule, then

@@ -120,6 +120,11 @@ impl Stores {
         SecretRecordStore(self)
     }
 
+    /// What was proposed for the applications, and what people decided.
+    pub fn needs(&self) -> NeedStore<'_> {
+        NeedStore(self)
+    }
+
     /// The audit log.
     pub fn audit(&self) -> crate::audit::AuditLog<'_> {
         crate::audit::AuditLog(self)
@@ -367,7 +372,8 @@ impl AppStore<'_> {
         }
     }
 
-    /// Deletes an application with its environments and domains. Its builds,
+    /// Deletes an application with its environments, domains, proposal and
+    /// decisions. Its builds,
     /// releases and deployments are kept for the audit.
     pub async fn delete(&self, id: AppId) -> HostrixResult<()> {
         self.get(id).await?;
@@ -383,12 +389,140 @@ impl AppStore<'_> {
                         .filter(Environment::APP.eq(id))
                         .execute(tx)
                         .await?;
+                    ProposalRecord::delete_many()
+                        .filter(ProposalRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    NeedDecision::delete_many()
+                        .filter(NeedDecision::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     App::delete_by_key(tx, id).await?;
                     Ok(())
                 })
             })
             .await
             .map_err(db_error)
+    }
+}
+
+// ----- needs ----------------------------------------------------------------------
+
+/// The choices about an item of a proposal.
+pub const CHOICES: [&str; 3] = ["accepted", "modified", "refused"];
+
+/// What was proposed for the applications, and what people decided.
+#[derive(Debug, Clone, Copy)]
+pub struct NeedStore<'a>(&'a Stores);
+
+impl NeedStore<'_> {
+    /// Keeps `body`, read from `commit`, as the latest proposal for `app`.
+    pub async fn propose(&self, app: AppId, commit: &str, body: &str) -> HostrixResult<()> {
+        let now = self.0.now();
+        match self.proposal(app).await? {
+            Some(mut record) => {
+                record.commit = commit.to_owned();
+                record.body = body.to_owned();
+                record.created_at = now;
+                record.update(self.0.db()).await.map_err(db_error)
+            }
+            None => {
+                let mut record = ProposalRecord {
+                    id: 0,
+                    app,
+                    commit: commit.to_owned(),
+                    body: body.to_owned(),
+                    created_at: now,
+                };
+                record.insert(self.0.db()).await.map_err(db_error)
+            }
+        }
+    }
+
+    /// The latest proposal for `app`.
+    pub async fn proposal(&self, app: AppId) -> HostrixResult<Option<ProposalRecord>> {
+        ProposalRecord::query()
+            .filter(ProposalRecord::APP.eq(app))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Records the decision about `key` for `app`, replacing an earlier one.
+    pub async fn decide(
+        &self,
+        app: AppId,
+        key: &str,
+        choice: &str,
+        value: Option<&str>,
+        decided_by: Option<UserId>,
+    ) -> HostrixResult<NeedDecision> {
+        if !CHOICES.contains(&choice) {
+            return Err(HostrixError::invalid(format!(
+                "{choice:?} is not a decision: accepted, modified or refused"
+            )));
+        }
+        if (choice == "modified") != value.is_some() {
+            return Err(HostrixError::invalid(
+                "a value goes with a modification, and only with one",
+            ));
+        }
+        self.0.apps().get(app).await?;
+        let now = self.0.now();
+        let mut decision = match self.decision(app, key).await? {
+            Some(decision) => decision,
+            None => NeedDecision {
+                id: 0,
+                app,
+                key: key.to_owned(),
+                choice: String::new(),
+                value: None,
+                decided_by: None,
+                decided_at: now,
+            },
+        };
+        decision.choice = choice.to_owned();
+        decision.value = value.map(str::to_owned);
+        decision.decided_by = decided_by;
+        decision.decided_at = now;
+        if decision.id == 0 {
+            decision.insert(self.0.db()).await.map_err(db_error)?;
+        } else {
+            decision.update(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(decision)
+    }
+
+    /// The decision about `key` for `app`.
+    pub async fn decision(&self, app: AppId, key: &str) -> HostrixResult<Option<NeedDecision>> {
+        NeedDecision::query()
+            .filter(NeedDecision::APP.eq(app))
+            .filter(NeedDecision::KEY.eq(key))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Every decision for `app`, by key.
+    pub async fn decisions(&self, app: AppId) -> HostrixResult<Vec<NeedDecision>> {
+        NeedDecision::query()
+            .filter(NeedDecision::APP.eq(app))
+            .order_by(NeedDecision::KEY.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Forgets the decision about `key`: it is proposed again. Whether there
+    /// was one.
+    pub async fn forget(&self, app: AppId, key: &str) -> HostrixResult<bool> {
+        let deleted = NeedDecision::delete_many()
+            .filter(NeedDecision::APP.eq(app))
+            .filter(NeedDecision::KEY.eq(key))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(deleted > 0)
     }
 }
 
@@ -556,6 +690,46 @@ impl BuildStore<'_> {
             .all(self.0.db())
             .await
             .map_err(db_error)
+    }
+
+    /// Records what `build` was made from.
+    pub async fn fingerprint(&self, build: &Build, fingerprint: &str) -> HostrixResult<()> {
+        let mut record = BuildFingerprint {
+            id: 0,
+            build: build.id,
+            app: build.app,
+            fingerprint: fingerprint.to_owned(),
+            created_at: self.0.now(),
+        };
+        match record.insert(self.0.db()).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.is_unique_violation() => Ok(()),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// The builds of `app` that succeeded from `fingerprint`, the newest
+    /// first.
+    pub async fn made_from(&self, app: AppId, fingerprint: &str) -> HostrixResult<Vec<Build>> {
+        let records = BuildFingerprint::query()
+            .filter(BuildFingerprint::APP.eq(app))
+            .filter(BuildFingerprint::FINGERPRINT.eq(fingerprint))
+            .order_by(BuildFingerprint::CREATED_AT.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let mut builds = Vec::new();
+        for record in records {
+            let build = match self.get(record.build).await {
+                Ok(build) => build,
+                Err(HostrixError::NotFound { .. }) => continue,
+                Err(e) => return Err(e),
+            };
+            if build.status == RunStatus::Succeeded && build.artifact.is_some() {
+                builds.push(build);
+            }
+        }
+        Ok(builds)
     }
 
     /// The last successful build of a commit, to reuse it.

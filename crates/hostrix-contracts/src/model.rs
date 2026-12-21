@@ -98,6 +98,10 @@ pub struct Checkout {
     pub commit: String,
     /// The branch, when known.
     pub branch: Option<String>,
+    /// The id of its tree (40 hex digits): the same files give the same
+    /// tree, whatever the commit. Empty when unknown.
+    #[serde(default)]
+    pub tree: String,
 }
 
 /// What to build.
