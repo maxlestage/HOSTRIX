@@ -20,6 +20,8 @@
 //! - **Drained** ([`Registry::drain`]): it takes no new instance.
 //! - **Placed** ([`Registry::place`], [`placement`]): secrets, volumes,
 //!   labels and room checked before a node is asked anything.
+//! - **Commanded** ([`Registry::command`]): through the connection the node
+//!   opened, the operations of its Data Plane, each answered or timed out.
 //! - **Resynchronized**: connected again, a node says what it runs
 //!   (`Inventory`) and sends the events it queued while alone, each
 //!   published once and acknowledged (`Ack`).
@@ -32,7 +34,7 @@ use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
 use hostrix_agent_protocol::tls::{self, ClusterCa, Identity};
-use hostrix_agent_protocol::{Message, Receiver, Sender, VERSIONS, frame, negotiate};
+use hostrix_agent_protocol::{Message, Outcome, Receiver, Sender, VERSIONS, frame, negotiate};
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
@@ -117,6 +119,16 @@ pub struct Registry {
     /// The highest event number taken from each node: an event sent again
     /// (its acknowledgement lost) is not published twice.
     seen_events: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// The connections of the nodes, to send them commands.
+    links: Arc<
+        std::sync::Mutex<std::collections::HashMap<String, tokio::sync::mpsc::Sender<Outgoing>>>,
+    >,
+}
+
+/// A command on its way to a node, and where its outcome goes.
+struct Outgoing {
+    command: hostrix_agent_protocol::Command,
+    reply: tokio::sync::oneshot::Sender<Outcome>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -183,6 +195,7 @@ impl Registry {
             events,
             timeout,
             seen_events: Arc::default(),
+            links: Arc::default(),
         })
     }
 
@@ -383,65 +396,155 @@ impl Registry {
     }
 
     /// Talks with the node `node` (proved by its channel) on `stream`,
-    /// until it closes it.
-    pub async fn serve<S>(&self, node: &str, mut stream: S) -> HostrixResult<()>
+    /// until it closes it; once it is welcomed, [`Registry::command`]
+    /// reaches it through this connection.
+    pub async fn serve<S>(&self, node: &str, stream: S) -> HostrixResult<()>
     where
-        S: AsyncRead + AsyncWrite + Unpin,
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        let (mut reader, mut writer) = tokio::io::split(stream);
         let key = self.key_of(node);
         let mut receiver = Receiver::new(key, node);
         let mut sender = Sender::new(key, CONTROL, VERSIONS[VERSIONS.len() - 1])?;
         let mut welcomed = false;
-        while let Some(envelope) = frame::read(&mut stream).await? {
-            tls::bound(&envelope, node)?;
-            let message = receiver.open(&envelope, self.now_ms())?;
-            let answer = match message {
-                Message::Hello {
-                    versions, software, ..
-                } => match self.hello(node, &versions, &software).await {
-                    Ok(version) => {
-                        welcomed = true;
-                        sender.speak(version);
-                        Some(Message::Welcome { version })
+        let (incoming_tx, mut incoming) = tokio::sync::mpsc::channel(64);
+        let _reading = agent::AbortOnDrop(tokio::spawn(async move {
+            loop {
+                let next = frame::read(&mut reader).await;
+                let stop = !matches!(next, Ok(Some(_)));
+                if incoming_tx.send(next).await.is_err() || stop {
+                    break;
+                }
+            }
+        }));
+        let (link_tx, mut outgoing) = tokio::sync::mpsc::channel::<Outgoing>(64);
+        let mut pending: std::collections::HashMap<u64, tokio::sync::oneshot::Sender<Outcome>> =
+            std::collections::HashMap::new();
+        let mut next_id = 1u64;
+        let ended = loop {
+            let answer = tokio::select! {
+                Some(out) = outgoing.recv() => {
+                    let id = next_id;
+                    next_id += 1;
+                    pending.insert(id, out.reply);
+                    Some(Message::Command { id, command: out.command })
+                }
+                next = incoming.recv() => {
+                    let envelope = match next {
+                        Some(Ok(Some(envelope))) => envelope,
+                        Some(Err(error)) => break Err(error),
+                        Some(Ok(None)) | None => break Ok(()),
+                    };
+                    tls::bound(&envelope, node)?;
+                    match receiver.open(&envelope, self.now_ms())? {
+                        Message::Hello {
+                            versions, software, ..
+                        } => match self.hello(node, &versions, &software).await {
+                            Ok(version) => {
+                                welcomed = true;
+                                sender.speak(version);
+                                self.links
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .insert(node.to_owned(), link_tx.clone());
+                                Some(Message::Welcome { version })
+                            }
+                            Err(reason) => {
+                                let refused = Message::Refused {
+                                    reason,
+                                    versions: VERSIONS.to_vec(),
+                                };
+                                let envelope = sender.seal(&refused, self.now_ms())?;
+                                frame::write(&mut writer, &envelope).await?;
+                                break Ok(());
+                            }
+                        },
+                        Message::Heartbeat {
+                            capacity,
+                            instances,
+                        } if welcomed => {
+                            self.heartbeat(node, &capacity, instances).await?;
+                            None
+                        }
+                        Message::Inventory { instances } if welcomed => {
+                            self.inventory(node, &instances).await?;
+                            None
+                        }
+                        Message::Events { events } if welcomed => Some(Message::Ack {
+                            upto: self.republish(node, events),
+                        }),
+                        Message::Done { id, outcome } if welcomed => {
+                            if let Some(reply) = pending.remove(&id) {
+                                let _ = reply.send(outcome);
+                            }
+                            None
+                        }
+                        Message::Heartbeat { .. }
+                        | Message::Inventory { .. }
+                        | Message::Events { .. }
+                        | Message::Done { .. } => {
+                            break Err(HostrixError::Unauthenticated(format!(
+                                "{node} spoke before its hello"
+                            )));
+                        }
+                        Message::Unknown => Some(Message::Unsupported { seq: envelope.seq }),
+                        _ => None,
                     }
-                    Err(reason) => {
-                        let refused = Message::Refused {
-                            reason,
-                            versions: VERSIONS.to_vec(),
-                        };
-                        let envelope = sender.seal(&refused, self.now_ms())?;
-                        frame::write(&mut stream, &envelope).await?;
-                        return Ok(());
-                    }
-                },
-                Message::Heartbeat {
-                    capacity,
-                    instances,
-                } if welcomed => {
-                    self.heartbeat(node, &capacity, instances).await?;
-                    None
                 }
-                Message::Inventory { instances } if welcomed => {
-                    self.inventory(node, &instances).await?;
-                    None
-                }
-                Message::Events { events } if welcomed => Some(Message::Ack {
-                    upto: self.republish(node, events),
-                }),
-                Message::Heartbeat { .. } | Message::Inventory { .. } | Message::Events { .. } => {
-                    return Err(HostrixError::Unauthenticated(format!(
-                        "{node} spoke before its hello"
-                    )));
-                }
-                Message::Unknown => Some(Message::Unsupported { seq: envelope.seq }),
-                _ => None,
             };
             if let Some(answer) = answer {
                 let envelope = sender.seal(&answer, self.now_ms())?;
-                frame::write(&mut stream, &envelope).await?;
+                frame::write(&mut writer, &envelope).await?;
             }
+        };
+        // This connection no longer reaches the node (a newer one may).
+        let mut links = self
+            .links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if links.get(node).is_some_and(|l| l.same_channel(&link_tx)) {
+            links.remove(node);
         }
-        Ok(())
+        ended
+    }
+
+    /// Whether the node `name` is connected now.
+    pub fn connected(&self, name: &str) -> bool {
+        self.links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .is_some_and(|l| !l.is_closed())
+    }
+
+    /// Asks `command` of the node `name` and waits for its outcome, at most
+    /// `within`.
+    pub async fn command(
+        &self,
+        name: &str,
+        command: hostrix_agent_protocol::Command,
+        within: Duration,
+    ) -> HostrixResult<Outcome> {
+        let link = self
+            .links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .cloned()
+            .ok_or_else(|| HostrixError::Unavailable(format!("{name} is not connected")))?;
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        link.send(Outgoing { command, reply })
+            .await
+            .map_err(|_| HostrixError::Unavailable(format!("{name} is not connected")))?;
+        match tokio::time::timeout(within, answer).await {
+            Ok(Ok(outcome)) => Ok(outcome),
+            Ok(Err(_)) => Err(HostrixError::Unavailable(format!(
+                "{name} went before answering"
+            ))),
+            Err(_) => Err(HostrixError::Timeout(format!(
+                "{name} did not answer within {within:?}"
+            ))),
+        }
     }
 
     /// The hello of `node`: the version agreed, or why it is refused.
