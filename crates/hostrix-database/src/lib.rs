@@ -321,6 +321,27 @@ impl Database {
         db.close()
     }
 
+    /// Reads every page and checks it (checksums, order of the keys, sizes,
+    /// no page used twice): `Err` with the reason when something is wrong.
+    /// Commits wait meanwhile.
+    pub fn check_integrity(&self) -> HostrixResult<Result<(), String>> {
+        let engine = self.db.engine();
+        if engine.check_integrity().map_err(db_error)? {
+            return Ok(Ok(()));
+        }
+        let (events, _) = engine.events();
+        let reason = events
+            .iter()
+            .rev()
+            .find_map(|e| {
+                e.message
+                    .strip_prefix("integrity check: ")
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "a page is damaged".to_owned());
+        Ok(Err(reason))
+    }
+
     /// The names of the tables.
     pub async fn tables(&self) -> HostrixResult<Vec<String>> {
         let mut names: Vec<String> = self
@@ -490,6 +511,42 @@ mod tests {
         let notes = Note::query().all(db.db()).await.unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].text, "hello");
+    }
+
+    #[tokio::test]
+    async fn damaged_pages_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let db = Database::open(options(dir.path())).unwrap();
+            db.db().create_table_if_not_exists::<Note>().await.unwrap();
+            for i in 0..200 {
+                Note {
+                    id: 0,
+                    text: format!("note number {i}, long enough to fill pages"),
+                }
+                .insert(db.db())
+                .await
+                .unwrap();
+            }
+            db.db().engine().checkpoint().unwrap();
+            assert_eq!(db.check_integrity().unwrap(), Ok(()));
+            db.close().unwrap();
+        }
+        // Bytes flipped in the middle of the page store (a disk that rots).
+        let pages = dir.path().join("db/nuage.db");
+        let mut bytes = std::fs::read(&pages).unwrap();
+        let middle = bytes.len() / 2;
+        for b in &mut bytes[middle..middle + 64] {
+            *b ^= 0xff;
+        }
+        std::fs::write(&pages, bytes).unwrap();
+        // It still opens: only the check finds it, and says where.
+        let db = Database::open(options(dir.path())).unwrap();
+        let reason = db.check_integrity().unwrap().unwrap_err();
+        assert!(
+            reason.contains("is damaged (its checksum does not match)"),
+            "{reason}"
+        );
     }
 
     #[tokio::test]

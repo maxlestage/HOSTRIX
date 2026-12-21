@@ -234,6 +234,47 @@ impl Storage {
         Ok(worse)
     }
 
+    /// What can no longer be read in the volumes (a disk failing, rights
+    /// changed): every folder listed, every file opened, nothing read. The
+    /// problems, by path.
+    pub fn unreadable(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut pending = vec![self.root.clone()];
+        while let Some(dir) = pending.pop() {
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && dir == self.root => {
+                    return problems;
+                }
+                Err(error) => {
+                    problems.push(format!("{}: {error}", dir.display()));
+                    continue;
+                }
+            };
+            for entry in entries {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        problems.push(format!("{}: {error}", dir.display()));
+                        continue;
+                    }
+                };
+                let path = entry.path();
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => pending.push(path),
+                    Ok(kind) if kind.is_file() => {
+                        if let Err(error) = std::fs::File::open(&path) {
+                            problems.push(format!("{}: {error}", path.display()));
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => problems.push(format!("{}: {error}", path.display())),
+                }
+            }
+        }
+        problems
+    }
+
     /// Deletes the volume `name` of `app`; whether it existed.
     pub fn remove(&self, app: AppId, name: &str) -> HostrixResult<bool> {
         let path = self.path(app, name)?;
