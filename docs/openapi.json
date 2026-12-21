@@ -571,6 +571,81 @@
         ],
         "type": "object"
       },
+      "EnvironmentDetail": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "current_release": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `env_`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/EnvironmentSettings"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "current_release",
+          "created_at",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "EnvironmentSettings": {
+        "properties": {
+          "auto_deploy": {
+            "description": "Whether a push to its branch deploys it.",
+            "type": "boolean"
+          },
+          "branch": {
+            "description": "The branch it follows; null: that of the application.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu_millis": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Plain variables, over those of hostrix.toml.",
+            "type": "object"
+          },
+          "instances": {
+            "description": "1 to 64; null: as hostrix.toml says.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_mib": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
       "Event": {
         "description": "A message of the WebSocket. The other fields depend on `type`.",
         "properties": {
@@ -599,6 +674,8 @@
               "build_step",
               "mode_switch_requested",
               "rollback_requested",
+              "deploy_requested",
+              "environment_deleted",
               "build_log",
               "instance_changed",
               "instance_restarting",
@@ -2374,7 +2451,7 @@
         "x-hostrix-permission": "view_apps"
       },
       "post": {
-        "description": "To the production of the application. Its DNS is checked at once: verified when every address it resolves to is the server's. A domain not pointing here yet is kept; `verification.hint` says which record to set, then verify it again. A verified domain is routed and gets its certificate. The names under the base domain are reserved to the applications they name (409), as is a domain already used.",
+        "description": "To an environment of the application (production when not said). Its DNS is checked at once: verified when every address it resolves to is the server's. A domain not pointing here yet is kept; `verification.hint` says which record to set, then verify it again. A verified domain is routed and gets its certificate. The names under the base domain are reserved to the applications they name (409), as is a domain already used.",
         "operationId": "addDomain",
         "parameters": [
           {
@@ -2393,6 +2470,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "environment": {
+                    "description": "The environment it serves; `production` when not said.",
+                    "type": "string"
+                  },
                   "hostname": {
                     "description": "Like `shop.com` or `www.shop.com`.",
                     "type": "string"
@@ -2716,6 +2797,596 @@
         ],
         "x-hostrix-minimum-role": "developer",
         "x-hostrix-permission": "manage_domains"
+      }
+    },
+    "/v1/apps/{id}/environments": {
+      "get": {
+        "description": "Production and the others (`staging`, `preview-42`…), by name, each with the release it runs and what it changes for its deployments.",
+        "operationId": "listEnvironments",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EnvironmentDetail"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The environments"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The environments of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      },
+      "post": {
+        "description": "Its own releases, instances, domains (`environment` when adding one), secrets (`NAME@environment`, over `NAME`) and volumes. Its settings replace those of `hostrix.toml` for its deployments; with `auto_deploy`, a push to `branch` deploys it. 409 when it exists. Audited.",
+        "operationId": "createEnvironment",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "auto_deploy": {
+                    "type": "boolean"
+                  },
+                  "branch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "cpu_millis": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "env": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "instances": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "memory_mib": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, a letter first, at most 32.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentDetail"
+                }
+              }
+            },
+            "description": "Added"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It exists"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Adds an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/apps/{id}/environments/{env}": {
+      "delete": {
+        "description": "With its domains and settings; its instances stop, its releases and deployments stay for the audit. Production cannot be deleted (409). Audited.",
+        "operationId": "deleteEnvironment",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Production"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Deletes an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "admin",
+        "x-hostrix-permission": "delete_apps"
+      },
+      "put": {
+        "description": "From its next deployment. Audited.",
+        "operationId": "updateEnvironment",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentDetail"
+                }
+              }
+            },
+            "description": "The environment"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Replaces what an environment changes",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/deploy": {
+      "post": {
+        "description": "`commit`, or the tip of the branch the environment follows (its own, else that of the application). Answered at once (202); follow it with the `deployment_*` events. The other environments keep running. Audited.",
+        "operationId": "deployEnvironment",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "commit": {
+                    "description": "40 hexadecimal digits.",
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "environment": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "environment",
+                    "commit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Asked for"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Deploys an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "deploy"
       }
     },
     "/v1/apps/{id}/logs": {

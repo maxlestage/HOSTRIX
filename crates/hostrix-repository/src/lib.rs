@@ -186,6 +186,27 @@ impl RepositoryCache {
         Ok(checkout)
     }
 
+    /// Fetches the tip of `branch` of `repository` (at `url`) into its
+    /// cache, and answers its commit.
+    pub async fn tip(&self, repository: &str, url: &str, branch: &str) -> HostrixResult<String> {
+        let repo_dir = self.git.repo_dir(repository)?;
+        let mut request = FetchRequest::branch(url, branch);
+        if let Some(credentials) = &self.credentials {
+            request.token = credentials.token_for(repository).await?;
+        }
+        let _guard = self.lock(repository).await?;
+        let fetched = tokio::task::spawn_blocking(move || {
+            hostrix_git::fetch(
+                &repo_dir,
+                &request,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("the git task failed: {e}")))??;
+        Ok(fetched.commit)
+    }
+
     /// The `hostrix.toml` of `commit`, fetched before into the cache of
     /// `repository`; `None` when the commit has none.
     pub async fn manifest(

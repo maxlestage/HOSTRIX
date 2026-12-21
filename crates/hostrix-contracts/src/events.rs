@@ -133,6 +133,21 @@ pub enum EventKind {
         /// The version to go back to (`None`: the one before the current).
         to_version: Option<i64>,
     },
+    /// A person asked to deploy an environment other than production.
+    DeployRequested {
+        /// The environment (`staging`).
+        environment: String,
+        /// The commit; `None`: the tip of the branch the environment
+        /// follows.
+        commit: Option<String>,
+    },
+    /// An environment was deleted: its instances stop.
+    EnvironmentDeleted {
+        /// The environment.
+        environment: hostrix_core::id::EnvironmentId,
+        /// Its name.
+        name: String,
+    },
     /// A line written by a build.
     BuildLog {
         /// The build.
@@ -240,7 +255,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 20] = [
+    pub const NAMES: [&'static str; 22] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -250,6 +265,8 @@ impl EventKind {
         "build_step",
         "mode_switch_requested",
         "rollback_requested",
+        "deploy_requested",
+        "environment_deleted",
         "build_log",
         "instance_changed",
         "instance_restarting",
@@ -275,6 +292,8 @@ impl EventKind {
             EventKind::BuildStep { .. } => "build_step",
             EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
             EventKind::RollbackRequested { .. } => "rollback_requested",
+            EventKind::DeployRequested { .. } => "deploy_requested",
+            EventKind::EnvironmentDeleted { .. } => "environment_deleted",
             EventKind::BuildLog { .. } => "build_log",
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::InstanceRestarting { .. } => "instance_restarting",
@@ -369,6 +388,14 @@ mod tests {
             },
             EventKind::RollbackRequested {
                 to_version: Some(3),
+            },
+            EventKind::DeployRequested {
+                environment: "staging".into(),
+                commit: None,
+            },
+            EventKind::EnvironmentDeleted {
+                environment: hostrix_core::id::EnvironmentId::new(),
+                name: "staging".into(),
             },
             EventKind::BuildLog {
                 build: BuildId::new(),

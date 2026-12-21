@@ -218,7 +218,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 23.1 Détection avancée : variables d'environnement attendues, besoins de stockage, de réseau et de ressources, proposés puis acceptés ou modifiés
 - [x] 23.2 Cache de détection et de build par empreinte du dépôt ; builds parallèles bornés
 - [x] 23.3 Registre d'artefacts : rétention, empreintes, partage entre nœuds derrière une interface
-- [ ] 23.4 Environnements par application (development, staging, production, personnalisés) : configuration, secrets, domaines, ressources et déploiements propres
+- [x] 23.4 Environnements par application (development, staging, production, personnalisés) : configuration, secrets, domaines, ressources et déploiements propres
 - [ ] 23.5 Preview deployments : un environnement par pull request, son URL, sa santé, supprimé à expiration (durée réglable)
 - [ ] 23.6 Templates prêts à déployer : API Rust, Node.js, Python, Go, PHP, site statique, Rythme
 

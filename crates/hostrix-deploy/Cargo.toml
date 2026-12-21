@@ -38,6 +38,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+chrono = { workspace = true }
 async-trait = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-git = { workspace = true, features = ["testing"] }

@@ -232,6 +232,17 @@ impl Domains {
         app: AppId,
         hostname: &str,
     ) -> HostrixResult<(Domain, Option<Verification>)> {
+        self.add_to(app, "production", hostname).await
+    }
+
+    /// Adds `hostname` to the environment `environment` of `app`, then
+    /// verifies it as [`Domains::add`] does.
+    pub async fn add_to(
+        &self,
+        app: AppId,
+        environment: &str,
+        hostname: &str,
+    ) -> HostrixResult<(Domain, Option<Verification>)> {
         let hostname = normalize_hostname(hostname)?;
         let record = self.stores.apps().get(app).await?;
         if self.reserved(&hostname, &record.name) {
@@ -239,7 +250,7 @@ impl Domains {
                 "{hostname} is reserved: the names under the base domain are those of the applications"
             )));
         }
-        let environment = self.stores.environments().production(app).await?;
+        let environment = self.stores.environments().named(app, environment).await?;
         let domain = self.stores.domains().add(environment.id, &hostname).await?;
         match self.verify(app, &hostname).await {
             Ok((domain, verification)) => Ok((domain, Some(verification))),

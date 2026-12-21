@@ -105,6 +105,20 @@ RUST_LOG = "info"
   (`127.0.0.1:<port>`, stable d'une version à l'autre), pour l'appeler sans
   passer par le proxy.
 
+## Environnements
+
+Chaque application a `production`, et autant d'autres environnements que voulu
+(`development`, `staging`, `preview-42`…) : `POST /v1/apps/:id/environments`
+avec `{"name": "staging", "branch": "develop", "auto_deploy": true}`. Chacun a
+ses versions et ses instances (en déployer un n'arrête jamais un autre), ses
+domaines (`"environment": "staging"` à l'ajout), ses secrets (`API_KEY@staging`
+y remplace `API_KEY`), ses volumes (hors production, `staging_data` pour
+`data`) et ses réglages : `instances`, `memory_mib`, `cpu_millis` et `env`, par
+dessus ceux de `hostrix.toml`. Un push sur sa branche le déploie quand
+`auto_deploy` le dit ; `POST /v1/apps/:id/environments/:env/deploy` déploie un
+commit, ou le dernier de sa branche. `DELETE` en supprime un, sauf production :
+ses instances s'arrêtent, ses domaines et réglages partent.
+
 ## Ce dont le projet a besoin
 
 À chaque déploiement, HOSTRIX lit ce dont le projet semble avoir besoin et le

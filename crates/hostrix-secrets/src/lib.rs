@@ -400,18 +400,37 @@ impl Vault {
         Ok(infos)
     }
 
-    /// The newest value of every secret of `app`, for a deployment.
+    /// The newest value of every secret of `app`, for a deployment to
+    /// production.
     pub async fn values(&self, app: AppId) -> HostrixResult<BTreeMap<String, String>> {
-        let mut values = BTreeMap::new();
+        self.values_for(app, "production").await
+    }
+
+    /// The newest value of each secret of `app` for its environment
+    /// `environment`: those of every environment (`NAME`), replaced by
+    /// those of this one (`NAME@environment`), under their variable name.
+    pub async fn values_for(
+        &self,
+        app: AppId,
+        environment: &str,
+    ) -> HostrixResult<BTreeMap<String, String>> {
+        let mut shared = BTreeMap::new();
+        let mut own = BTreeMap::new();
         let keyring = self.keyring().clone();
         for record in self.stores.secrets().of_app(app).await? {
-            if values.contains_key(&record.name) {
+            let (variable, into) = match record.name.split_once('@') {
+                None => (record.name.as_str(), &mut shared),
+                Some((variable, scope)) if scope == environment => (variable, &mut own),
+                Some(_) => continue,
+            };
+            if into.contains_key(variable) {
                 continue;
             }
             let value = keyring.open_secret(app, &record.name, record.version, &sealed(&record))?;
-            values.insert(record.name.clone(), value.expose().clone());
+            into.insert(variable.to_owned(), value.expose().clone());
         }
-        Ok(values)
+        shared.extend(own);
+        Ok(shared)
     }
 
     /// Forgets `name` of `app`; whether it was there.

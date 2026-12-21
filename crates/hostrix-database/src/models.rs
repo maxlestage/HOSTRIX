@@ -384,6 +384,34 @@ pub struct SecretRecord {
     pub created_by: Option<UserId>,
 }
 
+/// What an environment changes for its deployments: the branch it follows,
+/// whether a push deploys it, its resources and its plain variables (over
+/// those of `hostrix.toml`). Missing: as the application says.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "environment_settings")]
+pub struct EnvironmentSettings {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// The branch it follows; none: the branch of the application.
+    pub branch: Option<String>,
+    /// Whether a push to its branch deploys it.
+    pub auto_deploy: bool,
+    /// How many instances run.
+    pub instances: Option<i64>,
+    /// The memory of an instance, in MiB.
+    pub memory_mib: Option<i64>,
+    /// Thousandths of a CPU for an instance.
+    pub cpu_millis: Option<i64>,
+    /// Plain variables, a JSON object (`{"LOG_LEVEL": "debug"}`).
+    pub env: String,
+    /// When they were last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The fingerprint of what a build was made from (the tree of its commit
 /// and every setting that shapes it): a later build with the same one
 /// reuses its artifact.

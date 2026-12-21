@@ -3198,3 +3198,146 @@ async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
     assert!(log.iter().any(|e| e.action == "need.decide"));
     assert!(log.iter().any(|e| e.action == "need.forget"));
 }
+
+#[tokio::test]
+async fn environments_are_added_changed_deployed_and_deleted() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_events::Filter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let bus = Arc::clone(&state.events);
+    let client = TestClient::new(app(state));
+    let app_id = stores
+        .apps()
+        .create(NewApp::new("shop").repository("acme/shop"))
+        .await
+        .unwrap()
+        .id;
+
+    let res = client
+        .post("/v1/apps/shop/environments")
+        .header("authorization", &token)
+        .json(&serde_json::json!({
+            "name": "staging", "branch": "develop", "auto_deploy": true,
+            "instances": 1, "env": { "LOG_LEVEL": "debug" }
+        }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text());
+    let created: Value = res.json();
+    assert_eq!(created["name"], "staging");
+    assert_eq!(created["settings"]["branch"], "develop");
+    assert_eq!(created["settings"]["env"]["LOG_LEVEL"], "debug");
+
+    // What does not fit: nothing half made.
+    for (body, status) in [
+        (serde_json::json!({ "name": "staging" }), 409),
+        (serde_json::json!({ "name": "Bad Name" }), 400),
+        (serde_json::json!({ "name": "qa", "instances": 0 }), 400),
+        (
+            serde_json::json!({ "name": "qa", "env": { "PORT": "1" } }),
+            400,
+        ),
+        (serde_json::json!({ "name": "qa", "unknown": 1 }), 400),
+    ] {
+        let res = client
+            .post("/v1/apps/shop/environments")
+            .header("authorization", &token)
+            .json(&body)
+            .await;
+        assert_eq!(res.status(), status, "{body}: {}", res.text());
+    }
+    assert!(stores.environments().named(app_id, "qa").await.is_err());
+
+    let res = client
+        .put("/v1/apps/shop/environments/staging")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "branch": "next", "memory_mib": 256 }))
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let listed: Value = client
+        .get("/v1/apps/shop/environments")
+        .header("authorization", &token)
+        .await
+        .json();
+    let names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["production", "staging"]);
+    assert_eq!(listed[1]["settings"]["branch"], "next");
+    assert_eq!(listed[1]["settings"]["memory_mib"], 256);
+    assert_eq!(
+        listed[1]["settings"]["auto_deploy"], false,
+        "replaced as a whole"
+    );
+
+    // Deployed: asked to the deployer.
+    let deploy = |body: Value| {
+        client
+            .post("/v1/apps/shop/environments/staging/deploy")
+            .header("authorization", &token)
+            .json(&body)
+    };
+    assert_eq!(deploy(serde_json::json!({})).await.status(), 202);
+    assert_eq!(
+        deploy(serde_json::json!({ "commit": "a".repeat(40) }))
+            .await
+            .status(),
+        202
+    );
+    assert_eq!(
+        deploy(serde_json::json!({ "commit": "main" }))
+            .await
+            .status(),
+        400
+    );
+    let asked = bus.history(&Filter::all().app(app_id).kind("deploy_requested"));
+    assert_eq!(asked.len(), 2);
+    assert!(matches!(
+        &asked[1].kind,
+        EventKind::DeployRequested { environment, commit: Some(_) } if environment == "staging"
+    ));
+
+    // Deleted, but not production.
+    let delete = |name: &str| {
+        client
+            .delete(&format!("/v1/apps/shop/environments/{name}"))
+            .header("authorization", &token)
+    };
+    assert_eq!(delete("production").await.status(), 409);
+    assert_eq!(delete("staging").await.status(), 204);
+    assert_eq!(delete("staging").await.status(), 404);
+    assert_eq!(
+        bus.history(&Filter::all().app(app_id).kind("environment_deleted"))
+            .len(),
+        1
+    );
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    for action in [
+        "environment.create",
+        "environment.update",
+        "environment.deploy",
+        "environment.delete",
+    ] {
+        assert!(log.iter().any(|e| e.action == action), "{action}");
+    }
+}

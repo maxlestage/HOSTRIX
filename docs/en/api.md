@@ -96,6 +96,11 @@ roles of [Operations](operations.md#users-and-security)).
 | `GET /v1/apps/:id/metrics` | view_apps |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `GET /v1/apps/:id/environments` | view_apps |
+| `POST /v1/apps/:id/environments` | manage_apps |
+| `PUT /v1/apps/:id/environments/:env` | manage_apps |
+| `DELETE /v1/apps/:id/environments/:env` | delete_apps |
+| `POST /v1/apps/:id/environments/:env/deploy` | deploy |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |

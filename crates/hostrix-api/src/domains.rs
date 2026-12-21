@@ -59,13 +59,19 @@ async fn list_domains(req: Request) -> Result<Json<Vec<DomainView>>, ApiError> {
 #[serde(deny_unknown_fields)]
 struct NewDomain {
     hostname: String,
+    /// The environment it serves; production when not said.
+    #[serde(default)]
+    environment: Option<String>,
 }
 
 async fn add_domain(req: Request) -> Result<Response, ApiError> {
     let who = require(&req, Permission::ManageDomains).await?;
     let app = find(&req).await?;
     let input: NewDomain = body(&req).await?;
-    let (domain, verification) = domains(&req)?.add(app.id, &input.hostname).await?;
+    let environment = input.environment.as_deref().unwrap_or("production");
+    let (domain, verification) = domains(&req)?
+        .add_to(app.id, environment, &input.hostname)
+        .await?;
     changed(&req, app.id, &domain.hostname, domain.verified);
     audit(
         &req,

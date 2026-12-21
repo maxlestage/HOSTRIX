@@ -2222,3 +2222,145 @@ async fn the_same_files_with_the_same_settings_are_built_once() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn each_environment_deploys_runs_and_goes_on_its_own() {
+    let mut world = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let vault = hostrix_secrets::Vault::new(
+        world.stores.clone(),
+        hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap(),
+    );
+    let mut deployer = world.deployer.clone();
+    deployer.secrets = Some(vault.clone());
+    vault
+        .set(
+            world.app,
+            "API_TOKEN",
+            &Secret::new("shared-token".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    vault
+        .set(
+            world.app,
+            "API_TOKEN@staging",
+            &Secret::new("staging-token".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    // Each instance writes the token and the greeting it got.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace(
+            "command = \"exec python3",
+            "command = \"d=$(mktemp -d) && cp built.txt \\\"$d\\\" && printf %s \\\"$API_TOKEN $GREETING\\\" > \\\"$d/seen.txt\\\" && cd \\\"$d\\\" && exec python3",
+        ),
+    );
+    let commit = world.origin.commits.last().unwrap().clone();
+    let staging = world
+        .stores
+        .environments()
+        .create(world.app, "staging")
+        .await
+        .unwrap();
+    let mut settings = world
+        .stores
+        .environments()
+        .settings(staging.id)
+        .await
+        .unwrap();
+    settings.branch = Some("develop".into());
+    settings.auto_deploy = true;
+    settings.env = r#"{"GREETING":"hello staging"}"#.into();
+    world
+        .stores
+        .environments()
+        .set_settings(settings)
+        .await
+        .unwrap();
+
+    deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let production_instances = live(&world);
+    deployer
+        .deploy_to(world.app, "staging", &commit, Trigger::Manual)
+        .await
+        .unwrap();
+
+    // Both run, each with its own secrets and variables.
+    let all = live(&world);
+    assert_eq!(all.len(), 2, "production kept running: {all:?}");
+    let mut seen = Vec::new();
+    for instance in &all {
+        seen.push(get(instance.port, "/seen.txt").await);
+    }
+    assert!(
+        seen.iter()
+            .any(|s| s.contains("shared-token ") && !s.contains("staging")),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|s| s.contains("staging-token hello staging")),
+        "{seen:?}"
+    );
+    let environment = world.stores.environments().get(staging.id).await.unwrap();
+    assert!(environment.current_release.is_some());
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_ne!(production.current_release, environment.current_release);
+
+    // Deployed again, staging replaces its own instance only.
+    deployer
+        .deploy_to(world.app, "staging", &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let after = live(&world);
+    assert_eq!(after.len(), 2);
+    assert!(after.iter().any(|i| i.id == production_instances[0].id));
+
+    // A push to develop deploys staging; production follows its own branch.
+    assert_eq!(
+        deployer.following(world.app, "develop").await.unwrap(),
+        ["staging"]
+    );
+    assert!(
+        deployer
+            .following(world.app, "main")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Deleted: its instances stop, production goes on.
+    world
+        .stores
+        .environments()
+        .delete(staging.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        deployer
+            .retire_environment(world.app, staging.id)
+            .await
+            .unwrap(),
+        1
+    );
+    let left = live(&world);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, production_instances[0].id);
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

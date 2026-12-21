@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Environments per application (`development`, `staging`, custom), each with
+  its releases, instances, domains, secrets (`NAME@environment`), volumes and
+  settings (branch, deployment on push, instances, memory, CPU, variables);
+  deploying one never stops another. `/v1/apps/:id/environments` adds,
+  changes, deploys and deletes them.
 - The artifacts kept as `[deployments]` says: the newest ones
   (`artifacts_kept`), younger than `artifacts_max_age_days`, within
   `artifacts_max_mib` per application, the one running always kept. Shared

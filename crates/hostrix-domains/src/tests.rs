@@ -162,3 +162,23 @@ async fn the_system_resolver_knows_localhost() {
         .unwrap();
     assert!(none.is_empty());
 }
+
+#[tokio::test]
+async fn a_domain_serves_the_environment_it_is_added_to() {
+    let (_dir, domains, dns, shop, _) = world(&[SERVER], None).await;
+    let stores = domains.stores.clone();
+    let staging = stores.environments().create(shop, "staging").await.unwrap();
+    dns.set("staging.shop.com", &[SERVER]);
+    let (domain, _) = domains
+        .add_to(shop, "staging", "staging.shop.com")
+        .await
+        .unwrap();
+    assert_eq!(domain.environment, staging.id);
+    assert!(domain.verified);
+    let (production, _) = domains.add(shop, "shop.com").await.unwrap();
+    assert_eq!(
+        production.environment,
+        stores.environments().production(shop).await.unwrap().id
+    );
+    assert!(domains.add_to(shop, "nowhere", "x.shop.com").await.is_err());
+}

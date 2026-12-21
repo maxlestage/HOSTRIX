@@ -700,3 +700,107 @@ async fn a_build_is_found_again_by_what_it_was_made_from() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn environments_have_their_settings_and_can_go() {
+    let (_dir, _clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let envs = s.environments();
+    for bad in ["", "Staging", "-x", "x-", "a_b", "1st", &"a".repeat(33)] {
+        assert!(envs.create(app.id, bad).await.is_err(), "{bad:?}");
+    }
+    let staging = envs.create(app.id, "staging").await.unwrap();
+    assert!(matches!(
+        envs.create(app.id, "staging").await,
+        Err(HostrixError::Conflict(_))
+    ));
+
+    // Nothing said: the defaults.
+    let defaults = envs.settings(staging.id).await.unwrap();
+    assert_eq!(
+        (
+            defaults.branch,
+            defaults.auto_deploy,
+            defaults.instances,
+            defaults.env.as_str()
+        ),
+        (None, false, None, "{}")
+    );
+
+    let mut settings = envs.settings(staging.id).await.unwrap();
+    settings.branch = Some("develop".into());
+    settings.auto_deploy = true;
+    settings.instances = Some(2);
+    settings.memory_mib = Some(256);
+    settings.env = r#"{"LOG_LEVEL":"debug"}"#.into();
+    envs.set_settings(settings.clone()).await.unwrap();
+    settings.instances = Some(1);
+    envs.set_settings(settings).await.unwrap();
+    let kept = envs.settings(staging.id).await.unwrap();
+    assert_eq!(kept.branch.as_deref(), Some("develop"));
+    assert_eq!(kept.instances, Some(1), "replaced, not added");
+    assert_eq!(
+        EnvironmentSettings::query()
+            .all(s.db())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // What does not fit is refused.
+    let base = envs.settings(staging.id).await.unwrap();
+    let wrong = |change: &dyn Fn(&mut EnvironmentSettings)| {
+        let mut settings = base.clone();
+        change(&mut settings);
+        settings
+    };
+    for settings in [
+        wrong(&|s| s.branch = Some("has space".into())),
+        wrong(&|s| s.branch = Some("a..b".into())),
+        wrong(&|s| s.instances = Some(0)),
+        wrong(&|s| s.memory_mib = Some(8)),
+        wrong(&|s| s.cpu_millis = Some(1)),
+        wrong(&|s| s.env = "[1]".into()),
+        wrong(&|s| s.env = r#"{"1A":"x"}"#.into()),
+        wrong(&|s| s.env = r#"{"PORT":"80"}"#.into()),
+        wrong(&|s| s.env = r#"{"A@staging":"x"}"#.into()),
+    ] {
+        assert!(envs.set_settings(settings).await.is_err());
+    }
+
+    // Deleted with its domains and settings; production stays.
+    s.domains()
+        .add(staging.id, "staging.shop.example.com")
+        .await
+        .unwrap();
+    envs.delete(staging.id).await.unwrap();
+    assert!(envs.get(staging.id).await.is_err());
+    assert!(s.domains().of_app(app.id).await.unwrap().is_empty());
+    assert!(
+        EnvironmentSettings::query()
+            .all(s.db())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let production = envs.production(app.id).await.unwrap();
+    assert!(matches!(
+        envs.delete(production.id).await,
+        Err(HostrixError::Conflict(_))
+    ));
+
+    // An application deleted takes the settings of its environments.
+    let preview = envs.create(app.id, "preview-1").await.unwrap();
+    let mut settings = envs.settings(preview.id).await.unwrap();
+    settings.auto_deploy = true;
+    envs.set_settings(settings).await.unwrap();
+    s.apps().delete(app.id).await.unwrap();
+    assert!(
+        EnvironmentSettings::query()
+            .all(s.db())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
