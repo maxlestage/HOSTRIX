@@ -14,8 +14,12 @@
 //! - **Followed** ([`Message::Heartbeat`]): what it has free and how many
 //!   instances it runs.
 //! - **Lost** ([`Registry::sweep`]): a node not heard from for the
-//!   heartbeat timeout is lost (a `node_changed` event says so), and online
-//!   again at its next heartbeat.
+//!   heartbeat timeout is lost (a `node_changed` event says so); heard from
+//!   again, it is online but held out of placement until reintegrated
+//!   ([`Registry::reintegrate`]).
+//! - **Drained** ([`Registry::drain`]): it takes no new instance.
+//! - **Placed** ([`Registry::place`], [`placement`]): secrets, volumes,
+//!   labels and room checked before a node is asked anything.
 //! - **Revoked** ([`Registry::revoke`]): its certificates go in the
 //!   revocation list; it is refused at its next connection.
 
@@ -230,6 +234,92 @@ impl Registry {
         Ok(node)
     }
 
+    /// Drains the node `name`: it takes no new instance (those it runs
+    /// are moved by the next deployments).
+    pub async fn drain(&self, name: &str) -> HostrixResult<()> {
+        let mut settings = self.stores.nodes().settings(name).await?;
+        settings.held = true;
+        settings.reason = Some("drained".to_owned());
+        self.stores.nodes().set_settings(settings).await?;
+        self.publish(name, "drained");
+        Ok(())
+    }
+
+    /// Takes the node `name` back into placement, after a drain or an
+    /// incident.
+    pub async fn reintegrate(&self, name: &str) -> HostrixResult<()> {
+        let record = self.stores.nodes().get(name).await?;
+        if record.state == "revoked" {
+            return Err(HostrixError::Conflict(format!(
+                "{name} is revoked: register it again"
+            )));
+        }
+        let mut settings = self.stores.nodes().settings(name).await?;
+        settings.held = false;
+        settings.reason = None;
+        self.stores.nodes().set_settings(settings).await?;
+        self.publish(name, "reintegrated");
+        Ok(())
+    }
+
+    /// Sets the labels of the node `name`.
+    pub async fn label(
+        &self,
+        name: &str,
+        labels: &std::collections::BTreeMap<String, String>,
+    ) -> HostrixResult<()> {
+        let mut settings = self.stores.nodes().settings(name).await?;
+        settings.labels =
+            serde_json::to_string(labels).map_err(|e| HostrixError::other(e.to_string()))?;
+        self.stores.nodes().set_settings(settings).await?;
+        Ok(())
+    }
+
+    /// Every node, as placement sees it.
+    pub async fn candidates(&self) -> HostrixResult<Vec<placement::Candidate>> {
+        let mut found = Vec::new();
+        for node in self.stores.nodes().list().await? {
+            let settings = self.stores.nodes().settings(&node.name).await?;
+            found.push(placement::Candidate {
+                held: settings
+                    .held
+                    .then(|| settings.reason.clone().unwrap_or_default()),
+                labels: serde_json::from_str(&settings.labels).unwrap_or_default(),
+                capacity: serde_json::from_str(&node.capacity).unwrap_or_default(),
+                state: node.state,
+                name: node.name,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Places `request` (the instances of `app`) on the nodes, the homes of
+    /// its volumes read and, once placed, recorded.
+    pub async fn place(
+        &self,
+        app: hostrix_core::id::AppId,
+        request: placement::Request,
+    ) -> HostrixResult<placement::Assignment> {
+        let assignment = self.plan(app, request).await?;
+        for (volume, node) in &assignment.volumes {
+            self.stores.nodes().bind_volume(app, volume, node).await?;
+        }
+        Ok(assignment)
+    }
+
+    /// Where `request` (the instances of `app`) would go, nothing recorded.
+    pub async fn plan(
+        &self,
+        app: hostrix_core::id::AppId,
+        mut request: placement::Request,
+    ) -> HostrixResult<placement::Assignment> {
+        for home in self.stores.nodes().volume_homes(app).await? {
+            request.homes.insert(home.volume, home.node);
+        }
+        placement::place(&self.candidates().await?, &request)
+            .map_err(|refusal| HostrixError::Conflict(refusal.to_string()))
+    }
+
     /// Every node.
     pub async fn nodes(&self) -> HostrixResult<Vec<NodeRecord>> {
         self.stores.nodes().list().await
@@ -364,11 +454,29 @@ impl Registry {
             .save(&record)
             .await
             .map_err(|e| e.to_string())?;
-        if was != "online" {
+        if was == "lost" {
+            self.back_after_incident(node)
+                .await
+                .map_err(|e| e.to_string())?;
+        } else if was != "online" {
             tracing::info!(node, version, "node online");
             self.publish(node, "online");
         }
         Ok(version)
+    }
+
+    /// A node lost and heard from again: nothing new until reintegrated.
+    async fn back_after_incident(&self, node: &str) -> HostrixResult<()> {
+        let mut settings = self.stores.nodes().settings(node).await?;
+        settings.held = true;
+        settings.reason = Some("back after an incident".to_owned());
+        self.stores.nodes().set_settings(settings).await?;
+        tracing::warn!(
+            node,
+            "node back after an incident: held out until reintegrated"
+        );
+        self.publish(node, "online");
+        Ok(())
     }
 
     async fn heartbeat(
@@ -389,14 +497,14 @@ impl Registry {
         record.last_seen_at = Some(self.clock.now());
         self.stores.nodes().save(&record).await?;
         if back {
-            tracing::info!(node, "node back");
-            self.publish(node, "online");
+            self.back_after_incident(node).await?;
         }
         Ok(())
     }
 }
 
 pub mod agent;
+pub mod placement;
 
 #[cfg(test)]
 mod tests;

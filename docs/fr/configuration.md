@@ -167,6 +167,16 @@ Sur la machine d'un nœud, `hostrix-node` (dans l'archive, avec
 runtime que hostrixd, envoie un battement de cœur toutes les 10 secondes, se
 reconnecte seul, et s'arrête (code 3) quand le Control Plane le refuse.
 
+Le placement vérifie tout avant de demander quoi que ce soit à un nœud : les
+secrets de la version existent, les instances d'une application à volumes vont
+sur le nœud qui les garde, un nœud porte chaque étiquette demandée
+(`PUT /v1/nodes/:name/labels`), a la mémoire, le processeur et les ports, est
+en ligne et n'est pas mis à l'écart ; sinon chaque instance va sur le nœud qui
+a le plus de mémoire libre. `POST /v1/nodes/:name/drain` met un nœud à l'écart,
+`…/reintegrate` le reprend ; un nœud perdu puis revenu reste à l'écart jusqu'à
+sa réintégration. `POST /v1/apps/:id/placement` dit où iraient les instances,
+ou toutes les raisons pour lesquelles elles ne le peuvent pas.
+
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `listen` | aucune | Où les nœuds se connectent (`0.0.0.0:7443`) ; aucune : pas de grappe |

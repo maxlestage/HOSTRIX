@@ -109,6 +109,10 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `GET /v1/nodes` | manage_settings |
 | `POST /v1/nodes` | manage_settings |
 | `DELETE /v1/nodes/:name` | manage_settings |
+| `POST /v1/nodes/:name/drain` | manage_settings |
+| `POST /v1/nodes/:name/reintegrate` | manage_settings |
+| `PUT /v1/nodes/:name/labels` | manage_settings |
+| `POST /v1/apps/:id/placement` | deploy |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |

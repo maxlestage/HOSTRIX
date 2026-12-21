@@ -509,3 +509,106 @@ mod agent {
         assert_eq!(running.await.unwrap().unwrap(), Ended::Closed);
     }
 }
+
+#[tokio::test]
+async fn placement_follows_drains_incidents_labels_and_volumes() {
+    use crate::placement::Request;
+    use hostrix_core::id::AppId;
+
+    let world = world().await;
+    for name in ["paris-1", "paris-2"] {
+        world.registry.register(name, None).await.unwrap();
+        let (mut node, served) = connect(&world, name);
+        node.say(&hello(name, vec![1])).await;
+        assert_eq!(node.hear().await, Some(Message::Welcome { version: 1 }));
+        node.say(&heartbeat(if name == "paris-1" { 4096 } else { 2048 }))
+            .await;
+        drop(node);
+        served.await.unwrap().unwrap();
+    }
+    let app = AppId::new();
+    let wanted = |instances| Request {
+        instances,
+        memory_mib: 256,
+        cpu_millis: 100,
+        ..Request::default()
+    };
+    let placed = world.registry.place(app, wanted(2)).await.unwrap();
+    assert_eq!(placed.nodes.get("paris-1"), Some(&2));
+
+    // Drained: nothing new.
+    world.registry.drain("paris-1").await.unwrap();
+    let placed = world.registry.place(app, wanted(2)).await.unwrap();
+    assert_eq!(placed.nodes, [("paris-2".to_owned(), 2)].into());
+    world.registry.reintegrate("paris-1").await.unwrap();
+
+    // Lost, then back: held out until reintegrated.
+    world.clock.advance(Duration::from_secs(60));
+    assert_eq!(world.registry.sweep().await.unwrap().len(), 2);
+    for (name, memory) in [("paris-1", 4096), ("paris-2", 2048)] {
+        let (mut node, served) = connect(&world, name);
+        node.say(&hello(name, vec![1])).await;
+        node.hear().await;
+        node.say(&heartbeat(memory)).await;
+        drop(node);
+        served.await.unwrap().unwrap();
+    }
+    for candidate in world.registry.candidates().await.unwrap() {
+        assert_eq!(candidate.held.as_deref(), Some("back after an incident"));
+    }
+    assert!(world.registry.place(app, wanted(1)).await.is_err());
+    assert!(
+        world
+            .seen
+            .0
+            .lock()
+            .unwrap()
+            .contains(&("paris-1".into(), "drained".into()))
+    );
+    world.registry.reintegrate("paris-1").await.unwrap();
+    world.registry.reintegrate("paris-2").await.unwrap();
+
+    // Labels and constraints.
+    world
+        .registry
+        .label("paris-2", &[("disk".to_owned(), "ssd".to_owned())].into())
+        .await
+        .unwrap();
+    let mut on_ssd = wanted(1);
+    on_ssd.constraints.insert("disk".into(), "ssd".into());
+    let placed = world.registry.place(app, on_ssd).await.unwrap();
+    assert_eq!(placed.nodes, [("paris-2".to_owned(), 1)].into());
+    assert!(
+        world
+            .registry
+            .label(
+                "paris-2",
+                &[("bad label".to_owned(), "x".to_owned())].into()
+            )
+            .await
+            .is_err()
+    );
+
+    // A volume: its home recorded, then followed; paris-2 is too small now.
+    let mut with_data = wanted(1);
+    with_data.volumes = vec!["data".into()];
+    let placed = world.registry.place(app, with_data.clone()).await.unwrap();
+    let home = placed.volumes["data"].clone();
+    assert_eq!(home, "paris-1", "the roomiest");
+    assert_eq!(
+        world.stores.nodes().volume_homes(app).await.unwrap()[0].node,
+        home
+    );
+    world.registry.drain("paris-1").await.unwrap();
+    let refused = world
+        .registry
+        .place(app, with_data)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("paris-1: held out (drained)"), "{refused}");
+
+    // Revoked: never reintegrated.
+    world.registry.revoke("paris-2").await.unwrap();
+    assert!(world.registry.reintegrate("paris-2").await.is_err());
+}

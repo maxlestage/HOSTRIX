@@ -397,7 +397,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Node",
         object(
-            &["name", "state", "capacity", "instances", "software", "protocol", "registered_at", "last_seen_at"],
+            &["name", "state", "capacity", "instances", "software", "protocol", "registered_at", "last_seen_at", "labels", "held"],
             json!({
                 "name": { "type": "string" },
                 "state": { "type": "string", "enum": ["registered", "online", "lost", "revoked"] },
@@ -406,7 +406,9 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "software": nullable("string"),
                 "protocol": { "type": ["integer", "null"], "description": "The version of the protocol agreed." },
                 "registered_at": date(),
-                "last_seen_at": nullable_date()
+                "last_seen_at": nullable_date(),
+                "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+                "held": { "type": ["string", "null"], "description": "Why it takes no new instance (`drained`, `back after an incident`); null when it does." }
             }),
         ),
     )
@@ -1335,6 +1337,74 @@ fn describe(method: &str, path: &str) -> Operation {
             "The node, revoked",
             schema("Node"),
         )),
+        ("POST", "/v1/nodes/:name/drain") => missing(ok(
+            op.summary("Drains a node")
+                .description(
+                    "It takes no new instance; the next deployments move those it runs. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("drainNode")
+                .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
+                .response_json(503, "No cluster", schema("Problem")),
+            "The node",
+            schema("Node"),
+        )),
+        ("POST", "/v1/nodes/:name/reintegrate") => missing(ok(
+            op.summary("Takes a node back into placement")
+                .description(
+                    "After a drain, or after an incident: a node lost then heard from again is \
+                     held out until reintegrated. A revoked node cannot be (409). Audited.",
+                )
+                .tag("nodes")
+                .operation_id("reintegrateNode")
+                .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
+                .response_json(409, "Revoked", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+            "The node",
+            schema("Node"),
+        )),
+        ("PUT", "/v1/nodes/:name/labels") => missing(invalid(ok(
+            op.summary("Sets the labels of a node")
+                .description("What the constraints of placement match (`region = eu`). Audited.")
+                .tag("nodes")
+                .operation_id("labelNode")
+                .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
+                .body(body(&["labels"], json!({
+                    "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+                })))
+                .response_json(503, "No cluster", schema("Problem")),
+            "The node",
+            schema("Node"),
+        ))),
+        ("POST", "/v1/apps/:id/placement") => missing(invalid(ok(
+            app_id(
+                op.summary("Where the instances of an application would go")
+                    .description(
+                        "Nothing is recorded. The secrets asked for must be set; the instances of \
+                         an application with volumes go to the node that keeps them (the first \
+                         time, to one node that takes them all); a node must carry every label \
+                         of `constraints`, have the memory, CPU and ports, be online and not \
+                         held out. Otherwise 409, with every reason.",
+                    )
+                    .tag("nodes")
+                    .operation_id("planPlacement")
+                    .body(body(&["instances", "memory_mib"], json!({
+                        "instances": { "type": "integer" },
+                        "memory_mib": { "type": "integer", "description": "Of one instance." },
+                        "cpu_millis": { "type": "integer", "description": "Of one instance." },
+                        "volumes": { "type": "array", "items": { "type": "string" } },
+                        "constraints": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "secrets": { "type": "array", "items": { "type": "string" } }
+                    })))
+                    .response_json(409, "Nowhere, and why", schema("Problem"))
+                    .response_json(503, "No cluster", schema("Problem")),
+            ),
+            "Where they would go",
+            object(&["nodes", "volumes"], json!({
+                "nodes": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "How many instances each node takes." },
+                "volumes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The node that keeps each volume." }
+            })),
+        ))),
         ("GET", "/v1/templates") => ok(
             op.summary("The projects ready to deploy")
                 .description(

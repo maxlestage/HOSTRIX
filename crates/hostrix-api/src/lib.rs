@@ -270,6 +270,26 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/nodes/:name",
         Access::Needs(Permission::ManageSettings),
     ),
+    route(
+        "POST",
+        "/v1/nodes/:name/drain",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/nodes/:name/reintegrate",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/nodes/:name/labels",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/placement",
+        Access::Needs(Permission::Deploy),
+    ),
     route("GET", "/v1/templates", Access::Needs(Permission::ViewApps)),
     route(
         "GET",

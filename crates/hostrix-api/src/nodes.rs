@@ -7,7 +7,14 @@
 //!   needs to join (its certificate, its key, its protocol key): the answer
 //!   is the only copy;
 //! - `DELETE /v1/nodes/:name`: revokes it, refused from its next
-//!   connection.
+//!   connection;
+//! - `POST /v1/nodes/:name/drain` and `…/reintegrate`: holds it out of
+//!   placement, and takes it back (also after an incident: a node lost then
+//!   heard from again is held until reintegrated);
+//! - `PUT /v1/nodes/:name/labels` `{labels}`: what constraints match;
+//! - `POST /v1/apps/:id/placement` `{instances, memory_mib, cpu_millis,
+//!   volumes?, constraints?, secrets?}`: where its instances would go, or
+//!   every reason they could not (developers and above; nothing recorded).
 //!
 //! Without `[cluster] listen`, the server has no node: `503`. Audited,
 //! never with the keys.
@@ -16,6 +23,9 @@ use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::NodeRecord;
+use std::collections::BTreeMap;
+
+use hostrix_nodes::placement::{Assignment, Request as PlacementRequest};
 use hostrix_nodes::{Enrollment, Registry};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
@@ -40,11 +50,24 @@ struct NodeView {
     protocol: Option<i64>,
     registered_at: DateTime<Utc>,
     last_seen_at: Option<DateTime<Utc>>,
+    labels: BTreeMap<String, String>,
+    /// Why it takes no new instance, when it does not.
+    held: Option<String>,
+}
+
+async fn view(req: &Request, node: NodeRecord) -> HostrixResult<NodeView> {
+    let settings = state(req).stores.nodes().settings(&node.name).await?;
+    let mut view = NodeView::from(node);
+    view.labels = serde_json::from_str(&settings.labels).unwrap_or_default();
+    view.held = settings.held.then(|| settings.reason.unwrap_or_default());
+    Ok(view)
 }
 
 impl From<NodeRecord> for NodeView {
     fn from(node: NodeRecord) -> Self {
         NodeView {
+            labels: BTreeMap::new(),
+            held: None,
             capacity: serde_json::from_str(&node.capacity).unwrap_or_default(),
             name: node.name,
             state: node.state,
@@ -59,8 +82,11 @@ impl From<NodeRecord> for NodeView {
 
 async fn list_nodes(req: Request) -> Result<Json<Vec<NodeView>>, ApiError> {
     require(&req, Permission::ManageSettings).await?;
-    let nodes = registry(&req)?.nodes().await?;
-    Ok(Json(nodes.into_iter().map(NodeView::from).collect()))
+    let mut views = Vec::new();
+    for node in registry(&req)?.nodes().await? {
+        views.push(view(&req, node).await?);
+    }
+    Ok(Json(views))
 }
 
 #[derive(Deserialize)]
@@ -92,7 +118,105 @@ async fn revoke_node(req: Request) -> Result<Json<NodeView>, ApiError> {
         NewEntry::new(Actor::User(who.user.id), "node.revoke").target(name),
     )
     .await;
-    Ok(Json(node.into()))
+    Ok(Json(view(&req, node).await?))
+}
+
+async fn hold(req: Request, drain: bool) -> Result<Json<NodeView>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let name = req.param("name").unwrap_or_default().to_string();
+    let registry = registry(&req)?;
+    if drain {
+        registry.drain(&name).await?;
+    } else {
+        registry.reintegrate(&name).await?;
+    }
+    record(
+        &req,
+        NewEntry::new(
+            Actor::User(who.user.id),
+            if drain {
+                "node.drain"
+            } else {
+                "node.reintegrate"
+            },
+        )
+        .target(name.clone()),
+    )
+    .await;
+    let node = state(&req).stores.nodes().get(&name).await?;
+    Ok(Json(view(&req, node).await?))
+}
+
+async fn drain_node(req: Request) -> Result<Json<NodeView>, ApiError> {
+    hold(req, true).await
+}
+
+async fn reintegrate_node(req: Request) -> Result<Json<NodeView>, ApiError> {
+    hold(req, false).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Labels {
+    labels: BTreeMap<String, String>,
+}
+
+async fn label_node(req: Request) -> Result<Json<NodeView>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let name = req.param("name").unwrap_or_default().to_string();
+    let input: Labels = body(&req).await?;
+    registry(&req)?.label(&name, &input.labels).await?;
+    record(
+        &req,
+        NewEntry::new(Actor::User(who.user.id), "node.label")
+            .target(name.clone())
+            .details(serde_json::json!({ "labels": input.labels })),
+    )
+    .await;
+    let node = state(&req).stores.nodes().get(&name).await?;
+    Ok(Json(view(&req, node).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    instances: u16,
+    memory_mib: u64,
+    #[serde(default)]
+    cpu_millis: u64,
+    #[serde(default)]
+    volumes: Vec<String>,
+    #[serde(default)]
+    constraints: BTreeMap<String, String>,
+    #[serde(default)]
+    secrets: Vec<String>,
+}
+
+async fn plan_placement(req: Request) -> Result<Json<Assignment>, ApiError> {
+    require(&req, Permission::Deploy).await?;
+    let app = crate::apps::find(&req).await?;
+    let input: Wanted = body(&req).await?;
+    let known = match &state(&req).secrets {
+        Some(vault) => vault
+            .list(app.id)
+            .await?
+            .into_iter()
+            .map(|s| s.name)
+            .filter(|n| !n.contains('@'))
+            .collect(),
+        None => Default::default(),
+    };
+    let request = PlacementRequest {
+        instances: input.instances,
+        memory_mib: input.memory_mib,
+        cpu_millis: input.cpu_millis,
+        volumes: input.volumes,
+        homes: BTreeMap::new(),
+        constraints: input.constraints,
+        secrets_needed: input.secrets.into_iter().collect(),
+        secrets_known: known,
+    };
+    Ok(Json(registry(&req)?.plan(app.id, request).await?))
 }
 
 /// Adds the routes of the nodes.
@@ -104,4 +228,12 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", "/v1/nodes"));
     app.delete("/v1/nodes/:name", revoke_node)
         .doc(operation("DELETE", "/v1/nodes/:name"));
+    app.post("/v1/nodes/:name/drain", drain_node)
+        .doc(operation("POST", "/v1/nodes/:name/drain"));
+    app.post("/v1/nodes/:name/reintegrate", reintegrate_node)
+        .doc(operation("POST", "/v1/nodes/:name/reintegrate"));
+    app.put("/v1/nodes/:name/labels", label_node)
+        .doc(operation("PUT", "/v1/nodes/:name/labels"));
+    app.post("/v1/apps/:id/placement", plan_placement)
+        .doc(operation("POST", "/v1/apps/:id/placement"));
 }

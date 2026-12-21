@@ -167,6 +167,16 @@ On the machine of a node, `hostrix-node` (in the archive, with
 as hostrixd, sends a heartbeat every 10 seconds, connects again by itself, and
 stops (code 3) when the Control Plane refuses it.
 
+Placement checks everything before a node is asked anything: the secrets the
+release needs are set, the instances of an application with volumes go to the
+node that keeps them, a node carries every label asked
+(`PUT /v1/nodes/:name/labels`), has the memory, CPU and ports, is online and
+not held out; otherwise each instance goes to the node with the most memory
+left. `POST /v1/nodes/:name/drain` holds a node out, `…/reintegrate` takes it
+back; a node lost then heard from again stays held out until reintegrated.
+`POST /v1/apps/:id/placement` says where instances would go, or every reason
+they could not.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen` | none | Where the nodes connect (`0.0.0.0:7443`); none: no cluster |
