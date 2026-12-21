@@ -3193,6 +3193,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-agent-protocol"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hmac",
+ "hostrix-contracts",
+ "hostrix-core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "hostrix-alerts"
 version = "0.1.0"
 dependencies = [
@@ -3570,6 +3583,7 @@ dependencies = [
 name = "hostrix-fuzz"
 version = "0.1.0"
 dependencies = [
+ "hostrix-agent-protocol",
  "hostrix-api",
  "hostrix-auth",
  "hostrix-core",

@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX fuzzing: what comes from outside (webhooks, manifests, API requests), given anything"
 
 [dependencies]
+hostrix-agent-protocol = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-auth = { workspace = true }
 hostrix-core = { workspace = true }

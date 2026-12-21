@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The protocol between the Control Plane and its nodes
+  (`hostrix-agent-protocol`): length-prefixed frames, each message numbered
+  in its session and authenticated (HMAC-SHA256, checked before its body is
+  read), never taken twice nor out of time, versions agreed at the hello,
+  messages of a newer peer read as unknown. Fuzzed.
 - Templates ready to deploy (`templates/`, built into HOSTRIX): an API in
   Rust, Node.js, Python or Go, a PHP site, a static site and a Facile
   application, each answering `/health`; `hostrixd --template` writes one,

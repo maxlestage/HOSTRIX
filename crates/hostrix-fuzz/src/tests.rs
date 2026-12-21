@@ -110,6 +110,11 @@ fn what_a_project_needs_is_read_without_panicking() {
 }
 
 #[test]
+fn protocol_frames_never_panic_nor_open_without_the_key() {
+    run("protocol", 20_000, protocol);
+}
+
+#[test]
 fn webhooks_never_panic_nor_accept_a_wrong_signature() {
     run("webhook", 20_000, webhook);
 }

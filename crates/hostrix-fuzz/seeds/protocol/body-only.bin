@@ -1,0 +1,1 @@
+{"type": "heartbeat", "capacity": {"cpu_millis": 2000, "memory_mib": 4096, "disk_mib": 20000, "ports": 900}, "instances": 3}

@@ -223,7 +223,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 23.6 Templates prêts à déployer : API Rust, Node.js, Python, Go, PHP, site statique, Rythme
 
 ### Phase 24 · Orchestrator et nœuds
-- [ ] 24.1 `hostrix-agent-protocol` : messages versionnés, numéros de séquence, protection contre le rejeu, versions compatibles ; fuzzé
+- [x] 24.1 `hostrix-agent-protocol` : messages versionnés, numéros de séquence, protection contre le rejeu, versions compatibles ; fuzzé
 - [ ] 24.2 Canal TLS mutuel Control Plane ↔ nœud : identité unique, certificats révocables, aucun port d'administration public
 - [ ] 24.3 Nœuds : enregistrement, authentification, capacité, heartbeats, détection des nœuds perdus
 - [ ] 24.4 Exécutable `hostrix-node` pour les nœuds distants, qui partage l'agent et le runtime sans dupliquer leur logique
