@@ -2,7 +2,9 @@
 # written in Rythme with Facile, published on GitHub Pages). Everything can be
 # driven from a phone.
 #
-# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, then the
+# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (the
+#   architecture too: the layers of docs/architecture/crates.md respected, no
+#   cycle between the crates; apps/hostrixd/tests/crates.rs), then the
 #   release binaries (hostrixd, hostrix-agent) for Linux x86_64, and the
 #   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh), then
 #   the archive of scripts/package.sh, installed by scripts/install.sh in
