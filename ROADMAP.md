@@ -209,7 +209,7 @@ PAQUETS pourra se brancher (22.5, à confirmer).
 - [x] 22.1 Interface d'installation des runtimes : demande structurée (runtime, version, outils, cible, isolation), réponse (version installée, chemin, empreintes, statut, incompatibilités)
 - [x] 22.2 Historique des installations, désinstallation propre, mise à jour contrôlée, retour à la version précédente
 - [x] 22.3 Signatures des archives quand la source les publie, SBOM des runtimes installés, aucune installation non vérifiée
-- [ ] 22.4 Hors ligne : caches vérifiés utilisés, installation refusée avec la raison exacte
+- [x] 22.4 Hors ligne : caches vérifiés utilisés, installation refusée avec la raison exacte
 - [ ] 22.5 ⏸ Adaptateur PAQUETS pour les dépendances (à confirmer : Paquets est aujourd'hui le framework web, pas un gestionnaire de paquets)
 - [ ] 22.6 Adaptateurs NUAGE et MEMOIRE dans `hostrix-database` : capacités réelles des versions utilisées vérifiées au démarrage
 - [ ] 22.7 Migrations versionnées testées, en « extension puis contraction » pour garder le retour arrière possible

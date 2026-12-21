@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Offline: a runtime already installed is used only if its files are still
+  those installed (each installation keeps their SHA-256); otherwise, or with
+  nothing fitting, the refusal says what was asked, what cannot be reached,
+  what is installed and why it does not do.
 - Signed runtimes: the list of checksums of Node.js is trusted only when one
   of its releasers signed it (their 30 keys are in the repository, checked
   with OpenPGP); nothing is installed without a published checksum; the
