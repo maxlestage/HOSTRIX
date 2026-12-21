@@ -169,6 +169,16 @@ En la máquina de un nodo, `hostrix-node` (en el archivo, con
 runtime que hostrixd, envía un latido cada 10 segundos, se reconecta solo, y
 se detiene (código 3) cuando el Control Plane lo rechaza.
 
+La colocación lo comprueba todo antes de pedirle nada a un nodo: los secretos
+de la versión existen, las instancias de una aplicación con volúmenes van al
+nodo que los guarda, un nodo lleva cada etiqueta pedida
+(`PUT /v1/nodes/:name/labels`), tiene la memoria, la CPU y los puertos, está en
+línea y no está apartado; si no, cada instancia va al nodo con más memoria
+libre. `POST /v1/nodes/:name/drain` aparta un nodo, `…/reintegrate` lo
+recupera; un nodo perdido y luego de vuelta queda apartado hasta su
+reintegración. `POST /v1/apps/:id/placement` dice adónde irían las instancias,
+o todas las razones por las que no pueden.
+
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `listen` | ninguna | Dónde se conectan los nodos (`0.0.0.0:7443`); ninguna: sin clúster |

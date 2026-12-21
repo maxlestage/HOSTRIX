@@ -413,6 +413,46 @@ pub struct NodeRecord {
     pub registered_by: Option<UserId>,
 }
 
+/// What people decided about a node: its labels (`region = eu`, matched by
+/// the constraints of placement), and whether it is held out of placement
+/// (drained, or back after an incident) and why.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "node_settings")]
+pub struct NodeSettings {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The node.
+    #[memoire(unique)]
+    pub node: String,
+    /// Its labels, a JSON object.
+    pub labels: String,
+    /// Whether it takes no new instance.
+    pub held: bool,
+    /// Why (`drained`, `back after an incident`).
+    pub reason: Option<String>,
+    /// When they were last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// The node that keeps a volume of an application: its instances go there.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "volume_homes", unique(app, volume))]
+pub struct VolumeHome {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The volume.
+    pub volume: String,
+    /// The node that keeps it.
+    pub node: String,
+    /// Since when.
+    pub created_at: DateTime<Utc>,
+}
+
 /// The preview of a pull request: an environment of its own
 /// (`preview-<number>`), deployed at each push to it, deleted once closed
 /// or expired.

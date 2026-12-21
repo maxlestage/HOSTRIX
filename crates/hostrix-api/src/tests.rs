@@ -385,7 +385,9 @@ async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, 
 }
 
 fn concrete(path: &str) -> String {
-    if path.contains("/templates/") {
+    if path.starts_with("/v1/nodes/") {
+        path.replace(":name", "paris-1")
+    } else if path.contains("/templates/") {
         path.replace(":name", "rust-api")
     } else if path.starts_with("/v1/tokens/") || path.starts_with("/api/v2/tokens/") {
         path.replace(":id", &ApiTokenId::new().to_string())
@@ -3578,4 +3580,110 @@ async fn nodes_are_registered_listed_and_revoked() {
             .all(|e| !e.details.to_string().contains("PRIVATE KEY")),
         "never the keys"
     );
+}
+
+#[tokio::test]
+async fn nodes_are_drained_labelled_and_placement_is_explained() {
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock = ManualClock::default();
+    let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+    let mut state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let registry = hostrix_nodes::Registry::open(
+        &dir.path().join("cluster"),
+        stores.clone(),
+        Arc::new(clock.clone()),
+        state.events.clone(),
+        std::time::Duration::from_secs(30),
+    )
+    .unwrap();
+    for (name, memory) in [("paris-1", 4096), ("paris-2", 1024)] {
+        registry.register(name, None).await.unwrap();
+        let mut node = stores.nodes().get(name).await.unwrap();
+        node.state = "online".into();
+        node.capacity =
+            format!(r#"{{"cpu_millis":4000,"memory_mib":{memory},"disk_mib":10000,"ports":100}}"#);
+        stores.nodes().save(&node).await.unwrap();
+    }
+    state.nodes = Some(registry);
+    let client = TestClient::new(app(state));
+    stores.apps().create(NewApp::new("shop")).await.unwrap();
+    let plan = |body: Value| {
+        client
+            .post("/v1/apps/shop/placement")
+            .header("authorization", &token)
+            .json(&body)
+    };
+
+    let res = plan(serde_json::json!({ "instances": 3, "memory_mib": 512 })).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let placed: Value = res.json();
+    assert_eq!(placed["nodes"]["paris-1"], 3);
+
+    // Labels and constraints.
+    let res = client
+        .put("/v1/nodes/paris-2/labels")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "labels": { "region": "eu" } }))
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    assert_eq!(res.json::<Value>()["labels"]["region"], "eu");
+    let placed: Value = plan(serde_json::json!({
+        "instances": 1, "memory_mib": 512, "constraints": { "region": "eu" }
+    }))
+    .await
+    .json();
+    assert_eq!(placed["nodes"]["paris-2"], 1);
+
+    // Drained: held out; every reason given when nowhere fits.
+    let res = client
+        .post("/v1/nodes/paris-1/drain")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.json::<Value>()["held"], "drained");
+    let res = plan(serde_json::json!({ "instances": 1, "memory_mib": 2048 })).await;
+    assert_eq!(res.status(), 409);
+    let text = res.text();
+    assert!(text.contains("paris-1: held out (drained)"), "{text}");
+    assert!(
+        text.contains("paris-2: 1024 MiB of memory left, 2048 needed"),
+        "{text}"
+    );
+    // Secrets that are not set.
+    let res =
+        plan(serde_json::json!({ "instances": 1, "memory_mib": 1, "secrets": ["API_KEY"] })).await;
+    assert_eq!(res.status(), 409);
+    assert!(res.text().contains("the secrets API_KEY are not set"));
+
+    let res = client
+        .post("/v1/nodes/paris-1/reintegrate")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.json::<Value>()["held"], Value::Null);
+    let listed: Value = client
+        .get("/v1/nodes")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(listed[1]["labels"]["region"], "eu");
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    for action in ["node.drain", "node.reintegrate", "node.label"] {
+        assert!(log.iter().any(|e| e.action == action), "{action}");
+    }
 }

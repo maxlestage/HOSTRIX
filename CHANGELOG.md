@@ -21,6 +21,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Placement over the nodes, every check made before a node is asked
+  anything: secrets set, volumes kept on their node, labels matched, room
+  for memory, CPU and ports; otherwise spread to the roomiest nodes, every
+  reason given when nowhere fits. Nodes drained, held out after an incident
+  until reintegrated, labelled (`/v1/nodes/:name/…`);
+  `POST /v1/apps/:id/placement` says where instances would go.
 - `hostrix-node`, the program of the remote nodes (in the archive, with its
   systemd unit and its software bill of materials): it dials out to the
   Control Plane with its enrollment, sends its heartbeats with what the

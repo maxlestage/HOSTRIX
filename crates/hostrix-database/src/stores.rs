@@ -487,6 +487,99 @@ impl NodeStore<'_> {
             .map_err(db_error)
     }
 
+    /// What people decided about the node `name`; the defaults when
+    /// nothing was.
+    pub async fn settings(&self, name: &str) -> HostrixResult<NodeSettings> {
+        let found = NodeSettings::query()
+            .filter(NodeSettings::NODE.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.unwrap_or_else(|| NodeSettings {
+            id: 0,
+            node: name.to_owned(),
+            labels: "{}".to_owned(),
+            held: false,
+            reason: None,
+            updated_at: self.0.now(),
+        }))
+    }
+
+    /// Replaces what people decided about `settings.node`.
+    pub async fn set_settings(&self, mut settings: NodeSettings) -> HostrixResult<NodeSettings> {
+        self.get(&settings.node).await?;
+        let labels: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&settings.labels)
+                .map_err(|_| HostrixError::invalid("labels: an object of names and text values"))?;
+        for (name, value) in &labels {
+            let fine = |t: &str| {
+                (1..=63).contains(&t.len())
+                    && t.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            };
+            if !fine(name) || !fine(value) {
+                return Err(HostrixError::invalid(format!(
+                    "the label {name}={value}: letters, digits, `-`, `_` and `.`, at most 63"
+                )));
+            }
+        }
+        settings.updated_at = self.0.now();
+        let existing = NodeSettings::query()
+            .filter(NodeSettings::NODE.eq(settings.node.as_str()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        match existing {
+            Some(found) => {
+                settings.id = found.id;
+                settings.update(self.0.db()).await.map_err(db_error)?;
+            }
+            None => {
+                settings.id = 0;
+                settings.insert(self.0.db()).await.map_err(db_error)?;
+            }
+        }
+        Ok(settings)
+    }
+
+    /// The nodes that keep the volumes of `app`.
+    pub async fn volume_homes(&self, app: AppId) -> HostrixResult<Vec<VolumeHome>> {
+        VolumeHome::query()
+            .filter(VolumeHome::APP.eq(app))
+            .order_by(VolumeHome::VOLUME.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Records that `node` keeps the volume `volume` of `app`; a volume
+    /// already kept elsewhere is refused.
+    pub async fn bind_volume(&self, app: AppId, volume: &str, node: &str) -> HostrixResult<()> {
+        if let Some(home) = self
+            .volume_homes(app)
+            .await?
+            .into_iter()
+            .find(|h| h.volume == volume)
+        {
+            return if home.node == node {
+                Ok(())
+            } else {
+                Err(HostrixError::Conflict(format!(
+                    "the volume {volume} is kept by {}, not {node}",
+                    home.node
+                )))
+            };
+        }
+        let mut home = VolumeHome {
+            id: 0,
+            app,
+            volume: volume.to_owned(),
+            node: node.to_owned(),
+            created_at: self.0.now(),
+        };
+        home.insert(self.0.db()).await.map_err(db_error)
+    }
+
     /// Saves `node` as it is now.
     pub async fn save(&self, node: &NodeRecord) -> HostrixResult<()> {
         if !NODE_STATES.contains(&node.state.as_str()) {
