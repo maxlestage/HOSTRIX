@@ -296,18 +296,19 @@ async fn runtimes_are_installed_and_put_first_in_path() {
         .collect();
 
     let runtimes = tempfile::tempdir().unwrap();
-    let installer = Installer::new(runtimes.path(), Arc::new(OneFile(archive))).with_source(
-        Runtime::Node,
-        Arc::new(FixedReleases(vec![Release {
-            version: Version::new(22, 12, 0),
-            url: "https://example.com/node-v22.12.0.tar.gz".into(),
-            sha256: Some(sha),
-            checksums_url: None,
-        }])),
-    );
+    let installer = hostrix_dependency::Installer::new(runtimes.path(), Arc::new(OneFile(archive)))
+        .with_source(
+            Runtime::Node,
+            Arc::new(FixedReleases(vec![Release {
+                version: Version::new(22, 12, 0),
+                url: "https://example.com/node-v22.12.0.tar.gz".into(),
+                sha256: Some(sha),
+                checksums_url: None,
+            }])),
+        );
     let artifacts = tempfile::tempdir().unwrap();
     let toolbox = Toolbox {
-        installer: Some(installer),
+        installer: Some(Arc::new(installer)),
         ..Toolbox::bare(artifacts.path())
     };
     let dir = project(&[(

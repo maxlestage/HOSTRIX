@@ -507,7 +507,9 @@ impl hostrix_deploy::room::Room for HostRoom {
 /// configuration hidden, the shared download caches writable.
 /// What installs the runtimes the server lacks: Node.js and Go from their
 /// official indexes, Rythme and Facile from where they are published.
-fn installer(config: &HostrixConfig) -> HostrixResult<Option<hostrix_dependency::Installer>> {
+fn installer(
+    config: &HostrixConfig,
+) -> HostrixResult<Option<Arc<dyn hostrix_dependency::RuntimeProvider>>> {
     use hostrix_dependency::Runtime;
     use hostrix_dependency::install::{BucketReleases, GoReleases, HttpFetch, NodeReleases};
     if !config.runtimes.install {
@@ -515,13 +517,13 @@ fn installer(config: &HostrixConfig) -> HostrixResult<Option<hostrix_dependency:
         return Ok(None);
     }
     let bucket = &config.runtimes.rythme_facile_url;
-    Ok(Some(
+    Ok(Some(Arc::new(
         hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?))
             .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
             .with_source(Runtime::Go, Arc::new(GoReleases::default()))
             .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
             .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))),
-    ))
+    )))
 }
 
 fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {

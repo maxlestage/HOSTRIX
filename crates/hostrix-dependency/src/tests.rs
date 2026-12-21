@@ -823,6 +823,107 @@ mod install {
         assert_eq!(leftovers, 0, "nothing left behind");
     }
 
+    #[tokio::test]
+    async fn the_interface_says_what_was_done() {
+        use crate::provider::{InstallRequest, InstallStatus, Isolation, RuntimeProvider};
+        let net = rythme_bucket();
+        let dir = tempfile::tempdir().unwrap();
+        let installer = bucket_installer(dir.path(), &net);
+        let provider: &dyn RuntimeProvider = &installer;
+        assert!(provider.provides(Runtime::Rythme));
+        assert!(!provider.provides(Runtime::Node));
+        assert_eq!(provider.root(), dir.path());
+        let request = InstallRequest {
+            runtime: Runtime::Rythme,
+            requirement: ">=2".parse().unwrap(),
+            source: "test".into(),
+            tools: vec!["rythme".into()],
+            target: Platform::current(),
+            isolation: Isolation::Shared,
+        };
+        let first = provider.install(&request).await.unwrap();
+        assert_eq!(first.status, InstallStatus::Installed);
+        assert_eq!(first.version, Version::new(2, 2, 0));
+        assert_eq!(first.tools["rythme"], first.bin.join("rythme"));
+        assert!(
+            first.incompatibilities.is_empty(),
+            "{:?}",
+            first.incompatibilities
+        );
+        // The checksum is the one published, checked before unpacking.
+        let sums = String::from_utf8(
+            net.body("https://bucket.example/releases/latest/SHA256SUMS")
+                .unwrap(),
+        )
+        .unwrap();
+        let published = sums
+            .lines()
+            .find(|l| l.ends_with("rythme-linux-x86_64.tar.gz"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_eq!(first.sha256.as_deref(), Some(published.as_str()));
+        let again = provider.install(&request).await.unwrap();
+        assert_eq!(again.status, InstallStatus::AlreadyInstalled);
+        assert_eq!(again.home, first.home);
+    }
+
+    #[tokio::test]
+    async fn the_interface_says_what_does_not_fit() {
+        use crate::provider::{InstallRequest, Isolation, RuntimeProvider};
+        let net = rythme_bucket();
+        // An ARM build, published beside the others.
+        let arm = program("rythme", "rythme 2.2.0");
+        net.serve(
+            "https://bucket.example/releases/latest/SHA256SUMS",
+            format!("{}  rythme-linux-arm64.tar.gz\n", sha256(&arm)),
+        );
+        net.serve(
+            "https://bucket.example/releases/latest/rythme-linux-arm64.tar.gz",
+            arm,
+        );
+        let shared = tempfile::tempdir().unwrap();
+        let own = tempfile::tempdir().unwrap();
+        let installer = bucket_installer(shared.path(), &net);
+        let report = RuntimeProvider::install(
+            &installer,
+            &InstallRequest {
+                runtime: Runtime::Rythme,
+                requirement: ">=2".parse().unwrap(),
+                source: "test".into(),
+                tools: vec!["rythme".into(), "rythmefmt".into()],
+                target: Platform {
+                    os: "linux",
+                    arch: "arm64",
+                },
+                isolation: Isolation::Dedicated(own.path().into()),
+            },
+        )
+        .await
+        .unwrap();
+        // In its own folder, not with the shared ones.
+        assert!(
+            report.home.starts_with(own.path()),
+            "{}",
+            report.home.display()
+        );
+        assert!(installer.installed(Runtime::Rythme).is_empty());
+        let said = report.incompatibilities.join("; ");
+        assert!(said.contains("rythmefmt is not in rythme 2.2.0"), "{said}");
+        if Platform::current()
+            != (Platform {
+                os: "linux",
+                arch: "arm64",
+            })
+        {
+            assert!(said.contains("made for linux-arm64"), "{said}");
+        }
+        assert!(report.tools.contains_key("rythme"));
+        assert!(!report.tools.contains_key("rythmefmt"));
+    }
+
     #[test]
     fn bucket_releases_are_named_by_platform() {
         let facile = BucketReleases::facile("https://bucket.example");

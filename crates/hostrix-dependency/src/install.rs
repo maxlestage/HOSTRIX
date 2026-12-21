@@ -337,6 +337,14 @@ impl Installer {
         &self.root
     }
 
+    /// The same installer, its runtimes in `root` instead.
+    pub fn rooted_at(&self, root: impl Into<PathBuf>) -> Self {
+        Installer {
+            root: root.into(),
+            ..self.clone()
+        }
+    }
+
     /// Whether this installer knows where to find `runtime`.
     pub fn installs(&self, runtime: Runtime) -> bool {
         self.sources.contains_key(&runtime)

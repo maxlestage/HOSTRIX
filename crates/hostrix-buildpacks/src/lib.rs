@@ -33,7 +33,9 @@ use hostrix_contracts::model::Stack;
 use hostrix_contracts::ports::LogSink;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
-use hostrix_dependency::{DependencyCache, Ecosystem, Installer, RuntimeRequest};
+use hostrix_dependency::{
+    DependencyCache, Ecosystem, InstallRequest, RuntimeProvider, RuntimeRequest,
+};
 use hostrix_manifest::Plan;
 
 /// What goes into the artifact.
@@ -177,8 +179,8 @@ pub fn buildpack(plan: &Plan) -> Buildpack {
 /// What the build steps use.
 #[derive(Debug, Clone)]
 pub struct Toolbox {
-    /// Installs the runtimes; without it, those of the server are used.
-    pub installer: Option<Installer>,
+    /// Provides the runtimes; without it, those of the server are used.
+    pub installer: Option<std::sync::Arc<dyn RuntimeProvider>>,
     /// Keeps the dependencies between builds.
     pub cache: Option<DependencyCache>,
     /// Where artifacts are written, one folder per build.
@@ -194,7 +196,7 @@ pub struct Toolbox {
 
 /// Installs the runtimes and puts them first in `PATH`.
 struct RuntimesStep {
-    installer: Option<Installer>,
+    installer: Option<std::sync::Arc<dyn RuntimeProvider>>,
     requests: Vec<RuntimeRequest>,
 }
 
@@ -215,10 +217,14 @@ impl Step for RuntimesStep {
         }
         let mut bins = Vec::new();
         for request in &self.requests {
-            let installed = installer.install(request).await?;
+            let installed = installer
+                .install(&InstallRequest::for_this_server(request))
+                .await?;
             ctx.log.line(&format!(
-                "   {} {} ({} asks {})",
-                installed.runtime, installed.version, request.source, request.requirement
+                "   {} ({} asks {})",
+                installed.lines().join("\n   "),
+                request.source,
+                request.requirement
             ));
             ctx.values.insert(
                 format!("runtime.{}", installed.runtime),
