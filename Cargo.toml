@@ -10,7 +10,8 @@ bin = "hostrixd"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-license = "MIT OR Apache-2.0"
+# Private: all rights reserved, no use without written permission (LICENSE).
+license = "LicenseRef-Lestage"
 repository = "https://github.com/maxlestage/HOSTRIX"
 publish = false
 

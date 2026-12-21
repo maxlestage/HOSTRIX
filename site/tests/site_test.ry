@@ -54,16 +54,19 @@ test "robots, sitemap and health"
   assert_eq(client.get("/health").json.status "ok")
 end
 
-test "the home page says what HOSTRIX is today: its version, how to install it"
-  for chemin in ["/" "/en" "/es"] do
+test "a private project: no link to its code, no way to install it, no open license"
+  for chemin in ["/" "/en" "/es" "/roadmap" "/en/roadmap" "/legal" "/en/legal" "/es/legal" "/privacy"] do
     b = client.get(chemin).body
-    assert(b.contains("0.1.0") "the published version: {chemin}")
-    assert(b.contains("scripts/install.sh | sudo bash") "the real install command: {chemin}")
-    assert(b.contains("id=\"installer\"") "the install section: {chemin}")
-    assert(b.contains("releases/latest") "the download: {chemin}")
-    assert_eq(b.contains("install-ovh-vps") false)
-    assert_eq(b.contains("hostrix deploy") false)
+    assert_eq(b.contains("github.com/maxlestage") false)
+    assert_eq(b.contains("githubusercontent") false)
+    assert_eq(b.contains("install.sh") false)
+    assert_eq(b.contains("/releases") false)
+    assert_eq(b.contains("MIT") false)
+    assert_eq(b.contains("Apache-2.0") false)
+    assert_eq(b.contains("open source") false)
   end
+  assert(client.get("/").body.contains("0.1.0") "the version")
+  assert(client.get("/legal").body.contains("licence privée") "the license, in the legal notice")
 end
 
 test "the roadmap is on the site, in each language, made from ROADMAP.md"
@@ -72,7 +75,6 @@ test "the roadmap is on the site, in each language, made from ROADMAP.md"
     assert_eq(r.status 200)
     assert(r.body.contains("rm-phase") "the phases: {chemin}")
     assert(r.body.contains("21.1") "the tasks of 2.0: {chemin}")
-    assert(r.body.contains("ROADMAP.md") "where it comes from: {chemin}")
   end
   assert(client.get("/").body.contains("href=\"/roadmap\"") "the home page leads to it")
 end

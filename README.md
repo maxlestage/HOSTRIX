@@ -147,7 +147,9 @@ and the rationale behind the crate boundaries.
 
 ## License
 
-MIT OR Apache-2.0
+Private and proprietary: all rights reserved. HOSTRIX is not distributed,
+and no use is allowed without the written permission of its author
+([`LICENSE`](LICENSE)).
 
 ## Presentation site
 
