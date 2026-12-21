@@ -68,6 +68,15 @@ struct Cli {
     /// --list-backups, the database directory being empty, then exits.
     #[arg(long, value_name = "NAME")]
     restore_backup: Option<String>,
+    /// Checks the data of the server (hostrixd stopped): every page of the
+    /// database, the chain of the audit log, the volumes. Exits with 0 when
+    /// all is sound, 1 otherwise.
+    #[arg(long)]
+    check_integrity: bool,
+    /// Puts the last snapshot of the database back in place of a damaged
+    /// one (moved aside, not deleted), then exits. hostrixd must be stopped.
+    #[arg(long)]
+    restore_snapshot: bool,
     /// Creates the owner, the first account, then exits. The password is read
     /// from HOSTRIX_OWNER_PASSWORD, or else from the first line of the input.
     #[arg(long, value_name = "EMAIL")]
@@ -128,6 +137,12 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    if cli.check_integrity {
+        return integrity_command(&config);
+    }
+    if cli.restore_snapshot {
+        return restore_snapshot_command(&config);
     }
     if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
         return backup_command(
@@ -569,6 +584,151 @@ fn backups(
     })
 }
 
+/// What to do with a damaged database: its last snapshot, or the backups.
+fn damaged_database(config: &HostrixConfig, reason: &str) -> String {
+    let snapshot = config
+        .database_backup_dir()
+        .and_then(|dir| Database::inspect_backup(&dir).ok().flatten());
+    match snapshot {
+        Some(summary) => format!(
+            "the database is damaged ({reason}). Its last snapshot is from {}: run \
+             `hostrixd --restore-snapshot` (the damaged database is moved aside, not deleted), \
+             then start hostrixd; what was written after it is lost. Or restore a backup: \
+             hostrixd --list-backups, --restore-backup",
+            summary.snapshot_at.map_or_else(
+                || "an unknown date".to_owned(),
+                |at| at.format("%Y-%m-%d %H:%M UTC").to_string()
+            )
+        ),
+        None => format!(
+            "the database is damaged ({reason}), and it has no snapshot: restore a backup \
+             (hostrixd --list-backups, then --restore-backup into an empty database directory)"
+        ),
+    }
+}
+
+/// `--check-integrity`: the database page by page, the audit log, the
+/// volumes, said line by line.
+fn integrity_command(config: &HostrixConfig) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut sound = true;
+    runtime.block_on(async {
+        let mut options = database_options(config);
+        // Checked as it is: never restored from its snapshot meanwhile.
+        options.backup = None;
+        match Database::open(options) {
+            Err(error) => {
+                sound = false;
+                println!("database: cannot be opened: {error}");
+            }
+            Ok(database) => {
+                let database = Arc::new(database);
+                match database.check_integrity() {
+                    Ok(Ok(())) => println!("database: sound"),
+                    Ok(Err(reason)) => {
+                        sound = false;
+                        println!("database: damaged: {}", damaged_database(config, &reason));
+                    }
+                    Err(error) => {
+                        sound = false;
+                        println!("database: not checked: {error}");
+                    }
+                }
+                let stores = Stores::new(Arc::clone(&database), Arc::new(SystemClock));
+                let kept = read_audit_head(config).unwrap_or(AuditHead {
+                    seq: 0,
+                    hash: hostrix_database::audit::GENESIS.into(),
+                });
+                match stores.audit().verify_against(&kept).await {
+                    Ok(v) => println!("audit log: intact ({} entries)", v.entries),
+                    Err(error) => {
+                        sound = false;
+                        println!("audit log: broken: {error}");
+                    }
+                }
+                let _ = database.close();
+            }
+        }
+    });
+    let unreadable = storage_of(config).unreadable();
+    if unreadable.is_empty() {
+        println!("volumes: readable");
+    } else {
+        sound = false;
+        println!("volumes: {} entries cannot be read:", unreadable.len());
+        for problem in unreadable.iter().take(20) {
+            println!("  {problem}");
+        }
+    }
+    if sound {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `--restore-snapshot`: the damaged database moved aside, its last
+/// snapshot restored in its place, then checked.
+fn restore_snapshot_command(config: &HostrixConfig) -> ExitCode {
+    let outcome = (|| -> HostrixResult<String> {
+        let backup_dir = config.database_backup_dir().ok_or_else(|| {
+            HostrixError::Config(
+                "the database keeps no snapshot ([database] backup = false)".into(),
+            )
+        })?;
+        let summary = Database::inspect_backup(&backup_dir)?.ok_or_else(|| {
+            HostrixError::not_found("snapshot of the database", backup_dir.display())
+        })?;
+        let dir = config.paths.database();
+        let aside = dir.with_file_name(format!(
+            "db.damaged-{}",
+            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+        ));
+        if dir.exists() {
+            std::fs::rename(&dir, &aside)?;
+        }
+        Database::restore(&backup_dir, database_options(config))?;
+        let mut options = database_options(config);
+        options.backup = None;
+        let database = Database::open(options)?;
+        let checked = database.check_integrity()?;
+        database.close()?;
+        if let Err(reason) = checked {
+            return Err(HostrixError::Conflict(format!(
+                "the snapshot is damaged too ({reason}): restore a backup (hostrixd --list-backups, \
+                 --restore-backup)"
+            )));
+        }
+        Ok(format!(
+            "the database is back as it was on {}; the damaged one is kept in {}: start hostrixd",
+            summary.snapshot_at.map_or_else(
+                || "an unknown date".to_owned(),
+                |at| at.format("%Y-%m-%d %H:%M UTC").to_string()
+            ),
+            aside.display()
+        ))
+    })();
+    match outcome {
+        Ok(said) => {
+            println!("hostrixd: {said}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("hostrixd: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Writes `content` into `file`, readable by its owner only, unless the
 /// file is there already.
 fn write_private(file: &std::path::Path, content: &[u8]) -> HostrixResult<()> {
@@ -971,7 +1131,23 @@ async fn run(
     }
 
     let database = Arc::new(Database::open(database_options(&config))?);
+    // A damaged database is not written to: hostrixd stops, saying what to do.
+    if let Err(reason) = database.check_integrity()? {
+        let _ = database.close();
+        return Err(HostrixError::Conflict(damaged_database(&config, &reason)));
+    }
     let migrated = hostrix_database::migrations::migrate(&database).await?;
+    // What else is not sound is said, and alerted once the events run.
+    let mut unsound: Vec<String> = Vec::new();
+    let unreadable = storage_of(&config).unreadable();
+    if !unreadable.is_empty() {
+        tracing::error!(count = unreadable.len(), first = %unreadable[0], "VOLUMES UNREADABLE: the disk may be failing");
+        unsound.push(format!(
+            "{} entries of the volumes cannot be read (the first: {})",
+            unreadable.len(),
+            unreadable[0]
+        ));
+    }
 
     let clock: SharedClock = Arc::new(SystemClock);
     let stores = Stores::new(Arc::clone(&database), Arc::clone(&clock));
@@ -983,7 +1159,10 @@ async fn run(
     });
     match stores.audit().verify_against(&kept).await {
         Ok(v) => tracing::info!(entries = v.entries, head = %v.head.hash, "audit log intact"),
-        Err(e) => tracing::error!(error = %e, "AUDIT LOG BROKEN: entries were changed or removed"),
+        Err(e) => {
+            tracing::error!(error = %e, "AUDIT LOG BROKEN: entries were changed or removed");
+            unsound.push(format!("the audit log is broken: {e}"));
+        }
     }
     stores
         .audit()
@@ -999,6 +1178,16 @@ async fn run(
         repositories = repositories.with_credentials(Arc::new(github.clone()));
     }
     let events = EventBus::new(1024, 10_000);
+    for problem in unsound {
+        events.publish(Event::new(
+            clock.as_ref(),
+            None,
+            EventKind::Alert {
+                severity: Severity::Critical,
+                message: problem,
+            },
+        ));
+    }
     // The tasks are kept in memory until the nuage store (phase 2).
     let tasks = TaskQueue::builder(Arc::new(MemoryTaskStore::default()), Arc::clone(&clock))
         .concurrency(usize::from(config.builds.max_parallel))

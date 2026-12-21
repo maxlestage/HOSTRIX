@@ -116,3 +116,42 @@ fn volumes_are_deleted_alone_or_with_their_application() {
     assert!(storage.usage(app).unwrap().is_empty());
     assert!(!dir.path().join(format!("volumes/{app}")).exists());
 }
+
+#[test]
+fn what_can_no_longer_be_read_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1 << 30);
+    assert!(storage.unreadable().is_empty(), "no volume yet");
+    let app = hostrix_core::id::AppId::new();
+    let data = storage.ensure(app, "data").unwrap();
+    std::fs::write(data.join("orders"), "order 1").unwrap();
+    std::fs::create_dir_all(data.join("deep/er")).unwrap();
+    std::fs::write(data.join("deep/er/file"), "x").unwrap();
+    assert!(storage.unreadable().is_empty());
+
+    // Rights taken away (as a failing disk would): said, by path. Root
+    // reads anything, so only checked as another user.
+    #[cfg(unix)]
+    if std::env::var("USER").as_deref() != Ok("root") && !is_root() {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(data.join("orders"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        let problems = storage.unreadable();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("orders"), "{problems:?}");
+        std::fs::set_permissions(data.join("orders"), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn is_root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .map(|l| l.split_whitespace().nth(1) == Some("0"))
+        })
+        .unwrap_or(false)
+}

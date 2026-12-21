@@ -949,7 +949,8 @@ mod live {
         let ticket = ticket["ticket"].as_str().unwrap();
         let with_ticket = format!("{url}?ticket={ticket}");
         let origin = [("origin", "https://hostrix.example.com")];
-        assert!(open(with_ticket.clone(), &origin).await.is_ok());
+        let first = open(with_ticket.clone(), &origin).await;
+        assert!(first.is_ok(), "the ticket was refused: {:?}", first.err());
         assert_eq!(open(with_ticket, &origin).await.err(), Some(401));
 
         // A plain request is told to upgrade.

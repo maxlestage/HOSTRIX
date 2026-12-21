@@ -51,6 +51,24 @@ Par ailleurs, la base garde ses propres instantanés (`[database] backup`) ; un
 dossier de base vide est restauré depuis eux au démarrage.
 `hostrixd --restore <dossier>` en restaure un à la main.
 
+## Données endommagées
+
+À chaque démarrage, hostrixd lit chaque page de sa base (sommes de contrôle,
+ordre, tailles), vérifie la chaîne de son journal d'audit, et parcourt les
+volumes à la recherche de ce qui ne se lit plus. Une base endommagée n'est pas
+modifiée : hostrixd s'arrête et dit quoi faire. Un journal d'audit rompu ou des
+volumes illisibles déclenchent une alerte critique, et les applications
+continuent de tourner.
+
+```sh
+hostrixd --check-integrity     # la même vérification, hostrixd arrêté ; sort avec 1 si quelque chose ne va pas
+hostrixd --restore-snapshot    # le dernier instantané de la base remis en place ; l'endommagée mise de côté
+```
+
+`--restore-snapshot` garde la base endommagée (`data_dir/db.damaged-<date>`),
+vérifie celle restaurée, et dit de quand elle date : ce qui a été écrit après
+est perdu. Sans instantané sain, restaurez une sauvegarde.
+
 ## Surveillance et alertes
 
 - `GET /v1/status` (et le tableau de bord) : l'état de chaque application, des
@@ -139,6 +157,7 @@ nouveau hostrixd ne répond pas avec sa nouvelle version dans
 | Symptôme | Où regarder |
 | --- | --- |
 | hostrixd ne démarre pas | `journalctl -u hostrixd -e` ; `hostrixd --check-config` |
+| « the database is damaged » | `hostrixd --restore-snapshot`, comme il le dit ; voir [Données endommagées](#données-endommagées) |
 | « AUDIT LOG BROKEN » au démarrage | Des entrées ont été modifiées ou supprimées : restaurez une sauvegarde, cherchez qui avait accès |
 | Un déploiement échoue | Ses étapes et journaux dans le tableau de bord ; la construction dans `hostrix.toml` |
 | Un domaine n'a pas de certificat | Résout-il vers le serveur ? Le port 80 est-il joignable ? `proxy.acme_email` est-il donné ? |

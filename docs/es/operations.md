@@ -49,6 +49,23 @@ Además, la base guarda sus propias instantáneas (`[database] backup`); una
 carpeta de base vacía se restaura desde ellas al arrancar.
 `hostrixd --restore <carpeta>` restaura una a mano.
 
+## Datos dañados
+
+En cada arranque, hostrixd lee cada página de su base (sumas de control, orden,
+tamaños), comprueba la cadena de su registro de auditoría, y recorre los
+volúmenes buscando lo que ya no se puede leer. Una base dañada no se modifica:
+hostrixd se detiene y dice qué hacer. Un registro de auditoría roto o volúmenes
+ilegibles lanzan una alerta crítica, y las aplicaciones siguen funcionando.
+
+```sh
+hostrixd --check-integrity     # la misma comprobación, hostrixd detenido; sale con 1 si algo va mal
+hostrixd --restore-snapshot    # la última instantánea de la base vuelve a su sitio; la dañada se aparta
+```
+
+`--restore-snapshot` conserva la base dañada (`data_dir/db.damaged-<fecha>`),
+comprueba la restaurada, y dice de cuándo es: lo escrito después se pierde. Sin
+una instantánea sana, restaure una copia.
+
 ## Vigilancia y alertas
 
 - `GET /v1/status` (y el panel): el estado de cada aplicación, de los
@@ -135,6 +152,7 @@ ninguno es rechazado. Si el nuevo hostrixd no responde con su nueva versión en
 | Síntoma | Dónde mirar |
 | --- | --- |
 | hostrixd no arranca | `journalctl -u hostrixd -e`; `hostrixd --check-config` |
+| «the database is damaged» | `hostrixd --restore-snapshot`, como indica; vea [Datos dañados](#datos-dañados) |
 | «AUDIT LOG BROKEN» al arrancar | Se modificaron o borraron entradas: restaure una copia, averigüe quién tenía acceso |
 | Un despliegue falla | Sus pasos y registros en el panel; la construcción en `hostrix.toml` |
 | Un dominio no tiene certificado | ¿Resuelve hacia el servidor? ¿El puerto 80 es accesible? ¿Se dio `proxy.acme_email`? |

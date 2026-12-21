@@ -47,6 +47,23 @@ Besides, the database keeps its own snapshots (`[database] backup`); an empty
 database directory is restored from them at startup. `hostrixd --restore <dir>`
 restores one by hand.
 
+## Damaged data
+
+At each start, hostrixd reads every page of its database (checksums, order,
+sizes), checks the chain of its audit log, and walks the volumes for what can
+no longer be read. A damaged database is not written to: hostrixd stops and
+says what to do. A broken audit log or unreadable volumes raise a critical
+alert, and the applications keep running.
+
+```sh
+hostrixd --check-integrity     # the same check, hostrixd stopped; exits 1 when something is wrong
+hostrixd --restore-snapshot    # the last snapshot of the database put back; the damaged one moved aside
+```
+
+`--restore-snapshot` keeps the damaged database (`data_dir/db.damaged-<when>`),
+checks the restored one, and says from when it is: what was written after is
+lost. With no sound snapshot, restore a backup.
+
 ## Monitoring and alerts
 
 - `GET /v1/status` (and the dashboard): the state of every application, of the
@@ -129,6 +146,7 @@ If the new hostrixd does not answer with its new version within
 | Symptom | Look at |
 | --- | --- |
 | hostrixd does not start | `journalctl -u hostrixd -e`; `hostrixd --check-config` |
+| "the database is damaged" | `hostrixd --restore-snapshot`, as it says; see [Damaged data](#damaged-data) |
 | "AUDIT LOG BROKEN" at startup | Entries were changed or removed: restore a backup, find out who had access |
 | A deployment fails | Its steps and logs in the dashboard; the build in `hostrix.toml` |
 | A domain has no certificate | It resolves to the server? Port 80 reachable? `proxy.acme_email` given? |
