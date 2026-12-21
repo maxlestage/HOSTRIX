@@ -119,4 +119,10 @@ pub trait DataPlane: Send + Sync {
 
     /// The instances of `app` on this node.
     fn instances_of(&self, app: AppId) -> Vec<NodeInstance>;
+
+    /// How many instances are alive on the node, every application
+    /// together.
+    fn running(&self) -> usize {
+        0
+    }
 }

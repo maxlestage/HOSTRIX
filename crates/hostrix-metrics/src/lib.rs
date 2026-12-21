@@ -57,6 +57,18 @@ pub struct HostSample {
     pub net_tx_per_sec: u64,
 }
 
+impl HostSample {
+    /// The free space of its disk, in MiB; `None` when unknown.
+    pub fn free_disk_mib(&self) -> Option<u64> {
+        (self.disk_total > 0).then(|| self.disk_total.saturating_sub(self.disk_used) >> 20)
+    }
+
+    /// The memory available, in MiB; `None` when unknown.
+    pub fn available_memory_mib(&self) -> Option<u64> {
+        (self.memory_total > 0).then(|| self.memory_total.saturating_sub(self.memory_used) >> 20)
+    }
+}
+
 /// An application at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AppSample {

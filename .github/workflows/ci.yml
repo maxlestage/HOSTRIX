@@ -6,16 +6,18 @@
 #   (`cargo doc`, every rustdoc warning an error), `cargo test` (the
 #   architecture too: the layers of docs/architecture/crates.md respected, no
 #   cycle between the crates; apps/hostrixd/tests/crates.rs), then the
-#   release binaries (hostrixd, hostrix-agent) for Linux x86_64, and the
-#   dashboard (Egui compiled to WebAssembly, scripts/build-dashboard.sh), then
+#   release binaries (hostrixd, hostrix-agent, hostrix-node) for Linux
+#   x86_64, and the dashboard (Egui compiled to WebAssembly,
+#   scripts/build-dashboard.sh), then
 #   the archive of scripts/package.sh, installed by scripts/install.sh in
 #   Debian 13 and Ubuntu 26.04 containers (scripts/test-install.sh);
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
 # - secrets: no key, token or password in the files (ripsecrets; a known false
 #   positive is marked `pragma: allowlist secret` on its line);
-# - the rust job also writes the software bill of materials of hostrixd and
-#   hostrix-agent (CycloneDX, scripts/sbom.sh), kept with the archive;
+# - the rust job also writes the software bill of materials of hostrixd,
+#   hostrix-agent and hostrix-node (CycloneDX, scripts/sbom.sh), kept with
+#   the archive;
 # - fuzz: the manifests, the webhooks, the API, the files read for the
 #   needs of a project and the frames of the agent protocol given anything,
 #   a minute each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the
@@ -117,7 +119,7 @@ jobs:
             --setenv=CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" --setenv=RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
             --setenv=CGROUP_DELEGATED=1 \
             "$(command -v cargo)" test --locked -p hostrix-build-isolation delegated_limits_hold_for_real -- --nocapture
-      - run: cargo build --release --locked -p hostrixd -p hostrix-agent
+      - run: cargo build --release --locked -p hostrixd -p hostrix-agent -p hostrix-node
       - name: Dashboard (Egui, WebAssembly)
         run: |
           cargo clippy --locked -p hostrix-dashboard --target wasm32-unknown-unknown -- -D warnings
@@ -147,6 +149,7 @@ jobs:
             dist/VERSION
             dist/hostrixd.cdx.json
             dist/hostrix-agent.cdx.json
+            dist/hostrix-node.cdx.json
           retention-days: 7
 
   dependencies:
