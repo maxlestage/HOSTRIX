@@ -1,0 +1,77 @@
+# Release notes
+
+Each version of HOSTRIX has its section here. To publish one: raise `version`
+in `Cargo.toml` (`[workspace.package]`), add its section below, `## X.Y.Z — date`,
+and push. Once the CI is green and the branch merged into master, the binaries
+of that commit are published as the GitHub release `vX.Y.Z`, with its section
+as notes (`scripts/release-notes.sh`, `scripts/publish-release.sh`). A version
+already published is never published again.
+
+Each release holds `hostrix-linux-x86_64.tar.gz` (`hostrixd`, `hostrix-agent`,
+the dashboard, the example configuration, the systemd units), its `SHA256SUMS`
+and `VERSION`: what `scripts/install.sh` installs and `hostrix-agent --update`
+reads.
+
+## 0.1.0 — 2026-12-21
+
+The first published version: the whole journey of an application, from a
+GitHub repository to HTTPS, on one Linux server. Not 1.0 yet: it has not run on
+a real VPS (roadmap 18.4).
+
+### Applications
+
+- Push to GitHub, and HOSTRIX deploys: the GitHub App, its webhooks checked,
+  the repository fetched in pure Rust (branches, commits, submodules, LFS,
+  private repositories), its `hostrix.toml` read.
+- Detection of the project and an explained choice: Rust, Node.js, Python, Go,
+  PHP, Ruby, Java, .NET, static sites, Rythme and Facile, Dockerfiles,
+  monorepos.
+- Runtimes installed at the version the project asks for, checksums verified;
+  dependencies cached by lockfile.
+- Builds in steps with a live log, one buildpack per language, a queue,
+  cancellation, versioned artifacts.
+- Native processes or containers (the Docker API over its socket), chosen per
+  application, explainable, switched without losing the configuration.
+- Deployments in 19 observable steps, without interruption: the new instance
+  passes its health checks before it replaces the old one; numbered releases,
+  rollback in one action, automatic return to the last healthy release.
+- Before building, the server is checked: free disk, memory of the new
+  instances, ports. A deployment that cannot fit is refused and says why.
+- Secrets sealed by envelope encryption, rotated, masked in logs.
+
+### Traffic
+
+- A reverse proxy (HTTP/1.1, HTTP/2, WebSockets, compression, limits),
+  reloaded without dropping a connection.
+- Let's Encrypt certificates (ACME), renewed on their own; custom domains with a
+  DNS check, automatic subdomains.
+
+### Data
+
+- Persistent volumes with quotas, consistent snapshots.
+- Scheduled, encrypted backups with retention, on disk or on Cloudflare R2;
+  each backup holds the configuration and the keys (sealed by a passphrase)
+  and a SHA-256 manifest checked before any restore; a restore onto a new
+  server needs only the passphrase.
+- Damaged data detected at startup (database, audit log, volumes);
+  `hostrixd --check-integrity`, `--restore-snapshot`.
+
+### Operations
+
+- Logs (search, rotation, live), metrics of the server and of each
+  application, monitoring, alerts by e-mail or webhook.
+- The dashboard: Egui compiled to WebAssembly, served by `hostrixd`, usable on
+  a phone.
+- One-command installation on Debian 13 and Ubuntu 26.04 LTS.
+- `hostrix-agent`: an nftables firewall (22/80/443, SSH protection with
+  escalating bans) and the update of HOSTRIX itself, without interruption,
+  put back if the new version does not answer.
+
+### Security
+
+- Builds jailed: Linux namespaces, seccomp, a read-only system, the network
+  cut on demand, limits of processor, memory, processes and disk in cgroups
+  delegated by systemd.
+- Dependencies audited (`cargo audit`, `cargo deny`), inputs fuzzed (webhooks,
+  manifests, API), load and failure tests (power cut, full disk, crash).
+- Documentation in English, French and Spanish (`docs/`).

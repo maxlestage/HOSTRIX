@@ -134,3 +134,26 @@ fn every_link_goes_somewhere() {
         }
     }
 }
+
+#[test]
+fn this_version_has_its_release_notes() {
+    // What scripts/publish-release.sh publishes as the notes of the release.
+    let version = env!("CARGO_PKG_VERSION");
+    let changelog =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG.md"))
+            .unwrap();
+    let mut notes = changelog
+        .split("\n## ")
+        .skip(1)
+        .filter(|section| section.split_whitespace().next() == Some(version));
+    let section = notes
+        .next()
+        .unwrap_or_else(|| panic!("CHANGELOG.md has no section `## {version} — date`"));
+    assert!(notes.next().is_none(), "{version} has two sections");
+    let (heading, body) = section.split_once('\n').unwrap();
+    assert!(
+        heading.contains(" — 20"),
+        "`## {heading}`: the date of the version is missing"
+    );
+    assert!(!body.trim().is_empty(), "the notes of {version} are empty");
+}

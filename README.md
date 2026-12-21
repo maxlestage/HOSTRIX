@@ -7,6 +7,8 @@ into small, single-responsibility crates plus two binaries.
 
 Progress, phase by phase: [`ROADMAP.md`](ROADMAP.md).
 
+Release notes, version by version: [`CHANGELOG.md`](CHANGELOG.md).
+
 ## Layout
 
 ```

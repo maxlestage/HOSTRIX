@@ -141,6 +141,25 @@ If the new hostrixd does not answer with its new version within
 `health_timeout_secs`, the previous version is put back. With
 `[updates] auto = true`, the agent does this every `check_every_hours`.
 
+## Releases
+
+Each version is a GitHub release, `vX.Y.Z`
+(https://github.com/maxlestage/HOSTRIX/releases): `hostrix-linux-x86_64.tar.gz`,
+its `SHA256SUMS` and `VERSION`, and its notes, also in
+[`CHANGELOG.md`](../../CHANGELOG.md). `hostrixd --version` and
+`hostrix-agent --version` say which one runs. The CI publishes a release when
+the version of `Cargo.toml` is new, from the binaries it built and tested on
+that commit; a version published is never replaced.
+
+To install or stay on one version, point the installer or the agent at its
+folder rather than at the latest:
+
+```sh
+HOSTRIX_URL=https://github.com/maxlestage/HOSTRIX/releases/download/v0.1.0 bash install.sh
+```
+
+and in `hostrix.toml`, `[updates] url = "https://github.com/maxlestage/HOSTRIX/releases/download/v0.1.0"`.
+
 ## Troubleshooting
 
 | Symptom | Look at |

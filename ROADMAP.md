@@ -177,7 +177,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 
 ### Phase 20 · HOSTRIX 1.0
 - [x] 20.1 Documentation complète (FR, EN, ES)
-- [ ] 20.2 Binaires publiés pour chaque version, notes de version
+- [x] 20.2 Binaires publiés pour chaque version, notes de version
 - [ ] 20.3 HOSTRIX héberge son propre site
 
 ## Après 1.0 — idées mises de côté

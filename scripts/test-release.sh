@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Tests scripts/release-notes.sh and scripts/publish-release.sh against a
+# simulated GitHub (a fake gh keeping its releases in a folder):
+#
+# - the notes of a version are its section of CHANGELOG.md, and a version
+#   without notes is refused before anything is published;
+# - a new version is published once, on the commit given, with its notes and
+#   its three files; published again, nothing changes; a file missing from a
+#   published release is added;
+# - files that do not match (VERSION, SHA256SUMS, the VERSION in the archive)
+#   are refused, and so is a tag that exists without a release.
+#
+# Needs nothing but sh, tar and sha256sum: it packs its own small archive.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAILED: $*" >&2; exit 1; }
+
+# The notes.
+./scripts/release-notes.sh > "$work/notes"
+grep -q . "$work/notes" || fail "no notes for the version of Cargo.toml"
+! grep -q '^## ' "$work/notes" || fail "the notes run into another version"
+cat > "$work/CHANGELOG.md" <<'EOF'
+# Release notes
+
+## 2.0.0 — 2027-01-02
+
+- Two.
+
+## 1.0.0 — 2027-01-01
+
+- One.
+- Still one.
+
+## 0.9.0 — 2026-12-31
+
+EOF
+[ "$(./scripts/release-notes.sh 1.0.0 "$work/CHANGELOG.md")" = "$(printf -- '- One.\n- Still one.')" ] ||
+  fail "the notes of 1.0.0"
+[ "$(./scripts/release-notes.sh 2.0.0 "$work/CHANGELOG.md")" = "- Two." ] || fail "the notes of 2.0.0"
+! ./scripts/release-notes.sh 0.9.0 "$work/CHANGELOG.md" 2>/dev/null || fail "empty notes accepted"
+! ./scripts/release-notes.sh 1.0 "$work/CHANGELOG.md" 2>/dev/null || fail "a prefix of a version accepted"
+
+# A simulated GitHub.
+mkdir -p "$work/bin" "$work/github/releases" "$work/github/tags"
+cat > "$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "gh $*" >> "$GITHUB_STATE/calls"
+case "$1 $2" in
+  "api repos/"*)
+    path=${2#repos/*/*/}
+    case "$path" in
+      releases/tags/*)
+        dir="$GITHUB_STATE/releases/${path#releases/tags/}"
+        [ -d "$dir" ] || { echo '{"message":"Not Found"}'; exit 1; }
+        ls "$dir/files" ;;
+      git/ref/tags/*) [ -e "$GITHUB_STATE/tags/${path#git/ref/tags/}" ] || exit 1 ;;
+      *) exit 2 ;;
+    esac ;;
+  "release create")
+    tag=$3; shift 3
+    dir="$GITHUB_STATE/releases/$tag"
+    mkdir -p "$dir/files"
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --repo) shift ;;
+        --target) echo "$2" > "$dir/target"; shift ;;
+        --title) echo "$2" > "$dir/title"; shift ;;
+        --notes-file) cp "$2" "$dir/notes"; shift ;;
+        *) cp "$1" "$dir/files/" ;;
+      esac
+      shift
+    done
+    touch "$GITHUB_STATE/tags/$tag" ;;
+  "release upload")
+    tag=$3; shift 3
+    [ "$1" = --repo ] && shift 2
+    for file in "$@"; do cp "$file" "$GITHUB_STATE/releases/$tag/files/"; done ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$work/bin/gh"
+export PATH="$work/bin:$PATH" GITHUB_STATE="$work/github" GITHUB_REPOSITORY=owner/hostrix
+export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 CHANGELOG="$work/CHANGELOG.md"
+publish() { DIST="$work/dist" RELEASE_VERSION=1.0.0 ./scripts/publish-release.sh; }
+calls() { if [ -f "$work/github/calls" ]; then grep -c "$1" "$work/github/calls" || true; else echo 0; fi; }
+
+# Small files of a release, packed as scripts/package.sh packs them.
+pack() { # pack VERSION-OUTSIDE VERSION-INSIDE
+  rm -rf "$work/dist" "$work/pack"
+  mkdir -p "$work/dist" "$work/pack/hostrix-linux-x86_64"
+  echo "$2" > "$work/pack/hostrix-linux-x86_64/VERSION"
+  echo binary > "$work/pack/hostrix-linux-x86_64/hostrixd"
+  tar -C "$work/pack" -czf "$work/dist/hostrix-linux-x86_64.tar.gz" hostrix-linux-x86_64
+  (cd "$work/dist" && sha256sum hostrix-linux-x86_64.tar.gz > SHA256SUMS)
+  echo "$1" > "$work/dist/VERSION"
+}
+
+# Refused before anything is published.
+pack 1.0.1 1.0.1
+! publish 2>"$work/err" || fail "a VERSION other than Cargo.toml's accepted"
+grep -q "says 1.0.1" "$work/err" || fail "unexplained: $(cat "$work/err")"
+pack 1.0.0 1.0.1
+! publish 2>"$work/err" || fail "an archive of another version accepted"
+pack 1.0.0 1.0.0
+echo altered >> "$work/dist/hostrix-linux-x86_64.tar.gz"
+! publish 2>"$work/err" || fail "an altered archive accepted"
+grep -q "does not match its SHA256SUMS" "$work/err" || fail "unexplained: $(cat "$work/err")"
+pack 0.9.0 0.9.0
+! DIST="$work/dist" RELEASE_VERSION=0.9.0 ./scripts/publish-release.sh 2>"$work/err" ||
+  fail "a version without notes published"
+grep -q "no notes for 0.9.0" "$work/err" || fail "unexplained: $(cat "$work/err")"
+[ "$(calls 'release create')" = 0 ] || fail "something was published"
+
+# Published once, on the commit given.
+pack 1.0.0 1.0.0
+publish > "$work/out"
+release="$work/github/releases/v1.0.0"
+[ "$(cat "$release/target")" = "$GITHUB_SHA" ] || fail "published on another commit"
+[ "$(cat "$release/title")" = "HOSTRIX 1.0.0" ] || fail "title $(cat "$release/title")"
+[ "$(cat "$release/notes")" = "$(printf -- '- One.\n- Still one.')" ] || fail "notes $(cat "$release/notes")"
+for file in hostrix-linux-x86_64.tar.gz SHA256SUMS VERSION; do
+  [ -f "$release/files/$file" ] || fail "$file not published"
+done
+cmp -s "$release/files/hostrix-linux-x86_64.tar.gz" "$work/dist/hostrix-linux-x86_64.tar.gz" ||
+  fail "another archive published"
+
+# Again: nothing changes.
+publish > "$work/out"
+grep -q "already published" "$work/out" || fail "published twice: $(cat "$work/out")"
+[ "$(calls 'release create')" = 1 ] || fail "created twice"
+[ "$(calls 'release upload')" = 0 ] || fail "uploaded again"
+
+# A file lost from the release is added.
+rm "$release/files/SHA256SUMS"
+publish > "$work/out"
+[ -f "$release/files/SHA256SUMS" ] || fail "the missing file was not added"
+[ "$(calls 'release create')" = 1 ] || fail "created again to add a file"
+
+# A tag without a release is not taken over.
+touch "$work/github/tags/v2.0.0"
+pack 2.0.0 2.0.0
+! DIST="$work/dist" RELEASE_VERSION=2.0.0 ./scripts/publish-release.sh 2>"$work/err" ||
+  fail "a release made on a tag that exists already"
+grep -q "tag v2.0.0 exists" "$work/err" || fail "unexplained: $(cat "$work/err")"
+
+echo "release: all checks passed"

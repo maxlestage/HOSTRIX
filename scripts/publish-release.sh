@@ -1,0 +1,62 @@
+#!/usr/bin/env sh
+# Publishes the files of scripts/package.sh as the GitHub release vX.Y.Z, with
+# the notes of CHANGELOG.md (scripts/release-notes.sh): run by the CI once a
+# branch is merged into master, on the commit that built them.
+#
+# A version already published is left as it is (only a file missing from it is
+# added): raise the version in Cargo.toml to publish again. The files are
+# checked first: their VERSION is the version of Cargo.toml, the archive
+# matches its SHA256SUMS and holds the same VERSION.
+#
+#   GITHUB_REPOSITORY=owner/repo GITHUB_SHA=… scripts/publish-release.sh
+#
+# Settings (environment): DIST (default dist), RELEASE_VERSION (default the
+# version of Cargo.toml), CHANGELOG (default CHANGELOG.md). Needs gh, logged in
+# with the right to write the repository's contents (GH_TOKEN).
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+dist=${DIST:-$root/dist}
+version=${RELEASE_VERSION:-$(awk -F'"' '/^version = /{ print $2; exit }' "$root/Cargo.toml")}
+changelog=${CHANGELOG:-$root/CHANGELOG.md}
+repository=${GITHUB_REPOSITORY:?which repository: GITHUB_REPOSITORY=owner/repo}
+target=${GITHUB_SHA:?which commit: GITHUB_SHA}
+name=hostrix-linux-x86_64
+tag="v$version"
+die() { echo "publish-release: $*" >&2; exit 1; }
+
+for file in "$name.tar.gz" SHA256SUMS VERSION; do
+  [ -f "$dist/$file" ] || die "$dist/$file is missing: run scripts/package.sh first"
+done
+[ "$(cat "$dist/VERSION")" = "$version" ] ||
+  die "$dist/VERSION says $(cat "$dist/VERSION"), Cargo.toml $version"
+(cd "$dist" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c --status) ||
+  die "$name.tar.gz does not match its SHA256SUMS"
+packed=$(tar -xzOf "$dist/$name.tar.gz" "$name/VERSION" 2>/dev/null) ||
+  die "$name.tar.gz holds no VERSION"
+[ "$packed" = "$version" ] || die "$name.tar.gz holds version $packed, not $version"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"$root/scripts/release-notes.sh" "$version" "$changelog" > "$work/notes.md"
+
+if assets=$(gh api "repos/$repository/releases/tags/$tag" --jq '.assets[].name' 2>/dev/null); then
+  missing=""
+  for file in "$name.tar.gz" SHA256SUMS VERSION; do
+    printf '%s\n' "$assets" | grep -qx "$file" || missing="$missing $dist/$file"
+  done
+  if [ -z "$missing" ]; then
+    echo "$tag is already published: nothing to do (raise the version to publish again)"
+    exit 0
+  fi
+  echo "$tag is published without$missing: added"
+  # shellcheck disable=SC2086 # one word per file
+  gh release upload "$tag" --repo "$repository" $missing
+  exit 0
+fi
+if gh api "repos/$repository/git/ref/tags/$tag" >/dev/null 2>&1; then
+  die "the tag $tag exists but no release does: publish it by hand, or raise the version"
+fi
+gh release create "$tag" --repo "$repository" --target "$target" \
+  --title "HOSTRIX $version" --notes-file "$work/notes.md" \
+  "$dist/$name.tar.gz" "$dist/SHA256SUMS" "$dist/VERSION"
+echo "published $tag ($target): https://github.com/$repository/releases/tag/$tag"
