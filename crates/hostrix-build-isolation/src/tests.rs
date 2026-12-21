@@ -634,6 +634,26 @@ async fn delegated_limits_hold_for_real() {
         "{error}\n{lines:?}"
     );
 
+    // Where the commands run, and what holds there (said in the log).
+    let (_, seen) = jailed(
+        jailer(),
+        dir.path(),
+        "here=$(cut -d: -f3 /proc/self/cgroup); echo cgroup=$here; \
+         echo pids.max=$(cat /sys/fs/cgroup$here/pids.max); \
+         echo controllers=$(cat /sys/fs/cgroup$here/cgroup.controllers); \
+         echo parent=$(cat /sys/fs/cgroup$here/../cgroup.subtree_control)",
+        Cancel::default(),
+    )
+    .await;
+    eprintln!("{seen:#?}");
+    for name in ["cgroup.controllers", "cgroup.subtree_control"] {
+        eprintln!(
+            "{name} of {}: {:?}",
+            delegated.root().display(),
+            std::fs::read_to_string(delegated.root().join(name))
+        );
+    }
+
     // Processes: no more than 32 at once; the 33rd is refused.
     let forks = "python3 -c '\nimport os, sys, time\nn = 0\ntry:\n    for i in range(100):\n        if os.fork() == 0:\n            time.sleep(3)\n            os._exit(0)\n        n += 1\nexcept OSError:\n    print(\"refused after\", n)\n    sys.exit(3)\nprint(\"forked\", n)\n'";
     let (report, lines) = jailed(jailer(), dir.path(), forks, Cancel::default()).await;
