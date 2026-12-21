@@ -395,6 +395,33 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "EnvironmentSettings",
+        object(
+            &[],
+            json!({
+                "branch": { "type": ["string", "null"], "description": "The branch it follows; null: that of the application." },
+                "auto_deploy": { "type": "boolean", "description": "Whether a push to its branch deploys it." },
+                "instances": { "type": ["integer", "null"], "description": "1 to 64; null: as hostrix.toml says." },
+                "memory_mib": { "type": ["integer", "null"] },
+                "cpu_millis": { "type": ["integer", "null"] },
+                "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Plain variables, over those of hostrix.toml." }
+            }),
+        ),
+    )
+    .schema(
+        "EnvironmentDetail",
+        object(
+            &["id", "name", "current_release", "created_at", "settings"],
+            json!({
+                "id": id("env"),
+                "name": { "type": "string" },
+                "current_release": { "type": ["string", "null"] },
+                "created_at": date(),
+                "settings": schema("EnvironmentSettings")
+            }),
+        ),
+    )
+    .schema(
         "Need",
         object(
             &["key", "area", "value", "required", "reason", "decision"],
@@ -650,6 +677,13 @@ fn describe(method: &str, path: &str) -> Operation {
         op.path_param(
             "name",
             "The name of the volume",
+            json!({ "type": "string" }),
+        )
+    };
+    let env_name = |op: Operation| {
+        op.path_param(
+            "env",
+            "The environment, like `staging`",
             json!({ "type": "string" }),
         )
     };
@@ -923,7 +957,8 @@ fn describe(method: &str, path: &str) -> Operation {
             app_id(
                 op.summary("Adds a custom domain")
                     .description(
-                        "To the production of the application. Its DNS is checked at once: verified \
+                        "To an environment of the application (production when not said). Its DNS \
+                         is checked at once: verified \
                          when every address it resolves to is the server's. A domain not pointing here \
                          yet is kept; `verification.hint` says which record to set, then verify it \
                          again. A verified domain is routed and gets its certificate. The names under \
@@ -933,7 +968,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     .tag("domains")
                     .operation_id("addDomain")
                     .body(body(&["hostname"], json!({
-                        "hostname": { "type": "string", "description": "Like `shop.com` or `www.shop.com`." }
+                        "hostname": { "type": "string", "description": "Like `shop.com` or `www.shop.com`." },
+                        "environment": { "type": "string", "description": "The environment it serves; `production` when not said." }
                     })))
                     .response_json(201, "Added, with its verification", schema("DomainChecked"))
                     .response_json(409, "Used already, or reserved", schema("Problem"))
@@ -1098,6 +1134,86 @@ fn describe(method: &str, path: &str) -> Operation {
             ))
             .response(204, "Deleted"),
         ),
+        ("GET", "/v1/apps/:id/environments") => missing(ok(
+            app_id(
+                op.summary("The environments of an application")
+                    .description(
+                        "Production and the others (`staging`, `preview-42`…), by name, each with \
+                         the release it runs and what it changes for its deployments.",
+                    )
+                    .tag("apps")
+                    .operation_id("listEnvironments"),
+            ),
+            "The environments",
+            list_of("EnvironmentDetail"),
+        )),
+        ("POST", "/v1/apps/:id/environments") => missing(invalid(
+            app_id(
+                op.summary("Adds an environment")
+                    .description(
+                        "Its own releases, instances, domains (`environment` when adding one), \
+                         secrets (`NAME@environment`, over `NAME`) and volumes. Its settings replace \
+                         those of `hostrix.toml` for its deployments; with `auto_deploy`, a push to \
+                         `branch` deploys it. 409 when it exists. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("createEnvironment")
+                    .body(body(&["name"], json!({
+                        "name": { "type": "string", "description": "Lower-case letters, digits and dashes, a letter first, at most 32." },
+                        "branch": { "type": ["string", "null"] },
+                        "auto_deploy": { "type": "boolean" },
+                        "instances": { "type": ["integer", "null"] },
+                        "memory_mib": { "type": ["integer", "null"] },
+                        "cpu_millis": { "type": ["integer", "null"] },
+                        "env": { "type": "object", "additionalProperties": { "type": "string" } }
+                    })))
+                    .response_json(201, "Added", schema("EnvironmentDetail"))
+                    .response_json(409, "It exists", schema("Problem")),
+            ),
+        )),
+        ("PUT", "/v1/apps/:id/environments/:env") => missing(invalid(ok(
+            env_name(app_id(
+                op.summary("Replaces what an environment changes")
+                    .description("From its next deployment. Audited.")
+                    .tag("apps")
+                    .operation_id("updateEnvironment")
+                    .body(schema("EnvironmentSettings")),
+            )),
+            "The environment",
+            schema("EnvironmentDetail"),
+        ))),
+        ("DELETE", "/v1/apps/:id/environments/:env") => missing(
+            env_name(app_id(
+                op.summary("Deletes an environment")
+                    .description(
+                        "With its domains and settings; its instances stop, its releases and \
+                         deployments stay for the audit. Production cannot be deleted (409). Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("deleteEnvironment")
+                    .response_json(409, "Production", schema("Problem")),
+            ))
+            .response(204, "Deleted"),
+        ),
+        ("POST", "/v1/apps/:id/environments/:env/deploy") => missing(invalid(
+            env_name(app_id(
+                op.summary("Deploys an environment")
+                    .description(
+                        "`commit`, or the tip of the branch the environment follows (its own, else \
+                         that of the application). Answered at once (202); follow it with the \
+                         `deployment_*` events. The other environments keep running. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("deployEnvironment")
+                    .body(body(&[], json!({
+                        "commit": { "type": "string", "description": "40 hexadecimal digits." }
+                    })))
+                    .response_json(202, "Asked for", object(&["environment", "commit"], json!({
+                        "environment": { "type": "string" },
+                        "commit": { "type": ["string", "null"] }
+                    }))),
+            )),
+        )),
         ("GET", "/v1/apps/:id/needs") => missing(ok(
             app_id(
                 op.summary("What the project of an application seems to need")

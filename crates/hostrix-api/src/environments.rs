@@ -1,0 +1,281 @@
+//! The environments of the applications: `production`, and as many others
+//! as wanted (`development`, `staging`, `preview-42`…), each with its
+//! settings, its secrets (`NAME@environment`), its domains, its releases
+//! and its deployments.
+//!
+//! - `GET /v1/apps/:id/environments`: each one, its release and its
+//!   settings (viewers and above);
+//! - `POST /v1/apps/:id/environments` `{name, branch?, auto_deploy?,
+//!   instances?, memory_mib?, cpu_millis?, env?}`: adds one (developers and
+//!   above);
+//! - `PUT /v1/apps/:id/environments/:env` `{branch?, …}`: replaces its
+//!   settings, from its next deployment;
+//! - `DELETE /v1/apps/:id/environments/:env`: deletes one but production,
+//!   its domains and settings; its instances stop (admins and owners);
+//! - `POST /v1/apps/:id/environments/:env/deploy` `{commit?}`: deploys it,
+//!   the tip of its branch when no commit is given (developers and above).
+//!
+//! Every change is audited.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use hostrix_contracts::events::{Event, EventKind};
+use hostrix_contracts::prelude::*;
+use hostrix_database::models::{Environment, EnvironmentSettings};
+use hostrix_permissions::Permission;
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
+use serde::{Deserialize, Serialize};
+
+use crate::apps::{audit, find};
+use crate::auth::{body, require};
+use crate::{ApiError, state};
+
+/// What an environment changes, as read and written.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    auto_deploy: bool,
+    #[serde(default)]
+    instances: Option<i64>,
+    #[serde(default)]
+    memory_mib: Option<i64>,
+    #[serde(default)]
+    cpu_millis: Option<i64>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+}
+
+impl Settings {
+    fn of(record: &EnvironmentSettings) -> Self {
+        Settings {
+            branch: record.branch.clone(),
+            auto_deploy: record.auto_deploy,
+            instances: record.instances,
+            memory_mib: record.memory_mib,
+            cpu_millis: record.cpu_millis,
+            env: serde_json::from_str(&record.env).unwrap_or_default(),
+        }
+    }
+
+    fn into_record(self, mut record: EnvironmentSettings) -> HostrixResult<EnvironmentSettings> {
+        record.branch = self.branch;
+        record.auto_deploy = self.auto_deploy;
+        record.instances = self.instances;
+        record.memory_mib = self.memory_mib;
+        record.cpu_millis = self.cpu_millis;
+        record.env =
+            serde_json::to_string(&self.env).map_err(|e| HostrixError::other(e.to_string()))?;
+        Ok(record)
+    }
+}
+
+#[derive(Serialize)]
+struct EnvironmentView {
+    id: EnvironmentId,
+    name: String,
+    current_release: Option<ReleaseId>,
+    created_at: DateTime<Utc>,
+    settings: Settings,
+}
+
+async fn view(req: &Request, environment: &Environment) -> HostrixResult<EnvironmentView> {
+    let settings = state(req)
+        .stores
+        .environments()
+        .settings(environment.id)
+        .await?;
+    Ok(EnvironmentView {
+        id: environment.id,
+        name: environment.name.clone(),
+        current_release: environment.current_release,
+        created_at: environment.created_at,
+        settings: Settings::of(&settings),
+    })
+}
+
+async fn named(req: &Request, app: AppId) -> HostrixResult<Environment> {
+    let name = req.param("env").unwrap_or_default().to_string();
+    state(req).stores.environments().named(app, &name).await
+}
+
+async fn list_environments(req: Request) -> Result<Json<Vec<EnvironmentView>>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let mut views = Vec::new();
+    for environment in state(&req).stores.environments().of_app(app.id).await? {
+        views.push(view(&req, &environment).await?);
+    }
+    Ok(Json(views))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewEnvironment {
+    name: String,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    auto_deploy: bool,
+    #[serde(default)]
+    instances: Option<i64>,
+    #[serde(default)]
+    memory_mib: Option<i64>,
+    #[serde(default)]
+    cpu_millis: Option<i64>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+}
+
+async fn create_environment(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let app = find(&req).await?;
+    let input: NewEnvironment = body(&req).await?;
+    let stores = &state(&req).stores;
+    let environment = stores.environments().create(app.id, &input.name).await?;
+    let settings = Settings {
+        branch: input.branch,
+        auto_deploy: input.auto_deploy,
+        instances: input.instances,
+        memory_mib: input.memory_mib,
+        cpu_millis: input.cpu_millis,
+        env: input.env,
+    };
+    let record = settings.into_record(stores.environments().settings(environment.id).await?)?;
+    if let Err(error) = stores.environments().set_settings(record).await {
+        // Nothing half made.
+        let _ = stores.environments().delete(environment.id).await;
+        return Err(error.into());
+    }
+    audit(
+        &req,
+        who.user.id,
+        "environment.create",
+        &app,
+        serde_json::json!({ "environment": environment.name }),
+    )
+    .await;
+    Ok((201, Json(view(&req, &environment).await?)).into_response())
+}
+
+async fn update_environment(req: Request) -> Result<Json<EnvironmentView>, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let app = find(&req).await?;
+    let environment = named(&req, app.id).await?;
+    let input: Settings = body(&req).await?;
+    let stores = &state(&req).stores;
+    let record = input.into_record(stores.environments().settings(environment.id).await?)?;
+    stores.environments().set_settings(record).await?;
+    audit(
+        &req,
+        who.user.id,
+        "environment.update",
+        &app,
+        serde_json::json!({ "environment": environment.name }),
+    )
+    .await;
+    Ok(Json(view(&req, &environment).await?))
+}
+
+async fn delete_environment(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::DeleteApps).await?;
+    let app = find(&req).await?;
+    let environment = named(&req, app.id).await?;
+    let stores = &state(&req).stores;
+    stores.environments().delete(environment.id).await?;
+    state(&req).events.publish(Event::new(
+        stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::EnvironmentDeleted {
+            environment: environment.id,
+            name: environment.name.clone(),
+        },
+    ));
+    audit(
+        &req,
+        who.user.id,
+        "environment.delete",
+        &app,
+        serde_json::json!({ "environment": environment.name }),
+    )
+    .await;
+    Ok(Response::new().status(204))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Deploy {
+    #[serde(default)]
+    commit: Option<String>,
+}
+
+#[derive(Serialize)]
+struct DeployAsked {
+    environment: String,
+    commit: Option<String>,
+}
+
+async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let environment = named(&req, app.id).await?;
+    let input: Deploy = body(&req).await?;
+    if let Some(commit) = &input.commit
+        && !(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(HostrixError::invalid(format!(
+            "{commit:?} is not a commit hash (40 hexadecimal digits)"
+        ))
+        .into());
+    }
+    if app.repository.is_none() {
+        return Err(HostrixError::invalid(format!(
+            "the application {} has no repository",
+            app.name
+        ))
+        .into());
+    }
+    let stores = &state(&req).stores;
+    state(&req).events.publish(Event::new(
+        stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::DeployRequested {
+            environment: environment.name.clone(),
+            commit: input.commit.clone(),
+        },
+    ));
+    audit(
+        &req,
+        who.user.id,
+        "environment.deploy",
+        &app,
+        serde_json::json!({ "environment": environment.name, "commit": input.commit }),
+    )
+    .await;
+    Ok((
+        202,
+        Json(DeployAsked {
+            environment: environment.name,
+            commit: input.commit,
+        }),
+    )
+        .into_response())
+}
+
+/// Adds the routes of the environments.
+pub fn routes(app: &mut App) {
+    use crate::openapi::operation;
+    app.get("/v1/apps/:id/environments", list_environments)
+        .doc(operation("GET", "/v1/apps/:id/environments"));
+    app.post("/v1/apps/:id/environments", create_environment)
+        .doc(operation("POST", "/v1/apps/:id/environments"));
+    app.put("/v1/apps/:id/environments/:env", update_environment)
+        .doc(operation("PUT", "/v1/apps/:id/environments/:env"));
+    app.delete("/v1/apps/:id/environments/:env", delete_environment)
+        .doc(operation("DELETE", "/v1/apps/:id/environments/:env"));
+    app.post("/v1/apps/:id/environments/:env/deploy", deploy_environment)
+        .doc(operation("POST", "/v1/apps/:id/environments/:env/deploy"));
+}

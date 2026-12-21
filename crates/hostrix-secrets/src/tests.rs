@@ -290,3 +290,67 @@ fn a_master_key_never_shows() {
     assert!(!shown.contains(&"07".repeat(32)));
     assert!(shown.contains(key.id()));
 }
+
+#[tokio::test]
+async fn an_environment_has_its_own_values_over_the_shared_ones() {
+    let (dir, stores, api, _) = world().await;
+    let vault = Vault::new(stores, Keyring::open(&dir.path().join("keys")).unwrap());
+    vault
+        .set(api, "API_KEY", &secret("shared"), None)
+        .await
+        .unwrap();
+    vault
+        .set(api, "ONLY_SHARED", &secret("both"), None)
+        .await
+        .unwrap();
+    vault
+        .set(api, "API_KEY@staging", &secret("staging-key"), None)
+        .await
+        .unwrap();
+    vault
+        .set(api, "DEBUG_TOKEN@staging", &secret("dbg"), None)
+        .await
+        .unwrap();
+    vault
+        .set(api, "API_KEY@preview-1", &secret("preview"), None)
+        .await
+        .unwrap();
+
+    let production = vault.values(api).await.unwrap();
+    assert_eq!(
+        production,
+        [
+            ("API_KEY".to_owned(), "shared".to_owned()),
+            ("ONLY_SHARED".to_owned(), "both".to_owned())
+        ]
+        .into()
+    );
+    let staging = vault.values_for(api, "staging").await.unwrap();
+    assert_eq!(staging.get("API_KEY").unwrap(), "staging-key");
+    assert_eq!(staging.get("DEBUG_TOKEN").unwrap(), "dbg");
+    assert_eq!(staging.get("ONLY_SHARED").unwrap(), "both");
+    assert_eq!(staging.len(), 3);
+    assert_eq!(
+        vault
+            .values_for(api, "preview-1")
+            .await
+            .unwrap()
+            .get("API_KEY")
+            .unwrap(),
+        "preview"
+    );
+
+    // What a scoped name may be.
+    for bad in [
+        "API_KEY@",
+        "API_KEY@Staging",
+        "@staging",
+        "API_KEY@stag@ing",
+        "A@-x",
+    ] {
+        assert!(
+            vault.set(api, bad, &secret("x"), None).await.is_err(),
+            "{bad}"
+        );
+    }
+}

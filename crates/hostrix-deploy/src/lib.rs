@@ -53,7 +53,7 @@ use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{Artifact, ExecutionMode, Route};
-use hostrix_contracts::node::{DataPlane, HealthWatch};
+use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
 use hostrix_contracts::ports::{LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
@@ -73,6 +73,7 @@ use hostrix_secrets::Vault;
 use serde::{Deserialize, Serialize};
 
 pub mod cache;
+pub mod environments;
 pub mod mode;
 pub mod node;
 pub mod room;
@@ -311,7 +312,20 @@ impl Deployer {
         commit: &str,
         trigger: Trigger,
     ) -> HostrixResult<Deployed> {
-        let environment = self.stores.environments().production(app).await?;
+        self.deploy_to(app, "production", commit, trigger).await
+    }
+
+    /// Deploys `commit` of `app` to its environment named `environment`,
+    /// with what that environment changes ([`environments`]); the other
+    /// environments keep running as they are.
+    pub async fn deploy_to(
+        &self,
+        app: AppId,
+        environment: &str,
+        commit: &str,
+        trigger: Trigger,
+    ) -> HostrixResult<Deployed> {
+        let environment = self.stores.environments().named(app, environment).await?;
         let deployment = self
             .stores
             .deployments()
@@ -461,6 +475,10 @@ impl Deployer {
         // What the project seems to need is proposed; what people decided
         // about it applies.
         self.apply_needs(app, commit, &mut plan, &needs).await?;
+        // What the environment changes.
+        let place = self.stores.environments().get(environment).await?;
+        let settings = self.stores.environments().settings(environment).await?;
+        environments::apply(&mut plan, &place.name, &settings)?;
         let project = if plan.root == "." {
             checkout.path.clone()
         } else {
@@ -506,7 +524,7 @@ impl Deployer {
         }
         t.done();
 
-        let secrets = self.secret_values(app).await?;
+        let secrets = self.secret_values_for(app, &place.name).await?;
         let given: std::collections::BTreeSet<String> = secrets.keys().cloned().collect();
         let missing = plan.missing_env(&given);
         if !missing.is_empty() {
@@ -957,12 +975,110 @@ impl Deployer {
         Ok(None)
     }
 
-    /// The secrets of `app`, none when the server keeps none.
-    async fn secret_values(&self, app: AppId) -> HostrixResult<BTreeMap<String, String>> {
+    /// The secrets of `app` for its environment `environment`, none when
+    /// the server keeps none.
+    async fn secret_values_for(
+        &self,
+        app: AppId,
+        environment: &str,
+    ) -> HostrixResult<BTreeMap<String, String>> {
         match &self.secrets {
-            Some(vault) => vault.values(app).await,
+            Some(vault) => vault.values_for(app, environment).await,
             None => Ok(BTreeMap::new()),
         }
+    }
+
+    /// The instances of `app` alive in `environment` (their release is one
+    /// of it), but those of `except`.
+    async fn alive_in(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        except: &[InstanceId],
+    ) -> HostrixResult<Vec<NodeInstance>> {
+        let mut found = Vec::new();
+        for instance in self.node.instances_of(app) {
+            if except.contains(&instance.id) || !is_alive(instance.status.state) {
+                continue;
+            }
+            let release = self.stores.releases().get(instance.release).await?;
+            if release.environment == environment {
+                found.push(instance);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The environments of `app` but production that a push to `branch`
+    /// deploys.
+    pub async fn following(&self, app: AppId, branch: &str) -> HostrixResult<Vec<String>> {
+        let mut names = Vec::new();
+        for environment in self.stores.environments().of_app(app).await? {
+            if environment.name == "production" {
+                continue;
+            }
+            let settings = self.stores.environments().settings(environment.id).await?;
+            if settings.auto_deploy && settings.branch.as_deref() == Some(branch) {
+                names.push(environment.name);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Deploys the environment `environment` of `app` as a person asked:
+    /// `commit`, or else the tip of the branch the environment follows.
+    pub async fn deploy_requested(
+        &self,
+        app: AppId,
+        environment: &str,
+        commit: Option<&str>,
+    ) -> HostrixResult<Deployed> {
+        let commit = match commit {
+            Some(commit) => commit.to_owned(),
+            None => {
+                let record = self.stores.apps().get(app).await?;
+                let place = self.stores.environments().named(app, environment).await?;
+                let settings = self.stores.environments().settings(place.id).await?;
+                let branch = settings.branch.unwrap_or(record.branch);
+                let repository = record.repository.ok_or_else(|| {
+                    HostrixError::invalid(format!(
+                        "the application {} has no repository",
+                        record.name
+                    ))
+                })?;
+                self.repositories
+                    .tip(&repository, &(self.url_of)(&repository), &branch)
+                    .await?
+            }
+        };
+        self.deploy_to(app, environment, &commit, Trigger::Manual)
+            .await
+    }
+
+    /// Stops the instances of the environment `environment` of `app` (it
+    /// was deleted) and forgets them; answers how many were running.
+    pub async fn retire_environment(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+    ) -> HostrixResult<usize> {
+        let turn = self.turn_of(app);
+        let _turn = turn.lock().await;
+        let mut stopped = 0;
+        for instance in self.node.instances_of(app) {
+            let in_it = match self.stores.releases().get(instance.release).await {
+                Ok(release) => release.environment == environment,
+                Err(_) => false,
+            };
+            if in_it {
+                if is_alive(instance.status.state) {
+                    self.node.retire(instance.id, Duration::from_secs(10)).await;
+                    stopped += 1;
+                }
+                self.node.forget(instance.id);
+            }
+        }
+        Ok(stopped)
     }
 
     /// Steps 12 to 17: the instances of `release` started from its frozen
@@ -982,7 +1098,8 @@ impl Deployer {
         let secrets = if frozen.secrets.is_empty() {
             BTreeMap::new()
         } else {
-            self.secret_values(app).await?
+            let place = self.stores.environments().get(environment).await?;
+            self.secret_values_for(app, &place.name).await?
         };
         // 12. Reserve a port for each instance.
         t.begin().await?;
@@ -1100,9 +1217,11 @@ impl Deployer {
             }
         }
 
-        // The other applications reach it on its service port.
-        self.expose(app, &started.iter().map(|(_, p)| *p).collect::<Vec<_>>())
-            .await;
+        // The other applications reach its production on its service port.
+        if self.stores.environments().get(environment).await?.name == "production" {
+            self.expose(app, &started.iter().map(|(_, p)| *p).collect::<Vec<_>>())
+                .await;
+        }
 
         // 16. Stop the previous instances, once what they were answering is
         // answered (the drain period).
@@ -1118,12 +1237,8 @@ impl Deployer {
         {
             self.node.forget(dead.id);
         }
-        let previous: Vec<_> = self
-            .node
-            .instances_of(app)
-            .into_iter()
-            .filter(|old| !new.contains(&old.id) && is_alive(old.status.state))
-            .collect();
+        // Those of this environment: the others keep running.
+        let previous = self.alive_in(app, environment, &new).await?;
         if previous.is_empty() {
             t.skip("nothing ran before");
         } else {
@@ -1170,11 +1285,14 @@ impl Deployer {
         if !self.auto_rollback {
             return Ok(None);
         }
-        let environment = self.stores.environments().production(app).await?;
+        // The environment of the instance that crashes.
+        let running = self.node.instance(instance)?.release;
+        let of = self.stores.releases().get(running).await?.environment;
+        let environment = self.stores.environments().get(of).await?;
         let Some(current) = environment.current_release else {
             return Ok(None);
         };
-        if self.node.instance(instance)?.release != current {
+        if running != current {
             return Ok(None);
         }
         let failing = self.stores.releases().get(current).await?.version;
@@ -1241,55 +1359,57 @@ impl Deployer {
         let Some(proxy) = &self.proxy else {
             return Ok(0);
         };
-        let environment = self.stores.environments().production(app).await?;
-        let domains: Vec<(String, bool)> = self
-            .stores
-            .domains()
-            .of_app(app)
-            .await?
-            .into_iter()
-            .filter(|d| d.environment == environment.id)
-            .map(|d| {
-                (
-                    d.hostname,
-                    d.tls == hostrix_database::models::TlsStatus::Active,
-                )
-            })
-            .collect();
+        let domains = self.stores.domains().of_app(app).await?;
         for route in proxy.routes().await? {
-            if route.app == app && !domains.iter().any(|(d, _)| *d == route.domain) {
+            if route.app == app && !domains.iter().any(|d| d.hostname == route.domain) {
                 proxy.remove_route(&route.domain).await?;
             }
         }
-        let upstreams: Vec<String> = self
-            .node
-            .instances_of(app)
-            .into_iter()
-            .filter(|i| {
-                i.status.state == hostrix_contracts::model::InstanceState::Running
-                    && Some(i.release) == environment.current_release
-            })
-            .map(|i| format!("127.0.0.1:{}", i.port))
-            .collect();
-        if upstreams.is_empty() {
-            return Ok(0);
-        }
-        let ports: Vec<u16> = upstreams
-            .iter()
-            .filter_map(|u| u.rsplit_once(':').and_then(|(_, p)| p.parse().ok()))
-            .collect();
-        self.expose(app, &ports).await;
-        for (domain, secure) in &domains {
-            proxy
-                .set_route(Route {
-                    domain: domain.clone(),
-                    app,
-                    upstreams: upstreams.clone(),
-                    force_https: *secure,
+        let mut routed = 0;
+        for environment in self.stores.environments().of_app(app).await? {
+            let own: Vec<(String, bool)> = domains
+                .iter()
+                .filter(|d| d.environment == environment.id)
+                .map(|d| {
+                    (
+                        d.hostname.clone(),
+                        d.tls == hostrix_database::models::TlsStatus::Active,
+                    )
                 })
-                .await?;
+                .collect();
+            let upstreams: Vec<String> = self
+                .node
+                .instances_of(app)
+                .into_iter()
+                .filter(|i| {
+                    i.status.state == hostrix_contracts::model::InstanceState::Running
+                        && Some(i.release) == environment.current_release
+                })
+                .map(|i| format!("127.0.0.1:{}", i.port))
+                .collect();
+            if upstreams.is_empty() {
+                continue;
+            }
+            if environment.name == "production" {
+                let ports: Vec<u16> = upstreams
+                    .iter()
+                    .filter_map(|u| u.rsplit_once(':').and_then(|(_, p)| p.parse().ok()))
+                    .collect();
+                self.expose(app, &ports).await;
+            }
+            for (domain, secure) in &own {
+                proxy
+                    .set_route(Route {
+                        domain: domain.clone(),
+                        app,
+                        upstreams: upstreams.clone(),
+                        force_https: *secure,
+                    })
+                    .await?;
+            }
+            routed += own.len();
         }
-        Ok(domains.len())
+        Ok(routed)
     }
 
     fn alert(&self, app: AppId, severity: Severity, message: String) {
@@ -1361,17 +1481,31 @@ impl Deployer {
     /// nothing to do: no release yet, or instances already alive.
     /// On a new server, where what was built is gone, the commit of the
     /// release is built again and deployed.
+    /// Every environment of `app` is restored; the answer is that of
+    /// production.
     pub async fn restore(&self, app: AppId) -> HostrixResult<Option<Deployed>> {
-        let environment = self.stores.environments().production(app).await?;
+        let mut production = None;
+        for environment in self.stores.environments().of_app(app).await? {
+            let name = environment.name.clone();
+            let outcome = self.restore_in(app, environment).await;
+            if name == "production" {
+                production = Some(outcome);
+            } else if let Err(error) = outcome {
+                tracing::warn!(%app, environment = %name, %error, "not restored");
+            }
+        }
+        production.unwrap_or(Ok(None))
+    }
+
+    async fn restore_in(
+        &self,
+        app: AppId,
+        environment: hostrix_database::models::Environment,
+    ) -> HostrixResult<Option<Deployed>> {
         let Some(current) = environment.current_release else {
             return Ok(None);
         };
-        if self
-            .node
-            .instances_of(app)
-            .iter()
-            .any(|i| is_alive(i.status.state))
-        {
+        if !self.alive_in(app, environment.id, &[]).await?.is_empty() {
             return Ok(None);
         }
         let release = self.stores.releases().get(current).await?;
@@ -1391,7 +1525,7 @@ impl Deployer {
                 "what was built is gone (a new server?): built again from its commit"
             );
             return self
-                .deploy(app, &frozen.commit, Trigger::Recovery)
+                .deploy_to(app, &environment.name, &frozen.commit, Trigger::Recovery)
                 .await
                 .map(Some);
         }
@@ -1550,7 +1684,9 @@ impl Deployer {
                 .kind("rollback_requested")
                 .kind("crash_loop")
                 .kind("domain_changed")
-                .kind("app_deleted"),
+                .kind("app_deleted")
+                .kind("deploy_requested")
+                .kind("environment_deleted"),
         );
         tokio::spawn(async move {
             while let Some(event) = subscription.next().await {
@@ -1560,6 +1696,38 @@ impl Deployer {
                     {
                         tracing::warn!(%app, %error, "its service port was not given back");
                     }
+                    continue;
+                }
+                if let (Some(app), EventKind::EnvironmentDeleted { environment, name }) =
+                    (event.app, &event.kind)
+                {
+                    match self.retire_environment(app, *environment).await {
+                        Ok(stopped) => tracing::info!(%app, %name, stopped, "environment deleted"),
+                        Err(error) => tracing::warn!(%app, %name, %error, "its instances run on"),
+                    }
+                    if let Err(error) = self.reroute(app).await {
+                        tracing::warn!(%app, %error, "the routes did not follow the environments");
+                    }
+                    continue;
+                }
+                if let (
+                    Some(app),
+                    EventKind::DeployRequested {
+                        environment,
+                        commit,
+                    },
+                ) = (event.app, &event.kind)
+                {
+                    let deployer = self.clone();
+                    let (environment, commit) = (environment.clone(), commit.clone());
+                    tokio::spawn(async move {
+                        if let Err(error) = deployer
+                            .deploy_requested(app, &environment, commit.as_deref())
+                            .await
+                        {
+                            tracing::warn!(%app, %environment, %error, "the deployment failed");
+                        }
+                    });
                     continue;
                 }
                 if let (Some(app), EventKind::DomainChanged { .. }) = (event.app, &event.kind) {
@@ -1600,14 +1768,36 @@ impl Deployer {
                     Some(app),
                     EventKind::GitPushed {
                         commit,
-                        deploy: true,
+                        deploy,
+                        branch,
                         ..
                     },
                 ) = (event.app, &event.kind)
                 else {
                     continue;
                 };
-                if let Err(error) = self.deploy(app, commit, Trigger::Push).await {
+                // The other environments that follow this branch.
+                if let Some(branch) = branch {
+                    match self.following(app, branch).await {
+                        Ok(names) => {
+                            for name in names {
+                                let deployer = self.clone();
+                                let commit = commit.clone();
+                                tokio::spawn(async move {
+                                    if let Err(error) =
+                                        deployer.deploy_to(app, &name, &commit, Trigger::Push).await
+                                    {
+                                        tracing::warn!(%app, environment = %name, %error, "the deployment failed");
+                                    }
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%app, %error, "the environments were not read")
+                        }
+                    }
+                }
+                if *deploy && let Err(error) = self.deploy(app, commit, Trigger::Push).await {
                     tracing::warn!(%app, %error, "the deployment failed");
                 }
             }

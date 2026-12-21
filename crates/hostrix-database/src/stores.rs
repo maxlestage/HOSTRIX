@@ -377,10 +377,25 @@ impl AppStore<'_> {
     /// releases and deployments are kept for the audit.
     pub async fn delete(&self, id: AppId) -> HostrixResult<()> {
         self.get(id).await?;
+        let environments: Vec<EnvironmentId> = self
+            .0
+            .environments()
+            .of_app(id)
+            .await?
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
         self.0
             .database()
             .transaction(|tx| {
+                let environments = environments.clone();
                 Box::pin(async move {
+                    for environment in environments {
+                        EnvironmentSettings::delete_many()
+                            .filter(EnvironmentSettings::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
+                    }
                     Domain::delete_many()
                         .filter(Domain::APP.eq(id))
                         .execute(tx)
@@ -569,11 +584,7 @@ impl EnvironmentStore<'_> {
 
     /// Adds an environment (`staging`, `preview-42`…).
     pub async fn create(&self, app: AppId, name: &str) -> HostrixResult<Environment> {
-        check_app_name(name).map_err(|_| {
-            HostrixError::invalid(format!(
-                "`{name}` is not a valid environment name: lower-case letters, digits and dashes"
-            ))
-        })?;
+        check_environment_name(name)?;
         self.0.apps().get(app).await?;
         let mut env = Environment {
             id: EnvironmentId::new(),
@@ -589,6 +600,83 @@ impl EnvironmentStore<'_> {
             ))),
             Err(e) => Err(db_error(e)),
         }
+    }
+
+    /// What `id` changes for its deployments; the defaults when nothing
+    /// was said.
+    pub async fn settings(&self, id: EnvironmentId) -> HostrixResult<EnvironmentSettings> {
+        let found = EnvironmentSettings::query()
+            .filter(EnvironmentSettings::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.unwrap_or_else(|| EnvironmentSettings {
+            id: 0,
+            environment: id,
+            branch: None,
+            auto_deploy: false,
+            instances: None,
+            memory_mib: None,
+            cpu_millis: None,
+            env: "{}".to_owned(),
+            updated_at: self.0.now(),
+        }))
+    }
+
+    /// Replaces what `settings.environment` changes, once checked.
+    pub async fn set_settings(
+        &self,
+        mut settings: EnvironmentSettings,
+    ) -> HostrixResult<EnvironmentSettings> {
+        self.get(settings.environment).await?;
+        check_settings(&settings)?;
+        let existing = EnvironmentSettings::query()
+            .filter(EnvironmentSettings::ENVIRONMENT.eq(settings.environment))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        settings.updated_at = self.0.now();
+        match existing {
+            Some(found) => {
+                settings.id = found.id;
+                settings.update(self.0.db()).await.map_err(db_error)?;
+            }
+            None => {
+                settings.id = 0;
+                settings.insert(self.0.db()).await.map_err(db_error)?;
+            }
+        }
+        Ok(settings)
+    }
+
+    /// Deletes an environment with its domains and settings; its releases
+    /// and deployments are kept for the audit. `production` stays.
+    pub async fn delete(&self, id: EnvironmentId) -> HostrixResult<()> {
+        let environment = self.get(id).await?;
+        if environment.name == "production" {
+            return Err(HostrixError::Conflict(
+                "production is the environment of the application: delete the application instead"
+                    .into(),
+            ));
+        }
+        self.0
+            .database()
+            .transaction(|tx| {
+                Box::pin(async move {
+                    Domain::delete_many()
+                        .filter(Domain::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    EnvironmentSettings::delete_many()
+                        .filter(EnvironmentSettings::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    Environment::delete_by_key(tx, id).await?;
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(db_error)
     }
 
     /// Records the release now running in an environment.
@@ -1430,19 +1518,93 @@ pub struct SealedSecret {
 #[derive(Debug, Clone, Copy)]
 pub struct SecretRecordStore<'a>(&'a Stores);
 
-/// Checks the name of a secret: a variable name.
+/// Checks the name of a secret: a variable name, for every environment of
+/// the application (`DATABASE_URL`), or followed by `@` and the name of one
+/// environment, which it is for alone (`DATABASE_URL@staging`).
 pub fn check_secret_name(name: &str) -> HostrixResult<()> {
+    let (variable, environment) = match name.split_once('@') {
+        Some((variable, environment)) => (variable, Some(environment)),
+        None => (name, None),
+    };
     let valid = name.len() <= 128
-        && name
+        && variable
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        && variable
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && environment.is_none_or(|e| check_environment_name(e).is_ok());
     if valid {
         Ok(())
     } else {
         Err(HostrixError::invalid(format!(
-            "{name:?} is not a secret name (letters, digits and _, like DATABASE_URL)"
+            "{name:?} is not a secret name (letters, digits and _, like DATABASE_URL; \
+             DATABASE_URL@staging for one environment)"
+        )))
+    }
+}
+
+/// Checks what an environment changes: a branch name, resources within
+/// reason, plain variables with valid names.
+fn check_settings(settings: &EnvironmentSettings) -> HostrixResult<()> {
+    if let Some(branch) = &settings.branch {
+        let valid = !branch.is_empty()
+            && branch.len() <= 255
+            && !branch.starts_with(['-', '/'])
+            && !branch.contains("..")
+            && !branch
+                .chars()
+                .any(|c| c.is_control() || " ~^:?*[\\".contains(c));
+        if !valid {
+            return Err(HostrixError::invalid(format!(
+                "{branch:?} is not a branch name"
+            )));
+        }
+    }
+    let within =
+        |value: Option<i64>, min: i64, max: i64| value.is_none_or(|v| (min..=max).contains(&v));
+    if !within(settings.instances, 1, 64) {
+        return Err(HostrixError::invalid("instances: from 1 to 64"));
+    }
+    if !within(settings.memory_mib, 16, 1024 * 1024) {
+        return Err(HostrixError::invalid("memory_mib: from 16 to 1048576"));
+    }
+    if !within(settings.cpu_millis, 10, 1024 * 1000) {
+        return Err(HostrixError::invalid("cpu_millis: from 10 to 1024000"));
+    }
+    let env: std::collections::BTreeMap<String, String> = serde_json::from_str(&settings.env)
+        .map_err(|_| HostrixError::invalid("env: an object of names and text values"))?;
+    for name in env.keys() {
+        if name.contains('@') || check_secret_name(name).is_err() {
+            return Err(HostrixError::invalid(format!(
+                "env.{name} is not a variable name (letters, digits and _)"
+            )));
+        }
+        if name == "PORT" || name == "HOST" || name.starts_with("HOSTRIX_") {
+            return Err(HostrixError::invalid(format!(
+                "env.{name} is set by HOSTRIX itself"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Checks the name of an environment: lower-case letters, digits and dashes,
+/// a letter first, at most 32 (`staging`, `preview-42`).
+pub fn check_environment_name(name: &str) -> HostrixResult<()> {
+    let valid = (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if valid {
+        Ok(())
+    } else {
+        Err(HostrixError::invalid(format!(
+            "`{name}` is not a valid environment name: lower-case letters, digits and dashes, \
+             a letter first, at most 32"
         )))
     }
 }
