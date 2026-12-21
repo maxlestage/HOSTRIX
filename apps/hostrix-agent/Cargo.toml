@@ -23,6 +23,7 @@ tar = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-firewall = { workspace = true }
+hostrix-native = { workspace = true }
 
 clap = { workspace = true }
 tokio = { workspace = true }

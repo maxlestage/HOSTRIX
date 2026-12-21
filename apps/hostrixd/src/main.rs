@@ -396,6 +396,15 @@ fn deployer(
         Some(storage),
         events.clone(),
         Arc::clone(&clock),
+        // Each application a service of its own, made by hostrix-agent.
+        (config.deployments.native_isolation == "systemd").then(|| {
+            Arc::new(hostrix_native::systemd::SystemdRuntime::new(
+                Arc::new(hostrix_native::broker::AgentUnits::new(
+                    hostrix_native::broker::SOCKET,
+                )),
+                Arc::clone(&clock),
+            )) as Arc<dyn hostrix_contracts::ports::Runtime>
+        }),
     )?;
     let toolbox = hostrix_buildpacks::Toolbox {
         installer: installer(config)?,

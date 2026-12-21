@@ -137,6 +137,7 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         )),
         Arc::clone(&journal) as Arc<dyn hostrix_contracts::events::EventSink>,
         Arc::clone(&clock),
+        None,
     )?;
     let node: Arc<dyn DataPlane> = Arc::new(machine.node);
     let probe = hostrix_metrics::SystemProbe::new()

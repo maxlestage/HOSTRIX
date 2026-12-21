@@ -21,6 +21,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Native applications isolated by systemd (`native_isolation = "systemd"`):
+  each a service of its own, a Linux user of its own, its artifact read-only,
+  one folder to write in, its own `/tmp`, the data of HOSTRIX out of sight, no
+  capability, the system calls of a service only. hostrixd stays without
+  privilege: hostrix-agent makes the units on its socket (its user only),
+  from the instance asked, by its own rules.
 - The Control Plane sends its commands to a node through the connection the
   node opened (`Registry::command`, answered or timed out); a cluster
   simulated on one machine (three `hostrix-node` programs) is tested: spread,

@@ -71,7 +71,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked; the needs proposed, then decided | `contracts`, `core`, `detector` | `api`, `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository` |
 | `hostrix-metrics` | CPU, memory, disk and network of the server and of each application, sampled and kept a day | `container`, `contracts`, `core`, `runtime`, `storage` | `api`, `monitor`, `node`, `hostrixd` |
 | `hostrix-monitor` | the state of the applications, the certificates, the backups and the disk in one report, alerts when it gets worse | `backup`, `contracts`, `core`, `database`, `metrics`, `release`, `runtime`, `supervisor` | `api`, `hostrixd` |
-| `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `deploy`, `hostrixd` |
+| `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `agent`, `deploy`, `hostrixd` |
 | `hostrix-network` | a stable service port per application, forwarded to its live instances, and where each one is for the others | `contracts`, `core` | `deploy`, `hostrixd` |
 | `hostrix-nodes` | registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found | `agent-protocol`, `contracts`, `core`, `database` | `api`, `node`, `hostrixd` |
 | `hostrix-permissions` | what each role may do, checked on every route | `contracts`, `core`, `database` | `api` |
@@ -94,7 +94,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-templates` | projects ready to deploy (Rust, Node.js, Python, Go, PHP, static, Rythme), written into a folder | `contracts` | `api`, `hostrixd` |
 | `hostrix-testkit` | temporary projects, a manual clock and fake layers (source, runtime, proxy, health) for the tests | `contracts`, `core` | — |
 | `hostrix-webhooks` | GitHub deliveries, their HMAC signature and their identity | `contracts`, `core` | `api`, `fuzz` |
-| `hostrix-agent` | the firewall of the server and the updates of HOSTRIX itself | `config`, `contracts`, `core`, `firewall` | — |
+| `hostrix-agent` | the firewall of the server and the updates of HOSTRIX itself | `config`, `contracts`, `core`, `firewall`, `native` | — |
 | `hostrix-node` | it dials out to the Control Plane over mutual TLS and runs instances with the same runtime as hostrixd | `agent-protocol`, `contracts`, `core`, `deploy`, `metrics`, `nodes`, `storage` | — |
 | `hostrixd` | deploys, runs and manages the applications of a VPS | `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `contracts`, `core`, `database`, `dependency`, `deploy`, `domains`, `events`, `github`, `logs`, `metrics`, `monitor`, `native`, `network`, `nodes`, `process`, `proxy`, `proxy-ha`, `recovery`, `repository`, `runtime`, `scheduler`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates` | — |
 

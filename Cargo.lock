@@ -3182,6 +3182,7 @@ dependencies = [
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-firewall",
+ "hostrix-native",
  "reqwest",
  "serde_json",
  "sha2",
@@ -3735,8 +3736,11 @@ dependencies = [
  "hostrix-core",
  "hostrix-process",
  "hostrix-runtime",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
