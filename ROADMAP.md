@@ -224,7 +224,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 
 ### Phase 24 · Orchestrator et nœuds
 - [x] 24.1 `hostrix-agent-protocol` : messages versionnés, numéros de séquence, protection contre le rejeu, versions compatibles ; fuzzé
-- [ ] 24.2 Canal TLS mutuel Control Plane ↔ nœud : identité unique, certificats révocables, aucun port d'administration public
+- [x] 24.2 Canal TLS mutuel Control Plane ↔ nœud : identité unique, certificats révocables, aucun port d'administration public
 - [ ] 24.3 Nœuds : enregistrement, authentification, capacité, heartbeats, détection des nœuds perdus
 - [ ] 24.4 Exécutable `hostrix-node` pour les nœuds distants, qui partage l'agent et le runtime sans dupliquer leur logique
 - [ ] 24.5 Placement : volumes, secrets, ports et contraintes vérifiés avant d'affecter ; drain d'un nœud, réintégration après incident

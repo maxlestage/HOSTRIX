@@ -41,7 +41,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 
 | Crate | What it does | Depends on | Used by |
 | --- | --- | --- | --- |
-| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed | `contracts`, `core` | `fuzz` |
+| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS | `contracts`, `core` | `fuzz` |
 | `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `hostrixd` |
 | `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `alerts`, `auth`, `contracts`, `core`, `database`, `domains`, `events`, `github`, `logs`, `manifest`, `metrics`, `monitor`, `permissions`, `release`, `rollback`, `secrets`, `storage`, `templates`, `webhooks` | `fuzz`, `hostrixd` |
 | `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `hostrixd` |
