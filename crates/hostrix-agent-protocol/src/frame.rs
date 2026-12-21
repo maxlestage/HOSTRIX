@@ -44,3 +44,40 @@ pub fn decode(bytes: &[u8]) -> HostrixResult<Option<(Envelope, usize)>> {
         .map_err(|e| HostrixError::invalid(format!("the frame does not read: {e}")))?;
     Ok(Some((envelope, 4 + length)))
 }
+
+/// Writes the frame of `envelope` to `writer`.
+pub async fn write<W>(writer: &mut W, envelope: &Envelope) -> HostrixResult<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt as _;
+    writer.write_all(&encode(envelope)?).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+/// Reads the next envelope from `reader`; `None` once it is closed between
+/// two frames.
+pub async fn read<R>(reader: &mut R) -> HostrixResult<Option<Envelope>>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt as _;
+    let mut head = [0u8; 4];
+    match reader.read_exact(&mut head).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+    let length = usize::try_from(u32::from_be_bytes(head)).unwrap_or(usize::MAX);
+    if length > MAX_FRAME {
+        return Err(HostrixError::LimitExceeded(format!(
+            "a frame announces {length} bytes, over {MAX_FRAME}"
+        )));
+    }
+    let mut json = vec![0u8; length];
+    reader.read_exact(&mut json).await?;
+    serde_json::from_slice(&json)
+        .map(Some)
+        .map_err(|e| HostrixError::invalid(format!("the frame does not read: {e}")))
+}

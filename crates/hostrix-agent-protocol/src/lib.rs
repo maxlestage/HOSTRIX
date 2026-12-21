@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 pub mod frame;
+pub mod tls;
 
 /// The versions of the protocol this build speaks, the newest last.
 pub const VERSIONS: &[u16] = &[1];

@@ -111,7 +111,7 @@ paquets = { git = "https://github.com/maxlestage/Paquets", rev = "142c74faf0107a
 toml = "1.2.3"
 
 # Async runtime
-tokio = { version = "1.54.2", features = ["full"] }
+tokio = { version = "1.55.0", features = ["full"] }
 tokio-tungstenite = "0.30.0"
 gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "sha1"] }
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }

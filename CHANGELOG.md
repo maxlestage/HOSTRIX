@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Mutual TLS between the Control Plane and its nodes (TLS 1.3): an
+  authority per cluster issues each node a certificate of its own and can
+  revoke it (a signed revocation list, checked at each connection); each side
+  proves who it is, a node speaks only for itself, and dials out (no
+  administration port on the nodes).
 - The protocol between the Control Plane and its nodes
   (`hostrix-agent-protocol`): length-prefixed frames, each message numbered
   in its session and authenticated (HMAC-SHA256, checked before its body is
