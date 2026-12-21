@@ -2829,6 +2829,7 @@ dependencies = [
 name = "hostrix-backup"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "async-trait",
  "bytes",
  "chacha20poly1305",
@@ -2847,6 +2848,7 @@ dependencies = [
  "hyper-util",
  "reqwest",
  "serde",
+ "serde_json",
  "sha2",
  "tar",
  "tempfile",

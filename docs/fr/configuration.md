@@ -121,6 +121,7 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `keep` | `7` | Sauvegardes gardées sur chaque destination |
 | `dir` | aucune | Une destination dossier (un autre disque) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | aucune | Une destination compatible S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
+| `passphrase` | aucune | Scelle les clés du serveur à côté de chaque sauvegarde : les sauvegardes et elle suffisent à un nouveau serveur (mieux : `HOSTRIX_BACKUPS__PASSPHRASE` ; 12 caractères ou plus) |
 
 ## `[alerts]`
 

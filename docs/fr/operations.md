@@ -18,11 +18,21 @@ systemctl stop hostrixd
 runuser -u hostrix -- hostrixd --backup-now # une maintenant (hostrixd arrêté), dont la restauration est prouvée
 ```
 
+Une sauvegarde contient aussi la configuration (`hostrix.toml`) et un manifeste :
+chaque fichier avec sa taille et son SHA-256, vérifiés juste après le
+déchiffrement, avant toute restauration (un fichier manquant, modifié ou ajouté
+arrête la restauration).
+
+Ses clés (`backup.key`, `database.key`, `master.key`) sont nécessaires pour la
+lire ailleurs. Avec `[backups] passphrase` (mieux : `HOSTRIX_BACKUPS__PASSPHRASE`,
+12 caractères ou plus), elles sont scellées sous cette phrase à côté de chaque
+sauvegarde (`<sauvegarde>.keys`, Argon2id et XChaCha20-Poly1305) : un nouveau
+serveur n'a besoin que des sauvegardes et de la phrase (**gardez-la loin du
+serveur**). Sans elle, copiez d'abord le dossier `data_dir/secrets/` de l'ancien
+serveur dans le nouveau ; sinon, hostrixd dit ce qui manque.
+
 Pour restaurer tout le serveur, depuis un dossier de base vide (un nouveau
-serveur), copiez d'abord le dossier `data_dir/secrets/` de l'ancien serveur dans
-le nouveau : `backup.key` lit la sauvegarde, `database.key` la base qu'elle
-contient, `master.key` les secrets des applications (**gardez une copie de ce
-dossier loin du serveur**). Sinon, hostrixd dit ce qui manque. Puis :
+serveur) :
 
 ```sh
 systemctl stop hostrixd
@@ -30,7 +40,9 @@ runuser -u hostrix -- hostrixd --restore-backup hostrix-20261220T030000Z-….hxb
 systemctl start hostrixd
 ```
 
-Une fois démarré, hostrixd remet chaque application en place : sur un nouveau
+La configuration de l'ancien serveur est mise de côté dans
+`data_dir/restored-hostrix.toml`, pour la comparer à la nouvelle. Une fois
+démarré, hostrixd remet chaque application en place : sur un nouveau
 serveur, où ce qui a été construit n'est pas là, chaque version est reconstruite
 depuis son commit (son dépôt doit être joignable), et les certificats sont
 émis de nouveau.

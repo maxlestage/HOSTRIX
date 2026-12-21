@@ -120,6 +120,10 @@ volume_quota_mib = 10240
 every_hours = 24
 keep = 7
 # dir = "/mnt/disk2/hostrix-backups"
+# The keys of the server, sealed under this passphrase beside each backup: a
+# new server needs only the backups and the passphrase (keep it elsewhere).
+# Better given as HOSTRIX_BACKUPS__PASSPHRASE.
+# passphrase = "…"
 # [backups.s3]
 # endpoint = "https://<account>.r2.cloudflarestorage.com"
 # bucket = "hostrix-backups"

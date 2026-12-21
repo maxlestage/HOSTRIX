@@ -232,6 +232,10 @@ pub fn disk_usage(dir: &Path) -> u64 {
     total
 }
 
+/// The script a command of a build starts with: it writes its own process
+/// into the cgroup given first, then becomes the command given after.
+const JOIN: &str = r#"echo $$ > "$1" || exit 125; shift; exec "$@""#;
+
 /// How often the folder of a build is measured.
 const DISK_EVERY: Duration = Duration::from_millis(500);
 
@@ -261,7 +265,7 @@ impl Confinement {
 
 impl Isolation for Confinement {
     fn wrap(&self, program: &str, args: Vec<String>, dir: &Path) -> (String, Vec<String>) {
-        match &self.jail {
+        let (program, args) = match &self.jail {
             Some(jail) => {
                 let mut wrapped = jail.args(dir);
                 wrapped.push("--".to_owned());
@@ -270,6 +274,23 @@ impl Isolation for Confinement {
                 (jail.program().display().to_string(), wrapped)
             }
             None => (program.to_owned(), args),
+        };
+        match &self.cgroup {
+            // The command enters its cgroup itself, before it runs anything:
+            // moved there from outside, after it started, what it began in
+            // between would escape the limits.
+            Some(cgroup) => {
+                let mut joined = vec![
+                    "-c".to_owned(),
+                    JOIN.to_owned(),
+                    "hostrix-build".to_owned(),
+                    cgroup.path().join("cgroup.procs").display().to_string(),
+                    program,
+                ];
+                joined.extend(args);
+                ("/bin/sh".to_owned(), joined)
+            }
+            None => (program, args),
         }
     }
 

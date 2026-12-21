@@ -22,6 +22,8 @@
 //!   the volumes restore.
 
 pub mod crypt;
+pub mod keys;
+pub mod manifest;
 pub mod target;
 
 use std::path::{Path, PathBuf};
@@ -39,6 +41,8 @@ use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
 pub use crypt::BackupKey;
+pub use keys::{KEY_FILES, KEYS_SUFFIX};
+pub use manifest::{MANIFEST, Manifest};
 pub use target::{BackupTarget, DirectoryTarget, S3Target, Stored};
 
 /// The beginning of the name of every backup.
@@ -88,6 +92,8 @@ pub struct FullRestore {
     pub snapshot: SnapshotId,
     /// The volumes put back.
     pub volumes: usize,
+    /// The configuration of the server it was made on, when it holds one.
+    pub configuration: Option<PathBuf>,
 }
 
 /// What a restore drill found.
@@ -128,6 +134,11 @@ pub struct Backups {
     every: Duration,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
+    /// Files of the server kept in each backup, under `server/`.
+    extras: Vec<(String, PathBuf)>,
+    /// The passphrase sealing the keys beside each backup, and where the
+    /// keys are.
+    sealed_keys: Option<(hostrix_core::prelude::Secret<String>, PathBuf)>,
 }
 
 impl std::fmt::Debug for Backups {
@@ -139,10 +150,25 @@ impl std::fmt::Debug for Backups {
     }
 }
 
-fn pack(folder: &Path, to: &Path) -> HostrixResult<()> {
+/// Packs `folder`, the `extras` under `server/`, and the manifest of all.
+fn pack(folder: &Path, extras: &[(String, PathBuf)], to: &Path) -> HostrixResult<()> {
+    let mut manifest = Manifest::of(folder)?;
+    for (name, file) in extras {
+        manifest.add(&format!("server/{name}"), file)?;
+    }
     let mut tar = tar::Builder::new(std::fs::File::create(to)?);
     tar.follow_symlinks(false);
     tar.append_dir_all(".", folder)?;
+    for (name, file) in extras {
+        tar.append_path_with_name(file, format!("server/{name}"))?;
+    }
+    let text =
+        serde_json::to_vec_pretty(&manifest).map_err(|e| HostrixError::other(e.to_string()))?;
+    let mut header = tar::Header::new_gnu();
+    header.set_size(text.len() as u64);
+    header.set_mode(0o600);
+    header.set_cksum();
+    tar.append_data(&mut header, MANIFEST, text.as_slice())?;
     tar.into_inner()?.sync_all()?;
     Ok(())
 }
@@ -168,10 +194,56 @@ impl Backups {
             keep_snapshots: 2,
             drill_options: None,
             state: Arc::default(),
+            extras: Vec::new(),
+            sealed_keys: None,
             every: Duration::from_secs(24 * 3600),
             events,
             clock,
         }
+    }
+
+    /// The same, the file `file` of the server kept in each backup, as
+    /// `server/<name>` (the configuration).
+    pub fn with_file(mut self, name: &str, file: impl Into<PathBuf>) -> Self {
+        self.extras.push((name.to_owned(), file.into()));
+        self
+    }
+
+    /// The same, the keys of `secrets` ([`KEY_FILES`]) sealed under
+    /// `passphrase` beside each backup (`<backup>.keys`): a new server
+    /// needs only the backups and the passphrase.
+    pub fn with_sealed_keys(
+        mut self,
+        passphrase: hostrix_core::prelude::Secret<String>,
+        secrets: impl Into<PathBuf>,
+    ) -> Self {
+        self.sealed_keys = Some((passphrase, secrets.into()));
+        self
+    }
+
+    /// The keys sealed beside the backup `name` (on the first of `targets`
+    /// holding them), opened with `passphrase`: file name → content.
+    pub async fn fetch_keys(
+        targets: &[Arc<dyn BackupTarget>],
+        work: &Path,
+        name: &str,
+        passphrase: &str,
+    ) -> HostrixResult<std::collections::BTreeMap<String, Vec<u8>>> {
+        tokio::fs::create_dir_all(work).await?;
+        let file = format!("{name}{KEYS_SUFFIX}");
+        let local = work.join(&file);
+        let mut last = HostrixError::not_found("keys of the backup", &file);
+        for target in targets {
+            match target.get(&file, &local).await {
+                Ok(()) => {
+                    let bytes = tokio::fs::read(&local).await;
+                    let _ = tokio::fs::remove_file(&local).await;
+                    return keys::open(passphrase, &bytes?);
+                }
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
     }
 
     /// The same, proving each scheduled backup restores ([`Backups::drill`]),
@@ -249,15 +321,16 @@ impl Backups {
         let tar = self.work.join(format!("{name}.tar"));
         let sealed = self.work.join(&name);
         let prepared = {
-            let (folder, tar, sealed, key, name) = (
+            let (folder, tar, sealed, key, name, extras) = (
                 self.snapshots.path(manifest.id),
                 tar.clone(),
                 sealed.clone(),
                 self.key.clone(),
                 name.clone(),
+                self.extras.clone(),
             );
             tokio::task::spawn_blocking(move || -> HostrixResult<u64> {
-                pack(&folder, &tar)?;
+                pack(&folder, &extras, &tar)?;
                 let sealed_ok = crypt::seal_file(&key, &name, &tar, &sealed);
                 let _ = std::fs::remove_file(&tar);
                 sealed_ok?;
@@ -274,11 +347,35 @@ impl Backups {
             }
         };
 
+        // The keys, sealed under the passphrase, beside it.
+        let keys = match &self.sealed_keys {
+            Some((passphrase, secrets)) => {
+                let mut files = std::collections::BTreeMap::new();
+                for file in KEY_FILES {
+                    if let Ok(content) = tokio::fs::read(secrets.join(file)).await {
+                        files.insert(file.to_owned(), content);
+                    }
+                }
+                let sealed_keys = keys::seal(passphrase.expose(), &files)?;
+                let path = self.work.join(format!("{name}{KEYS_SUFFIX}"));
+                tokio::fs::write(&path, sealed_keys).await?;
+                Some(path)
+            }
+            None => None,
+        };
         let mut sent_to = Vec::new();
         let mut failed = Vec::new();
         let mut pruned = 0;
         for target in &self.targets {
-            match target.put(&name, &sealed).await {
+            let keys_sent = match &keys {
+                Some(path) => target.put(&format!("{name}{KEYS_SUFFIX}"), path).await,
+                None => Ok(()),
+            };
+            let sent = match keys_sent {
+                Ok(()) => target.put(&name, &sealed).await,
+                Err(error) => Err(error),
+            };
+            match sent {
                 Ok(()) => {
                     sent_to.push(target.describe());
                     pruned += self.prune(target.as_ref()).await.unwrap_or_else(|error| {
@@ -293,6 +390,9 @@ impl Backups {
             }
         }
         let _ = tokio::fs::remove_file(&sealed).await;
+        if let Some(path) = &keys {
+            let _ = tokio::fs::remove_file(path).await;
+        }
         if let Err(error) = self.snapshots.prune(self.keep_snapshots) {
             tracing::warn!(%error, "old snapshots not pruned");
         }
@@ -358,6 +458,8 @@ impl Backups {
         let mut deleted = 0;
         for old in backups.into_iter().skip(self.keep) {
             target.delete(&old.name).await?;
+            // Its keys with it (none for a backup made without them).
+            let _ = target.delete(&format!("{}{KEYS_SUFFIX}", old.name)).await;
             deleted += 1;
         }
         Ok(deleted)
@@ -434,6 +536,12 @@ impl Backups {
             let _ = std::fs::remove_dir_all(&folder);
             return Err(error);
         }
+        // Every file checked against the manifest, before anything is
+        // restored from it.
+        if let Err(error) = Manifest::verify(&folder) {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error);
+        }
         snapshots.verify(id)?;
         tracing::info!(%name, snapshot = %id, "backup fetched");
         Ok(id)
@@ -454,10 +562,12 @@ impl Backups {
             .map_err(|e| HostrixError::other(format!("the restore stopped: {e}")))??;
         let volumes = self.snapshots.restore_volumes(id, None).await?;
         tracing::info!(%name, volumes, "server restored from a backup");
+        let configuration = self.snapshots.path(id).join("server").join("hostrix.toml");
         Ok(FullRestore {
             name: name.to_owned(),
             snapshot: id,
             volumes,
+            configuration: configuration.is_file().then_some(configuration),
         })
     }
 

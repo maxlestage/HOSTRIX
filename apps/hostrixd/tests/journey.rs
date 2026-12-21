@@ -9,7 +9,8 @@
 //! 3. the site answers through the proxy, in HTTP and in HTTPS (a
 //!    certificate of the server's own authority, `certificates = "local"`);
 //! 4. hostrixd stopped, a backup made (proved to restore), then restored on
-//!    a new server (an empty data directory, the keys of `secrets/` copied):
+//!    a new server (an empty data directory, given only the passphrase of
+//!    the backups: the keys come from beside them, sealed):
 //!    the site answers again there, by itself.
 
 #![cfg(unix)]
@@ -30,6 +31,7 @@ const SECRET: &str = "the secret of the webhook";
 const HTTP_PORT: u16 = 25180;
 const HTTPS_PORT: u16 = 25543;
 const PAGE: &str = "Hello from the shop, served by HOSTRIX";
+const PASSPHRASE: &str = "a long passphrase for the backups";
 
 /// Kills hostrixd when the test ends, even on a failure.
 struct Guard(Child);
@@ -428,7 +430,9 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
     assert!(shop(None).is_none(), "the server is stopped");
 
     // A backup, proved to restore.
-    run(hostrixd(&first).arg("--backup-now"));
+    run(hostrixd(&first)
+        .arg("--backup-now")
+        .env("HOSTRIX_BACKUPS__PASSPHRASE", PASSPHRASE));
     let listed = run(hostrixd(&first).arg("--list-backups"));
     let name = listed
         .split_whitespace()
@@ -436,16 +440,10 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
         .unwrap_or_else(|| panic!("no backup listed: {listed}"))
         .to_owned();
 
-    // A new server: an empty data directory. The backup key alone is not
-    // enough (the database stays encrypted with the key of its server), and
-    // hostrixd says what to copy; with the secrets/ folder, it restores.
+    // A new server: an empty data directory, nothing copied. Without the
+    // passphrase, hostrixd says what it needs; with it, the keys come from
+    // beside the backup, and the server comes back.
     let fresh = dir.path().join("server-2");
-    std::fs::create_dir_all(fresh.join("secrets")).unwrap();
-    std::fs::copy(
-        data.join("secrets/backup.key"),
-        fresh.join("secrets/backup.key"),
-    )
-    .unwrap();
     let second = config(dir.path(), &fresh, &mirror, &github, &key);
     let refused = hostrixd(&second)
         .arg("--restore-backup")
@@ -454,19 +452,26 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
         .unwrap();
     assert!(!refused.status.success());
     let said = String::from_utf8_lossy(&refused.stdout);
-    assert!(said.contains("copy the folder secrets/"), "{said}");
-    assert!(
-        !fresh.join("db").exists()
-            || std::fs::read_dir(fresh.join("db"))
-                .unwrap()
-                .next()
-                .is_none()
-    );
-    for file in std::fs::read_dir(data.join("secrets")).unwrap() {
-        let file = file.unwrap();
-        std::fs::copy(file.path(), fresh.join("secrets").join(file.file_name())).unwrap();
+    assert!(said.contains("give [backups] passphrase"), "{said}");
+    run(hostrixd(&second)
+        .arg("--restore-backup")
+        .arg(&name)
+        .env("HOSTRIX_BACKUPS__PASSPHRASE", PASSPHRASE));
+    for file in ["backup.key", "database.key", "master.key"] {
+        let kept = fresh.join("secrets").join(file);
+        assert_eq!(
+            std::fs::read(&kept).unwrap(),
+            std::fs::read(data.join("secrets").join(file)).unwrap(),
+            "{file}"
+        );
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&kept).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600, "{file}");
     }
-    run(hostrixd(&second).arg("--restore-backup").arg(&name));
+    // The configuration of the old server, put aside to compare.
+    let old = std::fs::read_to_string(fresh.join("restored-hostrix.toml")).unwrap();
+    assert!(old.contains("server-1"), "{old}");
     let (server, _) = start(&second);
     let page = eventually(
         "the page on the new server",

@@ -720,3 +720,150 @@ async fn the_last_backups_are_remembered() {
     assert!(state.last_error.is_some());
     assert_eq!(state.last_name.as_deref(), Some(report.name.as_str()));
 }
+
+#[tokio::test]
+async fn a_backup_holds_the_configuration_and_its_keys_under_a_passphrase() {
+    let w = world().await;
+    let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));
+    let secrets = w.dir.path().join("secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    for (file, content) in [
+        ("backup.key", "B"),
+        ("database.key", "D"),
+        ("master.key", "M"),
+    ] {
+        std::fs::write(secrets.join(file), content).unwrap();
+    }
+    let config = w.dir.path().join("hostrix.toml");
+    std::fs::write(&config, "[api]\nlisten = \"127.0.0.1:7070\"\n").unwrap();
+    let passphrase = "correct horse battery staple";
+    let all = backups(&w, vec![folder.clone()], 1)
+        .with_file("hostrix.toml", &config)
+        .with_sealed_keys(Secret::new(passphrase.to_owned()), &secrets);
+    let report = all.run(&w.database).await.unwrap();
+
+    // Beside the backup, its keys: sealed, never in clear.
+    let keys_file = w
+        .dir
+        .path()
+        .join("disk2")
+        .join(format!("{}{KEYS_SUFFIX}", report.name));
+    let sealed = std::fs::read(&keys_file).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("database.key"));
+    let work = w.dir.path().join("elsewhere");
+    let opened = Backups::fetch_keys(
+        std::slice::from_ref(&folder),
+        &work,
+        &report.name,
+        passphrase,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        opened.keys().collect::<Vec<_>>(),
+        ["backup.key", "database.key", "master.key"]
+    );
+    assert_eq!(opened["master.key"], b"M");
+    assert!(
+        Backups::fetch_keys(
+            std::slice::from_ref(&folder),
+            &work,
+            &report.name,
+            "not the passphrase at all"
+        )
+        .await
+        .is_err()
+    );
+
+    // The configuration comes back with the restore.
+    w.database.close().unwrap();
+    for gone in ["db", "volumes", "snapshots"] {
+        std::fs::remove_dir_all(w.dir.path().join(gone)).unwrap();
+    }
+    let mut options = DatabaseOptions::new(w.dir.path().join("db"), w.dir.path().join("key"));
+    options.sync = false;
+    let restored = backups(&w, vec![folder.clone()], 1)
+        .restore_full(&report.name, options)
+        .await
+        .unwrap();
+    let configuration = restored.configuration.unwrap();
+    assert!(
+        std::fs::read_to_string(configuration)
+            .unwrap()
+            .contains("127.0.0.1:7070")
+    );
+
+    // Pruned with its backup.
+    let next = all.run(&Arc::new(reopened(&w))).await.unwrap();
+    assert!(
+        !keys_file.exists(),
+        "the keys of a pruned backup go with it"
+    );
+    assert!(
+        w.dir
+            .path()
+            .join("disk2")
+            .join(format!("{}{KEYS_SUFFIX}", next.name))
+            .exists()
+    );
+}
+
+/// The database of `w`, opened again after a restore.
+fn reopened(w: &World) -> Database {
+    let mut o = DatabaseOptions::new(w.dir.path().join("db"), w.dir.path().join("key"));
+    o.sync = false;
+    Database::open(o).unwrap()
+}
+
+#[tokio::test]
+async fn a_backup_whose_files_do_not_match_its_manifest_is_refused() {
+    let w = world().await;
+    let folder = w.dir.path().join("disk2");
+    let target: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(&folder));
+    let report = backups(&w, vec![target.clone()], 3)
+        .run(&w.database)
+        .await
+        .unwrap();
+
+    // Made again by someone with the key: the same files, one changed, the
+    // manifest left as it was. The encryption is whole; the manifest says no.
+    let sealed = folder.join(&report.name);
+    let unpacked = w.dir.path().join("unpacked");
+    let tar = w.dir.path().join("plain.tar");
+    crypt::open_file(&key(), &report.name, &sealed, &tar).unwrap();
+    std::fs::create_dir_all(&unpacked).unwrap();
+    tar::Archive::new(std::fs::File::open(&tar).unwrap())
+        .unpack(&unpacked)
+        .unwrap();
+    let manifest: Manifest =
+        serde_json::from_slice(&std::fs::read(unpacked.join(MANIFEST)).unwrap()).unwrap();
+    let victim = manifest
+        .files
+        .iter()
+        .find(|f| f.path.starts_with("database/"))
+        .unwrap();
+    std::fs::write(unpacked.join(&victim.path), b"forged").unwrap();
+    let mut forged = tar::Builder::new(std::fs::File::create(&tar).unwrap());
+    forged.append_dir_all(".", &unpacked).unwrap();
+    forged.into_inner().unwrap();
+    crypt::seal_file(&key(), &report.name, &tar, &sealed).unwrap();
+
+    let error = backups(&w, vec![target], 3)
+        .fetch(&report.name)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("{} was changed", victim.path)),
+        "{error}"
+    );
+    assert!(
+        !w.dir
+            .path()
+            .join("snapshots")
+            .join(report.snapshot.to_string())
+            .join("server")
+            .exists()
+    );
+}
