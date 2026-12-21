@@ -1,0 +1,3 @@
+	FROM debian:13
+VOLUME ["/var/lib/data", "/cache"]
+VOLUME /srv/uploads

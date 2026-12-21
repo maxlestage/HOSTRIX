@@ -21,6 +21,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- What a project needs, proposed before it applies: the variables it expects
+  (example files and the code of eight languages; required, secret), the data
+  it keeps (SQLite, uploads, `VOLUME`s), the services it talks to and the
+  resources an instance takes, each with why. `GET /v1/apps/:id/needs` shows
+  them; each is accepted, modified or refused (`PUT …/needs/:key`), from the
+  next deployment; a required variable accepted and not given stops the
+  deployment before the build, saying which. Fuzzed.
 - The database through a whole life, in one test: encrypted, migrated,
   written, a failed transaction leaving nothing, a backup, the process killed
   while it writes, every acknowledged write found again with sound pages, then

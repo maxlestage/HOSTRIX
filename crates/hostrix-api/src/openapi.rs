@@ -395,6 +395,43 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Need",
+        object(
+            &["key", "area", "value", "required", "reason", "decision"],
+            json!({
+                "key": { "type": "string", "description": "`env.NAME`, `storage.NAME`, `service.NAME`, `resources.memory_mib` or `resources.cpu_millis`." },
+                "area": { "type": "string", "enum": ["env", "secret", "storage", "service", "memory", "cpu"] },
+                "value": { "type": "string", "description": "What is proposed: an example value (empty when none), a path, a variable name, a number." },
+                "required": { "type": "boolean", "description": "Whether the application fails without it (variables)." },
+                "reason": { "type": "string" },
+                "decision": {
+                    "oneOf": [
+                        object(&["choice", "value", "decided_at", "decided_by"], json!({
+                            "choice": { "type": "string", "enum": ["accepted", "modified", "refused"] },
+                            "value": nullable("string"),
+                            "decided_at": date(),
+                            "decided_by": { "type": ["string", "null"] }
+                        })),
+                        { "type": "null" }
+                    ],
+                    "description": "Null while nobody decided."
+                }
+            }),
+        ),
+    )
+    .schema(
+        "Needs",
+        object(
+            &["commit", "proposed_at", "items", "unused"],
+            json!({
+                "commit": { "type": ["string", "null"], "description": "Read from this commit; null before the first deployment." },
+                "proposed_at": nullable_date(),
+                "items": list_of("Need"),
+                "unused": { "type": "array", "items": { "type": "string" }, "description": "Decisions whose item is no longer proposed." }
+            }),
+        ),
+    )
+    .schema(
         "SecretInfo",
         object(
             &["name", "version", "updated_at", "updated_by", "versions"],
@@ -613,6 +650,13 @@ fn describe(method: &str, path: &str) -> Operation {
         op.path_param(
             "name",
             "The name of the volume",
+            json!({ "type": "string" }),
+        )
+    };
+    let need_key = |op: Operation| {
+        op.path_param(
+            "key",
+            "The item, like `env.DATABASE_URL` or `resources.memory_mib`",
             json!({ "type": "string" }),
         )
     };
@@ -1053,6 +1097,51 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server keeps no volumes", schema("Problem")),
             ))
             .response(204, "Deleted"),
+        ),
+        ("GET", "/v1/apps/:id/needs") => missing(ok(
+            app_id(
+                op.summary("What the project of an application seems to need")
+                    .description(
+                        "Read at its last deployment: the variables it expects, the data it keeps, \
+                         the services it talks to and the resources it takes, each with why, and \
+                         what people decided about it. Nothing applies before a decision. Empty \
+                         before the first deployment.",
+                    )
+                    .tag("apps")
+                    .operation_id("listNeeds"),
+            ),
+            "The proposal and the decisions",
+            schema("Needs"),
+        )),
+        ("PUT", "/v1/apps/:id/needs/:key") => missing(invalid(ok(
+            need_key(app_id(
+                op.summary("Accepts, modifies or refuses what was proposed")
+                    .description(
+                        "From the next deployment: an accepted variable with a value is set, a \
+                         required one (or a secret) is checked to be given; a volume is mounted; \
+                         a service's variable is expected; resources become the limits of an \
+                         instance. A modified value must fit its item (a path, a variable name, \
+                         MiB, thousandths of a CPU); a secret is never given a value here. \
+                         Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("decideNeed")
+                    .body(body(&["choice"], json!({
+                        "choice": { "type": "string", "enum": ["accepted", "modified", "refused"] },
+                        "value": { "type": "string", "description": "With `modified` only." }
+                    }))),
+            )),
+            "The item and its decision",
+            schema("Need"),
+        ))),
+        ("DELETE", "/v1/apps/:id/needs/:key") => missing(
+            need_key(app_id(
+                op.summary("Forgets a decision")
+                    .description("The item is proposed again, and no longer applies. Audited.")
+                    .tag("apps")
+                    .operation_id("forgetNeed"),
+            ))
+            .response(204, "Forgotten"),
         ),
         ("GET", "/v1/apps/:id/secrets") => missing(ok(
             app_id(

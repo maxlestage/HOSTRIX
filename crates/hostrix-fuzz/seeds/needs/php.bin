@@ -1,0 +1,3 @@
+$a = getenv('APP_KEY');
+$b = env('APP_DEBUG', false);
+$c = $_ENV['MAIL_HOST'] ?? "x";

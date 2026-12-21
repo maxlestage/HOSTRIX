@@ -2030,3 +2030,88 @@ async fn the_engine_reaches_the_node_only_through_the_data_plane() {
         recording.retire(instance.id, Duration::from_secs(5)).await;
     }
 }
+
+#[tokio::test]
+async fn what_the_project_needs_is_proposed_then_applies_once_decided() {
+    let mut world = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let vault = hostrix_secrets::Vault::new(
+        world.stores.clone(),
+        hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap(),
+    );
+    let mut deployer = world.deployer.clone();
+    deployer.secrets = Some(vault.clone());
+    world
+        .origin
+        .commit(".env.example", "GREETING=hello\nAPI_TOKEN=\n");
+    let commit = world.origin.commits.last().unwrap().clone();
+
+    // Nothing decided: proposed, nothing applied, the deployment goes on.
+    deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let needs = world.stores.needs();
+    let proposal = needs.proposal(world.app).await.unwrap().unwrap();
+    assert_eq!(proposal.commit, commit);
+    let proposal: hostrix_manifest::proposal::Proposal =
+        serde_json::from_str(&proposal.body).unwrap();
+    let token = proposal.item("env.API_TOKEN").unwrap();
+    assert!(token.required);
+    assert_eq!(token.area, hostrix_manifest::proposal::Area::Secret);
+    assert_eq!(proposal.item("env.GREETING").unwrap().value, "hello");
+
+    // Decided: the greeting changed, the token expected.
+    needs
+        .decide(world.app, "env.GREETING", "modified", Some("bonjour"), None)
+        .await
+        .unwrap();
+    needs
+        .decide(world.app, "env.API_TOKEN", "accepted", None, None)
+        .await
+        .unwrap();
+    let error = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid input: the application expects API_TOKEN: set it in the secrets of the \
+         application, or in [env] of hostrix.toml"
+    );
+    // Nothing was built.
+    let failed = &world
+        .stores
+        .deployments()
+        .recent(world.app, 1)
+        .await
+        .unwrap()[0];
+    assert_eq!(failed.status, RunStatus::Failed);
+    assert!(failed.step <= 6, "{failed:?}");
+
+    // Given: it deploys, with the value chosen.
+    vault
+        .set(
+            world.app,
+            "API_TOKEN",
+            &Secret::new("tok-needed-0001".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    let deployed = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let release = world.stores.releases().get(deployed.release).await.unwrap();
+    let frozen = serde_json::to_string(&release.config).unwrap();
+    assert!(
+        frozen.contains("GREETING") && frozen.contains("bonjour"),
+        "{frozen}"
+    );
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

@@ -1,8 +1,8 @@
 # Every night, on master, what a push does too briefly or cannot do:
 #
-# - fuzzing: the manifests, the webhooks and the API, ten minutes each (a
-#   push gives them one), from the seeds of crates/hostrix-fuzz; an input that
-#   breaks one is kept as an artifact for a month;
+# - fuzzing: the manifests, the webhooks, the API and the needs, ten minutes
+#   each (a push gives them one), from the seeds of crates/hostrix-fuzz; an
+#   input that breaks one is kept as an artifact for a month;
 # - the RustSec advisories: new ones are published every day, even when
 #   nothing is pushed (`cargo audit`, `cargo deny check advisories`).
 #
@@ -43,7 +43,7 @@ jobs:
       - name: Ten minutes each, from the seeds
         working-directory: fuzz
         run: |
-          for target in manifest webhook api; do
+          for target in manifest webhook api needs; do
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \

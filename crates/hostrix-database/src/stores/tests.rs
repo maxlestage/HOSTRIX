@@ -565,3 +565,88 @@ async fn many_writing_at_once_all_succeed() {
     }
     assert_eq!(s.apps().list().await.unwrap().len(), 16 * 15);
 }
+
+#[tokio::test]
+async fn proposals_and_decisions_are_kept_per_application() {
+    let (_dir, clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let other = s.apps().create(NewApp::new("blog")).await.unwrap();
+    let needs = s.needs();
+
+    assert!(needs.proposal(app.id).await.unwrap().is_none());
+    needs
+        .propose(app.id, COMMIT, r#"{"items":[]}"#)
+        .await
+        .unwrap();
+    clock.advance(std::time::Duration::from_secs(5));
+    needs
+        .propose(app.id, "abc", r#"{"items":[1]}"#)
+        .await
+        .unwrap();
+    let latest = needs.proposal(app.id).await.unwrap().unwrap();
+    assert_eq!(
+        (latest.commit.as_str(), latest.body.as_str()),
+        ("abc", r#"{"items":[1]}"#)
+    );
+    assert_eq!(
+        ProposalRecord::query().all(s.db()).await.unwrap().len(),
+        1,
+        "only the latest is kept"
+    );
+
+    // Decided, decided again, forgotten.
+    needs
+        .decide(app.id, "env.LOG_LEVEL", "accepted", None, None)
+        .await
+        .unwrap();
+    let changed = needs
+        .decide(app.id, "env.LOG_LEVEL", "modified", Some("debug"), None)
+        .await
+        .unwrap();
+    assert_eq!(changed.value.as_deref(), Some("debug"));
+    needs
+        .decide(app.id, "storage.data", "refused", None, None)
+        .await
+        .unwrap();
+    needs
+        .decide(other.id, "env.LOG_LEVEL", "refused", None, None)
+        .await
+        .unwrap();
+    let keys: Vec<(String, String)> = needs
+        .decisions(app.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| (d.key, d.choice))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("env.LOG_LEVEL".to_owned(), "modified".to_owned()),
+            ("storage.data".to_owned(), "refused".to_owned())
+        ]
+    );
+    assert!(needs.forget(app.id, "storage.data").await.unwrap());
+    assert!(!needs.forget(app.id, "storage.data").await.unwrap());
+    assert_eq!(needs.decisions(app.id).await.unwrap().len(), 1);
+
+    // What a decision is.
+    for (choice, value) in [("maybe", None), ("modified", None), ("accepted", Some("x"))] {
+        assert!(matches!(
+            needs.decide(app.id, "env.A", choice, value, None).await,
+            Err(HostrixError::InvalidInput(_))
+        ));
+    }
+    assert!(matches!(
+        needs
+            .decide(AppId::new(), "env.A", "accepted", None, None)
+            .await,
+        Err(HostrixError::NotFound { .. })
+    ));
+
+    // They go with their application.
+    s.apps().delete(app.id).await.unwrap();
+    assert!(needs.proposal(app.id).await.unwrap().is_none());
+    assert!(needs.decisions(app.id).await.unwrap().is_empty());
+    assert_eq!(needs.decisions(other.id).await.unwrap().len(), 1);
+}

@@ -3234,6 +3234,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-github",
  "hostrix-logs",
+ "hostrix-manifest",
  "hostrix-metrics",
  "hostrix-monitor",
  "hostrix-permissions",
@@ -3652,6 +3653,7 @@ dependencies = [
  "hostrix-core",
  "hostrix-detector",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
 ]

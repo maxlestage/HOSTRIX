@@ -239,6 +239,20 @@ fn django_project(dir: &Path) -> HostrixResult<Option<String>> {
     Ok(found.filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')))
 }
 
+/// The text of the Django settings (`mysite/settings.py`, or the
+/// `base.py` of a `settings/` package), when there are some.
+pub(crate) fn settings_text(dir: &Path) -> HostrixResult<Option<String>> {
+    let Some(project) = django_project(dir)? else {
+        return Ok(None);
+    };
+    for file in ["settings.py", "settings/__init__.py", "settings/base.py"] {
+        if let Some(text) = read_text(dir, &format!("{project}/{file}"))? {
+            return Ok(Some(text));
+        }
+    }
+    Ok(None)
+}
+
 fn python_version(
     dir: &Path,
     pyproject: Option<&toml::Table>,

@@ -1,0 +1,2 @@
+let url = std::env::var("DATABASE_URL")?;
+let level = env::var("RUST_LOG").unwrap_or_default();

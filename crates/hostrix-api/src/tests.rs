@@ -3008,3 +3008,193 @@ mod versions_side_by_side {
         assert!(twos.contains_key("/health"));
     }
 }
+
+#[tokio::test]
+async fn needs_are_shown_then_accepted_modified_refused_and_forgotten() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_manifest::proposal::{Area, Proposal, Proposed};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let client = TestClient::new(app(state));
+    let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let decide = |key: &str, body: Value| {
+        client
+            .put(&format!("/v1/apps/shop/needs/{key}"))
+            .header("authorization", &token)
+            .json(&body)
+    };
+
+    // Before a deployment: nothing proposed, nothing to decide.
+    let res = client
+        .get("/v1/apps/shop/needs")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let shown: Value = res.json();
+    assert_eq!(shown["commit"], Value::Null);
+    assert_eq!(shown["items"], serde_json::json!([]));
+    let res = decide("env.A", serde_json::json!({ "choice": "accepted" })).await;
+    assert_eq!(res.status(), 404);
+
+    // A deployment proposed these.
+    let item = |key: &str, area, value: &str, required| Proposed {
+        key: key.into(),
+        area,
+        value: value.into(),
+        required,
+        reason: "read in server.js".into(),
+    };
+    let proposal = Proposal {
+        items: vec![
+            item("env.LOG_LEVEL", Area::Env, "info", false),
+            item("env.API_TOKEN", Area::Secret, "", true),
+            item("storage.data", Area::Storage, "/app/data", false),
+            item("resources.memory_mib", Area::Memory, "256", false),
+        ],
+    };
+    stores
+        .needs()
+        .propose(
+            app_id,
+            &"a".repeat(40),
+            &serde_json::to_string(&proposal).unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let res = decide(
+        "env.LOG_LEVEL",
+        serde_json::json!({ "choice": "modified", "value": "debug" }),
+    )
+    .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let decided: Value = res.json();
+    assert_eq!(decided["key"], "env.LOG_LEVEL");
+    assert_eq!(decided["area"], "env");
+    assert_eq!(decided["decision"]["choice"], "modified");
+    assert_eq!(decided["decision"]["value"], "debug");
+    assert_eq!(
+        decide("env.API_TOKEN", serde_json::json!({ "choice": "accepted" }))
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        decide("storage.data", serde_json::json!({ "choice": "refused" }))
+            .await
+            .status(),
+        200
+    );
+    // What does not fit is refused, and says why.
+    for (key, body, status) in [
+        (
+            "env.API_TOKEN",
+            serde_json::json!({ "choice": "modified", "value": "x" }),
+            400,
+        ),
+        (
+            "resources.memory_mib",
+            serde_json::json!({ "choice": "modified", "value": "lots" }),
+            400,
+        ),
+        (
+            "resources.memory_mib",
+            serde_json::json!({ "choice": "modified" }),
+            400,
+        ),
+        (
+            "resources.memory_mib",
+            serde_json::json!({ "choice": "maybe" }),
+            400,
+        ),
+        (
+            "resources.memory_mib",
+            serde_json::json!({ "choice": "accepted", "extra": 1 }),
+            400,
+        ),
+        (
+            "env.UNKNOWN",
+            serde_json::json!({ "choice": "accepted" }),
+            404,
+        ),
+    ] {
+        let res = decide(key, body.clone()).await;
+        assert_eq!(res.status(), status, "{key} {body}: {}", res.text());
+    }
+
+    let shown: Value = client
+        .get("/v1/apps/shop/needs")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(shown["commit"], "a".repeat(40));
+    let choices: Vec<Value> = shown["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["decision"]["choice"].clone())
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            Value::from("modified"),
+            Value::from("accepted"),
+            Value::from("refused"),
+            Value::Null
+        ]
+    );
+    assert_eq!(shown["items"][1]["required"], true);
+    assert_eq!(shown["items"][1]["reason"], "read in server.js");
+
+    // Forgotten: proposed again.
+    let forget = |key: &str| {
+        client
+            .delete(&format!("/v1/apps/shop/needs/{key}"))
+            .header("authorization", &token)
+    };
+    assert_eq!(forget("storage.data").await.status(), 204);
+    assert_eq!(forget("storage.data").await.status(), 404);
+
+    // The next proposal no longer has the level: its decision is kept
+    // aside.
+    let next = Proposal {
+        items: proposal.items[1..].to_vec(),
+    };
+    stores
+        .needs()
+        .propose(
+            app_id,
+            &"b".repeat(40),
+            &serde_json::to_string(&next).unwrap(),
+        )
+        .await
+        .unwrap();
+    let shown: Value = client
+        .get("/v1/apps/shop/needs")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(shown["unused"], serde_json::json!(["env.LOG_LEVEL"]));
+    assert_eq!(shown["items"].as_array().unwrap().len(), 3);
+
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "need.decide"));
+    assert!(log.iter().any(|e| e.action == "need.forget"));
+}

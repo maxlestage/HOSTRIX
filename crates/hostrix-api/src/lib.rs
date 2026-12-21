@@ -71,6 +71,7 @@ pub mod events;
 pub mod github;
 pub mod logs;
 pub mod metrics;
+pub mod needs;
 pub mod openapi;
 pub mod secrets;
 pub mod status;
@@ -225,6 +226,21 @@ pub const ROUTES: &[RouteSpec] = &[
         "DELETE",
         "/v1/apps/:id/volumes/:name",
         Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/needs",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/needs/:key",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/needs/:key",
+        Access::Needs(Permission::ManageApps),
     ),
     route(
         "GET",
@@ -601,6 +617,7 @@ pub fn app(state: ApiState) -> App {
     secrets::routes(&mut app);
     domains::routes(&mut app);
     volumes::routes(&mut app);
+    needs::routes(&mut app);
     logs::routes(&mut app);
     metrics::routes(&mut app);
     status::routes(&mut app);

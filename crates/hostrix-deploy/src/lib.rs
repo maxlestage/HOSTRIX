@@ -435,17 +435,21 @@ impl Deployer {
 
         // 4. Analyze the project.
         t.begin().await?;
-        let plan: Plan = {
+        let (mut plan, needs): (Plan, _) = {
             let dir = checkout.path.clone();
             let manifest = manifest.clone();
             tokio::task::spawn_blocking(move || {
                 let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
                 let analysis = hostrix_detector::analyze(&dir, root)?;
-                hostrix_manifest::plan::plan(manifest.as_ref(), &analysis)
+                let plan = hostrix_manifest::plan::plan(manifest.as_ref(), &analysis)?;
+                HostrixResult::Ok((plan, analysis.needs))
             })
             .await
             .map_err(|e| HostrixError::other(e.to_string()))??
         };
+        // What the project seems to need is proposed; what people decided
+        // about it applies.
+        self.apply_needs(app, commit, &mut plan, &needs).await?;
         let project = if plan.root == "." {
             checkout.path.clone()
         } else {
@@ -492,6 +496,16 @@ impl Deployer {
         t.done();
 
         let secrets = self.secret_values(app).await?;
+        let given: std::collections::BTreeSet<String> = secrets.keys().cloned().collect();
+        let missing = plan.missing_env(&given);
+        if !missing.is_empty() {
+            return Err(HostrixError::invalid(format!(
+                "the application expects {}: set {} in the secrets of the application, or in \
+                 [env] of hostrix.toml",
+                missing.join(", "),
+                if missing.len() == 1 { "it" } else { "them" }
+            )));
+        }
         let log = BuildLog::new(
             build.id,
             Some(app),
@@ -777,6 +791,39 @@ impl Deployer {
     }
 
     /// The secrets of `app`, none when the server keeps none.
+    /// Keeps what `needs` proposes for `app` (read from `commit`), and
+    /// applies to `plan` what people decided about it.
+    async fn apply_needs(
+        &self,
+        app: AppId,
+        commit: &str,
+        plan: &mut Plan,
+        needs: &hostrix_detector::needs::Needs,
+    ) -> HostrixResult<()> {
+        use hostrix_manifest::proposal::{Decision, propose};
+        let proposal = propose(plan, needs);
+        let body =
+            serde_json::to_string(&proposal).map_err(|e| HostrixError::other(e.to_string()))?;
+        let store = self.stores.needs();
+        store.propose(app, commit, &body).await?;
+        let mut decisions = BTreeMap::new();
+        for decision in store.decisions(app).await? {
+            decisions.insert(
+                decision.key.clone(),
+                Decision::from_parts(&decision.choice, decision.value.as_deref())?,
+            );
+        }
+        let applied = proposal.apply(plan, &decisions)?;
+        tracing::info!(
+            %app,
+            applied = applied.applied.len(),
+            refused = applied.refused.len(),
+            pending = applied.pending.len(),
+            "needs proposed"
+        );
+        Ok(())
+    }
+
     async fn secret_values(&self, app: AppId) -> HostrixResult<BTreeMap<String, String>> {
         match &self.secrets {
             Some(vault) => vault.values(app).await,

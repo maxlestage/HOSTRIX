@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX detector: what a project is (stack, framework, binary to run), and why"
+description = "HOSTRIX detector: what a project is (stack, framework, binary to run), why, and what it needs around it"
 
 [dependencies]
 hostrix-contracts = { workspace = true }

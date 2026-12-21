@@ -20,12 +20,13 @@ use hostrix_contracts::model::Stack;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
+use crate::needs::Needs;
 use crate::{
     Finding, docker, dotnet, go, java, node, php, python, ruby, rust, rythme, static_site,
 };
 
 /// Folders never looked into.
-const SKIPPED: &[&str] = &[
+pub(crate) const SKIPPED: &[&str] = &[
     "node_modules",
     "target",
     "vendor",
@@ -83,6 +84,9 @@ pub struct Analysis {
     pub ambiguous: bool,
     /// How sure the analysis is of its choice, from 0 to 100.
     pub confidence: u8,
+    /// What the chosen project needs around it, to be proposed.
+    #[serde(default)]
+    pub needs: Needs,
 }
 
 /// Ties go to the first of these.
@@ -187,7 +191,7 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
         }
         let mut candidates = at(dir, root)?;
         candidates.sort_by(order);
-        return Ok(conclude(candidates, false));
+        return with_needs(dir, conclude(candidates, false));
     }
 
     let mut candidates = at(dir, ".")?;
@@ -229,7 +233,21 @@ pub fn analyze(dir: &Path, root: Option<&str>) -> HostrixResult<Analysis> {
         }
     }
     candidates.sort_by(order);
-    Ok(conclude(candidates, monorepo))
+    with_needs(dir, conclude(candidates, monorepo))
+}
+
+/// Reads what the chosen project needs.
+fn with_needs(dir: &Path, mut analysis: Analysis) -> HostrixResult<Analysis> {
+    if let Some(chosen) = &analysis.chosen {
+        let project = if chosen.root == "." {
+            dir.to_path_buf()
+        } else {
+            dir.join(&chosen.root)
+        };
+        analysis.needs =
+            crate::needs::detect(&project, &chosen.finding.detection, &chosen.finding.hints)?;
+    }
+    Ok(analysis)
 }
 
 fn conclude(mut candidates: Vec<Candidate>, monorepo: bool) -> Analysis {
@@ -240,6 +258,7 @@ fn conclude(mut candidates: Vec<Candidate>, monorepo: bool) -> Analysis {
             monorepo,
             ambiguous: false,
             confidence: 0,
+            needs: Needs::default(),
         };
     }
     let chosen = candidates.remove(0);
@@ -260,6 +279,7 @@ fn conclude(mut candidates: Vec<Candidate>, monorepo: bool) -> Analysis {
         monorepo,
         ambiguous,
         confidence,
+        needs: Needs::default(),
     }
 }
 

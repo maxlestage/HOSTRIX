@@ -97,6 +97,24 @@ RUST_LOG = "info"
 - `HOSTRIX_SERVICE_<NAME>`: where each other application is
   (`127.0.0.1:<port>`, stable across releases), to call it without the proxy.
 
+## What the project needs
+
+At each deployment, HOSTRIX reads what the project seems to need and proposes
+it, with why: the variables it expects (from `.env.example` and the code:
+`process.env.X`, `os.getenv("X")`, `env::var("X")`…; required when read
+without a fallback, a secret when the name says so), the data it keeps
+(SQLite, uploads, the `VOLUME`s of a Dockerfile), the services it talks to
+(PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, SMTP) and the memory and CPU an
+instance usually takes. What `hostrix.toml` already says is not proposed.
+
+Nothing applies before a decision: `GET /v1/apps/:id/needs` shows the
+proposal; `PUT /v1/apps/:id/needs/:key` with `{"choice": "accepted"}`,
+`{"choice": "modified", "value": "…"}` or `{"choice": "refused"}` decides,
+from the next deployment (`DELETE` forgets the decision). A variable accepted
+with a value is set; a required one, or a secret, accepted is checked: the
+deployment stops before building, naming what is missing, until it is in the
+secrets or in `[env]`. A secret is never given a value here.
+
 ## Domains and certificates
 
 - With `domains.base = "apps.example.com"`, each application is at

@@ -21,7 +21,9 @@
 //! - [`static_site`]: plain files, Hugo, Zola, Jekyll, MkDocs.
 //!
 //! [`analysis::analyze`] runs them all on a repository, monorepos
-//! included, chooses, and explains the choice.
+//! included, chooses, and explains the choice; [`needs`] reads what the
+//! chosen project expects around it (variables, storage, services,
+//! resources), to be proposed.
 
 use std::path::Path;
 
@@ -37,6 +39,7 @@ pub mod docker;
 pub mod dotnet;
 pub mod go;
 pub mod java;
+pub mod needs;
 pub mod node;
 pub mod php;
 pub mod python;

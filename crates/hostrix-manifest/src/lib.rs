@@ -56,6 +56,7 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 pub mod plan;
+pub mod proposal;
 
 pub use plan::{Origin, Plan, plan_for};
 
@@ -337,21 +338,12 @@ impl Manifest {
             }
         }
         for (name, path) in &self.run.volumes {
-            let valid_name = !name.is_empty()
-                && name.len() <= 32
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-            if !valid_name {
+            if !volume_name(name) {
                 out.push(format!(
                     "run.volumes.{name} is not a volume name (lowercase letters, digits, - and _)"
                 ));
             }
-            let valid_path = path.starts_with('/')
-                && path != "/"
-                && !path.split('/').any(|part| part == "..")
-                && !path.contains(':');
-            if !valid_path {
+            if !volume_path(path) {
                 out.push(format!(
                     "run.volumes.{name} ({path:?}) must be an absolute path inside the container"
                 ));
@@ -364,6 +356,23 @@ impl Manifest {
         }
         out
     }
+}
+
+/// A name of volume: lowercase letters, digits, `-` and `_`, at most 32.
+pub(crate) fn volume_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// Where a volume is mounted: an absolute path inside the container.
+pub(crate) fn volume_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path != "/"
+        && !path.split('/').any(|part| part == "..")
+        && !path.contains(':')
 }
 
 /// A path inside the repository: relative, without `..`.
