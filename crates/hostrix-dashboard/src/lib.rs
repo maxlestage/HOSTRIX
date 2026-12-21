@@ -7,7 +7,7 @@
 //! - [`Dashboard`] is the whole interface, written once for egui: it is
 //!   tested natively, without a browser;
 //! - what it asks goes through the [`Platform`] port: in the page, the
-//!   browser's `fetch`, its WebSocket and the storage of the tab ([`web`],
+//!   browser's `fetch`, its WebSocket and the storage of the tab (`web`,
 //!   WebAssembly only); anything in the tests;
 //! - answers arrive later: they are kept in an inbox and taken at the next
 //!   frame, the interface never waits.

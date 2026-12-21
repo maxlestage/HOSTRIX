@@ -203,7 +203,7 @@ PAQUETS pourra se brancher (22.5, à confirmer).
 - [x] 21.3 `hostrix-contracts` : les contrats inter-domaines sortent de `hostrix-core`, qui garde les types fondamentaux, les erreurs et les identifiants
 - [x] 21.4 Control Plane et Data Plane séparés dans `hostrixd` par des interfaces explicites, le mode mono-nœud inchangé
 - [x] 21.5 API versionnée : `/api/v2/` à côté de `/v1/` (compatibilité testée), description OpenAPI générée depuis les routes
-- [ ] 21.6 CI renforcée : tests de documentation, SBOM, recherche de secrets, fuzzing planifié chaque nuit
+- [x] 21.6 CI renforcée : tests de documentation, SBOM, recherche de secrets, fuzzing planifié chaque nuit
 
 ### Phase 22 · Dépendances et données : PAQUETS, NUAGE, MEMOIRE
 - [ ] 22.1 Interface d'installation des runtimes : demande structurée (runtime, version, outils, cible, isolation), réponse (version installée, chemin, empreintes, statut, incompatibilités)

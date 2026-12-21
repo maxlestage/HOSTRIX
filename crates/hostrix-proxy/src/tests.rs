@@ -471,7 +471,7 @@ async fn websockets_go_through() {
     let mut stream = TcpStream::connect(running.addr).await.unwrap();
     stream
         .write_all(
-            b"GET /ws HTTP/1.1\r\nHost: chat.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            b"GET /ws HTTP/1.1\r\nHost: chat.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", // pragma: allowlist secret (the sample key of RFC 6455)
         )
         .await
         .unwrap();

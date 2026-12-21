@@ -1,0 +1,68 @@
+# Every night, on master, what a push does too briefly or cannot do:
+#
+# - fuzzing: the manifests, the webhooks and the API, ten minutes each (a
+#   push gives them one), from the seeds of crates/hostrix-fuzz; an input that
+#   breaks one is kept as an artifact for a month;
+# - the RustSec advisories: new ones are published every day, even when
+#   nothing is pushed (`cargo audit`, `cargo deny check advisories`).
+#
+# Started by hand too: Actions → Nightly → Run workflow.
+
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Fuzzing, ten minutes each
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Nightly Rust (libFuzzer needs it)
+        run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: fuzz
+      - name: Ten minutes each, from the seeds
+        working-directory: fuzz
+        run: |
+          for target in manifest webhook api; do
+            mkdir -p "corpus/$target"
+            cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \
+              -- -max_total_time=600 -rss_limit_mb=4096
+          done
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-fuzz-artifacts
+          path: fuzz/artifacts
+          retention-days: 30
+
+  advisories:
+    name: Advisories of the night (RustSec)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
+      - run: cargo audit
+      - run: cargo deny --locked check advisories --hide-inclusion-graph

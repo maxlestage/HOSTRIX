@@ -1,6 +1,6 @@
 //! The OpenAPI 3.1 document of the API, served at `GET /v1/openapi.json`.
 //!
-//! Every route of [`ROUTES`](crate::ROUTES) is described here, in one place:
+//! Every route of [`ROUTES`] is described here, in one place:
 //! who may call it comes from that table (public, signed, or a permission,
 //! written as `x-hostrix-permission` and `x-hostrix-minimum-role`), so the
 //! document cannot say otherwise than the code. The tests check that every

@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- A stronger CI: the documentation built with every warning an error (four
+  broken links fixed), a scan for secrets, the software bill of materials of
+  `hostrixd` and `hostrix-agent` (CycloneDX), and every night ten minutes of
+  fuzzing per target and the new RustSec advisories.
 - The API under `/api/v2/` too, beside `/v1/`: the same routes, checked to
   answer the same, with its own OpenAPI document (`/api/v2/openapi.json`).
 - Control Plane and Data Plane apart: the deployment engine reaches the
