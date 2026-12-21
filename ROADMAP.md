@@ -228,7 +228,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 24.3 Nœuds : enregistrement, authentification, capacité, heartbeats, détection des nœuds perdus
 - [x] 24.4 Exécutable `hostrix-node` pour les nœuds distants, qui partage l'agent et le runtime sans dupliquer leur logique
 - [x] 24.5 Placement : volumes, secrets, ports et contraintes vérifiés avant d'affecter ; drain d'un nœud, réintégration après incident
-- [ ] 24.6 Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise
+- [x] 24.6 Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise
 - [ ] 24.7 Tests de cluster simulés : plusieurs nœuds sur une machine, perte et retour d'un nœud
 - [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines
 

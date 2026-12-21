@@ -13,8 +13,10 @@
 //! hostrix-node --enrollment /etc/hostrix/node.json --control control.example.com:7443
 //! ```
 //!
-//! A lost connection is tried again, waiting longer each time (up to a
-//! minute). Refused by the Control Plane (revoked, unknown, no version in
+//! Alone, it goes on: the instances the Control Plane validated are kept
+//! in its journal (`<data-dir>/state`) and started again if it restarts,
+//! its events queued and sent once it is connected again. A lost connection
+//! is tried again, waiting longer each time (up to a minute). Refused by the Control Plane (revoked, unknown, no version in
 //! common), it stops with the code 3, saying why.
 
 use std::path::PathBuf;
@@ -29,6 +31,7 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::{SharedClock, SystemClock};
 use hostrix_nodes::Enrollment;
 use hostrix_nodes::agent::{CapacityProbe, Ended, NodeAgent};
+use hostrix_nodes::journal::Journal;
 
 #[derive(Parser, Debug)]
 #[command(name = "hostrix-node", version, about = "A remote node of HOSTRIX")]
@@ -123,6 +126,8 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         &enrollment.identity(),
     )?);
     let clock: SharedClock = Arc::new(SystemClock);
+    // What it keeps to go on alone: what it runs, what happened.
+    let journal = Arc::new(Journal::open(&cli.data_dir.join("state"))?);
     let machine = hostrix_deploy::node::this_machine(
         &cli.data_dir.join("logs"),
         ports(&cli.ports)?,
@@ -130,7 +135,7 @@ async fn run(cli: Cli) -> HostrixResult<String> {
             cli.data_dir.join("volumes"),
             cli.volume_quota_mib.saturating_mul(1024 * 1024),
         )),
-        Arc::new(hostrix_contracts::events::NoEvents),
+        Arc::clone(&journal) as Arc<dyn hostrix_contracts::events::EventSink>,
         Arc::clone(&clock),
     )?;
     let node: Arc<dyn DataPlane> = Arc::new(machine.node);
@@ -150,7 +155,14 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         clock,
         heartbeat: Duration::from_secs(cli.heartbeat_secs.max(1)),
         software: env!("CARGO_PKG_VERSION").to_owned(),
+        journal,
     };
+    // Its applications go on, with or without the Control Plane.
+    match agent.restore().await {
+        Ok(0) => {}
+        Ok(started) => tracing::info!(started, "instances started again from the journal"),
+        Err(error) => tracing::warn!(%error, "the journal was not read"),
+    }
     tracing::info!(node = %agent.name, control = %cli.control, "hostrix-node starts");
     let mut wait = Duration::from_secs(1);
     loop {

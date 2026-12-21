@@ -166,6 +166,10 @@ impl DataPlane for LocalNode {
         self.instances.of_app(app).into_iter().map(seen).collect()
     }
 
+    fn all_instances(&self) -> Vec<NodeInstance> {
+        self.instances.all().into_iter().map(seen).collect()
+    }
+
     fn running(&self) -> usize {
         self.instances
             .all()

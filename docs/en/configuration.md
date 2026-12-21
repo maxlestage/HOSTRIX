@@ -166,6 +166,12 @@ On the machine of a node, `hostrix-node` (in the archive, with
 `HOSTRIX_NODE_CONTROL=<host>:7443`. It runs instances with the same runtime
 as hostrixd, sends a heartbeat every 10 seconds, connects again by itself, and
 stops (code 3) when the Control Plane refuses it.
+Alone, a node goes on: the instances the Control Plane validated are kept in
+`<data-dir>/state` (readable by its user only: their variables hold the
+secrets) and started again if it restarts; its events are queued there (at
+most 10,000, an alert says how many were lost beyond). Connected again, it
+says what it runs and sends its events, each published once and dropped once
+acknowledged.
 
 Placement checks everything before a node is asked anything: the secrets the
 release needs are set, the instances of an application with volumes go to the

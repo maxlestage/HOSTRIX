@@ -166,6 +166,12 @@ Sur la machine d'un nœud, `hostrix-node` (dans l'archive, avec
 `HOSTRIX_NODE_CONTROL=<hôte>:7443`. Il lance les instances avec le même
 runtime que hostrixd, envoie un battement de cœur toutes les 10 secondes, se
 reconnecte seul, et s'arrête (code 3) quand le Control Plane le refuse.
+Seul, un nœud continue : les instances validées par le Control Plane sont
+gardées dans `<data-dir>/state` (lisible par son seul utilisateur : leurs
+variables contiennent les secrets) et relancées s'il redémarre ; ses événements
+y sont mis en file (10 000 au plus, une alerte dit combien ont été perdus
+au-delà). Reconnecté, il dit ce qu'il exécute et envoie ses événements, chacun
+publié une fois et retiré une fois acquitté.
 
 Le placement vérifie tout avant de demander quoi que ce soit à un nœud : les
 secrets de la version existent, les instances d'une application à volumes vont

@@ -125,4 +125,9 @@ pub trait DataPlane: Send + Sync {
     fn running(&self) -> usize {
         0
     }
+
+    /// Every instance on the node, of every application.
+    fn all_instances(&self) -> Vec<NodeInstance> {
+        Vec::new()
+    }
 }

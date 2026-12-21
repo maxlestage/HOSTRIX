@@ -43,13 +43,7 @@ pub fn transition(from: InstanceState, to: InstanceState) -> bool {
 
 /// Whether an instance in `state` holds its port and its process.
 pub fn is_alive(state: InstanceState) -> bool {
-    matches!(
-        state,
-        InstanceState::Starting
-            | InstanceState::Running
-            | InstanceState::Unhealthy
-            | InstanceState::Stopping
-    )
+    state.is_alive()
 }
 
 /// An instance, as the platform knows it.

@@ -168,6 +168,12 @@ En la máquina de un nodo, `hostrix-node` (en el archivo, con
 `HOSTRIX_NODE_CONTROL=<host>:7443`. Ejecuta las instancias con el mismo
 runtime que hostrixd, envía un latido cada 10 segundos, se reconecta solo, y
 se detiene (código 3) cuando el Control Plane lo rechaza.
+Solo, un nodo sigue: las instancias validadas por el Control Plane se guardan
+en `<data-dir>/state` (legible solo por su usuario: sus variables contienen los
+secretos) y se relanzan si se reinicia; sus eventos se ponen en cola allí
+(10 000 como máximo, una alerta dice cuántos se perdieron más allá).
+Reconectado, dice lo que ejecuta y envía sus eventos, cada uno publicado una
+vez y retirado una vez confirmado.
 
 La colocación lo comprueba todo antes de pedirle nada a un nodo: los secretos
 de la versión existen, las instancias de una aplicación con volúmenes van al

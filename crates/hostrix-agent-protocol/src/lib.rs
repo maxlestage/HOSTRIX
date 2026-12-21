@@ -92,6 +92,23 @@ pub enum Message {
         /// What it gives back, or why it failed.
         outcome: Outcome,
     },
+    /// What a node runs now, sent at each connection: the Control Plane
+    /// resynchronizes from it.
+    Inventory {
+        /// Its instances.
+        instances: Vec<NodeInstance>,
+    },
+    /// Events a node queued (while alone too), sent again until they are
+    /// acknowledged.
+    Events {
+        /// The events, numbered on the node.
+        events: Vec<QueuedEvent>,
+    },
+    /// The Control Plane has the events of the node up to `upto`.
+    Ack {
+        /// The highest number received.
+        upto: u64,
+    },
     /// What a side received and does not know.
     Unsupported {
         /// The sequence of the message it did not know.
@@ -100,6 +117,15 @@ pub enum Message {
     /// A message this build does not know (a newer peer's).
     #[serde(other)]
     Unknown,
+}
+
+/// An event a node queued, and its number on the node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedEvent {
+    /// Its number, from 1, never reused.
+    pub seq: u64,
+    /// What happened.
+    pub event: hostrix_contracts::events::Event,
 }
 
 /// What a node has free.
