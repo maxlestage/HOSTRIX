@@ -25,13 +25,13 @@ fn entete(lang actuel) = do
       a({class: "brand" href: textes.lien(lang "/") "aria-label": "HOSTRIX"} [icones.logo span({class: "brand-name"} "HOSTRIX")])
       nav({class: "nav-desktop" "aria-label": "Navigation"} liens)
       _langues(lang actuel "lang-switch")
-      a({class: "btn btn-small btn-primary header-cta" href: textes.depot rel: "noopener"} [icones.github span("GitHub")])
+      a({class: "btn btn-small btn-primary header-cta" href: textes.lien(lang "/roadmap")} [span(t.rm_titre)])
       h("details" {class: "menu"} [
         h("summary" {class: "menu-toggle" "aria-label": t.menu} [span({class: "burger"} [span([]) span([]) span([])]) span({class: "sr-only"} t.menu)])
         div({class: "menu-panel"} [
           nav({class: "menu-nav" "aria-label": t.menu} t.nav.enumerate.map { |[i [ancre nom]]| a({href: _ancre(lang actuel ancre) style: {"--i": i}} [span({class: "menu-n"} pad_left(text(i + 1) 2 "0")) nom]) })
           _langues(lang actuel "lang-switch lang-switch-menu")
-          a({class: "btn btn-primary menu-cta" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
+          a({class: "btn btn-primary menu-cta" href: textes.lien(lang "/roadmap")} [t.rm_voir icones.fleche])
         ])
       ])
     ])
@@ -54,7 +54,7 @@ fn pied(lang actuel) = do
       div({class: "footer-cta"} [
         p({class: "footer-slogan gradient-text"} t.slogan_pied)
         div({class: "footer-cta-row"} [
-          a({class: "btn btn-primary" href: textes.depot rel: "noopener"} [icones.github t.depot])
+          a({class: "btn btn-primary" href: l("/roadmap")} [t.rm_voir icones.fleche])
           a({class: "btn" href: ancre("#concept")} [t.cta_decouvrir icones.fleche])
         ])
       ])
@@ -64,36 +64,18 @@ fn pied(lang actuel) = do
           p({class: "footer-tagline"} "Deploy. Run. Manage. Recover.")
           p([t.footer_texte])
           div({class: "footer-status"} [span({class: "pulse"} []) span(t.statut)])
-          div({class: "socials"} [
-            a({href: textes.depot "aria-label": "GitHub" rel: "noopener"} [icones.github])
-            a({href: textes.depot + "/commits/master.atom" "aria-label": t.commits rel: "noopener"} [icones.rss])
-            a({href: textes.depot + "/blob/master/docs/ARCHITECTURE.md" "aria-label": t.architecture_doc rel: "noopener"} [icones.livre])
-            a({href: textes.depot + "/issues" "aria-label": t.signaler rel: "noopener"} [icones.alerte])
-          ])
         ])
         _colonne(t.footer_produit t.nav.map { |[a nom]| [nom ancre(a)] })
         _colonne(t.footer_plateforme t.footer_plateforme_liens.map { |[a nom]| [nom ancre(a)] })
-        _colonne(t.footer_eco [
-          ["HOSTRIX" textes.depot]
-          ["Paquets" "https://github.com/maxlestage/Paquets"]
-          ["nuage" "https://github.com/maxlestage/Nuage"]
-          ["Rythme" "https://github.com/maxlestage/Rythme"]
-          ["Facile" "https://github.com/maxlestage/Facile"]
-          ["RYFORGE" "https://github.com/maxlestage/RYFORGE"]
-        ])
+        _colonne(t.footer_eco ["Paquets" "nuage" "Rythme" "Facile" "RYFORGE"].map { |n| [n ancre("#ecosysteme")] })
         _colonne(t.footer_ressources [
-          [t.documentation textes.depot + "/blob/master/docs/{lang}/README.md"]
-          [t.notes_version textes.depot + "/releases"]
-          [t.depot textes.depot]
-          [t.architecture_doc textes.depot + "/blob/master/docs/ARCHITECTURE.md"]
-          [t.commits textes.depot + "/commits/master"]
-          [t.signaler textes.depot + "/issues"]
+          [t.rm_titre l("/roadmap")]
           [t.plan "/sitemap.xml"]
         ])
         _colonne(t.footer_legal [
           [t.mentions l("/legal")]
           [t.confidentialite l("/privacy")]
-          [t.licence textes.depot + "/blob/master/Cargo.toml"]
+          [t.licence l("/legal")]
         ])
       ])
       div({class: "footer-langs"} [
@@ -103,7 +85,6 @@ fn pied(lang actuel) = do
       div({class: "footer-stack" "aria-label": t.fait_avec} [
         span({class: "chip"} "Rythme 2.2")
         span({class: "chip"} "Facile 0.6")
-        span({class: "chip"} "GitHub Pages")
         span({class: "chip"} "WebAssembly")
         span({class: "chip"} "PWA")
         span({class: "chip"} "100 % Rust")

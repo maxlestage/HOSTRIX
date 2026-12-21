@@ -16,8 +16,6 @@ end
 ## The address of the site, for canonical URLs, social cards and the sitemap.
 site_url = unwrap_or(env("SITE_URL") "https://maxlestage.github.io/HOSTRIX")
 
-depot = "https://github.com/maxlestage/HOSTRIX"
-
 ## The path of a page in a language: French at the root, the others under /en and /es.
 fn lien(lang chemin) = match [lang chemin]
   ["fr" c] -> c

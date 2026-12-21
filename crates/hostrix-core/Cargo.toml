@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Hostrix core: shared error, result, config and domain primitives"
+description = "HOSTRIX core: the error type, identifiers, the clock, the shared model and the interfaces between the layers"
 
 [dependencies]
 serde = { workspace = true }

@@ -25,7 +25,7 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
   div({class: "hero-rings" "aria-hidden": "true"} [span([]) span([]) span([])])
   div({class: "wrap hero-inner"} [
     div({class: "hero-copy"} [
-      a({class: "badge" href: textes.depot + "/releases/latest" rel: "noopener"} [span({class: "badge-tag"} t.badge) span(t.badge_texte) icones.fleche])
+      a({class: "badge" href: textes.lien(lang "/roadmap")} [span({class: "badge-tag"} t.badge) span(t.badge_texte) icones.fleche])
       h1({id: "titre-heros" class: "hero-title"} [
         span({class: "hero-line"} _mots("Deploy. Run."))
         span({class: "hero-line gradient-text"} _mots("Manage. Recover."))
@@ -34,7 +34,7 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
       p({class: "lead"} t.hero_lead)
       div({class: "cta"} [
         a({class: "btn btn-primary btn-shine" href: "#concept"} [t.cta_decouvrir icones.fleche])
-        a({class: "btn" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
+        a({class: "btn" href: textes.lien(lang "/roadmap")} [t.rm_titre icones.fleche])
       ])
     ])
     div({class: "hero-visual"} [
@@ -244,36 +244,11 @@ fn feuille_de_route(t lang) = section({class: "section" id: "feuille-de-route"} 
   ])
 ])
 
-## The command that installs HOSTRIX.
-commande_installation = "curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | sudo bash"
-
-fn installer(t lang) = section({class: "section" id: "installer"} [
-  div({class: "wrap"} [
-    _intro(t.inst_eyebrow t.inst_titre t.inst_lead "center")
-    div({class: "install install-wide rv"} [
-      span({class: "install-label"} t.install_label)
-      code([span({class: "t-prompt"} "$ ") commande_installation])
-    ])
-    div({class: "grid grid-3 inst-grid"} t.inst_cartes.enumerate.map { |[i [ic titre points]]|
-      article({class: "card rv" style: {"--d": i % 3}} [
-        div({class: "icon"} icones.par_nom(ic))
-        h3(titre)
-        ul({class: "inst-list"} points.map { |x| li([icones.coche span(x)]) })
-      ])
-    })
-    div({class: "cta cta-center rv"} [
-      a({class: "btn btn-primary btn-shine" href: textes.depot + "/releases/latest" rel: "noopener"} [icones.telecharger t.inst_telecharger])
-      a({class: "btn" href: textes.depot + "/releases" rel: "noopener"} [icones.rss t.inst_notes])
-      a({class: "btn" href: textes.depot + "/blob/master/docs/{lang}/install.md" rel: "noopener"} [icones.livre t.inst_doc])
-    ])
-  ])
-])
-
 fn ecosysteme(t) = section({class: "section" id: "ecosysteme"} [
   div({class: "wrap"} [
     _intro(t.eco_eyebrow t.eco_titre t.eco_lead "center")
-    div({class: "eco"} t.eco.enumerate.map { |[i [nom texte href]]|
-      a({class: "eco-card rv" href rel: "noopener" style: {"--i": i "--d": i % 3}} [strong(nom) p(texte) span({class: "eco-go"} icones.fleche)])
+    div({class: "eco"} t.eco.enumerate.map { |[i [nom texte]]|
+      div({class: "eco-card rv" style: {"--i": i "--d": i % 3}} [strong(nom) p(texte)])
     })
   ])
 ])
@@ -287,19 +262,15 @@ fn faq(t) = section({class: "section" id: "faq"} [
   ])
 ])
 
-fn appel(t) = section({class: "section final-section"} [
+fn appel(t lang) = section({class: "section final-section"} [
   div({class: "wrap"} [
     div({class: "final rv"} [
       div({class: "final-logo"} icones.logo)
       h2({class: "final-title gradient-text"} t.final_titre)
       p(t.final_texte)
-      div({class: "install"} [
-        span({class: "install-label"} t.install_label)
-        code([span({class: "t-prompt"} "$ ") commande_installation])
-      ])
       div({class: "cta cta-center"} [
-        a({class: "btn btn-primary btn-shine" href: textes.depot rel: "noopener"} [icones.github t.cta_github])
-        a({class: "btn" href: "#installer"} [t.inst_eyebrow icones.fleche])
+        a({class: "btn btn-primary btn-shine" href: textes.lien(lang "/roadmap")} [t.rm_voir icones.fleche])
+        a({class: "btn" href: "#concept"} [t.cta_decouvrir])
       ])
     ])
   ])
@@ -316,9 +287,6 @@ fn page_accueil(lang) = do
     operatingSystem: "Linux"
     description: t.description
     programmingLanguage: "Rust"
-    license: "https://opensource.org/licenses/MIT"
-    codeRepository: textes.depot
-    offers: {"@type": "Offer" price: "0" priceCurrency: "EUR"}
   }
   mise_en_page.document(lang "/" mise_en_page.reglages({json_ld: ld}) [
     heros(t lang)
@@ -334,9 +302,8 @@ fn page_accueil(lang) = do
     securite(t)
     sauvegardes(t)
     feuille_de_route(t lang)
-    installer(t lang)
     ecosysteme(t)
     faq(t)
-    appel(t)
+    appel(t lang)
   ])
 end

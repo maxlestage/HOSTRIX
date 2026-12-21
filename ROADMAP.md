@@ -198,7 +198,7 @@ des runtimes reste dans `hostrix-dependency`, derrière une interface où un ada
 PAQUETS pourra se brancher (22.5, à confirmer).
 
 ### Phase 21 · Architecture et consolidation
-- [ ] 21.1 Revue des 48 crates : responsabilités, dépendances, doublons ; `docs/architecture/crates.md` vérifié par un test
+- [x] 21.1 Revue des 48 crates : responsabilités, dépendances, doublons ; `docs/architecture/crates.md` vérifié par un test
 - [ ] 21.2 Test d'architecture dans la CI : graphe des dépendances acyclique, règles d'appartenance entre couches
 - [ ] 21.3 `hostrix-contracts` : les contrats inter-domaines sortent de `hostrix-core`, qui garde les types fondamentaux, les erreurs et les identifiants
 - [ ] 21.4 Control Plane et Data Plane séparés dans `hostrixd` par des interfaces explicites, le mode mono-nœud inchangé

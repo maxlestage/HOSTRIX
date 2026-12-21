@@ -8,13 +8,12 @@ textes = {
   aller_au_contenu: "Skip to content"
   menu: "Menu"
   langue: "Language"
-  nav: [["#concept" "Concept"] ["#pipeline" "Pipeline"] ["#modules" "Modules"] ["#securite" "Security"] ["/roadmap" "Roadmap"] ["#installer" "Install"] ["#faq" "FAQ"]]
+  nav: [["#concept" "Concept"] ["#pipeline" "Pipeline"] ["#modules" "Modules"] ["#securite" "Security"] ["/roadmap" "Roadmap"] ["#faq" "FAQ"]]
   badge: "Version 0.1.0"
-  badge_texte: "First release published"
+  badge_texte: "Private project, in development"
   hero_sous: "Your VPS. Your Apps. Your Infrastructure."
   hero_lead: "HOSTRIX is an independent platform to host, build and deploy web applications. Connect a GitHub repository: HOSTRIX detects the technology, installs the dependencies, builds, picks the runtime and puts your application online, right on your VPS."
   cta_decouvrir: "Discover HOSTRIX"
-  cta_github: "View on GitHub"
   stats: [[48 "" "specialized Rust crates"] [19 "" "checked deployment steps"] [596 "" "tests on every change"] [0 "" "mandatory PaaS"]]
   terminal_titre: "hostrix — deployment"
   terminal_commande: "git push origin main"
@@ -146,16 +145,16 @@ textes = {
   eco_titre: "Built on bricks we control."
   eco_lead: "HOSTRIX builds on independent projects written in Rust. And this site is written in Rythme, ready to be hosted by HOSTRIX itself."
   eco: [
-    ["Paquets" "The official server framework: HOSTRIX's REST API and WebSockets." "https://github.com/maxlestage/Paquets"]
-    ["nuage" "The built-in database: local persistence, migrations, snapshots." "https://github.com/maxlestage/Nuage"]
-    ["Rythme" "The purely functional language this site is written in." "https://github.com/maxlestage/Rythme"]
-    ["Facile" "Rythme's web framework, serving this site and its WebAssembly islands." "https://github.com/maxlestage/Facile"]
-    ["RYFORGE" "The Heroku buildpack for Rythme and Facile applications." "https://github.com/maxlestage/RYFORGE"]
+    ["Paquets" "The official server framework: HOSTRIX's REST API and WebSockets."]
+    ["nuage" "The built-in database: local persistence, migrations, snapshots."]
+    ["Rythme" "The purely functional language this site is written in."]
+    ["Facile" "Rythme's web framework, serving this site and its WebAssembly islands."]
+    ["RYFORGE" "The buildpack for Rythme and Facile applications."]
   ]
   faq_eyebrow: "FAQ"
   faq_titre: "Frequently asked questions."
   faq: [
-    ["Can I install it today?" "Yes: version 0.1.0 installs in one command on Debian 13 or Ubuntu 26.04 (x86_64). It is tested on every change but has not run on a real VPS yet: 1.0 will come after that run."]
+    ["Can I use HOSTRIX?" "No. HOSTRIX is a private project under a proprietary license: it is neither distributed nor open to use. This site presents its architecture and its progress."]
     ["Does HOSTRIX depend on an external service?" "No. The VPS is yours; GitHub provides the source code, Let's Encrypt the certificates, and Cloudflare R2 is an optional backup destination. No PaaS or SaaS is needed day to day."]
     ["What happens if GitHub goes down?" "Repositories, releases and artifacts are kept on the server: applications already deployed keep running, and rollbacks remain possible."]
     ["Do I need Docker?" "No. Docker is only needed for applications in containers. HOSTRIX works fully on native Linux, and installs Node.js, Go, Rythme and Facile itself."]
@@ -166,7 +165,6 @@ textes = {
   ]
   final_titre: "Deploy. Run. Manage. Recover."
   final_texte: "An autonomous, secure, scalable platform you control, to host your applications without depending on a PaaS provider."
-  install_label: "Install on Debian 13 or Ubuntu 26.04"
   footer_texte: "An independent application hosting platform, 100% Rust, for Linux VPS. Designed in France."
   footer_produit: "Product"
   footer_plateforme: "Platform"
@@ -174,18 +172,14 @@ textes = {
   footer_ressources: "Resources"
   footer_legal: "Legal"
   footer_plateforme_liens: [["#modules" "Build Engine"] ["#modules" "Native and OCI runtimes"] ["#modules" "Reverse proxy"] ["#essayer" "Domains and SSL"] ["#sauvegardes" "Backups"] ["#sauvegardes" "Recovery Engine"]]
-  depot: "GitHub repository"
-  architecture_doc: "Architecture document"
-  signaler: "Report an issue"
-  commits: "Latest changes"
   plan: "Sitemap"
   installer_app: "Install the app"
   mentions: "Legal notice"
   confidentialite: "Privacy"
-  licence: "MIT or Apache-2.0 license"
-  statut: "Version 0.1.0 published"
-  fait_avec: "Site written in Rythme with Facile, published on GitHub Pages"
-  droits: "Open source project"
+  licence: "Private license, all rights reserved"
+  statut: "Version 0.1.0 · private project"
+  fait_avec: "Site written in Rythme with Facile"
+  droits: "Private project"
   haut: "Back to top"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
   version: "HOSTRIX 0.1.0 · December 2026"
@@ -197,10 +191,10 @@ textes = {
   legal_titre: "Legal notice"
   legal_intro: "Information about the publisher and the hosting of this site."
   legal_sections: [
-    ["Publisher" "This site presents HOSTRIX, an open source project published on GitHub by maxlestage (github.com/maxlestage). For any question, open an issue on the project's repository."]
-    ["Hosting" "The site is hosted by GitHub Pages, a service of GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States. It is written with Facile, then exported as static pages by GitHub Actions."]
-    ["Intellectual property" "HOSTRIX's code is distributed under the MIT or Apache-2.0 license, at your option. The names Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare and Docker belong to their respective owners and are only mentioned for comparison or integration."]
-    ["Project status" "HOSTRIX 0.1.0 is published and tested on every change, but has not run on a real VPS yet: use it knowingly. Version 1.0 will come after that run."]
+    ["Publisher" "This site presents HOSTRIX, a private project of Maxime Nathan Lestage. HOSTRIX is neither distributed nor open to use."]
+    ["Hosting" "The site is hosted by GitHub Pages, a service of GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States."]
+    ["Intellectual property" "HOSTRIX, its code, its binaries, its documentation and this site are the exclusive property of their author, under a private license: any use, copy, modification or distribution is forbidden without the author's written permission. The names Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare and Docker belong to their respective owners and are only mentioned for comparison or integration."]
+    ["Project status" "HOSTRIX is a private project in development. This site describes what it does and where it stands; it offers neither a download nor an installation."]
   ]
   privacy_titre: "Privacy"
   privacy_intro: "This site does not track you. Here is exactly what happens when you visit it."
@@ -208,23 +202,10 @@ textes = {
     ["No trackers" "No advertising cookie, no analytics, no font or script loaded from another site. No personal data is collected."]
     ["Technical logs" "Like any server, the host records technical logs (IP address, requested page, date) for security and to keep the service running. They are not used for anything else."]
     ["Installable app" "If you install the site as an app, your browser keeps a copy of the visited pages on your device to show them offline. You can delete it at any time by uninstalling the app or clearing the site's data."]
-    ["Your rights" "Under the GDPR, you can ask to access, correct or erase data about you by opening an issue on the project's GitHub repository."]
+    ["Your rights" "Under the GDPR, you can ask the publisher of the site to access, correct or erase data about you."]
   ]
-  inst_eyebrow: "Install"
-  inst_titre: "Online in one command."
-  inst_lead: "Version 0.1.0: hostrixd, hostrix-agent, the dashboard and the systemd services, in an archive checked by SHA-256 before it is installed."
-  inst_cartes: [
-    ["serveur" "Requirements" ["Debian 13 or Ubuntu 26.04 LTS" "x86_64 processor" "Root access" "Ports 22, 80 and 443"]]
-    ["engrenage" "Options" ["HOSTRIX_EMAIL: the owner account" "HOSTRIX_DOCKER=1: containers" "HOSTRIX_FIREWALL=1: the firewall" "Running it again upgrades"]]
-    ["bouee" "Updates" ["hostrix-agent --update" "Archive checked, then tried" "No connection refused" "Rolled back if it fails"]]
-  ]
-  inst_telecharger: "Download 0.1.0"
-  inst_notes: "Release notes"
-  inst_doc: "Installation guide"
   road_fait: "delivered"
   road_attente: "VPS run to come"
-  documentation: "Documentation"
-  notes_version: "Release notes"
   rm_titre: "Roadmap"
   rm_lead: "Every version, phase and task of HOSTRIX, and where it stands. Kept in the repository, published here on every change."
   rm_avancement: "of the tasks done"
@@ -235,6 +216,5 @@ textes = {
   rm_a_faire: "to do"
   rm_en_pause: "set aside"
   rm_langue: "The tasks are written in French, as in the repository."
-  rm_source: "ROADMAP.md on GitHub"
   rm_voir: "The whole roadmap"
 }

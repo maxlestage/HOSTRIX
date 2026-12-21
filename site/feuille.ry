@@ -87,8 +87,7 @@ fn page(lang) = do
     div({class: "wrap rm"} [
       ..feuille_donnees.versions.enumerate.map { |[i v]| _version(t i v) }
       div({class: "cta cta-center"} [
-        a({class: "btn btn-primary" href: textes.depot + "/blob/master/ROADMAP.md" rel: "noopener"} [icones.github t.rm_source])
-        a({class: "btn" href: textes.lien(lang "/")} [t.retour icones.fleche])
+        a({class: "btn btn-primary" href: textes.lien(lang "/")} [t.retour icones.fleche])
       ])
     ])
   ])

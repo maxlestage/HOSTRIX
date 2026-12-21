@@ -1,0 +1,37 @@
+HOSTRIX — Proprietary Software License
+
+Copyright (c) 2026 Maxime Nathan Lestage. All rights reserved.
+
+HOSTRIX, including its source code, binaries, documentation, website, examples
+and every other file of this repository (the "Software"), is the exclusive
+property of Maxime Nathan Lestage (the "Author"). It is not open-source
+software and it is not distributed. Being able to see the Software, its source
+code or its files anywhere grants no right whatsoever.
+
+1. No license is granted
+   Without the Author's prior written permission, you may not, in whole or in
+   part:
+   a. use, run, install, host or deploy the Software;
+   b. copy, modify, translate, adapt or create derivative works of it;
+   c. redistribute, publish, sell, rent, lend or sublicense it, including as a
+      fork, a mirror or under another name;
+   d. use it, or its source code, to build a competing product, or to train or
+      evaluate any machine-learning model;
+   e. remove or alter any copyright notice or this license.
+
+2. Third-party components
+   The third-party libraries and tools the Software uses keep their own
+   licenses; this license covers only what the Author wrote.
+
+3. Contributions
+   Any contribution submitted to the Author (code, documentation, issue or
+   suggestion) may be used by the Author freely and without compensation; by
+   submitting it, you assign to the Author all rights in it to the extent
+   permitted by law.
+
+4. No warranty
+   The Software is provided "as is", without warranty of any kind. In no event
+   shall the Author be liable for any claim, damages or other liability
+   arising from the Software or from its use.
+
+For any permission, contact the Author.

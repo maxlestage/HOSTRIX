@@ -20,6 +20,10 @@ reads.
   and Go, and Rythme and Facile too, checksums verified, readable in the
   build sandbox, first in the `PATH` of the instances; `.facile-version` and
   `.rythme-version` pin them. A runtime the server has is not installed again.
+- The crates reviewed (`docs/architecture/crates.md`): each one's layer,
+  dependencies and dependents, checked by a test; an unused configuration
+  type removed from `hostrix-core`, outdated descriptions rewritten.
+- HOSTRIX is private: a proprietary license (`LICENSE`), all rights reserved.
 - Fixed: on a new server, the first build in the sandbox failed (a folder of
   the caches not made yet).
 
