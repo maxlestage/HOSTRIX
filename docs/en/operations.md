@@ -17,11 +17,19 @@ systemctl stop hostrixd
 runuser -u hostrix -- hostrixd --backup-now # one now (hostrixd stopped), proved to restore
 ```
 
-To restore the whole server, from an empty database directory (a new server),
-first copy the folder `data_dir/secrets/` of the old server into the new one:
-`backup.key` reads the backup, `database.key` the database it holds,
-`master.key` the secrets of the applications (**keep a copy of this folder
-away from the server**). hostrixd says what is missing otherwise. Then:
+A backup also holds the configuration (`hostrix.toml`) and a manifest: every
+file with its size and SHA-256, checked right after decryption, before anything
+is restored (a file missing, changed or added stops the restore).
+
+Its keys (`backup.key`, `database.key`, `master.key`) are needed to read it
+elsewhere. With `[backups] passphrase` (better `HOSTRIX_BACKUPS__PASSPHRASE`, 12
+characters or more), they are sealed under it beside each backup
+(`<backup>.keys`, Argon2id and XChaCha20-Poly1305): a new server needs only the
+backups and the passphrase (**keep it away from the server**). Without it, copy
+the folder `data_dir/secrets/` of the old server into the new one first;
+hostrixd says what is missing otherwise.
+
+To restore the whole server, from an empty database directory (a new server):
 
 ```sh
 systemctl stop hostrixd
@@ -29,7 +37,9 @@ runuser -u hostrix -- hostrixd --restore-backup hostrix-20261220T030000Z-….hxb
 systemctl start hostrixd
 ```
 
-Once started, hostrixd puts every application back: on a new server, where
+The configuration of the old server is put aside in
+`data_dir/restored-hostrix.toml`, to compare with the new one. Once started,
+hostrixd puts every application back: on a new server, where
 what was built is not there, each release is built again from its commit (its
 repository must be reachable), and the certificates are issued again.
 

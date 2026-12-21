@@ -404,6 +404,10 @@ pub struct BackupsSettings {
     pub dir: Option<PathBuf>,
     /// An S3-compatible bucket they are sent to (Cloudflare R2).
     pub s3: Option<S3Settings>,
+    /// The passphrase sealing the keys of the server beside each backup
+    /// (`<backup>.keys`): with it, the backups alone bring a new server
+    /// back. Better given as `HOSTRIX_BACKUPS__PASSPHRASE`.
+    pub passphrase: Option<Secret<String>>,
 }
 
 impl Default for BackupsSettings {
@@ -413,6 +417,7 @@ impl Default for BackupsSettings {
             keep: 7,
             dir: None,
             s3: None,
+            passphrase: None,
         }
     }
 }
@@ -961,6 +966,14 @@ impl HostrixConfig {
                 "github.api_url `{}`: https://",
                 self.github.api_url
             ));
+        }
+        if self
+            .backups
+            .passphrase
+            .as_ref()
+            .is_some_and(|p| p.expose().chars().count() < 12)
+        {
+            out.push("backups.passphrase must have 12 characters or more".into());
         }
         let u = &self.updates;
         if u.url.trim().is_empty() || u.check_every_hours == 0 || u.health_timeout_secs < 5 {

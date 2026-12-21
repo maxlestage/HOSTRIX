@@ -121,6 +121,7 @@ See [Operations](operations.md#backups).
 | `keep` | `7` | Backups kept on each destination |
 | `dir` | none | A directory destination (another disk) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | none | An S3-compatible destination (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
+| `passphrase` | none | Seals the keys of the server beside each backup: the backups and it bring a new server back (better `HOSTRIX_BACKUPS__PASSPHRASE`; 12 characters or more) |
 
 ## `[alerts]`
 

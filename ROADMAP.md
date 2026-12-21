@@ -171,7 +171,7 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 19.4 Isolation des builds renforcée : espaces de noms Linux, seccomp, réseau coupé, système de fichiers en lecture seule
 - [x] 19.5 Test de bout en bout du parcours complet en conteneur : dépôt Git → build → déploiement → HTTPS → sauvegarde → restauration sur un serveur neuf
 - [x] 19.6 Limites des builds en production : cgroups délégués par systemd (processeur, mémoire, processus), quota de disque du dossier de build
-- [ ] 19.7 Sauvegarde complète et cohérente : configuration et clés comprises (chiffrées par une phrase secrète), manifeste avec empreintes SHA-256, vérification d'intégrité avant toute restauration
+- [x] 19.7 Sauvegarde complète et cohérente : configuration et clés comprises (chiffrées par une phrase secrète), manifeste avec empreintes SHA-256, vérification d'intégrité avant toute restauration
 - [ ] 19.8 Corruption de données : détection au démarrage (base, journal d'audit, volumes), restauration guidée depuis le dernier instantané sain
 - [ ] 19.9 Déploiement prudent : mémoire, disque et ports vérifiés avant de construire ; refus expliqué plutôt qu'une panne à mi-chemin
 

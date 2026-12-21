@@ -130,7 +130,12 @@ fn main() -> ExitCode {
         };
     }
     if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
-        return backup_command(&config, cli.backup_now, cli.restore_backup.as_deref());
+        return backup_command(
+            &config,
+            path.as_deref(),
+            cli.backup_now,
+            cli.restore_backup.as_deref(),
+        );
     }
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
@@ -503,14 +508,10 @@ fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_buil
     Ok(Some(Arc::new(jailer)))
 }
 
-fn backups(
+/// Where the backups go.
+fn backup_targets(
     config: &HostrixConfig,
-    storage: hostrix_storage::Storage,
-    freezer: Arc<dyn hostrix_snapshot::Freezer>,
-    events: &Arc<EventBus>,
-    clock: &SharedClock,
-) -> HostrixResult<hostrix_backup::Backups> {
-    let data = &config.paths.data_dir;
+) -> HostrixResult<Vec<Arc<dyn hostrix_backup::BackupTarget>>> {
     let mut targets: Vec<Arc<dyn hostrix_backup::BackupTarget>> = Vec::new();
     if let Some(dir) = &config.backups.dir {
         targets.push(Arc::new(hostrix_backup::DirectoryTarget::new(dir)));
@@ -525,6 +526,19 @@ fn backups(
             s3.secret_access_key.clone(),
         )?));
     }
+    Ok(targets)
+}
+
+fn backups(
+    config: &HostrixConfig,
+    config_file: Option<&std::path::Path>,
+    storage: hostrix_storage::Storage,
+    freezer: Arc<dyn hostrix_snapshot::Freezer>,
+    events: &Arc<EventBus>,
+    clock: &SharedClock,
+) -> HostrixResult<hostrix_backup::Backups> {
+    let data = &config.paths.data_dir;
+    let targets = backup_targets(config)?;
     // Each backup is restored once away from the server, to prove it.
     let drill_config = config.clone();
     let drill: hostrix_backup::DrillOptions = Arc::new(move |dir: &std::path::Path| {
@@ -533,7 +547,7 @@ fn backups(
         options.backup = None;
         options
     });
-    Ok(hostrix_backup::Backups::new(
+    let backups = hostrix_backup::Backups::new(
         hostrix_snapshot::Snapshots::new(data.join("snapshots"), storage, freezer),
         targets,
         hostrix_backup::BackupKey::load_or_create(&data.join("secrets/backup.key"))?,
@@ -542,7 +556,28 @@ fn backups(
         events.clone(),
         Arc::clone(clock),
     )
-    .with_drill(drill))
+    .with_drill(drill);
+    // The configuration, kept in each backup.
+    let backups = match config_file.filter(|file| file.is_file()) {
+        Some(file) => backups.with_file("hostrix.toml", file),
+        None => backups,
+    };
+    // The keys, sealed under the passphrase beside each backup.
+    Ok(match &config.backups.passphrase {
+        Some(passphrase) => backups.with_sealed_keys(passphrase.clone(), config.paths.secrets()),
+        None => backups,
+    })
+}
+
+/// Writes `content` into `file`, readable by its owner only, unless the
+/// file is there already.
+fn write_private(file: &std::path::Path, content: &[u8]) -> HostrixResult<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(file)?, content)?;
+    Ok(())
 }
 
 /// The channels and the rules of the alerts, from the configuration.
@@ -626,7 +661,12 @@ fn storage_of(config: &HostrixConfig) -> hostrix_storage::Storage {
 
 /// `--list-backups`, `--backup-now` and `--restore-backup`, `hostrixd`
 /// stopped.
-fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> ExitCode {
+fn backup_command(
+    config: &HostrixConfig,
+    config_file: Option<&std::path::Path>,
+    now: bool,
+    restore: Option<&str>,
+) -> ExitCode {
     if !config.backups.is_configured() {
         tracing::error!("no backup destination is configured ([backups] dir or s3)");
         return ExitCode::from(2);
@@ -643,8 +683,45 @@ fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> E
     };
     let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
     let done = runtime.block_on(async {
+        // A new server: the keys come from beside the backup, opened with the
+        // passphrase, before anything makes new ones.
+        if let (Some(name), Some(passphrase)) = (restore, &config.backups.passphrase)
+            && !config.paths.database_key().exists()
+        {
+            let keys = hostrix_backup::Backups::fetch_keys(
+                &backup_targets(config)?,
+                &config.paths.data_dir.join("backups/work"),
+                name,
+                passphrase.expose(),
+            )
+            .await?;
+            let secrets = config.paths.secrets();
+            std::fs::create_dir_all(&secrets)?;
+            for (file, content) in &keys {
+                if hostrix_backup::KEY_FILES.contains(&file.as_str())
+                    && !secrets.join(file).exists()
+                {
+                    write_private(&secrets.join(file), content)?;
+                }
+            }
+            tracing::info!(keys = keys.len(), dir = %secrets.display(), "the keys of the backup restored");
+        }
+        // Without the key of the database, a restore cannot go on: refused
+        // before anything is made (a new backup key would be in the way).
+        if restore.is_some()
+            && config.database.encryption_key.is_none()
+            && !config.paths.database_key().exists()
+        {
+            return Err(HostrixError::Config(format!(
+                "the key of the database is missing: give [backups] passphrase (the keys are kept \
+                 beside the backups under it), or copy the folder secrets/ of the server the \
+                 backup comes from (database.key, backup.key, master.key) into {}",
+                config.paths.secrets().display()
+            )));
+        }
         let backups = backups(
             config,
+            config_file,
             storage_of(config),
             Arc::new(hostrix_snapshot::NoFreezer),
             &EventBus::new(16, 16),
@@ -685,18 +762,12 @@ fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> E
                 let secrets = config.paths.secrets();
                 let needed = || {
                     format!(
-                        "copy the folder secrets/ of the server the backup comes from (database.key, \
-                         backup.key, master.key) into {}, or give [database] encryption_key",
+                        "give [backups] passphrase (the keys are kept beside the backups under it), \
+                         or copy the folder secrets/ of the server the backup comes from \
+                         (database.key, backup.key, master.key) into {}",
                         secrets.display()
                     )
                 };
-                if config.database.encryption_key.is_none() && !config.paths.database_key().exists()
-                {
-                    return Err(HostrixError::Config(format!(
-                        "the key of the database is missing: {}",
-                        needed()
-                    )));
-                }
                 let restored = backups
                     .restore_full(name, database_options(config))
                     .await
@@ -710,6 +781,14 @@ fn backup_command(config: &HostrixConfig, now: bool, restore: Option<&str>) -> E
                             e
                         }
                     })?;
+                if let Some(kept) = &restored.configuration {
+                    let into = config.paths.data_dir.join("restored-hostrix.toml");
+                    std::fs::copy(kept, &into)?;
+                    tracing::info!(
+                        file = %into.display(),
+                        "the configuration of the server the backup comes from: compare it with yours"
+                    );
+                }
                 tracing::info!(
                     backup = %restored.name,
                     volumes = restored.volumes,
@@ -1089,8 +1168,15 @@ async fn run(
             None => Arc::new(hostrix_snapshot::NoFreezer),
         };
         let every = std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600);
-        let backups =
-            backups(&config, storage.clone(), freezer, &events, &clock)?.with_every(every);
+        let backups = backups(
+            &config,
+            config_file.as_deref(),
+            storage.clone(),
+            freezer,
+            &events,
+            &clock,
+        )?
+        .with_every(every);
         backed_up = Some(Arc::new(backups.clone()));
         tokio::spawn(backups.run_every(Arc::clone(&database), every, stopped.clone()));
     }

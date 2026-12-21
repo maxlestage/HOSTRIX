@@ -123,6 +123,7 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `keep` | `7` | Copias conservadas en cada destino |
 | `dir` | ninguno | Un destino carpeta (otro disco) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | ninguno | Un destino compatible con S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
+| `passphrase` | ninguna | Sella las claves del servidor junto a cada copia: las copias y ella bastan a un servidor nuevo (mejor `HOSTRIX_BACKUPS__PASSPHRASE`; 12 caracteres o más) |
 
 ## `[alerts]`
 
