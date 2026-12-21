@@ -168,6 +168,13 @@ are encrypted (XChaCha20-Poly1305, under a master key of the server), given to
 the builds and the instances, hidden in the logs, and never shown again: the
 list gives their names only. A change applies at the next deployment.
 
+A container gets them as variables and as files too, `/run/secrets/NAME`
+(read-only, out of any image, deleted with the container). A container
+built by HOSTRIX also takes the updates of its base images at each build
+(pulled again); its `HEALTHCHECK`, if any, makes an instance unhealthy; the
+images no release keeps (beyond the last of each environment) and those
+without a tag are removed after each deployment.
+
 ## Logs and metrics
 
 - `GET /v1/apps/:id/logs` with `q` (search), `instance`, `since`, `until`,

@@ -156,6 +156,10 @@ pub struct InstanceSpec {
     /// Its persistent volumes.
     #[serde(default)]
     pub volumes: Vec<VolumeMount>,
+    /// Which of its variables are secrets: a container also gets them as
+    /// files (`/run/secrets/NAME`), never in its image.
+    #[serde(default)]
+    pub secrets: std::collections::BTreeSet<String>,
 }
 
 /// A persistent volume of an application, mounted in its instances.

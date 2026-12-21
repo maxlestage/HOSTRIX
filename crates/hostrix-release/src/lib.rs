@@ -184,6 +184,7 @@ impl ReleaseConfig {
             env,
             limits: self.limits,
             volumes: self.volumes.clone(),
+            secrets: self.secrets.iter().cloned().collect(),
         })
     }
 

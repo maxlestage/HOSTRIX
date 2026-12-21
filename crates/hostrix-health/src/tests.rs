@@ -210,6 +210,7 @@ async fn an_instance_is_watched_until_it_stops() {
         env: BTreeMap::new(),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     };
     instances.start(&spec, &NullLogs).await.unwrap();
     instances.health(spec.instance, true).unwrap();

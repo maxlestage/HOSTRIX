@@ -21,6 +21,7 @@ fn spec(port: u16) -> InstanceSpec {
         env: BTreeMap::new(),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     }
 }
 

@@ -202,6 +202,7 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
         env: BTreeMap::new(),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     };
     instances.start(&spec, &NullLogs).await.unwrap();
     let store = LogStore::new(dir.path().join("apps"));

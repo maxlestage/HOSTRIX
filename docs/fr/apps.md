@@ -175,6 +175,14 @@ donnés aux constructions et aux instances, masqués dans les journaux, et jamai
 réaffichés : la liste ne donne que leurs noms. Un changement s'applique au
 déploiement suivant.
 
+Un conteneur les reçoit en variables et aussi en fichiers, `/run/secrets/NOM`
+(en lecture seule, dans aucune image, supprimés avec le conteneur). Un
+conteneur construit par HOSTRIX prend aussi les mises à jour de ses images de
+base à chaque construction (tirées de nouveau) ; son `HEALTHCHECK`, s'il en a
+un, rend une instance malade ; les images qu'aucune version ne garde (au-delà
+des dernières de chaque environnement) et celles sans étiquette sont
+supprimées après chaque déploiement.
+
 ## Journaux et métriques
 
 - `GET /v1/apps/:id/logs` avec `q` (recherche), `instance`, `since`, `until`,

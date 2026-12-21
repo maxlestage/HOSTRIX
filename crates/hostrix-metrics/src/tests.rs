@@ -55,6 +55,7 @@ fn spec(app: AppId, port: u16, mode: ExecutionMode, location: &str, command: &st
         env: BTreeMap::new(),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     }
 }
 

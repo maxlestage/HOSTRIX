@@ -46,6 +46,7 @@ fn spec(world: &World, command: &str, port: u16) -> InstanceSpec {
         ]),
         limits: ResourceLimits::default(),
         volumes: Vec::new(),
+        secrets: Default::default(),
     }
 }
 

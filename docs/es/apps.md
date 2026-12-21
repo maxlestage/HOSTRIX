@@ -175,6 +175,14 @@ construcciones y a las instancias, se ocultan en los registros, y no se vuelven
 a mostrar nunca: la lista solo da sus nombres. Un cambio se aplica en el
 siguiente despliegue.
 
+Un contenedor los recibe como variables y también como archivos,
+`/run/secrets/NOMBRE` (de solo lectura, en ninguna imagen, borrados con el
+contenedor). Un contenedor construido por HOSTRIX también recibe las
+actualizaciones de sus imágenes base en cada construcción (descargadas de
+nuevo); su `HEALTHCHECK`, si lo tiene, marca una instancia como no sana; las
+imágenes que ninguna versión conserva (más allá de las últimas de cada
+entorno) y las que no tienen etiqueta se eliminan tras cada despliegue.
+
 ## Registros y métricas
 
 - `GET /v1/apps/:id/logs` con `q` (búsqueda), `instance`, `since`, `until`,
