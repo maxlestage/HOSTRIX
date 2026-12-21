@@ -25,6 +25,9 @@
   --amber: #fbbf24;
   --red: #f87171;
   --grad: linear-gradient(110deg, var(--cyan), var(--violet) 50%, var(--pink));
+  /* Animated (background-size 200 %, shimmer): it ends where it starts, so the
+     repeat never shows a seam; at 90deg, the edges of each tile match. */
+  --grad-loop: linear-gradient(90deg, var(--cyan), var(--violet) 25%, var(--pink) 50%, var(--violet) 75%, var(--cyan));
   --radius: 18px;
   --radius-s: 12px;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -87,7 +90,7 @@ button { font: inherit; color: inherit; }
 .ico { width: 1.15em; height: 1.15em; flex: none; }
 
 .gradient-text {
-  background: var(--grad);
+  background: var(--grad-loop);
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -206,7 +209,7 @@ button { font: inherit; color: inherit; }
 .btn:hover .ico:last-child { transform: translateX(3px); }
 .btn-primary {
   border-color: transparent; color: #040906;
-  background: linear-gradient(110deg, #99f6e4, #4ade80 50%, #d9f99d);
+  background: linear-gradient(90deg, #99f6e4, #4ade80 25%, #d9f99d 50%, #4ade80 75%, #99f6e4);
   background-size: 200% 100%;
   box-shadow: 0 10px 30px -10px rgba(16, 185, 129, .7);
   animation: shimmer 5s linear infinite;
@@ -347,7 +350,7 @@ button { font: inherit; color: inherit; }
   animation: word-up .9s var(--spring) forwards; animation-delay: calc(var(--i) * 110ms + 250ms);
 }
 .hero-line + .hero-line .word > span { animation-delay: calc(var(--i) * 110ms + 520ms); }
-.hero-line.gradient-text .word > span { background: var(--grad); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: word-up .9s var(--spring) forwards, shimmer 6s linear infinite; animation-delay: calc(var(--i) * 110ms + 520ms), 0s; }
+.hero-line.gradient-text .word > span { background: var(--grad-loop); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: word-up .9s var(--spring) forwards, shimmer 6s linear infinite; animation-delay: calc(var(--i) * 110ms + 520ms), 0s; }
 .hero-line.gradient-text { animation: none; background: none; color: inherit; }
 .hero-sub { margin: 18px 0 10px; font-weight: 700; font-size: 1.1rem; animation: rise .8s var(--ease) both .8s; }
 .lead { color: var(--muted); font-size: 1.05rem; max-width: 620px; animation: rise .8s var(--ease) both .95s; }
@@ -726,7 +729,11 @@ facile-island { display: block; min-width: 0; }
 .road-item { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); overflow: hidden; }
 .road-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc((var(--i) + 1) * 10%); background: linear-gradient(90deg, rgba(16, 185, 129, .14), transparent); pointer-events: none; }
 .road-v { position: relative; display: grid; place-items: center; min-width: 52px; height: 34px; padding: 0 8px; border-radius: 10px; font: 800 .9rem var(--mono); background: var(--surface-2); border: 1px solid var(--line-2); }
-.road-t { position: relative; font-weight: 600; font-size: .95rem; }
+.road-t { position: relative; flex: 1; min-width: 0; font-weight: 600; font-size: .95rem; }
+.road-s { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: none; font: 600 .72rem var(--mono); color: var(--dim); text-align: right; }
+.road-done .road-s { color: var(--green); }
+.road-done .road-v { border-color: rgba(52, 211, 153, .45); color: var(--green); }
+.road-final .road-s { color: var(--amber); max-width: 9.5em; }
 .road-item.road-final { border-color: transparent; background: linear-gradient(var(--bg-2), var(--bg-2)) padding-box, var(--grad) border-box; border: 1px solid transparent; }
 .road-item.road-final .road-v { background: var(--grad); color: #040906; border: 0; animation: breathe 3s ease-in-out infinite; }
 
@@ -791,6 +798,12 @@ facile-island { display: block; min-width: 0; }
 .final p { color: var(--muted); max-width: 620px; margin-inline: auto; }
 .install { display: grid; gap: 6px; max-width: 520px; margin: 22px auto 0; text-align: left; }
 .install-label { font: 600 .72rem var(--mono); text-transform: uppercase; letter-spacing: .14em; color: var(--dim); }
+.install-wide { max-width: 760px; margin: 0 auto 30px; }
+.inst-grid { margin-bottom: 26px; }
+.inst-list { display: grid; gap: 8px; margin-top: 12px; }
+.inst-list li { display: flex; gap: 8px; align-items: baseline; color: var(--muted); font-size: .92rem; min-width: 0; overflow-wrap: anywhere; }
+.inst-list .ico { color: var(--green); width: 1em; height: 1em; transform: translateY(2px); }
+.dom-cert { display: inline-flex; margin-bottom: 8px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(52, 211, 153, .4); color: var(--green); font: 600 .72rem var(--mono); animation: line-in .4s var(--ease) both; }
 .install code { display: block; padding: 14px 16px; border-radius: 12px; background: rgba(0, 0, 0, .5); border: 1px solid var(--line); font-size: .85rem; word-break: break-all; }
 
 /* ───────── Other pages ───────── */

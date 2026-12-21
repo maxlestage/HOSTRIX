@@ -1,7 +1,7 @@
 # HOSTRIX — feuille de route
 
-Les 20 phases du cahier des charges (et une phase d'idées pour après 1.0), découpées en tâches qu'une séance de travail
-termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
+Les 20 phases du cahier des charges 1.0, puis les 12 phases du cahier des charges 2.0
+(phases 21 à 32), découpées en tâches qu'une séance de travail termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
 
 **Comment s'en servir depuis un téléphone :** cocher, décocher, réordonner ou annoter
 une ligne directement sur github.com. La tâche suivante est toujours la première case
@@ -10,6 +10,9 @@ non cochée, dans l'ordre du fichier. Une ligne qui commence par `⏸` est mise 
 **Règles de chaque tâche :** des tests (`cargo test`), aucun avertissement
 (`cargo clippy -D warnings`), le format (`cargo fmt`), pas de `unsafe`, pas de `unwrap`
 hors des tests, la documentation des fonctions publiques.
+
+**Critères de fusion (2.0) :** en plus des règles ci-dessus, la documentation (FR, EN, ES)
+et `CHANGELOG.md` sont à jour, et une fonction nouvelle a son test d'intégration.
 
 **Principe :** un premier déploiement complet tôt (0.5), puis chaque couche s'approfondit.
 Tant qu'aucun VPS n'est branché, tout ce qui touche le système (systemd, pare-feu,
@@ -180,12 +183,118 @@ Docker, ports 80/443) est écrit derrière une interface et testé avec une vers
 - [x] 20.2 Binaires publiés pour chaque version, notes de version
 - [x] 20.3 HOSTRIX héberge son propre site
 
-## Après 1.0 — idées mises de côté
+## Version 2.0 — Plateforme PaaS multi-serveurs
 
-Le parcours complet d'une application (dépôt GitHub → HTTPS, sauvegarde et
-restauration fiables) passe avant toute nouvelle fonction : ces lignes attendent 1.0.
+D'après le cahier des charges 2.0 (décembre 2026). Il ne repart pas de zéro : les crates
+existantes sont gardées et consolidées, une nouvelle crate n'est créée que si ses
+responsabilités le justifient, et le mode mono-nœud reste complet. Toute réparation
+destructive demande une validation humaine. Les lignes qui demandent un vrai VPS,
+plusieurs machines ou du matériel Apple et Android restent `⏸` jusqu'à ce qu'ils existent ;
+tout le reste est écrit derrière une interface et testé avec une version simulée.
 
-### Phase 21 · Au-delà de 1.0
-- [ ] 21.1 ⏸ Répartition du trafic : déploiement progressif (canari), poids par version
-- [ ] 21.2 ⏸ Analyse des ressources par application : processeur, mémoire, disque, trafic, dans le temps
-- [ ] 21.3 ⏸ `hostrix-sdk` : client Rust de l'API (aujourd'hui une coquille vide)
+**À noter :** le cahier des charges présente PAQUETS comme gestionnaire des dépendances.
+Paquets est aujourd'hui le framework web de HOSTRIX (API, WebSockets) ; l'installation
+des runtimes reste dans `hostrix-dependency`, derrière une interface où un adaptateur
+PAQUETS pourra se brancher (22.5, à confirmer).
+
+### Phase 21 · Architecture et consolidation
+- [ ] 21.1 Revue des 48 crates : responsabilités, dépendances, doublons ; `docs/architecture/crates.md` vérifié par un test
+- [ ] 21.2 Test d'architecture dans la CI : graphe des dépendances acyclique, règles d'appartenance entre couches
+- [ ] 21.3 `hostrix-contracts` : les contrats inter-domaines sortent de `hostrix-core`, qui garde les types fondamentaux, les erreurs et les identifiants
+- [ ] 21.4 Control Plane et Data Plane séparés dans `hostrixd` par des interfaces explicites, le mode mono-nœud inchangé
+- [ ] 21.5 API versionnée : `/api/v2/` à côté de `/v1/` (compatibilité testée), description OpenAPI générée depuis les routes
+- [ ] 21.6 CI renforcée : tests de documentation, SBOM, recherche de secrets, fuzzing planifié chaque nuit
+
+### Phase 22 · Dépendances et données : PAQUETS, NUAGE, MEMOIRE
+- [ ] 22.1 Interface d'installation des runtimes : demande structurée (runtime, version, outils, cible, isolation), réponse (version installée, chemin, empreintes, statut, incompatibilités)
+- [ ] 22.2 Historique des installations, désinstallation propre, mise à jour contrôlée, retour à la version précédente
+- [ ] 22.3 Signatures des archives quand la source les publie, SBOM des runtimes installés, aucune installation non vérifiée
+- [ ] 22.4 Hors ligne : caches vérifiés utilisés, installation refusée avec la raison exacte
+- [ ] 22.5 ⏸ Adaptateur PAQUETS pour les dépendances (à confirmer : Paquets est aujourd'hui le framework web, pas un gestionnaire de paquets)
+- [ ] 22.6 Adaptateurs NUAGE et MEMOIRE dans `hostrix-database` : capacités réelles des versions utilisées vérifiées au démarrage
+- [ ] 22.7 Migrations versionnées testées, en « extension puis contraction » pour garder le retour arrière possible
+- [ ] 22.8 Parcours NUAGE : base, écritures, transaction, instantané, arrêt brutal, redémarrage, intégrité, restauration
+
+### Phase 23 · Deployment Intelligence
+- [ ] 23.1 Détection avancée : variables d'environnement attendues, besoins de stockage, de réseau et de ressources, proposés puis acceptés ou modifiés
+- [ ] 23.2 Cache de détection et de build par empreinte du dépôt ; builds parallèles bornés
+- [ ] 23.3 Registre d'artefacts : rétention, empreintes, partage entre nœuds derrière une interface
+- [ ] 23.4 Environnements par application (development, staging, production, personnalisés) : configuration, secrets, domaines, ressources et déploiements propres
+- [ ] 23.5 Preview deployments : un environnement par pull request, son URL, sa santé, supprimé à expiration (durée réglable)
+- [ ] 23.6 Templates prêts à déployer : API Rust, Node.js, Python, Go, PHP, site statique, Rythme
+
+### Phase 24 · Orchestrator et nœuds
+- [ ] 24.1 `hostrix-agent-protocol` : messages versionnés, numéros de séquence, protection contre le rejeu, versions compatibles ; fuzzé
+- [ ] 24.2 Canal TLS mutuel Control Plane ↔ nœud : identité unique, certificats révocables, aucun port d'administration public
+- [ ] 24.3 Nœuds : enregistrement, authentification, capacité, heartbeats, détection des nœuds perdus
+- [ ] 24.4 Exécutable `hostrix-node` pour les nœuds distants, qui partage l'agent et le runtime sans dupliquer leur logique
+- [ ] 24.5 Placement : volumes, secrets, ports et contraintes vérifiés avant d'affecter ; drain d'un nœud, réintégration après incident
+- [ ] 24.6 Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise
+- [ ] 24.7 Tests de cluster simulés : plusieurs nœuds sur une machine, perte et retour d'un nœud
+- [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines
+
+### Phase 25 · Advanced Runtime
+- [ ] 25.1 Natif : chaque application dans une unité ou un scope systemd, utilisateur Linux dédié, fichiers restreints, `/tmp` isolé
+- [ ] 25.2 Docker : mise à jour des images, healthchecks, nettoyage, secrets fournis sans entrer dans l'image
+- [ ] 25.3 Changement de runtime : compatibilité vérifiée et sauvegarde d'abord, jamais de migration destructive des données
+- [ ] 25.4 Scaling manuel, vertical et horizontal, avec un minimum et un maximum d'instances
+- [ ] 25.5 Scaling automatique : seuils, périodes de stabilisation, limites globales ; sur un seul VPS, jamais présenté comme de la haute disponibilité
+
+### Phase 26 · Stratégies de déploiement
+- [ ] 26.1 Une stratégie par application : standard, sans interruption (l'actuelle), blue-green, canari
+- [ ] 26.2 Blue-green : environnement préparé, vérifié, bascule atomique, retour possible
+- [ ] 26.3 Proxy : routage pondéré, par chemin, au moins de connexions, affinité de session en option
+- [ ] 26.4 Canari : pourcentage initial, durée d'observation, paliers, seuils d'erreurs et de latence, validation ou retour arrière
+- [ ] 26.5 Migrations des applications : une release qui a fait une migration destructive n'est plus marquée réversible
+- [ ] 26.6 Proxy : chaque configuration validée (syntaxe, certificats, destinations), activée atomiquement, la précédente remise en cas d'échec
+
+### Phase 27 · Self-Healing
+- [ ] 27.1 Détection unifiée : processus, HTTP, TCP, mémoire, processeur, disque, proxy, certificat, sauvegarde, corruption, nœud perdu
+- [ ] 27.2 Politiques : gravité, confiance du diagnostic, risque de perte, tentatives, délais, permissions ; validation humaine pour toute action destructive
+- [ ] 27.3 Actions : redémarrage, quarantaine d'une boucle de crash, retour arrière, renouvellement, nettoyage autorisé, dernière configuration proxy validée
+- [ ] 27.4 Historique des incidents : nœud, application, métriques, journaux, diagnostic, actions, résultat, durée de récupération
+- [ ] 27.5 Parcours de récupération : incident simulé, détection, diagnostic, action autorisée, récupération, vérification
+
+### Phase 28 · Security 2.0
+- [ ] 28.1 MFA TOTP, codes de secours, révocation des sessions et des appareils
+- [ ] 28.2 RBAC complet : rôles Operator, Security et Billing en plus ; permissions par organisation, projet, application, environnement, ressource et action
+- [ ] 28.3 Organisations : membres, invitations, projets, quotas
+- [ ] 28.4 Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes
+- [ ] 28.5 Journal d'audit chaîné par empreintes et sauvegardé à part, pour chaque action sensible
+- [ ] 28.6 Réseau : communications entre applications restreintes, règles nftables appliquées atomiquement avec retour arrière
+- [ ] 28.7 ⏸ OAuth2 / OIDC en option
+
+### Phase 29 · Observability 2.0
+- [ ] 29.1 Métriques applicatives par le proxy : requêtes par seconde, temps de réponse, taux d'erreur, disponibilité, connexions
+- [ ] 29.2 Ressources par application dans le temps : processeur, mémoire, disque, trafic
+- [ ] 29.3 Resource Intelligence : surallocation détectée, configuration proposée, économie estimée, appliquée seulement après validation
+- [ ] 29.4 Traçage distribué : identifiants de trace transmis par le proxy, corrélés aux journaux, export OpenTelemetry
+- [ ] 29.5 Alertes sur une durée (processeur à 90 % pendant 5 minutes…), nœud indisponible ; rapports exportables
+- [ ] 29.6 `hostrix doctor` : configuration, permissions, ports, systemd, Docker, stockage, base, certificats, sauvegardes, agents, versions ; rapport sans secret
+
+### Phase 30 · Mobile, CLI et SDK
+- [ ] 30.1 `hostrix-sdk` : client Rust de l'API (authentification, applications, déploiements, journaux, monitoring, domaines, sauvegardes, nœuds)
+- [ ] 30.2 `hostrix-cli` : login, apps, deploy, rollback, logs, status, doctor… ; sortie JSON, codes de retour, autocomplétion, plusieurs serveurs
+- [ ] 30.3 API temps réel (WebSocket ou SSE) : builds, déploiements, journaux, métriques, alertes, cluster
+- [ ] 30.4 Dashboard : pages Nodes, Alerts, Runtimes et NUAGE, recherche globale, favoris, actions groupées, mode clair, FR/EN/ES, installable (PWA)
+- [ ] 30.5 `hostrix-mobile-core` : modèles, authentification et état partagés, en Rust
+- [ ] 30.6 ⏸ Clients iOS et iPadOS (signature et distribution Apple)
+- [ ] 30.7 ⏸ Clients Android, smartphones et tablettes
+- [ ] 30.8 ⏸ Notifications push (APNs, FCM), sans secret dans les messages
+
+### Phase 31 · Disaster Recovery et haute disponibilité
+- [ ] 31.1 Politique de sauvegarde par application : fréquence, rétentions courte et longue, plusieurs destinations
+- [ ] 31.2 Restauration sélective (une application, un volume) en plus de la complète
+- [ ] 31.3 Restauration de contrôle périodique dans un espace isolé, sans toucher la production
+- [ ] 31.4 RPO et RTO réglables, mesurés et rapportés
+- [ ] 31.5 Mise à jour coordonnée : signatures vérifiées, sauvegarde d'abord, nœuds un par un puis Control Plane, versions incompatibles bloquées
+- [ ] 31.6 ⏸ Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE
+
+### Phase 32 · HOSTRIX 2.0 en production
+- [ ] 32.1 Plugins : adaptateurs Rust intégrés, plugins externes isolés derrière un protocole contrôlé (permissions déclarées, signature, révocation, audit)
+- [ ] 32.2 Tests de charge progressifs : 100 puis 1 000 applications, builds et déploiements simultanés, journaux et métriques intensifs
+- [ ] 32.3 Binaires Linux ARM64
+- [ ] 32.4 Documentation 2.0 (FR, EN, ES) : architecture, multi-serveurs, CLI, SDK, plugins, migration de version
+- [ ] 32.5 Audit final ; les conditions de publication d'une version vérifiées par la CI
+- [ ] 32.6 ⏸ Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels
+- [ ] 32.7 ⏸ Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone

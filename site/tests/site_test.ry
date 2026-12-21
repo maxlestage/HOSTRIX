@@ -53,3 +53,15 @@ test "robots, sitemap and health"
   assert_eq(occurrences(plan "<loc>") 9)
   assert_eq(client.get("/health").json.status "ok")
 end
+
+test "the home page says what HOSTRIX is today: its version, how to install it"
+  for chemin in ["/" "/en" "/es"] do
+    b = client.get(chemin).body
+    assert(b.contains("0.1.0") "the published version: {chemin}")
+    assert(b.contains("scripts/install.sh | sudo bash") "the real install command: {chemin}")
+    assert(b.contains("id=\"installer\"") "the install section: {chemin}")
+    assert(b.contains("releases/latest") "the download: {chemin}")
+    assert_eq(b.contains("install-ovh-vps") false)
+    assert_eq(b.contains("hostrix deploy") false)
+  end
+end

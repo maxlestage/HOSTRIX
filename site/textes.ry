@@ -42,6 +42,9 @@ technologies = [
   ["Java" "pom.xml" "#e76f00"]
   ["Ruby" "Gemfile" "#cc342d"]
   [".NET" ".csproj" "#7a4ee3"]
+  ["Rythme" "app.ry" "#10b981"]
+  ["HTML" "index.html" "#e34f26"]
+  ["Docker" "Dockerfile" "#2496ed"]
 ]
 
 alternatives = ["Heroku" "Railway" "Render" "Vercel" "Netlify" "Fly.io"]
