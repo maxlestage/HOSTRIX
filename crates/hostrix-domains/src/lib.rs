@@ -23,8 +23,8 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{Domain, TlsStatus};
 use hostrix_database::stores::{Stores, normalize_hostname};
 use serde::{Deserialize, Serialize};

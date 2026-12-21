@@ -4,9 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::clock::{Clock, Timestamp};
-use crate::id::{AppId, BuildId, DeploymentId, EventId, InstanceId, ReleaseId, SnapshotId};
 use crate::model::InstanceState;
+use hostrix_core::clock::{Clock, Timestamp};
+use hostrix_core::id::{AppId, BuildId, DeploymentId, EventId, InstanceId, ReleaseId, SnapshotId};
 
 /// One thing that happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,7 +307,7 @@ impl EventSink for NoEvents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock::ManualClock;
+    use hostrix_core::clock::ManualClock;
 
     #[test]
     fn serializes_flat_with_a_type() {
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_named_once() {
-        use crate::id::{BuildId, DeploymentId, InstanceId, ReleaseId, SnapshotId};
+        use hostrix_core::id::{BuildId, DeploymentId, InstanceId, ReleaseId, SnapshotId};
         let kinds = [
             EventKind::AppCreated,
             EventKind::AppDeleted,

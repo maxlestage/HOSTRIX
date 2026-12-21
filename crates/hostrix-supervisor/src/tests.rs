@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
+use hostrix_contracts::model::{Artifact, ExecutionMode, ResourceLimits};
+use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::SystemClock;
 use hostrix_core::id::{BuildId, ReleaseId};
-use hostrix_core::model::{Artifact, ExecutionMode, ResourceLimits};
-use hostrix_core::ports::NullLogs;
 use hostrix_events::{EventBus, Filter};
 use hostrix_runtime::MemoryRuntime;
 

@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX dependencies: the runtimes a project needs and the versions it asks for"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 flate2 = { workspace = true }

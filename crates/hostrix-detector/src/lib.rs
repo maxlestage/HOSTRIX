@@ -25,9 +25,9 @@
 
 use std::path::Path;
 
-use hostrix_core::model::Detection;
-use hostrix_core::ports::Detector;
-use hostrix_core::prelude::HostrixResult;
+use hostrix_contracts::model::Detection;
+use hostrix_contracts::ports::Detector;
+use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 
 pub use analysis::{Analysis, Candidate, analyze};

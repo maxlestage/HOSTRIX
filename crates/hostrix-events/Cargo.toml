@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX events: a typed event bus, subscriptions by filter, a bounded history"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 tokio = { workspace = true }
 

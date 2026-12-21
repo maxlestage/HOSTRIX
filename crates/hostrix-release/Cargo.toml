@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX releases: numbered per environment, their configuration frozen, fingerprinted and compared"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-manifest = { workspace = true }

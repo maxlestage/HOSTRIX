@@ -32,8 +32,8 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 pub use cidr::{Cidr, canonical};

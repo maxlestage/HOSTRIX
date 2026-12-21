@@ -23,7 +23,7 @@
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> hostrix_core::HostrixResult<()> {
 //! # use std::sync::Arc;
-//! # use hostrix_core::prelude::*;
+//! # use hostrix_contracts::prelude::*;
 //! # use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
 //! # let dir = tempfile::tempdir()?;
 //! # let db = Database::open(DatabaseOptions::new(dir.path().join("db"), dir.path().join("key")))?;
@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use hostrix_auth::Auth;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::stores::Stores;
 use hostrix_events::EventBus;
 use paquets::securite::prelude::{BodyLimit, Quota, RateLimit};

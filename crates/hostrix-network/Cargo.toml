@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX internal network: a stable service port per application, forwarded to its live instances, and where each one is for the others"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

@@ -9,7 +9,7 @@
 //! # tokio_test();
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn tokio_test() {
-//! use hostrix_core::prelude::*;
+//! use hostrix_contracts::prelude::*;
 //! use hostrix_core::clock::ManualClock;
 //! use hostrix_events::{EventBus, Filter};
 //!
@@ -29,7 +29,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use tokio::sync::broadcast;
 
 /// Which events a subscriber wants.

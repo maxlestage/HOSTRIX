@@ -11,7 +11,7 @@
 //! # async fn main() {
 //! use std::sync::Arc;
 //! use std::time::Duration;
-//! use hostrix_core::prelude::*;
+//! use hostrix_contracts::prelude::*;
 //! use hostrix_core::clock::ManualClock;
 //! use hostrix_scheduler::{Job, Scheduler};
 //!
@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use croner::Cron;
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 
 use crate::*;
 
@@ -44,22 +44,6 @@ fn projects_are_written_and_removed() {
         }
     }
     assert!(!path.exists());
-}
-
-#[tokio::test]
-async fn fake_source_checks_out_registered_projects() {
-    let project = Project::rust_app();
-    let source = FakeSource::default();
-    source.add("acme/shop", project.path());
-    let co = source.checkout("acme/shop", "main").await.unwrap();
-    assert_eq!(co.branch.as_deref(), Some("main"));
-    assert_eq!(co.commit.len(), 40);
-    let sha = "a".repeat(40);
-    assert_eq!(
-        source.checkout("acme/shop", &sha).await.unwrap().commit,
-        sha
-    );
-    assert!(source.checkout("acme/none", "main").await.is_err());
 }
 
 #[tokio::test]

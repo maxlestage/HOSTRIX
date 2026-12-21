@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
 /// Where cgroups v2 are mounted.
 pub const CGROUP_MOUNT: &str = "/sys/fs/cgroup";

@@ -1745,7 +1745,7 @@ mod repositories {
 
 #[tokio::test]
 async fn the_mode_of_an_application_is_explained() {
-    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
     use hostrix_database::stores::NewApp;
 
     let dir = tempfile::tempdir().unwrap();
@@ -1842,7 +1842,7 @@ async fn the_mode_of_an_application_is_explained() {
 
 #[tokio::test]
 async fn switching_the_mode_asks_for_a_redeployment() {
-    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
     use hostrix_database::stores::NewApp;
     use hostrix_events::Filter;
 
@@ -1956,7 +1956,7 @@ async fn switching_the_mode_asks_for_a_redeployment() {
 
 #[tokio::test]
 async fn the_releases_of_an_application_are_listed() {
-    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
     use hostrix_database::stores::NewApp;
 
     let dir = tempfile::tempdir().unwrap();
@@ -2029,7 +2029,7 @@ async fn the_releases_of_an_application_are_listed() {
 
 #[tokio::test]
 async fn a_rollback_is_asked_for_in_one_action() {
-    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
     use hostrix_database::stores::NewApp;
     use hostrix_events::Filter;
 
@@ -2364,7 +2364,7 @@ async fn domains_are_added_verified_and_removed() {
 
 #[tokio::test]
 async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
-    use hostrix_core::model::{Artifact, ExecutionMode};
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
     use hostrix_database::stores::NewApp;
 
     let dir = tempfile::tempdir().unwrap();

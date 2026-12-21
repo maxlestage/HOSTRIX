@@ -4,7 +4,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
 /// An address as the firewall sees it: an IPv4 address written in IPv6
 /// (`::ffff:203.0.113.7`, as a dual-stack server logs it) is the IPv4

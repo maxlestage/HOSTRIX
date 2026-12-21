@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX git: fetch a branch or a commit (gix, pure Rust) and write its tree"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 gix = { workspace = true }
 tokio = { workspace = true }

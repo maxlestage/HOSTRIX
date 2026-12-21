@@ -1,19 +1,16 @@
 //! # HOSTRIX Core
 //!
-//! What every HOSTRIX crate shares: the error type ([`HostrixError`], with
-//! [`ErrorKind`] and context), typed identifiers ([`id`]), the injected clock
-//! ([`clock`]), the data exchanged between the
-//! layers ([`model`]) and the interfaces between them ([`ports`]). Import it all with
-//! `use hostrix_core::prelude::*;`.
+//! The fundamentals every HOSTRIX crate shares: the error type
+//! ([`HostrixError`], with [`ErrorKind`] and context), typed identifiers
+//! ([`id`]), the injected clock ([`clock`]) and secrets kept out of logs
+//! ([`secret`]). What the domains exchange (model, events, interfaces) is in
+//! `hostrix-contracts`. Import it all with `use hostrix_core::prelude::*;`.
 
 pub mod clock;
 #[cfg(feature = "db")]
 mod db;
 pub mod error;
-pub mod events;
 pub mod id;
-pub mod model;
-pub mod ports;
 pub mod prelude;
 pub mod secret;
 

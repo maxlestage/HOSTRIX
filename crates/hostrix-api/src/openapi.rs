@@ -515,7 +515,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "id": id("evt"),
                 "at": date(),
                 "app": nullable("string"),
-                "type": { "type": "string", "enum": hostrix_core::prelude::EventKind::NAMES.iter().copied().chain(["missed"]).collect::<Vec<_>>() }
+                "type": { "type": "string", "enum": hostrix_contracts::prelude::EventKind::NAMES.iter().copied().chain(["missed"]).collect::<Vec<_>>() }
             }
         }),
     )

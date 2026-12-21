@@ -21,9 +21,9 @@
 
 use std::sync::Arc;
 
-use hostrix_core::events::{Event, EventKind};
+use hostrix_contracts::events::{Event, EventKind};
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::id::AppId;
-use hostrix_core::prelude::HostrixResult;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::RunStatus;
 use hostrix_deploy::Deployer;
@@ -166,7 +166,7 @@ pub async fn recover(deployer: &Deployer) -> HostrixResult<Report> {
                     deployer.clock.as_ref(),
                     Some(app.id),
                     EventKind::Alert {
-                        severity: hostrix_core::events::Severity::Critical,
+                        severity: hostrix_contracts::events::Severity::Critical,
                         message: format!(
                             "{} did not start again after the restart: {error}",
                             app.name

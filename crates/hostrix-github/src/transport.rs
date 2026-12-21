@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde_json::Value;
 
 /// The address of the GitHub API.

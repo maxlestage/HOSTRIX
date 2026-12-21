@@ -14,8 +14,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 

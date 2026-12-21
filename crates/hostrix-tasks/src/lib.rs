@@ -10,7 +10,7 @@
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() {
 //! use std::sync::Arc;
-//! use hostrix_core::prelude::*;
+//! use hostrix_contracts::prelude::*;
 //! use hostrix_tasks::*;
 //!
 //! struct Hello;
@@ -40,7 +40,7 @@ pub use store::{MemoryTaskStore, TaskStore};
 
 use std::time::Duration;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// How urgent a task is: the most urgent runs first, then the oldest.

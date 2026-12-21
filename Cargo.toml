@@ -28,6 +28,7 @@ hostrix-buildpacks = { path = "crates/hostrix-buildpacks" }
 hostrix-config = { path = "crates/hostrix-config" }
 hostrix-container = { path = "crates/hostrix-container" }
 hostrix-core = { path = "crates/hostrix-core" }
+hostrix-contracts = { path = "crates/hostrix-contracts" }
 hostrix-dashboard = { path = "crates/hostrix-dashboard" }
 hostrix-database = { path = "crates/hostrix-database" }
 hostrix-dependency = { path = "crates/hostrix-dependency" }

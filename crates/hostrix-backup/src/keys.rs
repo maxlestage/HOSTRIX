@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 const MAGIC: &[u8; 8] = b"HXKEYS1\n";

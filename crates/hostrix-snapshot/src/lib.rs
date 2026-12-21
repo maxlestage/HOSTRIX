@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, SnapshotId};
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::Database;
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};

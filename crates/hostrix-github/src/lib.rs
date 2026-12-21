@@ -10,9 +10,9 @@
 //! ([`HttpTransport`]), a fake GitHub in the tests.
 //!
 //! ```no_run
-//! # async fn demo() -> hostrix_core::prelude::HostrixResult<()> {
+//! # async fn demo() -> hostrix_contracts::prelude::HostrixResult<()> {
 //! use std::sync::Arc;
-//! use hostrix_core::prelude::*;
+//! use hostrix_contracts::prelude::*;
 //! use hostrix_github::{AppKey, GitHubApp};
 //!
 //! let key = AppKey::from_file("/etc/hostrix/github.pem".as_ref())?;
@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

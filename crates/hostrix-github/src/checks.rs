@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde_json::{Value, json};
 
 use crate::{GitHubApp, Method, api_error};

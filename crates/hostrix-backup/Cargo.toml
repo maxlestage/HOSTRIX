@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX backups: snapshots packed, encrypted by chunks, sent to a folder or a Cloudflare R2 (S3) bucket on a schedule, kept by number, fetched back"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-snapshot = { workspace = true }

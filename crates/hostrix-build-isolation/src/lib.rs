@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hostrix_build::{Confiner, Isolation};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::BuildId;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 /// The default root of the cgroups of HOSTRIX.

@@ -7,11 +7,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
+use hostrix_contracts::ports::Proxy as _;
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink, Severity};
 use hostrix_core::id::AppId;
-use hostrix_core::ports::Proxy as _;
-use hostrix_core::prelude::HostrixResult;
 use hostrix_database::models::{Domain, TlsStatus};
 use hostrix_database::stores::Stores;
 use hostrix_events::{EventBus, Filter};
@@ -209,8 +209,8 @@ impl Certifier {
 
 #[cfg(test)]
 mod tests {
+    use hostrix_contracts::model::Route;
     use hostrix_core::clock::SystemClock;
-    use hostrix_core::model::Route;
     use hostrix_database::stores::NewApp;
     use hostrix_database::{Database, DatabaseOptions, migrations};
     use hostrix_ssl::{CertificateStore, Issuer, LocalIssuer};

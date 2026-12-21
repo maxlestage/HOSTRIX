@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX domains: custom domains verified by DNS, automatic sub-domains under a base domain"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 async-trait = { workspace = true }

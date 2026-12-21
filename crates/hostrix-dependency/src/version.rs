@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
-use hostrix_core::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 /// A version: `22.11.0`, `3.12`, `1.90.0-beta.1`.

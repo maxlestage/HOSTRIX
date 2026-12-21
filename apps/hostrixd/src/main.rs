@@ -24,7 +24,7 @@ mod certify;
 use clap::Parser;
 use hostrix_api::ApiState;
 use hostrix_config::{HostrixConfig, LogFormat};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, AuditHead, NewEntry};
 use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
@@ -415,7 +415,7 @@ fn deployer(
         instances.clone(),
         events.clone(),
         Arc::clone(&clock),
-        Arc::new(hostrix_core::ports::NullLogs),
+        Arc::new(hostrix_contracts::ports::NullLogs),
         hostrix_supervisor::Policy::default(),
     );
     Ok(hostrix_deploy::Deployer {
@@ -805,7 +805,7 @@ fn alerter(config: &HostrixConfig) -> HostrixResult<hostrix_alerts::Alerter> {
     use hostrix_alerts::{
         Channel, EmailChannel, Rule, SmtpSecurity, WebhookChannel, WebhookFormat,
     };
-    use hostrix_core::events::Severity;
+    use hostrix_contracts::events::Severity;
     let a = &config.alerts;
     let smtp = a.smtp.as_ref().map(|s| hostrix_alerts::Smtp {
         host: s.host.clone(),
@@ -1038,7 +1038,7 @@ async fn watch_storage(
     clock: SharedClock,
     mut stop: watch::Receiver<bool>,
 ) {
-    use hostrix_core::events::{Event, EventKind, Severity};
+    use hostrix_contracts::events::{Event, EventKind, Severity};
     let mut deleted = events.subscribe(hostrix_events::Filter::all().kind("app_deleted"));
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     enum Next {

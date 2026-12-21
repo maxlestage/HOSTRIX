@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX runtime: the common layer starting, stopping and following instances, native or container"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

@@ -20,11 +20,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
+use hostrix_contracts::model::InstanceState;
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink, Severity};
 use hostrix_core::id::AppId;
-use hostrix_core::model::InstanceState;
-use hostrix_core::prelude::HostrixResult;
 use hostrix_database::models::TlsStatus;
 use hostrix_database::stores::Stores;
 use hostrix_runtime::Instances;

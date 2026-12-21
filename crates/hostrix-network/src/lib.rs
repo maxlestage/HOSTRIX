@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 

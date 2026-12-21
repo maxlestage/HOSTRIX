@@ -26,11 +26,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hostrix_contracts::events::{Event, EventKind, EventSink};
+use hostrix_contracts::model::{InstanceSpec, InstanceState};
+use hostrix_contracts::ports::LogSink;
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink};
 use hostrix_core::id::{AppId, InstanceId};
-use hostrix_core::model::{InstanceSpec, InstanceState};
-use hostrix_core::ports::LogSink;
 use hostrix_runtime::Instances;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;

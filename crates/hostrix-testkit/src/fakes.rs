@@ -1,11 +1,10 @@
 //! Fake layers: they implement the interfaces of the Core without touching the system.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -52,40 +51,6 @@ impl RecordedEvents {
 impl EventSink for RecordedEvents {
     fn publish(&self, event: Event) {
         lock(&self.0).push(event);
-    }
-}
-
-/// A [`SourceFetcher`] serving directories registered by repository name.
-#[derive(Debug, Clone, Default)]
-pub struct FakeSource(Arc<Mutex<HashMap<String, PathBuf>>>);
-
-impl FakeSource {
-    /// Serves `path` as `repository` (`owner/name`).
-    pub fn add(&self, repository: &str, path: impl Into<PathBuf>) -> &Self {
-        lock(&self.0).insert(repository.to_string(), path.into());
-        self
-    }
-}
-
-#[async_trait]
-impl SourceFetcher for FakeSource {
-    async fn checkout(&self, repository: &str, reference: &str) -> HostrixResult<Checkout> {
-        let path = lock(&self.0)
-            .get(repository)
-            .cloned()
-            .ok_or_else(|| HostrixError::not_found("repository", repository))?;
-        let looks_like_commit =
-            reference.len() == 40 && reference.chars().all(|c| c.is_ascii_hexdigit());
-        Ok(Checkout {
-            path,
-            repository: repository.to_string(),
-            commit: if looks_like_commit {
-                reference.to_string()
-            } else {
-                "0123456789abcdef0123456789abcdef01234567".into()
-            },
-            branch: (!looks_like_commit).then(|| reference.to_string()),
-        })
     }
 }
 

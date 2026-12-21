@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 pub use memoire_orm;
 pub mod audit;
 pub mod migrations;

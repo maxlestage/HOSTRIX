@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX permissions: what each role may do, checked on every route"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 serde = { workspace = true }

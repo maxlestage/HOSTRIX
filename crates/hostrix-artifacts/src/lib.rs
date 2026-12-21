@@ -18,10 +18,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hostrix_contracts::model::ExecutionMode;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::{Clock, Timestamp};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::model::ExecutionMode;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

@@ -23,7 +23,7 @@
 //! - `DELETE /v1/apps/:id?confirm=<name>`: deletes it (admins and owners). The
 //!   name must be repeated, so that a wrong id deletes nothing.
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::{App as AppModel, Domain, Environment, TlsStatus};
 use hostrix_database::stores::NewApp;

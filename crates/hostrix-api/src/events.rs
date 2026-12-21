@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_events::Filter;
 use hostrix_permissions::{Permission, check};
 use paquets::vitesse::ws::{Message, Upgrade, WebSocket};

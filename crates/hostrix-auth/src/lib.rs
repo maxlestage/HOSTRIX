@@ -24,7 +24,7 @@
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> hostrix_core::HostrixResult<()> {
 //! # use std::sync::Arc;
-//! # use hostrix_core::prelude::*;
+//! # use hostrix_contracts::prelude::*;
 //! # use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
 //! # let dir = tempfile::tempdir()?;
 //! # let db = Database::open(DatabaseOptions::new(dir.path().join("db"), dir.path().join("key")))?;
@@ -49,7 +49,7 @@ use std::time::Duration;
 use argon2::Argon2;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use chrono::{DateTime, Utc};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::{ApiToken, Role, Session, User};
 use hostrix_database::stores::Stores;

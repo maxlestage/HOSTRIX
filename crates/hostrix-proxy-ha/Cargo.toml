@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX proxy that keeps serving while it changes: hot reload of its configuration, process replaced on a shared port"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-proxy = { workspace = true }

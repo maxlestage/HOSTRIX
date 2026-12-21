@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX GitHub: the GitHub App (JWT, installation tokens) and the API client"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-events = { workspace = true }
 async-trait = { workspace = true }

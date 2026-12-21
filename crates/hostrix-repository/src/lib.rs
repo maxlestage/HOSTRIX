@@ -24,10 +24,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hostrix_contracts::model::Checkout;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::ErrorKind;
 use hostrix_core::clock::{Clock, Timestamp};
-use hostrix_core::model::Checkout;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_core::secret::Secret;
 use hostrix_git::{FetchRequest, Git};
 use hostrix_github::GitHubApp;

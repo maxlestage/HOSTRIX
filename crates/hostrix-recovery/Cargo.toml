@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX recovery: after a restart, fails what was cut short, removes leftover containers and starts every current release again"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-container = { workspace = true }
 hostrix-database = { workspace = true }

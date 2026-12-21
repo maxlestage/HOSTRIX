@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX testkit: temporary projects, a manual clock and fake layers (source, runtime, proxy, health) for the tests"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 tempfile = { workspace = true }

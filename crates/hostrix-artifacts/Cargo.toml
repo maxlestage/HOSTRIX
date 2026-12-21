@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX artifacts: versioned per application, SHA-256 verified before deploying, cleaned up"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -2724,6 +2724,7 @@ dependencies = [
  "clap",
  "flate2",
  "hostrix-config",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-firewall",
  "reqwest",
@@ -2744,6 +2745,7 @@ dependencies = [
  "bytes",
  "chrono",
  "hmac",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-events",
@@ -2770,6 +2772,7 @@ dependencies = [
  "futures-util",
  "hostrix-alerts",
  "hostrix-auth",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-domains",
@@ -2798,6 +2801,7 @@ dependencies = [
 name = "hostrix-artifacts"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
@@ -2815,6 +2819,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "hmac",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "serde_json",
@@ -2837,6 +2842,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "hmac",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-events",
@@ -2862,6 +2868,7 @@ name = "hostrix-build"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "tempfile",
@@ -2874,6 +2881,7 @@ version = "0.1.0"
 dependencies = [
  "command-fds",
  "hostrix-build",
+ "hostrix-contracts",
  "hostrix-core",
  "libc",
  "seccompiler",
@@ -2890,6 +2898,7 @@ dependencies = [
  "flate2",
  "hostrix-artifacts",
  "hostrix-build",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-dependency",
  "hostrix-manifest",
@@ -2904,6 +2913,7 @@ dependencies = [
 name = "hostrix-config"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "tempfile",
@@ -2917,6 +2927,7 @@ dependencies = [
  "async-trait",
  "bollard",
  "futures-util",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-dependency",
  "hostrix-manifest",
@@ -2930,10 +2941,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "hostrix-core"
+name = "hostrix-contracts"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-core",
+ "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "hostrix-core"
+version = "0.1.0"
+dependencies = [
  "chrono",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
  "serde",
@@ -2961,6 +2983,7 @@ name = "hostrix-database"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hostrix-contracts",
  "hostrix-core",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
  "nuage",
@@ -2978,6 +3001,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "flate2",
+ "hostrix-contracts",
  "hostrix-core",
  "reqwest",
  "serde",
@@ -3000,6 +3024,7 @@ dependencies = [
  "hostrix-build",
  "hostrix-buildpacks",
  "hostrix-container",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-dependency",
@@ -3031,6 +3056,7 @@ dependencies = [
 name = "hostrix-detector"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
@@ -3043,6 +3069,7 @@ name = "hostrix-domains"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "serde",
@@ -3055,6 +3082,7 @@ dependencies = [
 name = "hostrix-events"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "tokio",
 ]
@@ -3065,6 +3093,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
@@ -3096,6 +3125,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "gix",
+ "hostrix-contracts",
  "hostrix-core",
  "paquets",
  "reqwest",
@@ -3114,6 +3144,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-events",
  "reqwest",
@@ -3130,6 +3161,7 @@ name = "hostrix-health"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-manifest",
  "hostrix-runtime",
@@ -3144,6 +3176,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "flate2",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-events",
  "hostrix-runtime",
@@ -3158,6 +3191,7 @@ dependencies = [
 name = "hostrix-manifest"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-detector",
  "serde",
@@ -3171,6 +3205,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "hostrix-container",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-events",
  "hostrix-native",
@@ -3188,6 +3223,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "hostrix-backup",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-events",
@@ -3207,6 +3243,7 @@ name = "hostrix-native"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-process",
  "hostrix-runtime",
@@ -3218,6 +3255,7 @@ dependencies = [
 name = "hostrix-network"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "serde_json",
  "tempfile",
@@ -3229,6 +3267,7 @@ dependencies = [
 name = "hostrix-permissions"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "serde",
@@ -3238,6 +3277,7 @@ dependencies = [
 name = "hostrix-process"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "tokio",
@@ -3252,6 +3292,7 @@ dependencies = [
  "bytes",
  "flate2",
  "futures-util",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-ssl",
  "http",
@@ -3272,6 +3313,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "hostrix-config",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-proxy",
  "hostrix-ssl",
@@ -3291,6 +3333,7 @@ dependencies = [
  "hostrix-artifacts",
  "hostrix-buildpacks",
  "hostrix-container",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-dependency",
@@ -3312,6 +3355,7 @@ dependencies = [
 name = "hostrix-release"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-detector",
@@ -3329,6 +3373,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-git",
  "hostrix-github",
@@ -3343,6 +3388,7 @@ dependencies = [
 name = "hostrix-rollback"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-manifest",
@@ -3358,6 +3404,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "tokio",
@@ -3370,6 +3417,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "croner",
+ "hostrix-contracts",
  "hostrix-core",
  "tokio",
  "tracing",
@@ -3379,6 +3427,7 @@ dependencies = [
 name = "hostrix-sdk"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
 ]
 
@@ -3389,6 +3438,7 @@ dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
  "getrandom 0.4.4",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "serde",
@@ -3407,6 +3457,7 @@ dependencies = [
  "chrono",
  "flate2",
  "hostrix-container",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-storage",
@@ -3425,6 +3476,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "hostrix-contracts",
  "hostrix-core",
  "instant-acme",
  "rcgen",
@@ -3442,6 +3494,7 @@ dependencies = [
 name = "hostrix-storage"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "tempfile",
@@ -3452,6 +3505,7 @@ dependencies = [
 name = "hostrix-supervisor"
 version = "0.1.0"
 dependencies = [
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-events",
  "hostrix-native",
@@ -3467,6 +3521,7 @@ name = "hostrix-tasks"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
@@ -3479,6 +3534,7 @@ name = "hostrix-testkit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hostrix-contracts",
  "hostrix-core",
  "tempfile",
  "tokio",
@@ -3489,6 +3545,7 @@ name = "hostrix-webhooks"
 version = "0.1.0"
 dependencies = [
  "hmac",
+ "hostrix-contracts",
  "hostrix-core",
  "serde",
  "serde_json",
@@ -3513,6 +3570,7 @@ dependencies = [
  "hostrix-buildpacks",
  "hostrix-config",
  "hostrix-container",
+ "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-dependency",

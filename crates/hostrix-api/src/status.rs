@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_monitor::Report;
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};

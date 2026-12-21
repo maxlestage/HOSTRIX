@@ -21,6 +21,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- `hostrix-contracts`: the model, the events and the interfaces between the
+  layers leave `hostrix-core`, which keeps the errors, the identifiers, the
+  clock and the secrets; two unused interfaces removed.
 - The architecture checked on every run: no crate uses a layer below its
   own, and no dependency, tests included, forms a cycle.
 - HOSTRIX is private: a proprietary license (`LICENSE`), all rights reserved.

@@ -29,10 +29,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_build::{CommandStep, Pipeline, Step, StepContext, StepOutcome};
+use hostrix_contracts::model::Stack;
+use hostrix_contracts::ports::LogSink;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
-use hostrix_core::model::Stack;
-use hostrix_core::ports::LogSink;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_dependency::{DependencyCache, Ecosystem, Installer, RuntimeRequest};
 use hostrix_manifest::Plan;
 

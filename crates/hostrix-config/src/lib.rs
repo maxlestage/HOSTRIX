@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// The prefix of the environment variables read.

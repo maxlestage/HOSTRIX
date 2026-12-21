@@ -5,7 +5,7 @@
 //! - `PATCH /v1/users/:id` `{name?, role?, disabled?}`: changes a user.
 //! - `GET /v1/audit?limit=&before=&app=&action=`: the audit log, newest first.
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, AuditEntry, AuditQuery, NewEntry};
 use hostrix_database::models::Role;
 use hostrix_permissions::{Permission, check_user_change};

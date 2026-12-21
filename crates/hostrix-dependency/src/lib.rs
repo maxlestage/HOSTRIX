@@ -36,8 +36,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-use hostrix_core::model::Stack;
-use hostrix_core::prelude::HostrixResult;
+use hostrix_contracts::model::Stack;
+use hostrix_contracts::prelude::HostrixResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -478,7 +478,7 @@ pub fn requests(dir: &Path, stack: Stack) -> HostrixResult<Vec<RuntimeRequest>> 
         };
         let requirement = text
             .parse()
-            .map_err(|e: hostrix_core::prelude::HostrixError| {
+            .map_err(|e: hostrix_contracts::prelude::HostrixError| {
                 e.context(format!("the {runtime} version in {source}"))
             })?;
         found.push(RuntimeRequest {

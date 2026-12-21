@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX manifest: the hostrix.toml of an application, read from its repository and checked"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-detector = { workspace = true }
 serde = { workspace = true }

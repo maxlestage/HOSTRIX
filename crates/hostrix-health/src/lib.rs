@@ -23,10 +23,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use hostrix_contracts::model::{HealthCheck, HealthReport};
+use hostrix_contracts::ports::HealthChecker;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
-use hostrix_core::model::{HealthCheck, HealthReport};
-use hostrix_core::ports::HealthChecker;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_manifest::plan::HealthPlan;
 use hostrix_runtime::{Instances, is_alive};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -279,8 +279,8 @@ pub fn watch(
             match instances.get(instance) {
                 Ok(current)
                     if is_alive(current.status.state)
-                        && current.status.state != hostrix_core::model::InstanceState::Stopping => {
-                }
+                        && current.status.state
+                            != hostrix_contracts::model::InstanceState::Stopping => {}
                 _ => return,
             }
             let report = probe(&policy.check, port, policy.timeout, &context).await;

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hostrix_config::{HostrixConfig, ProxySettings};
-use hostrix_core::prelude::HostrixResult;
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_proxy::{HttpProxy, Limits};
 use hostrix_ssl::Certificates;
 

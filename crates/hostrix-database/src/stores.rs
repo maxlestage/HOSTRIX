@@ -5,7 +5,7 @@
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> hostrix_core::HostrixResult<()> {
 //! use std::sync::Arc;
-//! use hostrix_core::prelude::*;
+//! use hostrix_contracts::prelude::*;
 //! use hostrix_database::{Database, DatabaseOptions, migrations, stores::{NewApp, Stores}};
 //!
 //! let dir = tempfile::tempdir()?;
@@ -21,7 +21,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 use nuage::Embedded;
 

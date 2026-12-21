@@ -1,6 +1,6 @@
 //! The repositories the App can reach: those of each installation.
 
-use hostrix_core::prelude::*;
+use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{GitHubApp, Method, api_error, decode};

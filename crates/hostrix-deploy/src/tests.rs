@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_api::{ApiState, app as api};
+use hostrix_contracts::events::EventKind;
+use hostrix_contracts::model::InstanceState;
 use hostrix_core::clock::SystemClock;
-use hostrix_core::events::EventKind;
 use hostrix_core::id::AppId;
-use hostrix_core::model::InstanceState;
 use hostrix_core::secret::Secret;
 use hostrix_database::stores::NewApp;
 use hostrix_database::{Database, DatabaseOptions, migrations};
@@ -374,7 +374,7 @@ async fn a_push_becomes_a_running_application() {
 
 mod modes {
     use hostrix_container::{ContainerRuntime, MemoryEngine};
-    use hostrix_core::model::ExecutionMode;
+    use hostrix_contracts::model::ExecutionMode;
     use hostrix_dependency::choice::{Engine, FixedProbe};
     use hostrix_dependency::{Capabilities, Runtime, Version};
 
@@ -527,7 +527,7 @@ mod modes {
         let containers = ContainerRuntime::new(engine.clone(), Arc::clone(&clock));
         let instances = Instances::new(
             hostrix_runtime::MemoryRuntime::new(),
-            Arc::new(hostrix_core::events::NoEvents),
+            Arc::new(hostrix_contracts::events::NoEvents),
             Arc::clone(&clock),
         )
         .with_containers(Arc::new(containers));
@@ -541,7 +541,7 @@ mod modes {
             artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
             instances,
             ports: Ports::with_probe(port..=port, |_| true).unwrap(),
-            events: Arc::new(hostrix_core::events::NoEvents),
+            events: Arc::new(hostrix_contracts::events::NoEvents),
             clock,
             default_grace: Duration::from_secs(5),
             probe: Arc::new(FixedProbe(server(true, true))),
@@ -779,28 +779,28 @@ mod modes {
 
 /// Remembers the routes it is given.
 #[derive(Debug, Default)]
-struct Routes(std::sync::Mutex<Vec<hostrix_core::model::Route>>);
+struct Routes(std::sync::Mutex<Vec<hostrix_contracts::model::Route>>);
 
 #[async_trait::async_trait]
-impl hostrix_core::ports::Proxy for Routes {
+impl hostrix_contracts::ports::Proxy for Routes {
     async fn set_route(
         &self,
-        route: hostrix_core::model::Route,
-    ) -> hostrix_core::prelude::HostrixResult<()> {
+        route: hostrix_contracts::model::Route,
+    ) -> hostrix_contracts::prelude::HostrixResult<()> {
         let mut routes = self.0.lock().unwrap();
         routes.retain(|r| r.domain != route.domain);
         routes.push(route);
         Ok(())
     }
 
-    async fn remove_route(&self, domain: &str) -> hostrix_core::prelude::HostrixResult<()> {
+    async fn remove_route(&self, domain: &str) -> hostrix_contracts::prelude::HostrixResult<()> {
         self.0.lock().unwrap().retain(|r| r.domain != domain);
         Ok(())
     }
 
     async fn routes(
         &self,
-    ) -> hostrix_core::prelude::HostrixResult<Vec<hostrix_core::model::Route>> {
+    ) -> hostrix_contracts::prelude::HostrixResult<Vec<hostrix_contracts::model::Route>> {
         Ok(self.0.lock().unwrap().clone())
     }
 }
@@ -920,22 +920,22 @@ struct Forwarder {
 }
 
 #[async_trait::async_trait]
-impl hostrix_core::ports::Proxy for Forwarder {
+impl hostrix_contracts::ports::Proxy for Forwarder {
     async fn set_route(
         &self,
-        route: hostrix_core::model::Route,
-    ) -> hostrix_core::prelude::HostrixResult<()> {
+        route: hostrix_contracts::model::Route,
+    ) -> hostrix_contracts::prelude::HostrixResult<()> {
         *self.upstreams.write().unwrap() = route.upstreams;
         Ok(())
     }
 
-    async fn remove_route(&self, _domain: &str) -> hostrix_core::prelude::HostrixResult<()> {
+    async fn remove_route(&self, _domain: &str) -> hostrix_contracts::prelude::HostrixResult<()> {
         Ok(())
     }
 
     async fn routes(
         &self,
-    ) -> hostrix_core::prelude::HostrixResult<Vec<hostrix_core::model::Route>> {
+    ) -> hostrix_contracts::prelude::HostrixResult<Vec<hostrix_contracts::model::Route>> {
         Ok(Vec::new())
     }
 }
@@ -1310,7 +1310,7 @@ async fn a_live_instance_that_dies_is_started_again() {
         world.instances.clone(),
         world.bus.clone(),
         Arc::new(SystemClock),
-        Arc::new(hostrix_core::ports::NullLogs),
+        Arc::new(hostrix_contracts::ports::NullLogs),
         hostrix_supervisor::Policy {
             initial_delay: Duration::from_millis(50),
             check_every: Duration::from_millis(20),
@@ -1402,7 +1402,7 @@ async fn a_release_that_crashes_in_a_loop_gives_way_to_the_last_healthy_one() {
             d.instances.clone(),
             Arc::clone(&d.events),
             Arc::new(SystemClock),
-            Arc::new(hostrix_core::ports::NullLogs),
+            Arc::new(hostrix_contracts::ports::NullLogs),
             hostrix_supervisor::Policy {
                 initial_delay: Duration::from_millis(20),
                 max_delay: Duration::from_millis(40),

@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX processes: signals to processes and groups, graceful stops, ports handed out automatically"
 
 [dependencies]
+hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }

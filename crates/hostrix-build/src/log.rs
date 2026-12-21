@@ -13,11 +13,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use hostrix_contracts::events::{Event, EventKind, EventSink};
+use hostrix_contracts::ports::LogSink;
+use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::Clock;
-use hostrix_core::events::{Event, EventKind, EventSink};
 use hostrix_core::id::{AppId, BuildId};
-use hostrix_core::ports::LogSink;
-use hostrix_core::prelude::HostrixResult;
 
 /// The longest line kept, in bytes.
 pub const MAX_LINE: usize = 8 * 1024;

@@ -18,8 +18,8 @@
 
 use std::collections::HashSet;
 
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::EnvironmentId;
-use hostrix_core::prelude::{HostrixError, HostrixResult};
 use hostrix_database::models::{Release, RunStatus};
 use hostrix_database::stores::Stores;
 use hostrix_release::ReleaseConfig;

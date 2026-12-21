@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clock::Timestamp;
-use crate::id::{AppId, BuildId, InstanceId, ReleaseId};
+use hostrix_core::clock::Timestamp;
+use hostrix_core::id::{AppId, BuildId, InstanceId, ReleaseId};
 
 /// The technology of a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
