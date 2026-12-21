@@ -692,6 +692,46 @@ impl BuildStore<'_> {
             .map_err(db_error)
     }
 
+    /// Records what `build` was made from.
+    pub async fn fingerprint(&self, build: &Build, fingerprint: &str) -> HostrixResult<()> {
+        let mut record = BuildFingerprint {
+            id: 0,
+            build: build.id,
+            app: build.app,
+            fingerprint: fingerprint.to_owned(),
+            created_at: self.0.now(),
+        };
+        match record.insert(self.0.db()).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.is_unique_violation() => Ok(()),
+            Err(e) => Err(db_error(e)),
+        }
+    }
+
+    /// The builds of `app` that succeeded from `fingerprint`, the newest
+    /// first.
+    pub async fn made_from(&self, app: AppId, fingerprint: &str) -> HostrixResult<Vec<Build>> {
+        let records = BuildFingerprint::query()
+            .filter(BuildFingerprint::APP.eq(app))
+            .filter(BuildFingerprint::FINGERPRINT.eq(fingerprint))
+            .order_by(BuildFingerprint::CREATED_AT.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let mut builds = Vec::new();
+        for record in records {
+            let build = match self.get(record.build).await {
+                Ok(build) => build,
+                Err(HostrixError::NotFound { .. }) => continue,
+                Err(e) => return Err(e),
+            };
+            if build.status == RunStatus::Succeeded && build.artifact.is_some() {
+                builds.push(build);
+            }
+        }
+        Ok(builds)
+    }
+
     /// The last successful build of a commit, to reuse it.
     pub async fn succeeded_for(&self, app: AppId, commit: &str) -> HostrixResult<Option<Build>> {
         let commit = normalize_commit(commit)?;

@@ -105,6 +105,7 @@ impl Server {
             network: None,
             room: None,
             min_free_disk_mib: 0,
+            caches: Default::default(),
         };
         (deployer, bus, instances)
     }

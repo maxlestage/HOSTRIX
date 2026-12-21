@@ -650,3 +650,53 @@ async fn proposals_and_decisions_are_kept_per_application() {
     assert!(needs.decisions(app.id).await.unwrap().is_empty());
     assert_eq!(needs.decisions(other.id).await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_build_is_found_again_by_what_it_was_made_from() {
+    let (_dir, clock, s) = stores().await;
+    let app = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let other = s.apps().create(NewApp::new("blog")).await.unwrap();
+    let builds = s.builds();
+    let fingerprint = "f".repeat(64);
+
+    // Succeeded, then a newer one succeeded, then one that failed.
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let build = builds.create(app.id, COMMIT).await.unwrap();
+        builds.start(build.id).await.unwrap();
+        builds
+            .finish(build.id, Ok(&artifact(build.id)))
+            .await
+            .unwrap();
+        builds.fingerprint(&build, &fingerprint).await.unwrap();
+        // Recorded twice: once is kept.
+        builds.fingerprint(&build, &fingerprint).await.unwrap();
+        made.push(build.id);
+        clock.advance(std::time::Duration::from_secs(1));
+    }
+    let failed = builds.create(app.id, COMMIT).await.unwrap();
+    builds.start(failed.id).await.unwrap();
+    builds.finish(failed.id, Err("broken")).await.unwrap();
+    builds.fingerprint(&failed, &fingerprint).await.unwrap();
+
+    let found: Vec<BuildId> = builds
+        .made_from(app.id, &fingerprint)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(
+        found,
+        [made[1], made[0]],
+        "the newest first, failures left out"
+    );
+    assert!(builds.made_from(app.id, "other").await.unwrap().is_empty());
+    assert!(
+        builds
+            .made_from(other.id, &fingerprint)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

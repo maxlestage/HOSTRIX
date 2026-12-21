@@ -17,6 +17,10 @@
    - **comprueba** que el servidor puede acogerla: el disco libre (`deployments.min_free_disk_mib`), la memoria de las nuevas instancias (`run.memory_mib` × `run.instances`, 128 MiB cada una si no se indica), los puertos; si no, se detiene ahí y dice lo que falta;
    - la **construye**, aislada, dentro de los límites de `[builds]`, y ejecuta
      las pruebas si el manifiesto lo pide (un fallo detiene el despliegue);
+     como mucho `builds.max_parallel` construcciones a la vez, las demás
+     esperan. Los mismos archivos (el mismo árbol git) con los mismos ajustes
+     se construyen una sola vez: un nuevo despliegue, o una reversión,
+     reutiliza el artefacto, una vez comprobado;
    - **arranca** la nueva versión junto a la anterior, espera a que esté sana,
      **cambia** el tráfico, y después detiene la anterior: no se pierde ninguna
      petición;

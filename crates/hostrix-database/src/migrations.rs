@@ -27,8 +27,8 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, Build, Deployment, Domain, Environment, NeedDecision, ProposalRecord,
-    RecoveryCode, Release, SecretRecord, Session, User, WebhookDelivery,
+    ApiToken, App, Build, BuildFingerprint, Deployment, Domain, Environment, NeedDecision,
+    ProposalRecord, RecoveryCode, Release, SecretRecord, Session, User, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -151,6 +151,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(7, "proposals_and_need_decisions")
             .create_table::<ProposalRecord>()
             .create_table::<NeedDecision>(),
+        Change::expand(8, "build_fingerprints").create_table::<BuildFingerprint>(),
     ]
 }
 

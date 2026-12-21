@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Nothing done twice: the plan of a git tree is read once; a build made
+  from the same files with the same settings (plan, mode, runtimes, versions
+  of the secrets, HOSTRIX) is reused, its artifact checked first, instead of
+  built again; at most `builds.max_parallel` builds at once on the server.
 - What a project needs, proposed before it applies: the variables it expects
   (example files and the code of eight languages; required, secret), the data
   it keeps (SQLite, uploads, `VOLUME`s), the services it talks to and the

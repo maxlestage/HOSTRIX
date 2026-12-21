@@ -197,6 +197,22 @@ fn tracking_ref(branch: &str) -> String {
     format!("refs/remotes/origin/{branch}")
 }
 
+/// The id of the tree of `commit` in the repository at `repo_dir`: two
+/// commits with the same files have the same tree.
+pub fn tree_of(repo_dir: &Path, commit: &str) -> HostrixResult<String> {
+    check_commit(commit)?;
+    let repo = gix::open_opts(repo_dir, gix::open::Options::isolated())
+        .map_err(|e| failed("cannot open the repository", e))?;
+    let id = gix::ObjectId::from_hex(commit.as_bytes())
+        .map_err(|_| HostrixError::invalid(format!("{commit:?} is not a commit hash")))?;
+    let tree = repo
+        .find_commit(id)
+        .map_err(|_| HostrixError::not_found("commit", commit))?
+        .tree_id()
+        .map_err(|e| failed("cannot read the commit", e))?;
+    Ok(tree.to_string())
+}
+
 /// Fetches what `request` asks for into the bare repository at
 /// `repo_dir` (created when missing), and answers the commit to build.
 ///
@@ -458,12 +474,14 @@ impl Git {
             } else {
                 checkout(&repo_dir, &fetched.commit, &dest, &interrupt)?
             };
+            let tree = tree_of(&repo_dir, &fetched.commit)?;
             tracing::info!(%repository, commit = %fetched.commit, files, "checked out");
             HostrixResult::Ok(Checkout {
                 path: dest,
                 repository,
                 commit: fetched.commit,
                 branch: fetched.branch,
+                tree,
             })
         })
         .await

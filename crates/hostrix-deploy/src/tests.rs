@@ -144,6 +144,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         network: None,
         room: None,
         min_free_disk_mib: 0,
+        caches: Default::default(),
         drain: std::time::Duration::from_millis(200),
     };
     setup(&mut deployer, &instances);
@@ -570,6 +571,7 @@ mod modes {
             network: None,
             room: None,
             min_free_disk_mib: 0,
+            caches: Default::default(),
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -2108,6 +2110,111 @@ async fn what_the_project_needs_is_proposed_then_applies_once_decided() {
     assert!(
         frozen.contains("GREETING") && frozen.contains("bonjour"),
         "{frozen}"
+    );
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_same_files_with_the_same_settings_are_built_once() {
+    let mut world = world().await;
+    let step = |deployed: &Deployed, n: usize| deployed.steps[n - 1].clone();
+    let first_commit = world.origin.commits.last().unwrap().clone();
+    let first = world
+        .deployer
+        .deploy(world.app, &first_commit, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(step(&first, 7).status, StepStatus::Succeeded);
+    let first_build = world
+        .stores
+        .releases()
+        .get(first.release)
+        .await
+        .unwrap()
+        .build;
+
+    // Deployed again: reused, and said so.
+    let again = world
+        .deployer
+        .deploy(world.app, &first_commit, Trigger::Manual)
+        .await
+        .unwrap();
+    for n in [7, 8, 9] {
+        assert_eq!(step(&again, n).status, StepStatus::Skipped, "step {n}");
+    }
+    assert_eq!(
+        step(&again, 7).note.unwrap(),
+        format!(
+            "build {first_build} was made from the same files with the same settings: its \
+             artifact is reused"
+        )
+    );
+    assert_eq!(step(&again, 10).status, StepStatus::Succeeded);
+    let release = world.stores.releases().get(again.release).await.unwrap();
+    assert_eq!(release.build, first_build, "the release runs that artifact");
+    assert!(
+        get(live(&world)[0].port, "/built.txt")
+            .await
+            .contains("built from 1")
+    );
+
+    // Another commit with the same files (a change, then its revert): reused.
+    world.origin.commit("VERSION", "2");
+    let back = world.origin.commit("VERSION", "1");
+    let reverted = world
+        .deployer
+        .deploy(world.app, &back, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(step(&reverted, 7).status, StepStatus::Skipped);
+
+    // Other files: built.
+    let changed = world.origin.commit("VERSION", "3");
+    let built = world
+        .deployer
+        .deploy(world.app, &changed, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(step(&built, 7).status, StepStatus::Succeeded);
+    assert!(
+        get(live(&world)[0].port, "/built.txt")
+            .await
+            .contains("built from 3")
+    );
+
+    // An artifact gone (or altered) is not reused: built again.
+    let third_build = world
+        .stores
+        .releases()
+        .get(built.release)
+        .await
+        .unwrap()
+        .build;
+    let stored = world
+        .deployer
+        .artifacts
+        .get(world.app, third_build)
+        .await
+        .unwrap();
+    std::fs::write(
+        world.deployer.artifacts.files(&stored).join("built.txt"),
+        "tampered",
+    )
+    .unwrap();
+    let rebuilt = world
+        .deployer
+        .deploy(world.app, &changed, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(step(&rebuilt, 7).status, StepStatus::Succeeded);
+    assert!(
+        get(live(&world)[0].port, "/built.txt")
+            .await
+            .contains("built from 3")
     );
     world
         .instances

@@ -14,7 +14,10 @@
      Rythme, a static site or a Dockerfile), or reads `hostrix.toml`;
    - **checks** the server can take it: the free disk (`deployments.min_free_disk_mib`), the memory of the new instances (`run.memory_mib` × `run.instances`, 128 MiB each when not said), the ports; if not, it stops there and says what is missing;
    - **builds** it, isolated, within the limits of `[builds]`, and runs the
-     tests if the manifest asks for it (a failure stops the deployment);
+     tests if the manifest asks for it (a failure stops the deployment); at
+     most `builds.max_parallel` builds at once, the others wait. The same
+     files (the same git tree) with the same settings are built once: a
+     redeployment, or a revert, reuses the artifact, once checked;
    - **starts** the new release next to the old one, waits for it to be
      healthy, **switches** the traffic, then stops the old one: no request is
      lost;

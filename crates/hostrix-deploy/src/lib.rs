@@ -20,14 +20,19 @@
 //! | 14 | check the health | until each answers, within its grace period |
 //! | 15 | route the traffic | the domains to the new instances (proxy) |
 //! | 16 | stop the previous instances | after the drain period, once the new ones answer |
-//!
-//! No interruption: the previous instances serve until every new one is
-//! healthy and receives the traffic, then get the drain period to finish
-//! what they were answering. A failure at any of these steps stops the new
-//! instances and leaves the previous ones as they were.
 //! | 17 | go live | the release becomes the current one |
 //! | 18 | clean up | the workspace, the oldest artifacts |
 //! | 19 | record the result | the deployment, and the event that says so |
+//!
+//! No interruption: the previous instances serve until every new one is
+//! healthy and receives the traffic, then get the drain period to finish
+//! what they were answering. A failure at any of steps 12 to 17 stops the
+//! new instances and leaves the previous ones as they were.
+//!
+//! Nothing is done twice ([`cache`]): the same tree is analyzed once; a
+//! build made from the same files with the same settings is not made again,
+//! its artifact is reused (steps 7 to 9 skipped, saying which build made
+//! it); at most `builds.max_parallel` builds run at once on the server.
 //!
 //! Every step publishes a `deployment_step` event when it starts and when
 //! it ends (succeeded, skipped with the reason, or failed with the error),
@@ -67,6 +72,7 @@ use hostrix_runtime::is_alive;
 use hostrix_secrets::Vault;
 use serde::{Deserialize, Serialize};
 
+pub mod cache;
 pub mod mode;
 pub mod node;
 pub mod room;
@@ -163,6 +169,8 @@ pub struct Deployer {
     pub room: Option<Arc<dyn room::Room>>,
     /// The free disk kept to build, in MiB.
     pub min_free_disk_mib: u64,
+    /// The detections kept, and how many build at once.
+    pub caches: cache::Caches,
 }
 
 impl std::fmt::Debug for Deployer {
@@ -435,17 +443,23 @@ impl Deployer {
 
         // 4. Analyze the project.
         t.begin().await?;
-        let (mut plan, needs): (Plan, _) = {
-            let dir = checkout.path.clone();
-            let manifest = manifest.clone();
-            tokio::task::spawn_blocking(move || {
-                let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
-                let analysis = hostrix_detector::analyze(&dir, root)?;
-                let plan = hostrix_manifest::plan::plan(manifest.as_ref(), &analysis)?;
-                HostrixResult::Ok((plan, analysis.needs))
-            })
-            .await
-            .map_err(|e| HostrixError::other(e.to_string()))??
+        // The same files make the same plan: read once per tree.
+        let (mut plan, needs): (Plan, _) = match self.caches.detection(&checkout.tree) {
+            Some(known) => known,
+            None => {
+                let dir = checkout.path.clone();
+                let manifest = manifest.clone();
+                let (plan, needs) = tokio::task::spawn_blocking(move || {
+                    let root = manifest.as_ref().and_then(|m| m.app.root.as_deref());
+                    let analysis = hostrix_detector::analyze(&dir, root)?;
+                    let plan = hostrix_manifest::plan::plan(manifest.as_ref(), &analysis)?;
+                    HostrixResult::Ok((plan, analysis.needs))
+                })
+                .await
+                .map_err(|e| HostrixError::other(e.to_string()))??;
+                self.caches.remember(&checkout.tree, &plan, &needs);
+                (plan, needs)
+            }
         };
         // What the project seems to need is proposed; what people decided
         // about it applies.
@@ -515,6 +529,41 @@ impl Deployer {
         )?
         .redacting(secrets.values().cloned());
         let native = selection.mode == ExecutionMode::Native;
+        // Made from the same tree with the same settings: the artifact is
+        // reused rather than built again.
+        let fingerprint = {
+            let runtimes: Vec<String> = requests
+                .iter()
+                .map(|r| format!("{r:?} on {:?}", capabilities.runtimes.get(&r.runtime)))
+                .collect();
+            let versions = self.secret_versions(app).await?;
+            cache::fingerprint(
+                &checkout.tree,
+                &plan,
+                selection.mode,
+                &runtimes.join("\n"),
+                &versions,
+            )
+        };
+        let reused = if checkout.tree.is_empty() {
+            None
+        } else {
+            self.reusable(app, &fingerprint, native).await?
+        };
+        // At most `builds.max_parallel` build at once; a reused artifact
+        // needs no slot.
+        let slot = if reused.is_none() {
+            if self.caches.building() >= self.caches.max_parallel() {
+                log.line(&format!(
+                    "waiting for a build slot ({} building, at most {} at once)",
+                    self.caches.building(),
+                    self.caches.max_parallel()
+                ));
+            }
+            Some(self.caches.build_slot().await?)
+        } else {
+            None
+        };
         // The runtimes HOSTRIX installs, first in the PATH of the build and
         // of the instances.
         let mut runtime_bins: Vec<String> = Vec::new();
@@ -572,8 +621,19 @@ impl Deployer {
         t.begin().await?;
         self.stores.builds().start(build.id).await?;
         let mut packaged = None;
-        let tag = image::tag(app, build.id);
-        if native {
+        let tag = match &reused {
+            Some(old) if !native => old.artifact.clone().unwrap_or_default(),
+            _ => image::tag(app, build.id),
+        };
+        if let Some(old) = &reused {
+            let why = format!(
+                "build {} was made from the same files with the same settings: its artifact is \
+                 reused",
+                old.id
+            );
+            log.line(&why);
+            t.skip(why);
+        } else if native {
             let steps = pipeline(app, &plan, Vec::new(), &self.toolbox)?;
             let report = steps
                 .run(
@@ -612,12 +672,17 @@ impl Deployer {
                 return Err(error);
             }
         }
-        t.done();
+        if reused.is_none() {
+            t.done();
+        }
 
         // 8. Run the tests.
         t.begin().await?;
         match (&plan.test, native) {
             (None, _) => t.skip("no build.test in hostrix.toml"),
+            (Some(_), _) if reused.is_some() => {
+                t.skip("they passed on the same files with the same settings");
+            }
             (Some(_), false) => t.skip("the tests run in native builds"),
             (Some(test), true) => {
                 let tests = Pipeline::new().then(
@@ -658,7 +723,26 @@ impl Deployer {
 
         // 9. Store the artifact.
         t.begin().await?;
-        let built = if native {
+        let built = if let Some(old) = &reused {
+            t.skip(format!("the artifact of build {} is kept", old.id));
+            Built {
+                artifact: Artifact {
+                    build: old.id,
+                    location: old.artifact.clone().unwrap_or_default(),
+                    sha256: old.artifact_sha256.clone().unwrap_or_default(),
+                    mode: selection.mode,
+                    start_command: if native {
+                        if plan.serve_static {
+                            Some(static_server(plan.output.as_deref()))
+                        } else {
+                            plan.run.clone()
+                        }
+                    } else {
+                        None
+                    },
+                },
+            }
+        } else if native {
             let packaged =
                 packaged.ok_or_else(|| HostrixError::other("the build packaged nothing"))?;
             let start_command = if plan.serve_static {
@@ -704,22 +788,34 @@ impl Deployer {
                 },
             }
         };
-        t.done();
+        if reused.is_none() {
+            t.done();
+        }
+        // The build whose artifact the release runs.
+        let artifact_build = built.artifact.build;
 
         // 10. Verify the artifact.
         t.begin().await?;
         if native {
-            let stored = self.artifacts.get(app, build.id).await?;
+            let stored = self.artifacts.get(app, artifact_build).await?;
             self.artifacts.verify(&stored).await?;
         } else if let Some(engine) = &self.engine
             && !engine.has_image(&tag).await?
         {
             return Err(HostrixError::not_found("image", &tag));
         }
-        self.stores
+        let finished = self
+            .stores
             .builds()
             .finish(build.id, Ok(&built.artifact))
             .await?;
+        if reused.is_none() && !checkout.tree.is_empty() {
+            self.stores
+                .builds()
+                .fingerprint(&finished, &fingerprint)
+                .await?;
+        }
+        drop(slot);
         let _ = tokio::fs::remove_dir_all(&workspace).await;
         t.done();
 
@@ -759,7 +855,7 @@ impl Deployer {
         let release = self
             .stores
             .releases()
-            .create(environment, build.id, &frozen.to_value())
+            .create(environment, artifact_build, &frozen.to_value())
             .await?;
         log.line(&format!(
             "release v{} frozen (sha256 {})",
@@ -775,7 +871,7 @@ impl Deployer {
 
         // 18. Clean up.
         t.begin().await?;
-        let mut in_use = vec![build.id];
+        let mut in_use = vec![artifact_build];
         if let Some(previous) = previous_release {
             in_use.push(self.stores.releases().get(previous).await?.build);
         }
@@ -790,7 +886,6 @@ impl Deployer {
         Ok((release.id, new, url))
     }
 
-    /// The secrets of `app`, none when the server keeps none.
     /// Keeps what `needs` proposes for `app` (read from `commit`), and
     /// applies to `plan` what people decided about it.
     async fn apply_needs(
@@ -824,6 +919,48 @@ impl Deployer {
         Ok(())
     }
 
+    /// The names and versions of the secrets of `app`.
+    async fn secret_versions(&self, app: AppId) -> HostrixResult<Vec<(String, i64)>> {
+        match &self.secrets {
+            Some(vault) => Ok(vault
+                .list(app)
+                .await?
+                .into_iter()
+                .map(|s| (s.name, s.version))
+                .collect()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The newest build of `app` made from `fingerprint` whose artifact is
+    /// still there and sound.
+    async fn reusable(
+        &self,
+        app: AppId,
+        fingerprint: &str,
+        native: bool,
+    ) -> HostrixResult<Option<hostrix_database::models::Build>> {
+        for old in self.stores.builds().made_from(app, fingerprint).await? {
+            let sound = if native {
+                match self.artifacts.get(app, old.id).await {
+                    Ok(stored) => self.artifacts.verify(&stored).await.is_ok(),
+                    Err(_) => false,
+                }
+            } else {
+                match (&self.engine, &old.artifact) {
+                    (Some(engine), Some(image)) => engine.has_image(image).await.unwrap_or(false),
+                    _ => false,
+                }
+            };
+            if sound {
+                return Ok(Some(old));
+            }
+            tracing::info!(%app, build = %old.id, "an artifact to reuse is gone: building again");
+        }
+        Ok(None)
+    }
+
+    /// The secrets of `app`, none when the server keeps none.
     async fn secret_values(&self, app: AppId) -> HostrixResult<BTreeMap<String, String>> {
         match &self.secrets {
             Some(vault) => vault.values(app).await,

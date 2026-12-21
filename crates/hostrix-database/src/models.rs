@@ -384,6 +384,28 @@ pub struct SecretRecord {
     pub created_by: Option<UserId>,
 }
 
+/// The fingerprint of what a build was made from (the tree of its commit
+/// and every setting that shapes it): a later build with the same one
+/// reuses its artifact.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "build_fingerprints")]
+pub struct BuildFingerprint {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The build.
+    #[memoire(unique)]
+    pub build: BuildId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The fingerprint (SHA-256, hex).
+    #[memoire(index)]
+    pub fingerprint: String,
+    /// When it was recorded.
+    pub created_at: DateTime<Utc>,
+}
+
 /// What was last proposed for an application (`hostrix-manifest`'s
 /// proposal, in JSON): the variables, storage, services and resources its
 /// project seems to need. Only the latest is kept.

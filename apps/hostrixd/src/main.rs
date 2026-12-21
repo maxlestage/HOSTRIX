@@ -454,6 +454,7 @@ fn deployer(
             }) as Arc<dyn hostrix_deploy::room::Room>
         }),
         min_free_disk_mib: config.deployments.min_free_disk_mib,
+        caches: hostrix_deploy::cache::Caches::new(usize::from(config.builds.max_parallel)),
         network: Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::open(
                 &paths.data_dir.join("network/services.json"),
