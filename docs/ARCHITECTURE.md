@@ -42,6 +42,16 @@ monolith.
 * **Binaries** in `apps/` compose the crates; `hostrixd` is where everything
   is assembled.
 
+## Control Plane and Data Plane
+
+The Control Plane decides: the API, the database, the deployment engine, the
+scheduler. The Data Plane runs: a node reserves the ports, starts and stops
+the instances, checks their health and restarts them when they crash. The
+engine asks a node only through `hostrix_contracts::node::DataPlane`, with the
+types of the contracts, so the node can be this machine
+(`hostrix_deploy::node::LocalNode`, the single-node mode, assembled by
+`hostrixd`) or, later, a remote one behind the agent protocol (roadmap 24.x).
+
 Each crate, its layer, its dependencies and its dependents:
 [`architecture/crates.md`](architecture/crates.md), checked against the
 `Cargo.toml` files by `apps/hostrixd/tests/crates.rs`.

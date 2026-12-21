@@ -74,7 +74,7 @@ impl Server {
     }
 
     /// One run of `hostrixd`: a fresh table of instances and ports.
-    fn boot(&self, ports: std::ops::RangeInclusive<u16>) -> (Deployer, Arc<EventBus>) {
+    fn boot(&self, ports: std::ops::RangeInclusive<u16>) -> (Deployer, Arc<EventBus>, Instances) {
         let root = self.dir.path();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let bus = EventBus::new(256, 1000);
@@ -88,8 +88,10 @@ impl Server {
             toolbox: Toolbox::bare(root.join("packaged")),
             workspaces: root.join("workspaces"),
             artifacts: ArtifactStore::new(root.join("artifacts"), Arc::clone(&clock)),
-            instances,
-            ports: Ports::new(ports).unwrap(),
+            node: Arc::new(hostrix_deploy::node::LocalNode::new(
+                instances.clone(),
+                Ports::new(ports).unwrap(),
+            )),
             events: bus.clone(),
             clock,
             default_grace: Duration::from_secs(30),
@@ -99,13 +101,12 @@ impl Server {
             proxy: None,
             turns: Arc::default(),
             secrets: None,
-            supervisor: None,
             auto_rollback: true,
             network: None,
             room: None,
             min_free_disk_mib: 0,
         };
-        (deployer, bus)
+        (deployer, bus, instances)
     }
 
     async fn app(&self, name: &str) -> AppId {
@@ -143,7 +144,7 @@ async fn after_a_reboot_everything_runs_again() {
     let empty = server.app("empty").await;
 
     // Before: three applications deployed (shop twice: v2 runs).
-    let (before, _) = server.boot(43100..=43119);
+    let (before, _, before_instances) = server.boot(43100..=43119);
     let first = server.origin.commits.last().unwrap().clone();
     for app in [shop, blog, gone] {
         before.deploy(app, &first, Trigger::Manual).await.unwrap();
@@ -197,14 +198,13 @@ async fn after_a_reboot_everything_runs_again() {
 
     // The reboot: every process is gone, and hostrixd starts afresh.
     for app in [shop, blog, gone] {
-        before
-            .instances
+        before_instances
             .stop_app(app, Duration::from_secs(5))
             .await
             .unwrap();
     }
     drop(before);
-    let (after, bus) = server.boot(43120..=43139);
+    let (after, bus, after_instances) = server.boot(43120..=43139);
     let report = recover(&after).await.unwrap();
 
     assert_eq!(report.interrupted_builds, 1);
@@ -225,8 +225,8 @@ async fn after_a_reboot_everything_runs_again() {
     // They answer, as they were.
     for (app, version) in [(shop, "2"), (blog, "1"), (gone, "1")] {
         let live: Vec<_> = after
-            .instances
-            .of_app(app)
+            .node
+            .instances_of(app)
             .into_iter()
             .filter(|i| i.status.state == InstanceState::Running)
             .collect();
@@ -237,7 +237,7 @@ async fn after_a_reboot_everything_runs_again() {
                 .contains(&format!("built from {version}"))
         );
     }
-    assert!(after.instances.of_app(empty).is_empty());
+    assert!(after.node.instances_of(empty).is_empty());
 
     // What was cut short says why; the recovery is a deployment of its own.
     let build = server.stores.builds().get(cut.id).await.unwrap();
@@ -272,8 +272,7 @@ async fn after_a_reboot_everything_runs_again() {
     assert!(again.failed.is_empty());
 
     for app in [shop, blog, gone] {
-        after
-            .instances
+        after_instances
             .stop_app(app, Duration::from_secs(5))
             .await
             .unwrap();
@@ -284,7 +283,7 @@ async fn after_a_reboot_everything_runs_again() {
 async fn a_new_installation_has_nothing_to_recover() {
     let server = Server::new().await;
     server.app("shop").await;
-    let (deployer, _) = server.boot(43140..=43149);
+    let (deployer, _, _) = server.boot(43140..=43149);
     let report = recover(&deployer).await.unwrap();
     assert!(report.is_empty());
     assert_eq!(report.idle, 1);

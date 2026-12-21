@@ -48,7 +48,8 @@ use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{Artifact, ExecutionMode, Route};
-use hostrix_contracts::ports::{LogSink, NullLogs, Proxy};
+use hostrix_contracts::node::{DataPlane, HealthWatch};
+use hostrix_contracts::ports::{LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::{AppId, DeploymentId, EnvironmentId, InstanceId, ReleaseId};
@@ -57,18 +58,17 @@ use hostrix_database::stores::Stores;
 use hostrix_dependency::Probe;
 use hostrix_events::{EventBus, Filter};
 use hostrix_git::FetchRequest;
-use hostrix_health::{CommandContext, Policy, wait_until_healthy};
+use hostrix_health::Policy;
 use hostrix_manifest::{Manifest, Plan};
 use hostrix_network::Network;
-use hostrix_process::Ports;
 use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
-use hostrix_runtime::{Instances, is_alive};
+use hostrix_runtime::is_alive;
 use hostrix_secrets::Vault;
-use hostrix_supervisor::Supervisor;
 use serde::{Deserialize, Serialize};
 
 pub mod mode;
+pub mod node;
 pub mod room;
 
 pub use mode::{Decider, Selection};
@@ -131,10 +131,9 @@ pub struct Deployer {
     pub workspaces: PathBuf,
     /// The artifacts.
     pub artifacts: ArtifactStore,
-    /// The running instances.
-    pub instances: Instances,
-    /// The ports of the applications.
-    pub ports: Ports,
+    /// The node that runs the instances, behind the Data Plane interface:
+    /// this machine ([`node::LocalNode`]) in the single-node mode.
+    pub node: Arc<dyn DataPlane>,
     /// Where events go.
     pub events: Arc<dyn EventSink>,
     /// The clock.
@@ -154,8 +153,6 @@ pub struct Deployer {
     pub turns: Arc<Turns>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<Vault>,
-    /// Restarts the instances that crash, once they are live.
-    pub supervisor: Option<Supervisor>,
     /// Whether a release that crashes in a loop is replaced by the last
     /// one that went live.
     pub auto_rollback: bool,
@@ -483,7 +480,7 @@ impl Deployer {
         if let Some(room) = &self.room {
             let checked = room::check(
                 room.as_ref(),
-                &self.ports,
+                &room::NodePorts(self.node.as_ref()),
                 room::Needs {
                     instances: plan.instances,
                     memory_mib: plan.run_limits.memory_mib,
@@ -809,11 +806,11 @@ impl Deployer {
         let mut started: Vec<(InstanceId, u16)> = Vec::with_capacity(count);
         for _ in 0..count {
             let instance = InstanceId::new();
-            match self.ports.lease(app, instance) {
+            match self.node.reserve(app, instance) {
                 Ok(port) => started.push((instance, port)),
                 Err(error) => {
                     for (instance, _) in &started {
-                        self.ports.release(*instance);
+                        self.node.forget(*instance);
                     }
                     return Err(error);
                 }
@@ -825,8 +822,7 @@ impl Deployer {
         // keep serving.
         let abandon = |started: Vec<(InstanceId, u16)>| async move {
             for (instance, _) in started {
-                let _ = self.instances.stop(instance, Duration::from_secs(5)).await;
-                self.ports.release(instance);
+                self.node.retire(instance, Duration::from_secs(5)).await;
             }
         };
 
@@ -842,7 +838,7 @@ impl Deployer {
                     spec.env.entry(name).or_insert(value);
                 }
             }
-            if let Err(error) = self.instances.start(&spec, &NullLogs).await {
+            if let Err(error) = self.node.start(&spec).await {
                 abandon(started).await;
                 return Err(error);
             }
@@ -856,7 +852,13 @@ impl Deployer {
             Some(health) => Policy::from(health),
             None => Policy::http_root(self.default_grace),
         };
-        let context = CommandContext {
+        let watch = HealthWatch {
+            check: policy.check,
+            interval: policy.interval,
+            timeout: policy.timeout,
+            grace: policy.grace,
+            healthy_threshold: policy.healthy_threshold,
+            unhealthy_threshold: policy.unhealthy_threshold,
             dir: (frozen.mode == ExecutionMode::Native)
                 .then(|| PathBuf::from(&frozen.artifact.location)),
             env: {
@@ -866,11 +868,10 @@ impl Deployer {
             },
         };
         for (instance, port) in &started {
-            if let Err(error) = wait_until_healthy(&policy, *port, &context).await {
+            if let Err(error) = self.node.wait_healthy(*instance, *port, &watch).await {
                 abandon(started).await;
                 return Err(error);
             }
-            self.instances.health(*instance, true)?;
         }
         t.done();
 
@@ -926,20 +927,16 @@ impl Deployer {
         // Those that died before (a crash loop): their port and their
         // supervision go.
         for dead in self
-            .instances
-            .of_app(app)
+            .node
+            .instances_of(app)
             .into_iter()
             .filter(|old| !new.contains(&old.id) && !is_alive(old.status.state))
         {
-            if let Some(supervisor) = &self.supervisor {
-                supervisor.unwatch(dead.id);
-            }
-            self.ports.release(dead.id);
-            let _ = self.instances.forget(dead.id);
+            self.node.forget(dead.id);
         }
         let previous: Vec<_> = self
-            .instances
-            .of_app(app)
+            .node
+            .instances_of(app)
             .into_iter()
             .filter(|old| !new.contains(&old.id) && is_alive(old.status.state))
             .collect();
@@ -949,32 +946,17 @@ impl Deployer {
             tokio::time::sleep(self.drain).await;
             for old in previous {
                 // Stopped on purpose: not to be restarted.
-                if let Some(supervisor) = &self.supervisor {
-                    supervisor.unwatch(old.id);
-                }
-                let _ = self.instances.stop(old.id, Duration::from_secs(10)).await;
-                self.ports.release(old.id);
+                self.node.retire(old.id, Duration::from_secs(10)).await;
             }
             t.done();
         }
 
         // 17. Go live, the new instances watched from now on.
         t.begin().await?;
-        for (instance, port) in &started {
-            hostrix_health::watch(
-                self.instances.clone(),
-                *instance,
-                *port,
-                policy.clone(),
-                context.clone(),
-            );
-        }
-        // From now on, a crash is restarted rather than failing the
-        // deployment.
-        if let Some(supervisor) = &self.supervisor {
-            for spec in specs {
-                supervisor.watch(spec);
-            }
+        // Its health watched, and from now on a crash is restarted rather
+        // than failing the deployment.
+        for spec in specs {
+            self.node.keep(spec, watch.clone());
         }
         self.stores
             .environments()
@@ -1008,7 +990,7 @@ impl Deployer {
         let Some(current) = environment.current_release else {
             return Ok(None);
         };
-        if self.instances.get(instance)?.release != current {
+        if self.node.instance(instance)?.release != current {
             return Ok(None);
         }
         let failing = self.stores.releases().get(current).await?.version;
@@ -1096,8 +1078,8 @@ impl Deployer {
             }
         }
         let upstreams: Vec<String> = self
-            .instances
-            .of_app(app)
+            .node
+            .instances_of(app)
             .into_iter()
             .filter(|i| {
                 i.status.state == hostrix_contracts::model::InstanceState::Running
@@ -1201,8 +1183,8 @@ impl Deployer {
             return Ok(None);
         };
         if self
-            .instances
-            .of_app(app)
+            .node
+            .instances_of(app)
             .iter()
             .any(|i| is_alive(i.status.state))
         {

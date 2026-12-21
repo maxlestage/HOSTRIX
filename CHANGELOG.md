@@ -21,6 +21,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Control Plane and Data Plane apart: the deployment engine reaches the
+  instances only through the `DataPlane` interface, this machine being the
+  node of the single-node mode (`LocalNode`).
 - `hostrix-contracts`: the model, the events and the interfaces between the
   layers leave `hostrix-core`, which keeps the errors, the identifiers, the
   clock and the secrets; two unused interfaces removed.

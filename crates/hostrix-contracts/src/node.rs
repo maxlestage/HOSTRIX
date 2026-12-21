@@ -1,0 +1,122 @@
+//! The boundary between the Control Plane and the Data Plane.
+//!
+//! The Control Plane (the API, the database, the deployment engine, the
+//! scheduler) decides; the Data Plane, a node, runs: it reserves the ports,
+//! starts and stops the instances, checks their health and restarts them when
+//! they crash. The Control Plane asks a node only through [`DataPlane`], with
+//! the types of this crate, so a node can be this machine
+//! (`hostrix_deploy::node::LocalNode`, the single-node mode) or, later, a
+//! remote one behind the agent protocol (roadmap 24.x).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use hostrix_core::error::HostrixResult;
+use hostrix_core::id::{AppId, InstanceId, ReleaseId};
+use serde::{Deserialize, Serialize};
+
+use crate::model::{HealthCheck, InstanceSpec, InstanceStatus};
+
+/// A machine that runs instances.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeInfo {
+    /// Its identifier, stable (`local` for the machine of the Control Plane).
+    pub id: String,
+    /// Its name, for people.
+    pub name: String,
+}
+
+impl NodeInfo {
+    /// The machine the Control Plane runs on: the single-node mode.
+    pub fn local() -> Self {
+        NodeInfo {
+            id: "local".to_owned(),
+            name: "this server".to_owned(),
+        }
+    }
+}
+
+/// How the health of an instance is checked, by its node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthWatch {
+    /// The check.
+    pub check: HealthCheck,
+    /// Between two checks.
+    pub interval: Duration,
+    /// How long one check may take.
+    pub timeout: Duration,
+    /// How long a new instance has to become healthy.
+    pub grace: Duration,
+    /// Successes in a row before healthy.
+    pub healthy_threshold: u32,
+    /// Failures in a row before unhealthy.
+    pub unhealthy_threshold: u32,
+    /// Where a command check runs (the artifact of a native instance).
+    pub dir: Option<PathBuf>,
+    /// The variables of a command check (`PORT` is added).
+    pub env: BTreeMap<String, String>,
+}
+
+/// An instance, as its node knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeInstance {
+    /// The instance.
+    pub id: InstanceId,
+    /// Its application.
+    pub app: AppId,
+    /// The release it runs.
+    pub release: ReleaseId,
+    /// The port it listens on.
+    pub port: u16,
+    /// Its state.
+    pub status: InstanceStatus,
+}
+
+/// What the Control Plane asks a node. Each call either does what it says or
+/// fails with nothing half done, except [`DataPlane::retire`] and
+/// [`DataPlane::forget`], which do all they can.
+#[async_trait]
+pub trait DataPlane: Send + Sync {
+    /// Which node it is.
+    fn node(&self) -> NodeInfo;
+
+    /// Whether `wanted` ports are free for new instances.
+    fn ports_free(&self, wanted: usize) -> bool;
+
+    /// The first and the last port of the instances.
+    fn port_range(&self) -> (u16, u16);
+
+    /// Reserves a port for a new `instance` of `app`.
+    fn reserve(&self, app: AppId, instance: InstanceId) -> HostrixResult<u16>;
+
+    /// Starts an instance, on the port reserved for it.
+    async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()>;
+
+    /// Waits until the new `instance`, on `port`, passes its health check, then
+    /// counts it healthy; an error once its grace is over.
+    async fn wait_healthy(
+        &self,
+        instance: InstanceId,
+        port: u16,
+        watch: &HealthWatch,
+    ) -> HostrixResult<()>;
+
+    /// Keeps a live instance: its health checked all along, and restarted if
+    /// it crashes.
+    fn keep(&self, spec: InstanceSpec, watch: HealthWatch);
+
+    /// Stops an instance for good: no longer kept, its port free again.
+    async fn retire(&self, instance: InstanceId, grace: Duration);
+
+    /// Lets go of an instance that is dead already: no longer kept, its port
+    /// free again.
+    fn forget(&self, instance: InstanceId);
+
+    /// One instance.
+    fn instance(&self, id: InstanceId) -> HostrixResult<NodeInstance>;
+
+    /// The instances of `app` on this node.
+    fn instances_of(&self, app: AppId) -> Vec<NodeInstance>;
+}

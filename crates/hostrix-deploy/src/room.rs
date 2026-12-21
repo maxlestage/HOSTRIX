@@ -3,6 +3,7 @@
 //! old ones while the traffic switches), the ports. Short, a refusal says
 //! what is missing and what to do, instead of a deployment failing halfway.
 
+use hostrix_contracts::node::DataPlane;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_process::Ports;
 
@@ -31,9 +32,40 @@ pub struct Needs {
     pub disk_mib: u64,
 }
 
+/// Where the ports of the instances are counted: a node, or its port book.
+pub trait PortBook {
+    /// Whether `wanted` ports are free.
+    fn free_at_least(&self, wanted: usize) -> bool;
+    /// The first and the last port.
+    fn bounds(&self) -> (u16, u16);
+}
+
+impl PortBook for Ports {
+    fn free_at_least(&self, wanted: usize) -> bool {
+        Ports::free_at_least(self, wanted)
+    }
+
+    fn bounds(&self) -> (u16, u16) {
+        (*self.range().start(), *self.range().end())
+    }
+}
+
+/// The ports of a node, as a [`PortBook`].
+pub struct NodePorts<'a>(pub &'a dyn DataPlane);
+
+impl PortBook for NodePorts<'_> {
+    fn free_at_least(&self, wanted: usize) -> bool {
+        self.0.ports_free(wanted)
+    }
+
+    fn bounds(&self) -> (u16, u16) {
+        self.0.port_range()
+    }
+}
+
 /// Checks that `room` and `ports` can take `needs`: what was checked, in
 /// words; or why not, and what to do.
-pub fn check(room: &dyn Room, ports: &Ports, needs: Needs) -> HostrixResult<String> {
+pub fn check(room: &dyn Room, ports: &dyn PortBook, needs: Needs) -> HostrixResult<String> {
     let mut checked = Vec::new();
     if let Some(free) = room.free_disk_mib() {
         if free < needs.disk_mib {
@@ -65,8 +97,8 @@ pub fn check(room: &dyn Room, ports: &Ports, needs: Needs) -> HostrixResult<Stri
         return Err(HostrixError::LimitExceeded(format!(
             "no port free for {wanted} instance(s) from {} to {} (widen proxy.app_port_start and \
              app_port_end)",
-            ports.range().start(),
-            ports.range().end()
+            ports.bounds().0,
+            ports.bounds().1
         )));
     }
     checked.push(format!("{wanted} port(s) free"));
