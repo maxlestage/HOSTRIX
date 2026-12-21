@@ -146,6 +146,9 @@ abiertos mientras tanto (`hostrixd.socket`): un cliente espera un momento,
 ninguno es rechazado. Si el nuevo hostrixd no responde con su nueva versión en
 `health_timeout_secs`, se vuelve a poner la versión anterior. Con
 `[updates] auto = true`, el agente lo hace cada `check_every_hours`.
+Volver atrás sigue siendo posible tras migrar la base: los cambios de una
+versión nueva solo añaden (tablas, columnas), y la anterior funciona junto a
+ellos; lo que retira llega en una versión posterior (`migrations/README.md`).
 
 ## Versiones
 

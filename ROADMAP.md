@@ -212,7 +212,7 @@ PAQUETS pourra se brancher (22.5, à confirmer).
 - [x] 22.4 Hors ligne : caches vérifiés utilisés, installation refusée avec la raison exacte
 - [ ] 22.5 ⏸ Adaptateur PAQUETS pour les dépendances (à confirmer : Paquets est aujourd'hui le framework web, pas un gestionnaire de paquets)
 - [x] 22.6 Adaptateurs NUAGE et MEMOIRE dans `hostrix-database` : capacités réelles des versions utilisées vérifiées au démarrage
-- [ ] 22.7 Migrations versionnées testées, en « extension puis contraction » pour garder le retour arrière possible
+- [x] 22.7 Migrations versionnées testées, en « extension puis contraction » pour garder le retour arrière possible
 - [ ] 22.8 Parcours NUAGE : base, écritures, transaction, instantané, arrêt brutal, redémarrage, intégrité, restauration
 
 ### Phase 23 · Deployment Intelligence

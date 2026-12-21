@@ -21,6 +21,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Migrations in two steps, expand then contract: a new version only adds to
+  the database, so going back to the previous one stays possible; only a
+  later change that removes keeps an older HOSTRIX from starting.
 - At startup, what HOSTRIX relies on in NUAGE and MEMOIRE (encryption, a
   wrong key refused, durability, transactions, integrity check, encrypted
   backups) is checked on a database of its own; an engine that lacks it is
