@@ -1,6 +1,7 @@
 //! The dashboard (Egui, WebAssembly), served at the root of the API's
 //! address from its folder (`api.dashboard_dir`): `/` is its `index.html`,
-//! its files are found next to it; `/v1/…` and `/health` stay the API's.
+//! its files are found next to it; `/v1/…`, `/api/…` and `/health` stay the
+//! API's.
 //!
 //! Its pages get a policy of their own: scripts and WebAssembly of this
 //! origin only, requests to this origin only, never in a frame.
@@ -30,7 +31,11 @@ impl DashboardFiles {
 }
 
 fn of_the_api(path: &str) -> bool {
-    path == "/health" || path == "/v1" || path.starts_with("/v1/")
+    path == "/health"
+        || path == "/v1"
+        || path.starts_with("/v1/")
+        || path == "/api"
+        || path.starts_with("/api/")
 }
 
 impl Middleware for DashboardFiles {

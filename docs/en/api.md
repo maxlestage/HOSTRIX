@@ -29,6 +29,16 @@ With two-factor authentication, add `"code"`: the TOTP code, or a recovery
 code. Then send `Authorization: Bearer <token>`. For scripts, make an API
 token instead: `POST /v1/tokens` with `{"name":"ci","valid_for_days":90}`.
 
+## Versions
+
+The API is served twice, side by side: `/v1/…`, and `/api/v2/…`, which
+answers every route of v1 the same way (`/api/v2/apps` is `/v1/apps`), with
+the header `hostrix-api-version: v2`; its document is at
+`GET /api/v2/openapi.json`. When v2 parts from v1, it gets routes of its own;
+until then, a test checks that both answer the same. Another version
+(`/v3/…`, `/api/v3/…`) gets a 404 `unsupported_version` with the versions
+served (`supported`); `GET /v1/info` lists them too.
+
 ## Live events
 
 `GET /v1/events` opens a WebSocket on which every event arrives as it happens

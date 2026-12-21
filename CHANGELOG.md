@@ -21,6 +21,8 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The API under `/api/v2/` too, beside `/v1/`: the same routes, checked to
+  answer the same, with its own OpenAPI document (`/api/v2/openapi.json`).
 - Control Plane and Data Plane apart: the deployment engine reaches the
   instances only through the `DataPlane` interface, this machine being the
   node of the single-node mode (`LocalNode`).

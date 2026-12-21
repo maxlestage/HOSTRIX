@@ -44,7 +44,7 @@ async fn info_gives_the_versions_and_the_uptime() {
     assert_eq!(body["name"], "HOSTRIX");
     assert_eq!(body["version"], hostrix_core::version());
     assert_eq!(body["api"]["version"], "v1");
-    assert_eq!(body["api"]["supported"], serde_json::json!(["v1"]));
+    assert_eq!(body["api"]["supported"], serde_json::json!(["v1", "v2"]));
     assert_eq!(body["uptime_secs"], 90);
     assert_eq!(body["started_at"], "2026-01-01T00:00:00Z");
     assert_eq!(body["public_url"], "https://hostrix.example.com");
@@ -71,7 +71,7 @@ async fn errors_are_problem_details_with_a_code() {
     assert_eq!(res.status(), 404);
     let body: Value = res.json();
     assert_eq!(body["code"], "unsupported_version");
-    assert_eq!(body["supported"], serde_json::json!(["v1"]));
+    assert_eq!(body["supported"], serde_json::json!(["v1", "v2"]));
     assert!(
         body["detail"]
             .as_str()
@@ -385,7 +385,7 @@ async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, 
 }
 
 fn concrete(path: &str) -> String {
-    if path.starts_with("/v1/tokens/") {
+    if path.starts_with("/v1/tokens/") || path.starts_with("/api/v2/tokens/") {
         path.replace(":id", &ApiTokenId::new().to_string())
     } else {
         path.replace(":id", &UserId::new().to_string())
@@ -2879,4 +2879,132 @@ async fn the_deployments_of_an_application_are_listed() {
     assert_eq!(listed[1]["status"], "failed");
     assert_eq!(listed[1]["error"], "the tests failed");
     assert_eq!(listed[1]["trigger"], "push");
+}
+
+mod versions_side_by_side {
+    use super::*;
+
+    /// The same route, under `/api/v2/`.
+    fn in_v2(spec: &RouteSpec) -> RouteSpec {
+        let path = crate::versions::v2_path(spec.path).unwrap();
+        RouteSpec {
+            path: Box::leak(path.into_boxed_str()),
+            ..*spec
+        }
+    }
+
+    #[tokio::test]
+    async fn every_route_answers_the_same_in_v1_and_v2() {
+        let (_dir, client, sessions) = client_with_every_role().await;
+        let (_, owner) = sessions.last().unwrap();
+        let (_, viewer) = sessions.first().unwrap();
+        // Signing out would end the sessions the rest of the test uses.
+        for spec in ROUTES
+            .iter()
+            .filter(|r| r.path.starts_with("/v1/") && r.path != "/v1/auth/sign-out")
+        {
+            let v2 = in_v2(spec);
+            // Who may call it, the same.
+            assert_eq!(
+                call(&client, spec, None).await,
+                call(&client, &v2, None).await,
+                "anonymous {spec:?}"
+            );
+            assert_eq!(
+                call(&client, spec, Some(viewer)).await,
+                call(&client, &v2, Some(viewer)).await,
+                "viewer {spec:?}"
+            );
+            // What it reads, the same (writing twice would not compare).
+            if spec.method == "GET" && !spec.path.contains(":id") {
+                let one = client.get(spec.path).header("authorization", owner).await;
+                let two = client.get(v2.path).header("authorization", owner).await;
+                assert_eq!(one.status(), two.status(), "{spec:?}");
+                assert_eq!(one.headers()[crate::VERSION_HEADER], "v1", "{spec:?}");
+                assert_eq!(two.headers()[crate::VERSION_HEADER], "v2", "{spec:?}");
+                if spec.path != "/v1/info"
+                    && spec.path != "/v1/openapi.json"
+                    && !spec.path.contains("/follow")
+                    && one
+                        .headers()
+                        .get("content-type")
+                        .is_some_and(|t| t.to_str().unwrap_or("").contains("json"))
+                {
+                    let (mut one, mut two) = (one.json::<Value>(), two.json::<Value>());
+                    // An error names the path it was asked at.
+                    if let (Some(a), Some(b)) = (
+                        one.as_object_mut().and_then(|o| o.remove("instance")),
+                        two.as_object_mut().and_then(|o| o.remove("instance")),
+                    ) {
+                        assert_eq!((a.as_str(), b.as_str()), (Some(spec.path), Some(v2.path)));
+                    }
+                    assert_eq!(one, two, "{spec:?}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn what_one_version_writes_the_other_reads() {
+        let (_dir, client) = client_with_owner().await;
+        let bearer = format!("Bearer {}", sign_in(&client).await);
+        let made = client
+            .post("/api/v2/apps")
+            .header("authorization", &bearer)
+            .json(
+                &serde_json::json!({ "name": "shop", "repository": "acme/shop", "branch": "main" }),
+            )
+            .await;
+        assert_eq!(made.status(), 201, "{}", made.text());
+        assert_eq!(made.headers()[crate::VERSION_HEADER], "v2");
+        let id = made.json::<Value>()["id"].as_str().unwrap().to_owned();
+        let read = client
+            .get(&format!("/v1/apps/{id}"))
+            .header("authorization", &bearer)
+            .await;
+        assert_eq!(read.status(), 200);
+        assert_eq!(read.json::<Value>()["name"], "shop");
+        // A query string goes along.
+        let listed = client
+            .get("/api/v2/apps?limit=10")
+            .header("authorization", &bearer)
+            .await;
+        assert_eq!(listed.status(), 200);
+        assert!(listed.text().contains("shop"));
+    }
+
+    #[tokio::test]
+    async fn other_versions_are_refused_clearly() {
+        let (_dir, client) = client_with_owner().await;
+        for path in ["/api/v3/apps", "/v3/apps"] {
+            let res = client.get(path).await;
+            assert_eq!(res.status(), 404, "{path}");
+            let body: Value = res.json();
+            assert_eq!(body["code"], "unsupported_version", "{path}");
+            assert_eq!(body["supported"], serde_json::json!(["v1", "v2"]));
+        }
+        let res = client.get("/api/v2/nothing-here").await;
+        assert_eq!(res.status(), 404);
+        assert_eq!(res.json::<Value>()["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn the_document_of_v2_has_the_same_operations_under_api_v2() {
+        let (_dir, client) = client_with_owner().await;
+        let v1: Value = client.get(crate::openapi::PATH).await.json();
+        let res = client.get(crate::openapi::PATH_V2).await;
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()[crate::VERSION_HEADER], "v2");
+        let v2: Value = res.json();
+        assert_eq!(v2["info"]["version"], "v2");
+        let ones = v1["paths"].as_object().unwrap();
+        let twos = v2["paths"].as_object().unwrap();
+        assert_eq!(ones.len(), twos.len());
+        for (path, item) in ones {
+            let other = crate::versions::v2_path(path).unwrap_or_else(|| path.clone());
+            assert_eq!(&twos[&other], item, "{path}");
+        }
+        assert!(twos.contains_key("/api/v2/apps"));
+        assert!(twos.contains_key("/health"));
+    }
 }
