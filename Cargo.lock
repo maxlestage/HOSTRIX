@@ -3000,6 +3000,7 @@ name = "hostrix-dependency"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "flate2",
  "hostrix-contracts",
  "hostrix-core",

@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use hostrix_core::error::HostrixResult;
 use serde::{Deserialize, Serialize};
 
+use crate::install::lifecycle::{HistoryEntry, Updated};
 use crate::install::{COMPLETE, Installer, Platform};
 use crate::{Requirement, Runtime, RuntimeRequest, Version};
 
@@ -57,6 +58,27 @@ impl InstallRequest {
             target: Platform::current(),
             isolation: Isolation::Shared,
         }
+    }
+}
+
+impl InstallRequest {
+    fn as_runtime_request(&self) -> RuntimeRequest {
+        RuntimeRequest {
+            runtime: self.runtime,
+            requirement: self.requirement.clone(),
+            source: self.source.clone(),
+        }
+    }
+}
+
+impl Installer {
+    /// This installer where and for what `request` says.
+    fn placed(&self, request: &InstallRequest) -> Installer {
+        match &request.isolation {
+            Isolation::Shared => self.clone(),
+            Isolation::Dedicated(dir) => self.rooted_at(dir.clone()),
+        }
+        .for_platform(request.target)
     }
 }
 
@@ -139,6 +161,28 @@ pub trait RuntimeProvider: Send + Sync + std::fmt::Debug {
 
     /// Makes what `request` asks ready, and says what it did.
     async fn install(&self, request: &InstallRequest) -> HostrixResult<InstallReport>;
+
+    /// What happened to the runtimes, oldest first.
+    fn history(&self) -> Vec<HistoryEntry>;
+
+    /// Installs the newest version `request` accepts, beside the others.
+    async fn update(&self, request: &InstallRequest) -> HostrixResult<Updated>;
+
+    /// Goes back to the previous version of `runtime`: what was used, and
+    /// what is used now.
+    fn roll_back(&self, runtime: Runtime) -> HostrixResult<(Version, Version)>;
+
+    /// Lets a version held back be used again.
+    fn restore(&self, runtime: Runtime, version: &Version) -> HostrixResult<()>;
+
+    /// Removes a version, unless a release runs with it (`in_use`: the
+    /// folders in the `PATH` of the releases that run).
+    async fn uninstall(
+        &self,
+        runtime: Runtime,
+        version: &Version,
+        in_use: &[PathBuf],
+    ) -> HostrixResult<()>;
 }
 
 #[async_trait]
@@ -151,22 +195,35 @@ impl RuntimeProvider for Installer {
         Installer::root(self)
     }
 
+    fn history(&self) -> Vec<HistoryEntry> {
+        Installer::history(self)
+    }
+
+    async fn update(&self, request: &InstallRequest) -> HostrixResult<Updated> {
+        Installer::update(&self.placed(request), &request.as_runtime_request()).await
+    }
+
+    fn roll_back(&self, runtime: Runtime) -> HostrixResult<(Version, Version)> {
+        Installer::roll_back(self, runtime)
+    }
+
+    fn restore(&self, runtime: Runtime, version: &Version) -> HostrixResult<()> {
+        Installer::restore(self, runtime, version)
+    }
+
+    async fn uninstall(
+        &self,
+        runtime: Runtime,
+        version: &Version,
+        in_use: &[PathBuf],
+    ) -> HostrixResult<()> {
+        Installer::uninstall(self, runtime, version, in_use).await
+    }
+
     async fn install(&self, request: &InstallRequest) -> HostrixResult<InstallReport> {
-        let installer = match &request.isolation {
-            Isolation::Shared => self.clone(),
-            Isolation::Dedicated(dir) => self.rooted_at(dir.clone()),
-        }
-        .for_platform(request.target);
+        let installer = self.placed(request);
         let before = installer.installed(request.runtime);
-        let installed = Installer::install(
-            &installer,
-            &RuntimeRequest {
-                runtime: request.runtime,
-                requirement: request.requirement.clone(),
-                source: request.source.clone(),
-            },
-        )
-        .await?;
+        let installed = Installer::install(&installer, &request.as_runtime_request()).await?;
         let mut incompatibilities = Vec::new();
         let here = Platform::current();
         if request.target != here {

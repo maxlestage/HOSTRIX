@@ -924,6 +924,144 @@ mod install {
         assert!(!report.tools.contains_key("rythmefmt"));
     }
 
+    /// The bucket publishes `said` as its latest Rythme.
+    fn publish_latest(net: &FakeNet, said: &str) {
+        let tarball = program("rythme", said);
+        net.serve(
+            "https://bucket.example/releases/latest/SHA256SUMS",
+            format!("{}  rythme-linux-x86_64.tar.gz\n", sha256(&tarball)),
+        );
+        net.serve(
+            "https://bucket.example/releases/latest/rythme-linux-x86_64.tar.gz",
+            tarball,
+        );
+    }
+
+    #[tokio::test]
+    async fn runtimes_go_back_go_forward_and_go_away_with_a_history() {
+        use crate::install::lifecycle::Action;
+        use crate::provider::{InstallRequest, Isolation, RuntimeProvider};
+        let net = rythme_bucket();
+        let dir = tempfile::tempdir().unwrap();
+        let clock = hostrix_core::clock::ManualClock::default();
+        let installer = bucket_installer(dir.path(), &net).with_clock(Arc::new(clock.clone()));
+        let provider: &dyn RuntimeProvider = &installer;
+        let ask = |requirement: &str| InstallRequest {
+            runtime: Runtime::Rythme,
+            requirement: requirement.parse().unwrap(),
+            source: "test".into(),
+            tools: vec!["rythme".into()],
+            target: Platform::current(),
+            isolation: Isolation::Shared,
+        };
+        let v = |text: &str| text.parse::<Version>().unwrap();
+
+        // 2.2.0 (the latest), then 2.1.0 asked by name.
+        assert_eq!(
+            provider.install(&ask(">=2")).await.unwrap().version,
+            v("2.2.0")
+        );
+        clock.advance(std::time::Duration::from_secs(60));
+        assert_eq!(
+            provider.install(&ask("2.1.0")).await.unwrap().version,
+            v("2.1.0")
+        );
+
+        // Back to 2.1.0: 2.2.0 is held back, kept, no longer chosen.
+        let (from, to) = provider.roll_back(Runtime::Rythme).unwrap();
+        assert_eq!((from.clone(), to), (v("2.2.0"), v("2.1.0")));
+        assert_eq!(installer.installed(Runtime::Rythme), [v("2.1.0")]);
+        assert_eq!(
+            installer.every_installed(Runtime::Rythme),
+            [v("2.2.0"), v("2.1.0")]
+        );
+        net.offline.store(true, Ordering::SeqCst);
+        assert_eq!(
+            provider.install(&ask(">=2")).await.unwrap().version,
+            v("2.1.0")
+        );
+        assert!(
+            provider.roll_back(Runtime::Rythme).is_err(),
+            "nothing older usable"
+        );
+        provider.restore(Runtime::Rythme, &from).unwrap();
+        assert_eq!(
+            provider.install(&ask(">=2")).await.unwrap().version,
+            v("2.2.0")
+        );
+        assert!(
+            provider.restore(Runtime::Rythme, &from).is_err(),
+            "not held back"
+        );
+
+        // A newer one published: the update installs it beside the others.
+        net.offline.store(false, Ordering::SeqCst);
+        publish_latest(&net, "rythme 2.3.0");
+        let updated = provider.update(&ask(">=2")).await.unwrap();
+        assert_eq!(
+            (updated.before, updated.now),
+            (Some(v("2.2.0")), v("2.3.0"))
+        );
+        assert_eq!(
+            installer.installed(Runtime::Rythme),
+            [v("2.3.0"), v("2.2.0"), v("2.1.0")]
+        );
+        let again = provider.update(&ask(">=2")).await.unwrap();
+        assert_eq!((again.before, again.now), (Some(v("2.3.0")), v("2.3.0")));
+
+        // Not while a release runs with it; then gone, in one piece.
+        let home = dir.path().join("rythme/2.2.0");
+        let error = provider
+            .uninstall(Runtime::Rythme, &v("2.2.0"), &[home.join("bin")])
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+        assert!(home.is_dir());
+        provider
+            .uninstall(Runtime::Rythme, &v("2.2.0"), &[])
+            .await
+            .unwrap();
+        assert!(!home.exists());
+        assert_eq!(
+            installer.installed(Runtime::Rythme),
+            [v("2.3.0"), v("2.1.0")]
+        );
+        let gone = provider
+            .uninstall(Runtime::Rythme, &v("2.2.0"), &[])
+            .await
+            .unwrap_err();
+        assert_eq!(gone.kind(), ErrorKind::NotFound);
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("rythme"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        // Everything said, in order, dated, with the checksums.
+        let history = provider.history();
+        let said: Vec<(Action, String)> = history
+            .iter()
+            .map(|e| (e.action, e.version.to_string()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (Action::Installed, "2.2.0".into()),
+                (Action::Installed, "2.1.0".into()),
+                (Action::HeldBack, "2.2.0".into()),
+                (Action::Restored, "2.2.0".into()),
+                (Action::Installed, "2.3.0".into()),
+                (Action::Updated, "2.3.0".into()),
+                (Action::Uninstalled, "2.2.0".into()),
+            ]
+        );
+        assert!(history[1].at > history[0].at);
+        assert_eq!(history[5].note, "was 2.2.0");
+        assert_eq!(history[0].sha256.as_deref().map(str::len), Some(64));
+        assert_eq!(history[6].sha256, history[0].sha256);
+    }
+
     #[test]
     fn bucket_releases_are_named_by_platform() {
         let facile = BucketReleases::facile("https://bucket.example");
