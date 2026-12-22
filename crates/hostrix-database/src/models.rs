@@ -568,6 +568,83 @@ pub struct SecretRecord {
     pub created_by: Option<UserId>,
 }
 
+impl SecretRecord {
+    /// Whether this version was revoked: its value is erased, it stays in
+    /// the history.
+    pub fn revoked(&self) -> bool {
+        self.ciphertext.is_empty()
+    }
+}
+
+/// What happened to a secret: kept when its versions are forgotten. Never
+/// a value.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "secret_events")]
+pub struct SecretEvent {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The name of the secret.
+    pub name: String,
+    /// What happened: `set`, `restore`, `revoke`, `delete`, `use`.
+    pub action: String,
+    /// The version it happened to, when it is one.
+    pub version: Option<i64>,
+    /// What else there is to know (`from version 2`, `build, run`).
+    pub note: String,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// By whom.
+    pub by: Option<UserId>,
+}
+
+/// When a secret is given: to the builds, to the instances, or both. A
+/// secret without one is given to the instances only.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "secret_uses", unique(app, name))]
+pub struct SecretUse {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The name of the secret.
+    pub name: String,
+    /// Given to the builds.
+    pub build: bool,
+    /// Given to the instances.
+    pub run: bool,
+    /// When this was decided.
+    pub updated_at: DateTime<Utc>,
+    /// By whom.
+    pub updated_by: Option<UserId>,
+}
+
+/// The version of a secret the instances of an environment were last
+/// started with: what still holds a version when it is revoked.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "secrets_given", unique(app, environment, name))]
+pub struct SecretGiven {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The name of the environment.
+    pub environment: String,
+    /// The name of the secret.
+    pub name: String,
+    /// The version its instances hold.
+    pub version: i64,
+    /// Since when.
+    pub at: DateTime<Utc>,
+}
+
 /// A node of the cluster: a machine that runs instances for the Control
 /// Plane, known by its name (that of its certificate).
 #[derive(Model, Debug, Clone, PartialEq)]

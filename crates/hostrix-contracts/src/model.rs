@@ -168,7 +168,7 @@ pub struct Artifact {
 }
 
 /// Everything needed to start one instance of a release.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceSpec {
     /// The instance.
     pub instance: InstanceId,
@@ -191,6 +191,35 @@ pub struct InstanceSpec {
     /// files (`/run/secrets/NAME`), never in its image.
     #[serde(default)]
     pub secrets: std::collections::BTreeSet<String>,
+}
+
+/// Its variables are printed, the values of its secrets are not.
+impl std::fmt::Debug for InstanceSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env: BTreeMap<&String, &str> = self
+            .env
+            .iter()
+            .map(|(name, value)| {
+                let shown = if self.secrets.contains(name) {
+                    "[redacted]"
+                } else {
+                    value.as_str()
+                };
+                (name, shown)
+            })
+            .collect();
+        f.debug_struct("InstanceSpec")
+            .field("instance", &self.instance)
+            .field("app", &self.app)
+            .field("release", &self.release)
+            .field("artifact", &self.artifact)
+            .field("port", &self.port)
+            .field("env", &env)
+            .field("limits", &self.limits)
+            .field("volumes", &self.volumes)
+            .field("secrets", &self.secrets)
+            .finish()
+    }
 }
 
 /// A persistent volume of an application, mounted in its instances.
@@ -502,4 +531,41 @@ pub struct HealthReport {
     pub latency_ms: u64,
     /// What went wrong, when it is not healthy.
     pub detail: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instance_printed_never_shows_its_secrets() {
+        let spec = InstanceSpec {
+            instance: InstanceId::new(),
+            app: AppId::new(),
+            release: ReleaseId::new(),
+            artifact: Artifact {
+                build: BuildId::new(),
+                location: "/srv/app".into(),
+                sha256: "0".repeat(64),
+                mode: ExecutionMode::Native,
+                start_command: Some("./server".into()),
+            },
+            port: 8080,
+            env: BTreeMap::from([
+                ("GREETING".to_owned(), "bonjour".to_owned()),
+                ("API_TOKEN".to_owned(), "tok-0001-secret".to_owned()),
+            ]),
+            limits: ResourceLimits::default(),
+            volumes: Vec::new(),
+            secrets: ["API_TOKEN".to_owned()].into(),
+        };
+        for printed in [format!("{spec:?}"), format!("{spec:#?}")] {
+            assert!(printed.contains("bonjour") && printed.contains("API_TOKEN"));
+            assert!(printed.contains("[redacted]"), "{printed}");
+            assert!(!printed.contains("tok-0001"), "{printed}");
+        }
+        // Sent to a node, it carries them: that is what it is for.
+        let sent = serde_json::to_string(&spec).unwrap_or_default();
+        assert!(sent.contains("tok-0001-secret"));
+    }
 }

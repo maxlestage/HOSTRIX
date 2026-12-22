@@ -24,6 +24,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
+use hostrix_core::secret::Masks;
 use hostrix_runtime::Instances;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -84,6 +85,7 @@ pub struct LogStore {
     max_file: u64,
     keep_files: usize,
     apps: Arc<Mutex<HashMap<AppId, AppLog>>>,
+    masks: Masks,
 }
 
 impl std::fmt::Debug for LogStore {
@@ -121,7 +123,15 @@ impl LogStore {
             max_file: 10 * 1024 * 1024,
             keep_files: 10,
             apps: Arc::default(),
+            masks: Masks::default(),
         }
+    }
+
+    /// The same, the values of `masks` never written: a secret an
+    /// application prints is kept as `***`.
+    pub fn masking(mut self, masks: Masks) -> Self {
+        self.masks = masks;
+        self
     }
 
     /// The same, rotated past `max_file` bytes, `keep_files` kept.
@@ -207,7 +217,10 @@ impl LogStore {
                         seq: log.seq,
                         at: now,
                         instance,
-                        line: line.trim_end_matches(['\r', '\n']).to_owned(),
+                        line: self
+                            .masks
+                            .mask(app, line.trim_end_matches(['\r', '\n']))
+                            .into_owned(),
                     };
                     text.push_str(
                         &serde_json::to_string(&entry)

@@ -32,6 +32,20 @@ repository variable `PUBLISH_RELEASES` is `true`
   status, incidents, repairs, live events) show what one may see.
   `GET /v1/roles` lists the roles and the permissions, each one an action on
   a resource; `POST /v1/users/:id/lock` locks a user out.
+- Secrets: a history that outlives the versions
+  (`GET /v1/apps/:id/secrets/:name`), an earlier value set again without
+  leaving the server (`…/restore`), and revocation (`…/revoke`): the value
+  of a version is erased for good, a secret whose current version is revoked
+  is given to nothing, and the answer names the environments whose instances
+  still hold it. The logs of an application hide the secrets its instances
+  were given; a credential written in `[env]` of `hostrix.toml` is refused;
+  an artifact that holds a secret of its build is refused; hostrixd and the
+  instances write no core dump.
+- Changed: a secret is given to the instances only, and decrypted when they
+  start. The commands of a build get a secret only when it says so
+  (`PUT /v1/apps/:id/secrets/:name` with `"at": ["build"]` or
+  `["build", "run"]`); a secret of the instances alone no longer makes a new
+  build. Deleting an application deletes its secrets.
 - Organisations (`/v1/organizations`): projects that group applications,
   members and roles on an organisation or a project, invitations accepted
   with a token (by an account, or by making one), and quotas: applications,

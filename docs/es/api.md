@@ -131,7 +131,10 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
 | `GET /v1/apps/:id/secrets` | view_apps |
+| `GET /v1/apps/:id/secrets/:name` | manage_secrets |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |
+| `POST /v1/apps/:id/secrets/:name/revoke` | manage_secrets |
+| `POST /v1/apps/:id/secrets/:name/restore` | manage_secrets |
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |

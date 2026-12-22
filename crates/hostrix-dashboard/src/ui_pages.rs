@@ -207,7 +207,13 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
-    ui.label(RichText::new("Values never come back: set a new one to change it.").color(MUTED));
+    ui.label(
+        RichText::new(
+            "Values never come back: set a new one to change it. A secret goes to the \
+             instances; the API gives it to the builds.",
+        )
+        .color(MUTED),
+    );
     let width = ui.available_width();
     ui.add(
         egui::TextEdit::singleline(&mut d.secret_form.0)
@@ -243,10 +249,10 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     for secret in list {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&secret.name).monospace().strong());
-            ui.label(
-                RichText::new(format!("v{} · {} kept", secret.version, secret.versions))
-                    .color(MUTED),
-            );
+            ui.label(RichText::new(crate::model::secret_line(secret)).color(MUTED));
+            if secret.revoked {
+                ui.label(RichText::new("revoked: set it again").color(RED));
+            }
             if ui.small_button("Delete").clicked() {
                 delete = Some(secret.name.clone());
             }

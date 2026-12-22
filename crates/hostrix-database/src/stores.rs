@@ -499,8 +499,8 @@ impl AppStore<'_> {
         Ok(())
     }
 
-    /// Deletes an application with its environments, domains, proposal and
-    /// decisions. Its builds,
+    /// Deletes an application with its environments, domains, secrets,
+    /// proposal and decisions. Its builds,
     /// releases and deployments are kept for the audit.
     pub async fn delete(&self, id: AppId) -> HostrixResult<()> {
         self.get(id).await?;
@@ -554,6 +554,23 @@ impl AppStore<'_> {
                         .await?;
                     AppProject::delete_many()
                         .filter(AppProject::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    // Its secrets, and everything said of them.
+                    SecretRecord::delete_many()
+                        .filter(SecretRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    SecretEvent::delete_many()
+                        .filter(SecretEvent::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    SecretUse::delete_many()
+                        .filter(SecretUse::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    SecretGiven::delete_many()
+                        .filter(SecretGiven::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -2611,6 +2628,9 @@ pub fn check_environment_name(name: &str) -> HostrixResult<()> {
     }
 }
 
+/// How many events of the history of a secret are kept.
+pub const SECRET_EVENTS_KEPT: usize = 200;
+
 impl SecretRecordStore<'_> {
     /// Adds the next version of `name` for `app`; `seal` encrypts the value
     /// for the version it is given (the version is part of what it signs).
@@ -2624,7 +2644,17 @@ impl SecretRecordStore<'_> {
         check_secret_name(name)?;
         self.0.apps().get(app).await?;
         for _ in 0..8 {
-            let version = self.latest(app, name).await?.map_or(1, |r| r.version + 1);
+            // A number is used once: not again after its version is
+            // forgotten, nor after the secret was deleted.
+            let kept = self.latest(app, name).await?.map_or(0, |r| r.version);
+            let told = self
+                .history(app, name)
+                .await?
+                .iter()
+                .filter_map(|e| e.version)
+                .max()
+                .unwrap_or(0);
+            let version = kept.max(told) + 1;
             let sealed = seal(version)?;
             let mut record = SecretRecord {
                 id: SecretId::new(),
@@ -2701,14 +2731,187 @@ impl SecretRecordStore<'_> {
         Ok(removed)
     }
 
-    /// Forgets every version of `name`; how many there were.
+    /// Forgets every version of `name`, when it is given and to whom it
+    /// was; how many versions there were. Its history stays.
     pub async fn delete(&self, app: AppId, name: &str) -> HostrixResult<u64> {
+        SecretUse::delete_many()
+            .filter(SecretUse::APP.eq(app))
+            .filter(SecretUse::NAME.eq(name.to_string()))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        SecretGiven::delete_many()
+            .filter(SecretGiven::APP.eq(app))
+            .filter(SecretGiven::NAME.eq(name.to_string()))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
         SecretRecord::delete_many()
             .filter(SecretRecord::APP.eq(app))
             .filter(SecretRecord::NAME.eq(name.to_string()))
             .execute(self.0.db())
             .await
             .map_err(db_error)
+    }
+
+    /// The versions kept of `name`, newest first.
+    pub async fn versions(&self, app: AppId, name: &str) -> HostrixResult<Vec<SecretRecord>> {
+        let mut found = SecretRecord::query()
+            .filter(SecretRecord::APP.eq(app))
+            .filter(SecretRecord::NAME.eq(name.to_string()))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        found.sort_by_key(|r| std::cmp::Reverse(r.version));
+        Ok(found)
+    }
+
+    /// Revokes a version: its value and its data key are erased for good,
+    /// the version stays in the history. Whether it was not revoked yet.
+    pub async fn revoke(&self, mut record: SecretRecord) -> HostrixResult<bool> {
+        if record.revoked() {
+            return Ok(false);
+        }
+        record.key_id.clear();
+        record.wrapped_key.clear();
+        record.ciphertext.clear();
+        record.update(self.0.db()).await.map_err(db_error)?;
+        Ok(true)
+    }
+
+    /// Writes down what happened to `name`; the newest
+    /// [`SECRET_EVENTS_KEPT`] of a secret are kept.
+    pub async fn record(
+        &self,
+        app: AppId,
+        name: &str,
+        action: &str,
+        version: Option<i64>,
+        note: impl Into<String>,
+        by: Option<UserId>,
+    ) -> HostrixResult<SecretEvent> {
+        let mut event = SecretEvent {
+            id: 0,
+            app,
+            name: name.to_string(),
+            action: action.to_string(),
+            version,
+            note: note.into(),
+            at: self.0.now(),
+            by,
+        };
+        event.insert(self.0.db()).await.map_err(db_error)?;
+        for old in self
+            .history(app, name)
+            .await?
+            .into_iter()
+            .skip(SECRET_EVENTS_KEPT)
+        {
+            old.delete(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(event)
+    }
+
+    /// What happened to `name`, newest first.
+    pub async fn history(&self, app: AppId, name: &str) -> HostrixResult<Vec<SecretEvent>> {
+        let mut found = SecretEvent::query()
+            .filter(SecretEvent::APP.eq(app))
+            .filter(SecretEvent::NAME.eq(name.to_string()))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        found.sort_by_key(|e| std::cmp::Reverse(e.id));
+        Ok(found)
+    }
+
+    /// When each secret of `app` is given, for those it was decided for.
+    pub async fn uses(&self, app: AppId) -> HostrixResult<Vec<SecretUse>> {
+        SecretUse::query()
+            .filter(SecretUse::APP.eq(app))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Decides when `name` is given: to the builds, to the instances.
+    pub async fn set_use(
+        &self,
+        app: AppId,
+        name: &str,
+        build: bool,
+        run: bool,
+        by: Option<UserId>,
+    ) -> HostrixResult<SecretUse> {
+        check_secret_name(name)?;
+        let known = SecretUse::query()
+            .filter(SecretUse::APP.eq(app))
+            .filter(SecretUse::NAME.eq(name.to_string()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let now = self.0.now();
+        match known {
+            Some(mut known) => {
+                known.build = build;
+                known.run = run;
+                known.updated_at = now;
+                known.updated_by = by;
+                known.update(self.0.db()).await.map_err(db_error)?;
+                Ok(known)
+            }
+            None => {
+                let mut fresh = SecretUse {
+                    id: 0,
+                    app,
+                    name: name.to_string(),
+                    build,
+                    run,
+                    updated_at: now,
+                    updated_by: by,
+                };
+                fresh.insert(self.0.db()).await.map_err(db_error)?;
+                Ok(fresh)
+            }
+        }
+    }
+
+    /// The versions the instances of each environment of `app` were last
+    /// started with.
+    pub async fn given(&self, app: AppId) -> HostrixResult<Vec<SecretGiven>> {
+        SecretGiven::query()
+            .filter(SecretGiven::APP.eq(app))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The instances of `environment` were just started with these
+    /// `versions` (name and version), and nothing else.
+    pub async fn set_given(
+        &self,
+        app: AppId,
+        environment: &str,
+        versions: &[(String, i64)],
+    ) -> HostrixResult<()> {
+        SecretGiven::delete_many()
+            .filter(SecretGiven::APP.eq(app))
+            .filter(SecretGiven::ENVIRONMENT.eq(environment.to_string()))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let at = self.0.now();
+        for (name, version) in versions {
+            let mut given = SecretGiven {
+                id: 0,
+                app,
+                environment: environment.to_string(),
+                name: name.clone(),
+                version: *version,
+                at,
+            };
+            given.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(())
     }
 }
 

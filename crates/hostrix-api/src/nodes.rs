@@ -196,13 +196,12 @@ async fn plan_placement(req: Request) -> Result<Json<Assignment>, ApiError> {
     let (_, app) = crate::apps::on_app(&req, Permission::Deploy).await?;
     let input: Wanted = body(&req).await?;
     let known = match &state(&req).secrets {
+        // Those its instances are given: not the secrets of the builds
+        // alone, nor a revoked one.
         Some(vault) => vault
-            .list(app.id)
+            .names(app.id, "production", hostrix_secrets::Stage::Run)
             .await?
-            .into_iter()
-            .map(|s| s.name)
-            .filter(|n| !n.contains('@'))
-            .collect(),
+            .variables(),
         None => Default::default(),
     };
     let request = PlacementRequest {

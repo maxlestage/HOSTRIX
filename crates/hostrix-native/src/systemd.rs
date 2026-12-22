@@ -180,6 +180,8 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
         let _ = writeln!(text, "MemorySwapMax=0");
     }
     let _ = writeln!(text, "TasksMax=4096");
+    // No core dump: the memory of an instance holds its secrets.
+    let _ = writeln!(text, "LimitCORE=0");
     for line in [
         "NoNewPrivileges=yes",
         "CapabilityBoundingSet=",

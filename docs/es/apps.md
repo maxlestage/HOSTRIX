@@ -242,7 +242,8 @@ los pesos.
 ## Lo que recibe una instancia
 
 - `PORT`: el puerto en el que escuchar (en `127.0.0.1`); el proxy trae el tráfico.
-- Las variables de `[env]`, y después los secretos de la aplicación.
+- Las variables de `[env]`, y después los secretos de la aplicación dados a
+  sus instancias (vea [Secretos](#secretos)).
 - `HOSTRIX_SERVICE_<NOMBRE>`: dónde está cada otra aplicación
   (`127.0.0.1:<puerto>`, estable entre versiones), para llamarla sin pasar por
   el proxy.
@@ -323,10 +324,54 @@ esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 ## Secretos
 
 `PUT /v1/apps/:id/secrets/:name` con `{"value": "…"}`, o el panel. Se cifran
-(XChaCha20-Poly1305, bajo una clave maestra del servidor), se dan a las
-construcciones y a las instancias, se ocultan en los registros, y no se vuelven
-a mostrar nunca: la lista solo da sus nombres. Un cambio se aplica en el
-siguiente despliegue.
+(XChaCha20-Poly1305, cada valor bajo su propia clave, bajo una clave maestra
+del servidor) y no se vuelven a mostrar nunca: la lista solo da sus nombres. Un
+cambio se aplica en el siguiente despliegue.
+
+```sh
+curl -X PUT …/v1/apps/shop/secrets/API_TOKEN -d '{"value": "…"}'
+curl -X PUT …/v1/apps/shop/secrets/NPM_TOKEN -d '{"value": "…", "at": ["build"]}'
+curl …/v1/apps/shop/secrets/API_TOKEN
+curl -X POST …/v1/apps/shop/secrets/API_TOKEN/revoke -d '{"older": true}'
+curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
+```
+
+- **Dados solo donde hacen falta.** Un secreto va a las instancias, y se
+  descifra cuando arrancan, no antes. Las órdenes de una construcción no
+  reciben ninguno salvo que usted lo diga: `"at": ["build"]` (el token de un
+  registro privado), o `["build", "run"]` para ambos. Un secreto solo de las
+  instancias no cambia nada de lo construido: el artefacto se reutiliza.
+  `NOMBRE@staging` sustituye a `NOMBRE` en ese entorno.
+- **Nunca en lo construido.** La construcción de una imagen no recibe ningún
+  secreto. Un artefacto que contiene el valor de un secreto dado a su
+  construcción se rechaza, nombrando el secreto y el archivo. Una versión
+  registra los nombres de sus secretos, nunca sus valores.
+- **Nunca en los registros.** El registro de construcción sustituye los valores
+  por `***`; los registros de la aplicación también, para lo que recibieron sus
+  instancias (valores de 4 caracteres o más).
+- **Nunca en `hostrix.toml`.** Un valor de `[env]` que es claramente una
+  credencial (una clave privada, una dirección con su contraseña, un token de
+  GitHub, GitLab, Slack, Stripe, npm, AWS, un JWT) se rechaza: defínalo como
+  secreto.
+- **Nunca en un volcado.** La base contiene textos cifrados; la clave maestra
+  está en un archivo aparte, fuera de la base (una copia de seguridad solo la
+  lleva sellada bajo la frase de paso de las copias, si la hay); hostrixd y las
+  instancias no escriben ningún volcado de memoria; lo que HOSTRIX muestra de
+  una instancia nombra sus secretos sin sus valores.
+- **Historial.** `GET /v1/apps/:id/secrets/:name` da sus versiones (se guardan
+  las 5 últimas), los entornos cuyas instancias lo tienen, y lo que le ocurrió
+  (definido, restaurado, revocado, borrado, por quién): permanece cuando las
+  versiones han desaparecido. `POST …/restore` `{"version": 2}` vuelve a
+  definir un valor anterior, como nueva versión, sin que salga del servidor.
+- **Revocación.** `POST …/revoke` borra versiones para siempre:
+  `{"version": 2}`, `{"older": true}` (todo lo sustituido), o `{"all": true}`
+  (la versión actual también). Un valor revocado no se da a nada y no se puede
+  restaurar; un secreto cuya versión actual está revocada no se da a nada hasta
+  que se define de nuevo, y un despliegue o un reinicio que lo necesita falla
+  diciéndolo. Las instancias en marcha conservan lo que recibieron: la
+  respuesta nombra los entornos que hay que reiniciar (`held_by`). Tras una
+  fuga: defina el nuevo valor, revoque los anteriores, despliegue o reinicie, y
+  revoque la credencial donde se emitió.
 
 Un contenedor los recibe como variables y también como archivos,
 `/run/secrets/NOMBRE` (de solo lectura, en ninguna imagen, borrados con el

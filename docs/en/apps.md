@@ -235,7 +235,8 @@ gets nothing) and paths sent elsewhere (the longest prefix wins, `/api` covers
 ## What an instance receives
 
 - `PORT`: the port to listen on (on `127.0.0.1`); the proxy brings the traffic.
-- The variables of `[env]`, then the secrets of the application.
+- The variables of `[env]`, then the secrets of the application given to its
+  instances (see [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NAME>`: where each other application is
   (`127.0.0.1:<port>`, stable across releases), to call it without the proxy.
 
@@ -312,9 +313,53 @@ secrets or in `[env]`. A secret is never given a value here.
 ## Secrets
 
 `PUT /v1/apps/:id/secrets/:name` with `{"value": "…"}`, or the dashboard. They
-are encrypted (XChaCha20-Poly1305, under a master key of the server), given to
-the builds and the instances, hidden in the logs, and never shown again: the
-list gives their names only. A change applies at the next deployment.
+are encrypted (XChaCha20-Poly1305, each value under its own key, under a master
+key of the server) and never shown again: the list gives their names only. A
+change applies at the next deployment.
+
+```sh
+curl -X PUT …/v1/apps/shop/secrets/API_TOKEN -d '{"value": "…"}'
+curl -X PUT …/v1/apps/shop/secrets/NPM_TOKEN -d '{"value": "…", "at": ["build"]}'
+curl …/v1/apps/shop/secrets/API_TOKEN
+curl -X POST …/v1/apps/shop/secrets/API_TOKEN/revoke -d '{"older": true}'
+curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
+```
+
+- **Given only where needed.** A secret goes to the instances, and is decrypted
+  when they start, not before. The commands of a build get none unless you say
+  so: `"at": ["build"]` (the token of a private registry), or
+  `["build", "run"]` for both. A secret of the instances alone changes nothing
+  to what is built: the artifact is reused. `NAME@staging` replaces `NAME` in
+  that environment.
+- **Never in what is built.** The build of an image gets no secret. An artifact
+  that holds the value of a secret its build was given is refused, naming the
+  secret and the file. A release records the names of its secrets, never their
+  values.
+- **Never in the logs.** The build log replaces the values by `***`; so do the
+  logs of the application, for what its instances were given (values of 4
+  characters or more).
+- **Never in `hostrix.toml`.** A value of `[env]` that is plainly a credential
+  (a private key, an address with its password, a token of GitHub, GitLab,
+  Slack, Stripe, npm, AWS, a JWT) is refused: set it as a secret.
+- **Never in a dump.** The database holds ciphertexts; the master key is in a
+  file of its own, outside the database (a backup carries it only sealed under
+  the passphrase of the backups, when there is one); hostrixd and the
+  instances write no core dump; what HOSTRIX prints of an instance names its
+  secrets without their values.
+- **History.** `GET /v1/apps/:id/secrets/:name` gives its versions (the last 5
+  are kept), the environments whose instances hold it, and what happened to it
+  (set, restored, revoked, deleted, by whom): it stays when the versions are
+  gone. `POST …/restore` `{"version": 2}` sets an earlier value again, as a new
+  version, without it leaving the server.
+- **Revocation.** `POST …/revoke` erases versions for good: `{"version": 2}`,
+  `{"older": true}` (all that was replaced), or `{"all": true}` (the current
+  one too). A revoked value is given to nothing and cannot be restored; a
+  secret whose current version is revoked is given to nothing until it is set
+  again, and a deployment or a restart that needs it fails saying so. The
+  instances that run keep what they were given: the answer names the
+  environments to start again (`held_by`). After a leak: set the new value,
+  revoke the older ones, deploy or restart, and revoke the credential where it
+  was issued.
 
 A container gets them as variables and as files too, `/run/secrets/NAME`
 (read-only, out of any image, deleted with the container). A container

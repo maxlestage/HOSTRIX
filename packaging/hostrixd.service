@@ -29,6 +29,8 @@ KillMode=mixed
 # cgroup of its own (processor, memory, processes), without any privilege.
 Delegate=cpu memory pids
 LimitNOFILE=65536
+# No core dump: the memory of the service holds keys and secrets.
+LimitCORE=0
 
 # No privilege at all: neither for it nor for the applications it starts.
 CapabilityBoundingSet=

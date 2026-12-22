@@ -205,10 +205,22 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
         secrets: Default::default(),
     };
     instances.start(&spec, &NullLogs).await.unwrap();
-    let store = LogStore::new(dir.path().join("apps"));
+    // What the instance was given is never kept, whoever prints it.
+    let masks = hostrix_core::secret::Masks::default();
+    masks.add(app, ["tok-0001-secret".to_owned()]);
+    let store = LogStore::new(dir.path().join("apps")).masking(masks);
     let collector =
         Collector::new(&files, instances, store.clone()).forgetting_after(Duration::ZERO);
     let file = files.join(format!("{}.log", spec.instance));
+    std::fs::write(&file, "connecting with tok-0001-secret\n").unwrap();
+    assert_eq!(collector.collect().unwrap(), 1);
+    let kept = store.search(app, &Query::default()).unwrap();
+    assert_eq!(kept[0].line, "connecting with ***");
+    let live = store.follow(app, 0, Duration::from_secs(1)).await.unwrap();
+    assert_eq!(live[0].line, "connecting with ***");
+    let on_disk = std::fs::read_to_string(dir.path().join(format!("apps/{app}/current.log")));
+    assert!(!on_disk.unwrap().contains("tok-0001"));
+    store.remove_app(app).unwrap();
     std::fs::write(&file, "listening on 41000\nhalf a li").unwrap();
     assert_eq!(collector.collect().unwrap(), 1);
     assert_eq!(collector.collect().unwrap(), 0, "nothing new");

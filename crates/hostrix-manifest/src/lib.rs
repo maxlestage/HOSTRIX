@@ -55,6 +55,7 @@ use hostrix_contracts::model::{ExecutionMode, Stack};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
+pub mod credentials;
 pub mod plan;
 pub mod proposal;
 
@@ -376,8 +377,16 @@ impl Manifest {
             }
         }
         for (section, env) in [("env", &self.env), ("build.env", &self.build.env)] {
-            for name in env.keys() {
+            for (name, value) in env {
                 check_variable(section, name, &mut out);
+                // Named, never repeated: the message goes in logs.
+                if let Some(what) = credentials::credential(value) {
+                    out.push(format!(
+                        "{section}.{name} holds {what}: a secret never goes in hostrix.toml, \
+                         which everyone who reads the repository reads. Set it as a secret of \
+                         the application instead"
+                    ));
+                }
             }
         }
         out.extend(self.canary.problems());

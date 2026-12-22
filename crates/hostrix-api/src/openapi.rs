@@ -912,23 +912,97 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "SecretInfo",
         object(
-            &["name", "version", "updated_at", "updated_by", "versions"],
+            &["name", "version", "updated_at", "updated_by", "versions", "at", "revoked"],
             json!({
                 "name": { "type": "string", "description": "Given to the application as an environment variable of this name." },
                 "version": { "type": "integer", "description": "The newest version." },
                 "updated_at": { "type": "string", "format": "date-time" },
                 "updated_by": { "type": ["string", "null"] },
-                "versions": { "type": "integer", "description": "How many versions are kept (5 at most)." }
+                "versions": { "type": "integer", "description": "How many versions are kept (5 at most)." },
+                "at": schema("SecretStages"),
+                "revoked": { "type": "boolean", "description": "Its newest version was revoked: it is given to nothing until it is set again." }
             }),
         ),
     )
     .schema(
+        "SecretStages",
+        json!({
+            "type": "array",
+            "description": "When the secret is given: to the commands that build the application, to its instances, or both.",
+            "items": { "type": "string", "enum": ["build", "run"] },
+            "minItems": 1,
+            "uniqueItems": true
+        }),
+    )
+    .schema(
         "SecretSet",
         object(
-            &["name", "version"],
+            &["name", "version", "at"],
             json!({
                 "name": { "type": "string" },
-                "version": { "type": "integer" }
+                "version": { "type": "integer" },
+                "at": schema("SecretStages")
+            }),
+        ),
+    )
+    .schema(
+        "SecretHistory",
+        object(
+            &["name", "at", "versions", "held", "history"],
+            json!({
+                "name": { "type": "string" },
+                "at": schema("SecretStages"),
+                "versions": {
+                    "type": "array",
+                    "description": "The versions kept, newest first.",
+                    "items": object(
+                        &["version", "set_at", "set_by", "revoked"],
+                        json!({
+                            "version": { "type": "integer" },
+                            "set_at": { "type": "string", "format": "date-time" },
+                            "set_by": { "type": ["string", "null"] },
+                            "revoked": { "type": "boolean", "description": "Its value is erased." }
+                        }),
+                    )
+                },
+                "held": {
+                    "type": "array",
+                    "description": "The environments whose instances were last started with it.",
+                    "items": object(
+                        &["environment", "version", "since", "revoked"],
+                        json!({
+                            "environment": { "type": "string" },
+                            "version": { "type": "integer" },
+                            "since": { "type": "string", "format": "date-time" },
+                            "revoked": { "type": "boolean", "description": "That version was revoked since: the instances hold it until they are started again." }
+                        }),
+                    )
+                },
+                "history": {
+                    "type": "array",
+                    "description": "What happened to it, newest first (the last 200).",
+                    "items": object(
+                        &["action", "version", "note", "at", "by"],
+                        json!({
+                            "action": { "type": "string", "enum": ["set", "restore", "revoke", "delete", "use"] },
+                            "version": { "type": ["integer", "null"] },
+                            "note": { "type": "string" },
+                            "at": { "type": "string", "format": "date-time" },
+                            "by": { "type": ["string", "null"] }
+                        }),
+                    )
+                }
+            }),
+        ),
+    )
+    .schema(
+        "SecretRevoked",
+        object(
+            &["name", "versions", "held_by"],
+            json!({
+                "name": { "type": "string" },
+                "versions": { "type": "array", "items": { "type": "integer" }, "description": "The versions revoked now." },
+                "held_by": { "type": "array", "items": { "type": "string" }, "description": "The environments whose instances still hold a revoked version: start them again." }
             }),
         ),
     )
@@ -2477,9 +2551,9 @@ fn describe(method: &str, path: &str) -> Operation {
                 op.summary("The secrets of an application")
                     .description(
                         "Their names and versions, never their values: a value goes in, sealed by \
-                         envelope encryption, and comes out only into the deployments (build and \
-                         instances, as environment variables), hidden in the build logs. Answers 503 \
-                         when the server keeps no secrets.",
+                         envelope encryption, and comes out only where it is given (`at`): into the \
+                         instances when they start, into the commands of a build when something is \
+                         built, hidden in the logs. Answers 503 when the server keeps no secrets.",
                     )
                     .tag("secrets")
                     .operation_id("listSecrets"),
@@ -2488,20 +2562,81 @@ fn describe(method: &str, path: &str) -> Operation {
             list_of("SecretInfo"),
         ))
         .response_json(503, "The server keeps no secrets", schema("Problem")),
+        ("GET", "/v1/apps/:id/secrets/:name") => missing(ok(
+            secret_name(app_id(
+                op.summary("The history of a secret")
+                    .description(
+                        "Its versions, the environments whose instances hold it, and what happened \
+                         to it (set, restored, revoked, deleted, given elsewhere), by whom: never a \
+                         value. The history stays when the versions are forgotten or the secret \
+                         deleted.",
+                    )
+                    .tag("secrets")
+                    .operation_id("getSecretHistory"),
+            )),
+            "Everything known of it but its value",
+            schema("SecretHistory"),
+        ))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
+        ("POST", "/v1/apps/:id/secrets/:name/revoke") => missing(invalid(ok(
+            secret_name(app_id(
+                op.summary("Revokes versions of a secret")
+                    .description(
+                        "Erases their values and their keys for good: nothing gives them any more, \
+                         and they cannot be restored. Exactly one of `version`, `older` and `all`. \
+                         A secret whose current version is revoked is given to nothing until it is \
+                         set again: a deployment or a restart that needs it fails, saying so. What \
+                         already runs keeps what it was given: `held_by` names the environments to \
+                         start again. Revoke the credential where it was issued too.",
+                    )
+                    .tag("secrets")
+                    .operation_id("revokeSecret")
+                    .body(body(&[], json!({
+                        "version": { "type": "integer", "description": "This version." },
+                        "older": { "type": "boolean", "description": "Every version before the current one." },
+                        "all": { "type": "boolean", "description": "Every version, the current one too." }
+                    }))),
+            )),
+            "What was revoked, and what still holds it",
+            schema("SecretRevoked"),
+        )))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
+        ("POST", "/v1/apps/:id/secrets/:name/restore") => missing(invalid(
+            secret_name(app_id(
+                op.summary("Sets a secret back to an earlier version")
+                    .description(
+                        "The value of a version kept becomes a new version, without ever leaving \
+                         the server. Refused (409) for the current version, and for a revoked one: \
+                         its value is gone.",
+                    )
+                    .tag("secrets")
+                    .operation_id("restoreSecret")
+                    .body(body(&["version"], json!({
+                        "version": { "type": "integer" }
+                    })))
+                    .response_json(201, "The new version", schema("SecretSet"))
+                    .response_json(409, "The current version, or a revoked one", schema("Problem"))
+                    .response_json(503, "The server keeps no secrets", schema("Problem")),
+            )),
+        )),
         ("PUT", "/v1/apps/:id/secrets/:name") => missing(invalid(
             secret_name(app_id(
-                op.summary("Sets a secret")
+                op.summary("Sets a secret, or decides when it is given")
                     .description(
-                        "A new version of the secret (201 for the first one, 200 after); the 5 newest \
-                         are kept. The next deployment gives it to the application; a rollback gives \
-                         the newest value too. The name is that of an environment variable (letters, \
-                         digits, `_`, not starting with a digit); the value is at most 64 KiB. Audited \
-                         without the value.",
+                        "With `value`: a new version of the secret (201 for the first one, 200 \
+                         after); the 5 newest are kept. The next deployment gives it to the \
+                         application; a rollback gives the newest value too. With `at`: when it is \
+                         given, to the commands of a build (`build`), to the instances (`run`), or \
+                         both; to the instances alone unless said. One of the two at least. The \
+                         name is that of an environment variable (letters, digits, `_`, not \
+                         starting with a digit); the value is at most 64 KiB. Audited without the \
+                         value.",
                     )
                     .tag("secrets")
                     .operation_id("setSecret")
-                    .body(body(&["value"], json!({
-                        "value": { "type": "string", "writeOnly": true, "description": "Never answered by any route." }
+                    .body(body(&[], json!({
+                        "value": { "type": "string", "writeOnly": true, "description": "Never answered by any route." },
+                        "at": schema("SecretStages")
                     })))
                     .response_json(201, "The first version", schema("SecretSet"))
                     .response_json(200, "A new version", schema("SecretSet"))
@@ -2512,8 +2647,8 @@ fn describe(method: &str, path: &str) -> Operation {
             secret_name(app_id(
                 op.summary("Forgets a secret")
                     .description(
-                        "Every version. A release that asks for it can no longer start: deploy again \
-                         first.",
+                        "Every version, and when it is given; its history stays. A release that \
+                         asks for it can no longer start: deploy again first.",
                     )
                     .tag("secrets")
                     .operation_id("deleteSecret")

@@ -31,6 +31,8 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_CHOWN
 # (native_isolation = "systemd"), given to the group hostrix.
 RuntimeDirectory=hostrix
 RuntimeDirectoryMode=0755
+# No core dump: the memory of the service holds keys.
+LimitCORE=0
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/usr/local/bin /usr/share/hostrix /etc/systemd/system

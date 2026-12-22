@@ -76,7 +76,8 @@ async fn the_command_runs_with_its_variables_in_the_artifact() {
     let world = world();
     let spec = spec(
         &world,
-        "echo \"$GREETING $PORT $HOST\"; cat hello.txt; echo; echo oops >&2; exec sleep 30",
+        "echo \"$GREETING $PORT $HOST core=$(ulimit -c)\"; cat hello.txt; echo; echo oops >&2; \
+         exec sleep 30",
         41005,
     );
     let status = world.runtime.start(&spec, &NullLogs).await.unwrap();
@@ -85,8 +86,8 @@ async fn the_command_runs_with_its_variables_in_the_artifact() {
     assert!(pid > 1);
     let log = log_contains(&world.runtime, spec.instance, "oops").await;
     assert!(
-        log.contains("bonjour 41005 127.0.0.1"),
-        "PORT is the one given: {log}"
+        log.contains("bonjour 41005 127.0.0.1 core=0"),
+        "PORT is the one given, and no core dump is written: {log}"
     );
     assert!(log.contains("from the artifact"));
 
@@ -238,6 +239,7 @@ mod systemd {
             "CPUQuota=150%",
             "MemoryMax=512M",
             "MemorySwapMax=0",
+            "LimitCORE=0",
             "NoNewPrivileges=yes",
             "CapabilityBoundingSet=",
             "PrivateTmp=yes",
