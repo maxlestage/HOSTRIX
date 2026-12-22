@@ -123,7 +123,13 @@ manifest says), for each deployment, rollback and scale:
   interruption, for an application that cannot run twice at once (a lock, a
   single writer, little memory). If the new release fails, the one before is
   started again;
-- `blue_green` and `canary` are refused by this version.
+- `blue_green`: the new release is prepared beside the one serving, every
+  instance checked healthy, then all of them checked again together; the routes
+  of every domain move in one change; the release before keeps running, ready,
+  for `[deployments] blue_green_keep_mins` (30): a rollback in that time is a
+  switch of the routes back, nothing started. After a restart of the server,
+  nothing is kept ready;
+- `canary` is refused by this version.
 
 ## What an instance receives
 

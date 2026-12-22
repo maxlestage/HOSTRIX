@@ -241,7 +241,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 
 ### Phase 26 · Stratégies de déploiement
 - [x] 26.1 Une stratégie par application : standard, sans interruption (l'actuelle), blue-green, canari
-- [ ] 26.2 Blue-green : environnement préparé, vérifié, bascule atomique, retour possible
+- [x] 26.2 Blue-green : environnement préparé, vérifié, bascule atomique, retour possible
 - [ ] 26.3 Proxy : routage pondéré, par chemin, au moins de connexions, affinité de session en option
 - [ ] 26.4 Canari : pourcentage initial, durée d'observation, paliers, seuils d'erreurs et de latence, validation ou retour arrière
 - [ ] 26.5 Migrations des applications : une release qui a fait une migration destructive n'est plus marquée réversible

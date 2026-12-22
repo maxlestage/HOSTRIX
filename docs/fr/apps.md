@@ -129,7 +129,14 @@ dit le manifeste), pour chaque déploiement, retour arrière et dimensionnement 
   démarrent : une courte interruption, pour une application qui ne peut pas
   tourner deux fois en même temps (un verrou, un seul écrivain, peu de
   mémoire). Si la nouvelle version échoue, la précédente est redémarrée ;
-- `blue_green` et `canary` sont refusées par cette version.
+- `blue_green` : la nouvelle version est préparée à côté de celle en service,
+  chaque instance vérifiée en bonne santé, puis toutes vérifiées encore
+  ensemble ; les routes de tous les domaines basculent en un seul changement ;
+  la version d'avant continue de tourner, prête, pendant
+  `[deployments] blue_green_keep_mins` (30) : un retour arrière pendant ce
+  temps rebascule les routes, sans rien démarrer. Après un redémarrage du
+  serveur, rien n'est gardé prêt ;
+- `canary` est refusée par cette version.
 
 ## Ce que reçoit une instance
 

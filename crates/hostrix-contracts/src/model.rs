@@ -110,8 +110,8 @@ impl Strategy {
     /// Why this version of HOSTRIX cannot deploy so; `None` when it can.
     pub fn unavailable(self) -> Option<String> {
         match self {
-            Strategy::Standard | Strategy::ZeroDowntime => None,
-            Strategy::BlueGreen | Strategy::Canary => Some(format!(
+            Strategy::Standard | Strategy::ZeroDowntime | Strategy::BlueGreen => None,
+            Strategy::Canary => Some(format!(
                 "the {} strategy is not available in this version of HOSTRIX: use standard or \
                  zero_downtime",
                 self.name()

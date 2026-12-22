@@ -99,28 +99,44 @@ impl Routes {
     }
 
     /// Adds or replaces the route of its domain.
-    pub fn set(&self, mut route: Route) -> HostrixResult<()> {
-        route.domain = check_domain(&route.domain)?;
-        for upstream in &route.upstreams {
-            upstream.parse::<SocketAddr>().map_err(|_| {
-                HostrixError::invalid(format!("`{upstream}` is not an address and a port"))
-            })?;
+    pub fn set(&self, route: Route) -> HostrixResult<()> {
+        self.set_all(vec![route])
+    }
+
+    /// Adds or replaces several routes in one change: a request sees all
+    /// of them or none; nothing changes when one is wrong.
+    pub fn set_all(&self, routes: Vec<Route>) -> HostrixResult<()> {
+        let mut checked = Vec::with_capacity(routes.len());
+        for mut route in routes {
+            route.domain = check_domain(&route.domain)?;
+            for upstream in &route.upstreams {
+                upstream.parse::<SocketAddr>().map_err(|_| {
+                    HostrixError::invalid(format!("`{upstream}` is not an address and a port"))
+                })?;
+            }
+            checked.push(route);
         }
         self.replace(|table| {
-            // The turn goes on where it was when the instances are the same.
-            let next = table
-                .get(&route.domain)
-                .filter(|e| e.route.upstreams == route.upstreams)
-                .map_or(0, |e| e.next.load(Ordering::Relaxed));
-            table.insert(
-                route.domain.clone(),
-                Arc::new(Entry {
-                    route,
-                    next: AtomicUsize::new(next),
-                }),
-            );
+            for route in checked {
+                Self::put(table, route);
+            }
         });
         Ok(())
+    }
+
+    fn put(table: &mut Table, route: Route) {
+        // The turn goes on where it was when the instances are the same.
+        let next = table
+            .get(&route.domain)
+            .filter(|e| e.route.upstreams == route.upstreams)
+            .map_or(0, |e| e.next.load(Ordering::Relaxed));
+        table.insert(
+            route.domain.clone(),
+            Arc::new(Entry {
+                route,
+                next: AtomicUsize::new(next),
+            }),
+        );
     }
 
     /// Removes the route of `domain`; whether there was one.

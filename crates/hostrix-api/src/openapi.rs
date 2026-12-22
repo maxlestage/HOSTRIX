@@ -1420,7 +1420,9 @@ fn describe(method: &str, path: &str) -> Operation {
                         "`standard`: the old instances stop, then the new ones start (a short \
                          interruption, for an application that cannot run twice at once); \
                          `zero_downtime` (the default): the new ones start and become healthy \
-                         first; `blue_green`, `canary`: not available in this version. The choice \
+                         first; `blue_green`: prepared and checked beside, switched at once, the \
+                         release before kept ready to switch back; `canary`: not available in this \
+                         version. The choice \
                          over `hostrix.toml` (`[deploy] strategy`), and what production runs with.",
                     )
                     .tag("apps")

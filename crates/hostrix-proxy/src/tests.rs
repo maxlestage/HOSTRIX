@@ -928,3 +928,43 @@ async fn under_load_every_request_is_answered() {
     running.stop.send_replace(true);
     running.served.await.unwrap();
 }
+
+#[test]
+fn several_routes_change_together_or_not_at_all() {
+    let routes = Routes::default();
+    let blue: SocketAddr = "127.0.0.1:41001".parse().unwrap();
+    let green: SocketAddr = "127.0.0.1:41002".parse().unwrap();
+    routes
+        .set_all(vec![
+            route("shop.example.com", &[blue]),
+            route("www.shop.example.com", &[blue]),
+        ])
+        .unwrap();
+    // One wrong: nothing moves.
+    let mut wrong = route("www.shop.example.com", &[green]);
+    wrong.upstreams.push("nowhere".into());
+    assert!(
+        routes
+            .set_all(vec![route("shop.example.com", &[green]), wrong])
+            .is_err()
+    );
+    assert!(
+        routes
+            .all()
+            .iter()
+            .all(|r| r.upstreams == vec![blue.to_string()])
+    );
+    // All right: both move in one change.
+    routes
+        .set_all(vec![
+            route("shop.example.com", &[green]),
+            route("www.shop.example.com", &[green]),
+        ])
+        .unwrap();
+    assert!(
+        routes
+            .all()
+            .iter()
+            .all(|r| r.upstreams == vec![green.to_string()])
+    );
+}
