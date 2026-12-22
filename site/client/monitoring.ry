@@ -49,8 +49,8 @@ fn view(etat) = do
       jauge(pr.disque etat.disque "g-disk")
       jauge(pr.reseau etat.reseau "g-net")
     ])
-    div({class: "spark" "aria-hidden": "true"} etat.cpu.map { |v| span({style: {"--h": "{v}%"}} []) })
-    ul({class: "services"} pr.services.map { |[nom statut]| li([span({class: "pulse"} []) strong(nom) span(statut)]) })
+    div({class: "spark" "aria-hidden": "true"} etat.cpu.map(fn(v) = span({style: {"--h": "{v}%"}} [])))
+    ul({class: "services"} pr.services.map(fn([nom statut]) = li([span({class: "pulse"} []) strong(nom) span(statut)])))
   ])
 end
 

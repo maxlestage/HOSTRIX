@@ -11,15 +11,13 @@ fn _ou(v defaut) = match v
   x -> x
 end
 
-fn _langues(lang actuel classe) = div({class: classe role: "group" "aria-label": textes.textes(lang).langue} textes.langues.map { |l|
-  a({href: textes.lien(l actuel) hreflang: l lang: l "aria-current": if l == lang then "true" else ()} [upper(l)])
-})
+fn _langues(lang actuel classe) = div({class: classe role: "group" "aria-label": textes.textes(lang).langue} textes.langues.map(fn(l) = a({href: textes.lien(l actuel) hreflang: l lang: l "aria-current": if l == lang then "true" else ()} [upper(l)])))
 
 fn _ancre(lang actuel ancre) = if starts_with(ancre "/") then textes.lien(lang ancre) else if actuel == "/" then ancre else textes.lien(lang "/") + ancre
 
 fn entete(lang actuel) = do
   t = textes.textes(lang)
-  liens = t.nav.map { |[ancre nom]| a({href: _ancre(lang actuel ancre)} [nom]) }
+  liens = t.nav.map(fn([ancre nom]) = a({href: _ancre(lang actuel ancre)} [nom]))
   header({class: "site-header"} [
     div({class: "wrap header-row"} [
       a({class: "brand" href: textes.lien(lang "/") "aria-label": "HOSTRIX"} [icones.logo span({class: "brand-name"} "HOSTRIX")])
@@ -29,7 +27,7 @@ fn entete(lang actuel) = do
       h("details" {class: "menu"} [
         h("summary" {class: "menu-toggle" "aria-label": t.menu} [span({class: "burger"} [span([]) span([]) span([])]) span({class: "sr-only"} t.menu)])
         div({class: "menu-panel"} [
-          nav({class: "menu-nav" "aria-label": t.menu} t.nav.enumerate.map { |[i [ancre nom]]| a({href: _ancre(lang actuel ancre) style: {"--i": i}} [span({class: "menu-n"} pad_left(text(i + 1) 2 "0")) nom]) })
+          nav({class: "menu-nav" "aria-label": t.menu} t.nav.enumerate.map(fn([i [ancre nom]]) = a({href: _ancre(lang actuel ancre) style: {"--i": i}} [span({class: "menu-n"} pad_left(text(i + 1) 2 "0")) nom])))
           _langues(lang actuel "lang-switch lang-switch-menu")
           a({class: "btn btn-primary menu-cta" href: textes.lien(lang "/roadmap")} [t.rm_voir icones.fleche])
         ])
@@ -40,7 +38,7 @@ end
 
 fn _colonne(titre liens) = div({class: "footer-col"} [
   h3({class: "footer-title"} [titre])
-  ul(liens.map { |[texte href]| li([a({href} texte)]) })
+  ul(liens.map(fn([texte href]) = li([a({href} texte)])))
 ])
 
 fn pied(lang actuel) = do
@@ -65,9 +63,9 @@ fn pied(lang actuel) = do
           p([t.footer_texte])
           div({class: "footer-status"} [span({class: "pulse"} []) span(t.statut)])
         ])
-        _colonne(t.footer_produit t.nav.map { |[a nom]| [nom ancre(a)] })
-        _colonne(t.footer_plateforme t.footer_plateforme_liens.map { |[a nom]| [nom ancre(a)] })
-        _colonne(t.footer_eco ["Paquets" "nuage" "Rythme" "Facile" "RYFORGE"].map { |n| [n ancre("#ecosysteme")] })
+        _colonne(t.footer_produit t.nav.map(fn([a nom]) = [nom ancre(a)]))
+        _colonne(t.footer_plateforme t.footer_plateforme_liens.map(fn([a nom]) = [nom ancre(a)]))
+        _colonne(t.footer_eco ["Paquets" "nuage" "Rythme" "Facile" "RYFORGE"].map(fn(n) = [n ancre("#ecosysteme")]))
         _colonne(t.footer_ressources [
           [t.rm_titre l("/roadmap")]
           [t.plan "/sitemap.xml"]
@@ -80,7 +78,7 @@ fn pied(lang actuel) = do
       ])
       div({class: "footer-langs"} [
         span(t.langue)
-        div({class: "footer-lang-list"} textes.langues.map { |x| a({href: textes.lien(x actuel) hreflang: x lang: x "aria-current": if x == lang then "true" else ()} [get(textes.noms_langues x) |> unwrap_or(x)]) })
+        div({class: "footer-lang-list"} textes.langues.map(fn(x) = a({href: textes.lien(x actuel) hreflang: x lang: x "aria-current": if x == lang then "true" else ()} [get(textes.noms_langues x) |> unwrap_or(x)])))
       ])
       div({class: "footer-stack" "aria-label": t.fait_avec} [
         span({class: "chip"} "Rythme 2.2")

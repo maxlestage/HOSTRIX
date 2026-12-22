@@ -7,18 +7,16 @@ use icones
 use mise_en_page
 use feuille_donnees
 
-fn _taches(phases) = phases.flat_map { |[_ _ taches]| taches }
+fn _taches(phases) = phases.flat_map(fn([_ _ taches]) = taches)
 
-fn _faites(taches) = len(taches.filter { |[_ fait _ _]| fait })
+fn _faites(taches) = len(taches.filter(fn([_ fait _ _]) = fait))
 
-fn _en_pause(taches) = len(taches.filter { |[_ fait pause _]| pause and not fait })
+fn _en_pause(taches) = len(taches.filter(fn([_ fait pause _]) = pause and not fait))
 
 fn _pourcent(faites total) = if total == 0 then 0 else faites * 100 // total
 
 ## A task, its `code` shown as code, its **bold** marks dropped.
-fn _texte(texte) = split(replace(texte "**" "") "`").enumerate.map { |[i bout]|
-  if i % 2 == 1 then code(bout) else span(bout)
-}
+fn _texte(texte) = split(replace(texte "**" "") "`").enumerate.map(fn([i bout]) = if i % 2 == 1 then code(bout) else span(bout))
 
 fn _barre(faites total) = div({class: "rm-bar" role: "img" "aria-label": "{faites}/{total}"} [
   span({class: "rm-bar-fill" style: {"--p": "{_pourcent(faites total)}%"}} [])
@@ -42,7 +40,7 @@ fn _phase(t [numero titre taches]) = do
       span({class: "rm-phase-c"} "{faites}/{total}")
       _barre(faites total)
     ])
-    ol({class: "rm-tasks"} taches.map { |x| _tache(t x) })
+    ol({class: "rm-tasks"} taches.map(fn(x) = _tache(t x)))
   ])
 end
 
@@ -55,13 +53,13 @@ fn _version(t i [nom titre phases]) = do
       h2(titre)
       span({class: "rm-version-c"} "{_pourcent(faites len(taches))} %")
     ])
-    div({class: "rm-phases"} phases.map { |p| _phase(t p) })
+    div({class: "rm-phases"} phases.map(fn(p) = _phase(t p)))
   ])
 end
 
 fn page(lang) = do
   t = textes.textes(lang)
-  taches = feuille_donnees.versions.flat_map { |[_ _ phases]| _taches(phases) }
+  taches = feuille_donnees.versions.flat_map(fn([_ _ phases]) = _taches(phases))
   faites = _faites(taches)
   pause = _en_pause(taches)
   total = len(taches)
@@ -85,7 +83,7 @@ fn page(lang) = do
       ])
     ])
     div({class: "wrap rm"} [
-      ..feuille_donnees.versions.enumerate.map { |[i v]| _version(t i v) }
+      ..feuille_donnees.versions.enumerate.map(fn([i v]) = _version(t i v))
       div({class: "cta cta-center"} [
         a({class: "btn btn-primary" href: textes.lien(lang "/")} [t.retour icones.fleche])
       ])

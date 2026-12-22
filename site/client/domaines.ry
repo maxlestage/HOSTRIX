@@ -19,7 +19,7 @@ fn update(etat message) = match message
   Saisi(texte) -> {..etat nom: texte}
   Generer -> do
     nouvelle = adresse(etat.nom)
-    autres = etat.historique.filter { |a| a != nouvelle }
+    autres = etat.historique.filter(fn(a) = a != nouvelle)
     {..etat n: etat.n + 1 historique: take([nouvelle ..autres] 3)}
   end
 end
@@ -38,7 +38,7 @@ fn view(etat) = do
       span({class: "dom-ext"} ".{base}")
     ])
     if etat.n == 0 then fragment([]) else span({class: "dom-cert"} ["✓ " pr.certificat])
-    ul({class: "dom-history"} drop(etat.historique 1).map { |d| li(d) })
+    ul({class: "dom-history"} drop(etat.historique 1).map(fn(d) = li(d)))
     p({class: "dom-note"} pr.note)
   ])
 end
