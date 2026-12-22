@@ -15,10 +15,16 @@
 //!   `host.docker.internal` in place of the loopback for containers (whose
 //!   engine maps it to the server);
 //! - the service ports listen on the loopback by default, never on the
-//!   public address: what is public goes through the proxy.
+//!   public address: what is public goes through the proxy;
+//! - applications can be **kept apart** ([`Between::Restricted`]): an
+//!   application then learns only where the applications it was given are
+//!   ([`Network::allow`], [`Network::env_for`]), and who keeps the server
+//!   (`hostrix-agent`, a [`Segmenter`]) is told which ports each one
+//!   listens on and may reach ([`Network::plan`]), for the kernel to refuse
+//!   the rest.
 
-use std::collections::{BTreeMap, HashMap};
-use std::net::{IpAddr, SocketAddr};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,6 +33,7 @@ use std::time::Duration;
 
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
+pub use hostrix_native::broker::{Reach, Segmenter};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
@@ -114,6 +121,15 @@ impl ServicePorts {
         Ok(port)
     }
 
+    /// The port of `app`, when it has one.
+    pub fn known(&self, app: AppId) -> Option<u16> {
+        self.ports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&app)
+            .copied()
+    }
+
     /// Gives the port of `app` back (the application is deleted).
     pub fn release(&self, app: AppId) -> HostrixResult<Option<u16>> {
         let mut ports = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
@@ -140,12 +156,59 @@ impl Drop for Service {
     }
 }
 
+/// What applications reach of each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Between {
+    /// Every application learns where every other is, and may connect.
+    #[default]
+    Open,
+    /// An application learns and reaches only what it was given.
+    Restricted,
+}
+
+impl Between {
+    /// From the configuration (`open` or `restricted`).
+    pub fn parse(text: &str) -> HostrixResult<Self> {
+        match text {
+            "open" => Ok(Between::Open),
+            "restricted" => Ok(Between::Restricted),
+            other => Err(HostrixError::Config(format!(
+                "network.between_apps ({other:?}) is open or restricted"
+            ))),
+        }
+    }
+
+    /// As the configuration writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Between::Open => "open",
+            Between::Restricted => "restricted",
+        }
+    }
+}
+
+/// Who keeps the applications apart, and what it was last told.
+#[derive(Default)]
+struct Enforcement {
+    segmenter: Option<Arc<dyn Segmenter>>,
+    /// What was last applied; held while it is told again.
+    told: tokio::sync::Mutex<Option<Vec<Reach>>>,
+    /// Whether it took what it was last told.
+    holds: std::sync::atomic::AtomicBool,
+}
+
 /// The internal network.
 #[derive(Clone)]
 pub struct Network {
     ports: Arc<ServicePorts>,
     listen: Vec<IpAddr>,
     services: Arc<Mutex<HashMap<AppId, Service>>>,
+    between: Between,
+    /// What each application was given to reach.
+    links: Arc<RwLock<BTreeMap<AppId, BTreeSet<AppId>>>>,
+    /// The addresses of the containers of each application.
+    addresses: Arc<RwLock<BTreeMap<AppId, BTreeSet<Ipv4Addr>>>>,
+    enforcement: Arc<Enforcement>,
 }
 
 impl std::fmt::Debug for Network {
@@ -153,6 +216,7 @@ impl std::fmt::Debug for Network {
         f.debug_struct("Network")
             .field("listen", &self.listen)
             .field("services", &self.lock().len())
+            .field("between", &self.between)
             .finish_non_exhaustive()
     }
 }
@@ -194,7 +258,183 @@ impl Network {
             ports: Arc::new(ports),
             listen,
             services: Arc::default(),
+            between: Between::Open,
+            links: Arc::default(),
+            addresses: Arc::default(),
+            enforcement: Arc::default(),
         }
+    }
+
+    /// From now on the containers of `app` have these addresses (none:
+    /// it runs no container). Told to who keeps the applications apart
+    /// with the next change ([`Network::expose`]).
+    pub fn set_addresses(&self, app: AppId, addresses: BTreeSet<Ipv4Addr>) {
+        let mut all = self
+            .addresses
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if addresses.is_empty() {
+            all.remove(&app);
+        } else {
+            all.insert(app, addresses);
+        }
+    }
+
+    /// The same network, the applications kept apart: each learns only
+    /// what it was given, and `segmenter` (when there is one) has the rest
+    /// refused.
+    #[must_use]
+    pub fn restricted(mut self, segmenter: Option<Arc<dyn Segmenter>>) -> Self {
+        self.between = Between::Restricted;
+        self.enforcement = Arc::new(Enforcement {
+            segmenter,
+            ..Enforcement::default()
+        });
+        self
+    }
+
+    /// What applications reach of each other here.
+    pub fn between(&self) -> Between {
+        self.between
+    }
+
+    /// Whether something is told to have the kernel refuse what was not
+    /// given.
+    fn enforces(&self) -> bool {
+        self.between == Between::Restricted && self.enforcement.segmenter.is_some()
+    }
+
+    /// Whether the kernel refuses what was not given: who keeps the
+    /// applications apart took what it was last told.
+    pub fn enforced(&self) -> bool {
+        self.enforces() && self.enforcement.holds.load(Ordering::SeqCst)
+    }
+
+    fn links(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<AppId, BTreeSet<AppId>>> {
+        self.links.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// From now on `links` says what each application was given (read from
+    /// the database at the start).
+    pub fn set_links(&self, links: BTreeMap<AppId, BTreeSet<AppId>>) {
+        *self.links.write().unwrap_or_else(PoisonError::into_inner) = links;
+    }
+
+    /// `from` may reach `to` from now on. Answers whether that is new.
+    pub fn allow(&self, from: AppId, to: AppId) -> bool {
+        self.links
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(from)
+            .or_default()
+            .insert(to)
+    }
+
+    /// `from` no longer reaches `to`. Answers whether it did.
+    pub fn deny(&self, from: AppId, to: AppId) -> bool {
+        let mut links = self.links.write().unwrap_or_else(PoisonError::into_inner);
+        let Some(given) = links.get_mut(&from) else {
+            return false;
+        };
+        let had = given.remove(&to);
+        if given.is_empty() {
+            links.remove(&from);
+        }
+        had
+    }
+
+    /// Whether `from` reaches `to`: always when open, and itself; else
+    /// when it was given.
+    pub fn reaches(&self, from: AppId, to: AppId) -> bool {
+        self.between == Between::Open
+            || from == to
+            || self
+                .links()
+                .get(&from)
+                .is_some_and(|given| given.contains(&to))
+    }
+
+    /// Which ports each application listens on and may reach: its own
+    /// instances, its own service port, and the service ports of what it
+    /// was given. Every application exposed or given something is in it.
+    pub fn plan(&self) -> Vec<Reach> {
+        let links = self.links().clone();
+        let addresses = self
+            .addresses
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let services = self.lock();
+        let mut apps: BTreeSet<AppId> = services.keys().copied().collect();
+        apps.extend(links.keys());
+        apps.into_iter()
+            .map(|app| {
+                let own = services.get(&app).map_or_else(BTreeSet::new, |service| {
+                    service
+                        .upstreams
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .iter()
+                        .map(SocketAddr::port)
+                        .collect()
+                });
+                let reach = links
+                    .get(&app)
+                    .into_iter()
+                    .flatten()
+                    .chain([&app])
+                    .filter_map(|to| self.ports.known(*to))
+                    .collect();
+                Reach {
+                    app,
+                    own,
+                    reach,
+                    addresses: addresses.get(&app).cloned().unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+
+    /// Tells who keeps the applications apart what each reaches now, when
+    /// that changed since it was last told. Nothing to do when open, or
+    /// when nothing enforces it.
+    pub async fn enforce(&self) -> HostrixResult<()> {
+        let Some(segmenter) = &self.enforcement.segmenter else {
+            return Ok(());
+        };
+        if self.between != Between::Restricted {
+            return Ok(());
+        }
+        // One at a time, and the plan read once the turn has come: the
+        // last one told is the latest.
+        let mut told = self.enforcement.told.lock().await;
+        let plan = self.plan();
+        if told.as_ref() == Some(&plan) {
+            return Ok(());
+        }
+        let outcome = segmenter.segment(&plan).await;
+        self.enforcement
+            .holds
+            .store(outcome.is_ok(), Ordering::SeqCst);
+        outcome?;
+        *told = Some(plan);
+        Ok(())
+    }
+
+    /// [`Network::enforce`] without waiting for it, what fails logged.
+    fn enforce_soon(&self) {
+        if !self.enforces() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let network = self.clone();
+        runtime.spawn(async move {
+            if let Err(error) = network.enforce().await {
+                tracing::warn!(%error, "what applications reach of each other could not be told to the agent: the rules before stay");
+            }
+        });
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AppId, Service>> {
@@ -209,13 +449,17 @@ impl Network {
         name: &str,
         upstreams: Vec<SocketAddr>,
     ) -> HostrixResult<u16> {
-        if let Some(service) = self.lock().get_mut(&app) {
+        let known = self.lock().get_mut(&app).map(|service| {
             *service
                 .upstreams
                 .write()
-                .unwrap_or_else(PoisonError::into_inner) = upstreams;
+                .unwrap_or_else(PoisonError::into_inner) = upstreams.clone();
             service.name = name.to_owned();
-            return Ok(service.port);
+            service.port
+        });
+        if let Some(port) = known {
+            self.enforce_soon();
+            return Ok(port);
         }
         let port = self.ports.of(app)?;
         let shared = Arc::new(RwLock::new(upstreams));
@@ -255,6 +499,7 @@ impl Network {
                 listeners,
             },
         );
+        self.enforce_soon();
         Ok(port)
     }
 
@@ -265,27 +510,57 @@ impl Network {
 
     /// Stops exposing `app`; its port stays its own.
     pub fn withdraw(&self, app: AppId) -> bool {
-        self.lock().remove(&app).is_some()
+        let had = self.lock().remove(&app).is_some();
+        if had {
+            self.enforce_soon();
+        }
+        had
     }
 
     /// Stops exposing `app` and gives its port back (it is deleted).
     pub fn forget(&self, app: AppId) -> HostrixResult<()> {
         self.withdraw(app);
         self.ports.release(app)?;
+        self.set_addresses(app, BTreeSet::new());
+        // What it was given, and what was given it, go with it.
+        {
+            let mut links = self.links.write().unwrap_or_else(PoisonError::into_inner);
+            links.remove(&app);
+            links.retain(|_, given| {
+                given.remove(&app);
+                !given.is_empty()
+            });
+        }
+        self.enforce_soon();
         Ok(())
     }
 
     /// Where each application exposed is, for an instance: on the loopback
     /// for a process, through the server's name for a container.
     pub fn env(&self, container: bool) -> BTreeMap<String, String> {
+        self.env_where(container, |_| true)
+    }
+
+    /// Where the applications `app` reaches are, for one of its instances:
+    /// all of them when open, else itself and what it was given.
+    pub fn env_for(&self, app: AppId, container: bool) -> BTreeMap<String, String> {
+        self.env_where(container, |to| self.reaches(app, to))
+    }
+
+    fn env_where(
+        &self,
+        container: bool,
+        wanted: impl Fn(AppId) -> bool,
+    ) -> BTreeMap<String, String> {
         let host = if container {
             CONTAINER_HOST
         } else {
             "127.0.0.1"
         };
         self.lock()
-            .values()
-            .map(|s| (variable(&s.name), format!("{host}:{}", s.port)))
+            .iter()
+            .filter(|(app, _)| wanted(**app))
+            .map(|(_, s)| (variable(&s.name), format!("{host}:{}", s.port)))
             .collect()
     }
 }

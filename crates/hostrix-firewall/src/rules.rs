@@ -117,6 +117,15 @@ fn ports(ports: impl IntoIterator<Item = u16>) -> String {
     format!("{{ {} }}", list.join(", "))
 }
 
+/// `ports` as the kernel lists them: in order, one port without braces.
+fn listed_ports(ports: &BTreeSet<u16>) -> String {
+    let said: Vec<String> = ports.iter().map(u16::to_string).collect();
+    match said.as_slice() {
+        [one] => one.clone(),
+        _ => format!("{{ {} }}", said.join(", ")),
+    }
+}
+
 impl Policy {
     /// What is wrong with it, in sentences.
     pub fn problems(&self) -> Vec<String> {
@@ -144,6 +153,20 @@ impl Policy {
             }
         }
         out
+    }
+
+    /// What the table read back must hold for the server to stay
+    /// reachable: the chain that drops, and each SSH port let in.
+    pub fn must_hold(&self) -> Vec<String> {
+        let mut holding = vec!["policy drop".to_owned(), "iif \"lo\" accept".to_owned()];
+        let open: BTreeSet<u16> = self
+            .ssh_ports
+            .iter()
+            .chain(&self.tcp_ports)
+            .copied()
+            .collect();
+        holding.push(format!("tcp dport {} accept", listed_ports(&open)));
+        holding
     }
 
     /// The whole table, `bans` included, as `nft -f` reads it: the table
@@ -254,7 +277,9 @@ impl Policy {
             .copied()
             .collect();
         if !tcp.is_empty() {
-            let _ = writeln!(s, "\t\ttcp dport {} accept", ports(tcp));
+            // Written as the kernel lists it: what is read back is compared.
+            let open: BTreeSet<u16> = tcp.into_iter().collect();
+            let _ = writeln!(s, "\t\ttcp dport {} accept", listed_ports(&open));
         }
         if !self.udp_ports.is_empty() {
             let _ = writeln!(

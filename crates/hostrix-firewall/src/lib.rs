@@ -14,6 +14,13 @@
 //!   (read in the journal of the SSH server) is banned, for longer each
 //!   time ([`Guard`]); the bans outlive restarts, the trusted networks are
 //!   never banned;
+//! - a change of rules never leaves the server worse than it was
+//!   ([`safe`]): checked before it is applied, applied in one transaction,
+//!   proved to hold, and taken back when it does not, or when nobody
+//!   confirms it in time;
+//! - what applications may reach of each other is written in a second
+//!   table, `inet hostrix_apps` ([`apps`]): an application reaches its own
+//!   ports and the services it was given, nothing else;
 //! - the rules are run by an [`Nft`]: the `nft` program, or a recorder in
 //!   the tests. The real program is tested too, in a network namespace of
 //!   its own when the system allows it.
@@ -23,10 +30,12 @@
 
 #![allow(clippy::missing_docs_in_private_items)]
 
+pub mod apps;
 mod cidr;
 mod guard;
 mod nft;
 mod rules;
+pub mod safe;
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -36,6 +45,7 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
+pub use apps::{APPS_TABLE, Segment, Segments};
 pub use cidr::{Cidr, canonical};
 pub use guard::{Guard, GuardPolicy, GuardState, failure};
 pub use nft::{Nft, NftCommand, Recorder};
@@ -132,6 +142,24 @@ impl Firewall {
     /// Applies the whole table, the bans under way in it.
     pub async fn apply(&self) -> HostrixResult<()> {
         self.nft.run(&self.ruleset()).await
+    }
+
+    /// Applies the whole table without ever leaving the server worse than
+    /// it was ([`safe::apply`]): checked first, applied in one transaction,
+    /// read back (the SSH ports are let in, the rest is dropped), and put
+    /// back as it was when that fails.
+    pub async fn apply_safely(&self) -> HostrixResult<safe::Outcome> {
+        let proof = safe::InPlace {
+            nft: self.nft.as_ref(),
+            table: TABLE,
+            holding: self.policy.must_hold(),
+        };
+        safe::apply(self.nft.as_ref(), TABLE, &self.ruleset(), &proof).await
+    }
+
+    /// What runs the rules.
+    pub fn nft(&self) -> &Arc<dyn Nft> {
+        &self.nft
     }
 
     fn save(&self) -> HostrixResult<()> {

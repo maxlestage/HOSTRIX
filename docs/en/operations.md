@@ -320,6 +320,79 @@ nft list table inet hostrix             # the rules in place
 Put your own address in `trusted` before turning it on, and make sure
 `ssh_ports` holds the port your SSH server listens on.
 
+A change of rules never leaves the server worse than it found it. The kernel
+checks the new rules before anything changes; they are applied in one
+transaction (all of them, or none); the table is read back; and when it does
+not hold what it must, the rules before are put back. With
+`[firewall] confirm_secs = 120`, a reload that changes what comes in also waits
+that long to be confirmed:
+
+```sh
+systemctl reload hostrix-agent          # the new rules are in place, and wait
+hostrix-agent --confirm-firewall        # from a NEW SSH connection: kept
+```
+
+Nobody confirms (you locked yourself out): the rules before come back by
+themselves, and the agent goes on with the configuration before until the next
+reload. The start of the server never waits.
+
+### Applications kept apart
+
+By default every application learns where every other is, and may connect to
+it. With `[network] between_apps = "restricted"` an application reaches its
+own instances and the applications it was **given**, nothing else:
+
+```toml
+[network]
+between_apps = "restricted"
+[firewall]
+enabled = true                 # the agent writes the rules
+[deployments]
+native_isolation = "systemd"   # each application a Linux user of its own
+```
+
+then `systemctl reload hostrix-agent` and `systemctl restart hostrixd`.
+
+```sh
+# shop may reach api (one way). It takes managing both applications.
+curl -X PUT -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network/reaches/api
+curl -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network
+# taken back, from either side
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network/reaches/api
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://…/v1/apps/api/network/reached-by/shop
+nft list table inet hostrix_apps        # the rules in place
+```
+
+- **What an application learns**: `HOSTRIX_SERVICE_<NAME>` only for itself
+  and what it was given, from the next start of its instances.
+- **What the kernel refuses**: the agent keeps a second table,
+  `inet hostrix_apps`, for the ports of the instances and the service ports
+  (`proxy.app_port_*`, `network.service_port_*`) and no other. hostrixd and
+  root reach all of them; an application, known by the Linux user of its
+  instances, reaches its own instances and the service ports it was given;
+  a container, known by its address, the service ports its application was
+  given; anything else is refused at once. A link given or taken back is
+  applied within the second, no instance restarted, no connection cut.
+- **Containers** join the network `hostrix-apart`, where they do not reach
+  each other directly. Those already running stay on `hostrix` until their
+  next release.
+- **Changes are safe**: checked, one transaction, read back, what answered
+  before must still answer, and the rules before put back otherwise. What was
+  last asked is kept by the agent and applied again when the server starts,
+  before the applications.
+- Each change is in the audit log (`app.network.allow`, `app.network.deny`).
+  `enforced: false` in `GET /v1/apps/:id/network` says the agent does not have
+  the kernel refuse the rest (firewall off, agent stopped): only what each
+  application learns differs then, and `pending` says why.
+
+What it does not do: with `native_isolation = "process"` native applications
+run as hostrixd itself and nothing tells them apart; the applications of other
+nodes of a cluster are not kept apart; a container restarted by its engine may
+change address, and reaches nothing of the others until its next release.
+`NFTSet=` (systemd 255 and later) puts the user of an instance in its set
+before it starts; on an older systemd the agent does it just after, so a
+connection made in the first instant can be refused once.
+
 ## Updates
 
 ```sh

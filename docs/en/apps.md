@@ -239,6 +239,9 @@ gets nothing) and paths sent elsewhere (the longest prefix wins, `/api` covers
   instances (see [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NAME>`: where each other application is
   (`127.0.0.1:<port>`, stable across releases), to call it without the proxy.
+  Where applications are kept apart (`[network] between_apps = "restricted"`),
+  only the applications it was given to reach
+  (`PUT /v1/apps/:id/network/reaches/:other`), and itself.
 
 ## Environments
 

@@ -12,6 +12,21 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Applications can be kept apart on the internal network
+  (`[network] between_apps = "restricted"`): an application learns and reaches
+  only its own instances and the applications it was given
+  (`/v1/apps/:id/network`, a link takes managing both applications, either
+  side takes it back; audited). With the firewall on, `hostrix-agent` has the
+  kernel refuse the rest, in a table of its own (`inet hostrix_apps`): a
+  native application is known by the Linux user of its instances
+  (`native_isolation = "systemd"`), a container by its address, and containers
+  join a network where they do not reach each other directly.
+- The firewall changes without ever leaving the server worse than it was: the
+  kernel checks the new rules first, they are applied in one transaction, read
+  back, and the rules before are put back when they do not hold. With
+  `[firewall] confirm_secs`, a reload that changes what comes in waits for
+  `hostrix-agent --confirm-firewall`, and returns to the rules before when
+  nobody confirms.
 - HOSTRIX hosts its own site: the `hostrix.toml` at the root of its
   repository deploys `site/` (Rythme served by Facile).
 - hostrixd now installs the runtimes a server lacks (`[runtimes]`): Node.js

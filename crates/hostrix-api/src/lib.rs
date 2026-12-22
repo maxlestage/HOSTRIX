@@ -80,6 +80,7 @@ pub mod incidents;
 pub mod logs;
 pub mod metrics;
 pub mod needs;
+pub mod network;
 pub mod nodes;
 pub mod openapi;
 pub mod organizations;
@@ -268,6 +269,26 @@ pub const ROUTES: &[RouteSpec] = &[
         "DELETE",
         "/v1/apps/:id/access/:user",
         Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/network",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/network/reaches/:other",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/network/reaches/:other",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/network/reached-by/:other",
+        Access::Needs(Permission::ManageApps),
     ),
     route(
         "GET",
@@ -716,6 +737,8 @@ pub struct ApiState {
     pub monitor: Option<std::sync::Arc<hostrix_monitor::Monitor>>,
     /// The copy of the audit log kept apart from the database.
     pub audit_copy: Option<hostrix_database::audit::archive::AuditArchive>,
+    /// The internal network of the applications (that of the deployer).
+    pub network: Option<hostrix_network::Network>,
     /// What repairs what goes wrong.
     pub healer: Option<std::sync::Arc<hostrix_healing::Healer>>,
     /// Who is told what happens.
@@ -749,6 +772,7 @@ impl ApiState {
             canaries: Default::default(),
             monitor: None,
             audit_copy: None,
+            network: None,
             healer: None,
             alerts: None,
             dashboard_dir: None,
@@ -1093,6 +1117,7 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    network::routes(&mut app);
     logs::routes(&mut app);
     metrics::routes(&mut app);
     incidents::routes(&mut app);

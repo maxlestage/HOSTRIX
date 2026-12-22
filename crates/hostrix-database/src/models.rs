@@ -1103,3 +1103,22 @@ mod tests {
         assert_eq!(owner.role, Role::Owner);
     }
 }
+
+/// One application allowed to reach another on the internal network.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_links", unique(from_app, to_app))]
+pub struct AppLink {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application that connects.
+    #[memoire(index)]
+    pub from_app: AppId,
+    /// The application it may reach.
+    #[memoire(index)]
+    pub to_app: AppId,
+    /// Since when.
+    pub created_at: DateTime<Utc>,
+    /// Who allowed it.
+    pub created_by: Option<UserId>,
+}

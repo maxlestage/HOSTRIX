@@ -1109,3 +1109,53 @@ async fn people_join_an_organisation_by_role_or_by_invitation() {
     assert!(s.grants().of_user(ana).await.unwrap().is_empty());
     assert!(s.grants().of_user(cy).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_application_reaches_another_only_when_allowed() {
+    let (_dir, _clock, s) = stores().await;
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let api = s.apps().create(NewApp::new("api")).await.unwrap().id;
+    let blog = s.apps().create(NewApp::new("blog")).await.unwrap().id;
+    let links = s.links();
+    // Nothing until someone says so; itself, always.
+    assert!(!links.allowed(shop, api).await.unwrap());
+    assert!(links.allowed(shop, shop).await.unwrap());
+    assert!(links.allow(shop, api, None).await.unwrap());
+    assert!(!links.allow(shop, api, None).await.unwrap(), "already");
+    assert!(links.allow(blog, api, None).await.unwrap());
+    // One way only.
+    assert!(links.allowed(shop, api).await.unwrap());
+    assert!(!links.allowed(api, shop).await.unwrap());
+    let reached: Vec<AppId> = links
+        .from(shop)
+        .await
+        .unwrap()
+        .iter()
+        .map(|l| l.to_app)
+        .collect();
+    assert_eq!(reached, [api]);
+    let reaching: Vec<AppId> = links
+        .to(api)
+        .await
+        .unwrap()
+        .iter()
+        .map(|l| l.from_app)
+        .collect();
+    assert_eq!(reaching, [shop, blog]);
+    assert_eq!(links.all().await.unwrap().len(), 2);
+
+    // Neither itself nor what does not exist.
+    let itself = links.allow(shop, shop, None).await.unwrap_err();
+    assert_eq!(itself.kind(), ErrorKind::InvalidInput);
+    let nothing = links.allow(shop, AppId::new(), None).await.unwrap_err();
+    assert_eq!(nothing.kind(), ErrorKind::NotFound);
+
+    assert!(links.deny(shop, api).await.unwrap());
+    assert!(!links.deny(shop, api).await.unwrap(), "already");
+    assert!(!links.allowed(shop, api).await.unwrap());
+
+    // An application deleted takes its links with it, both ways.
+    links.allow(api, blog, None).await.unwrap();
+    s.apps().delete(api).await.unwrap();
+    assert!(links.all().await.unwrap().is_empty());
+}

@@ -91,6 +91,7 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `service_port_start`, `service_port_end` | `40000`, `40999` | Un port stable par application, pour les autres : `HOSTRIX_SERVICE_<NOM>` |
 | `listen` | `["127.0.0.1"]` | Où écoutent les ports de service ; ajoutez `172.17.0.1` pour les conteneurs |
+| `between_apps` | `open` | Ce que les applications atteignent les unes des autres : `open` (toutes) ou `restricted` (seulement ce qui a été donné à chacune). Voir [Exploitation](operations.md#applications-cloisonnées) |
 
 ## `[firewall]`
 
@@ -108,6 +109,7 @@ Appliqué par hostrix-agent. Voir [Exploitation](operations.md#pare-feu).
 | `ban_after_failures`, `failure_window_secs` | `5`, `600` | Échecs de connexion qui bannissent une adresse, et en combien de temps |
 | `ban_secs`, `max_ban_secs` | `3600`, `604800` | Premier bannissement ; chaque suivant deux fois plus long, jusqu'au maximum |
 | `nft` | `nft` | Le programme nftables |
+| `confirm_secs` | `0` | Après un rechargement qui change ce qui entre, les secondes pendant lesquelles les nouvelles règles attendent `hostrix-agent --confirm-firewall` avant que les précédentes reviennent (0 : n'attend jamais ; 3600 au plus) |
 
 ## `[updates]`
 

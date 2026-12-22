@@ -15,6 +15,11 @@ use tokio::io::AsyncWriteExt;
 pub trait Nft: Send + Sync + std::fmt::Debug {
     /// Runs `script`.
     async fn run(&self, script: &str) -> HostrixResult<()>;
+    /// Checks `script` as the kernel would take it, changing nothing.
+    async fn check(&self, script: &str) -> HostrixResult<()>;
+    /// The table `name` as it is in place, written as a script that makes
+    /// it again; `None` when it is not there.
+    async fn table(&self, name: &str) -> HostrixResult<Option<String>>;
 }
 
 /// The `nft` program: `nft -f -` (needs `CAP_NET_ADMIN`).
@@ -92,13 +97,51 @@ impl Nft for NftCommand {
         };
         self.output(args, script).await.map(drop)
     }
+
+    async fn check(&self, script: &str) -> HostrixResult<()> {
+        self.output(&["-c", "-f", "-"], script).await.map(drop)
+    }
+
+    async fn table(&self, name: &str) -> HostrixResult<Option<String>> {
+        // Without the counters and the time left of each element: what
+        // makes the table again, not what it has seen.
+        match self
+            .output(&["-s", "list", "table", "inet", name], "")
+            .await
+        {
+            Ok(listed) => Ok(Some(listed)),
+            Err(error) if error.to_string().contains("No such file or directory") => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
 }
 
-/// Keeps the scripts instead of running them; can be told to refuse them.
+/// Stands for the kernel in the tests: keeps the scripts instead of
+/// running them, and what each table holds since it was last replaced as
+/// a whole. Can be told to refuse scripts.
 #[derive(Debug, Default)]
 pub struct Recorder {
     scripts: Mutex<Vec<String>>,
+    tables: Mutex<std::collections::BTreeMap<String, String>>,
     refuse: AtomicBool,
+    refused: Mutex<Vec<String>>,
+}
+
+/// The tables `script` names (`inet <name>`), in order, once each.
+fn tables_of(script: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut words = script.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        if word == "inet"
+            && let Some(name) = words.peek()
+        {
+            let name = name.trim_end_matches(['{', ';']).to_owned();
+            if !name.is_empty() && !found.contains(&name) {
+                found.push(name);
+            }
+        }
+    }
+    found
 }
 
 impl Recorder {
@@ -114,20 +157,81 @@ impl Recorder {
     pub fn refuse(&self, refuse: bool) {
         self.refuse.store(refuse, Ordering::SeqCst);
     }
+
+    /// From now on, a script holding `text` is refused, checked or run
+    /// (as a rule the kernel does not take).
+    pub fn refuse_holding(&self, text: &str) {
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(text.to_owned());
+    }
+
+    fn refusal(&self, script: &str) -> Option<HostrixError> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Some(HostrixError::other(
+                "nft refused the rules: Operation not permitted",
+            ));
+        }
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|text| script.contains(text.as_str()))
+            .map(|text| {
+                HostrixError::other(format!("nft refused the rules: `{text}` is not taken"))
+            })
+    }
 }
 
 #[async_trait]
 impl Nft for Recorder {
     async fn run(&self, script: &str) -> HostrixResult<()> {
-        if self.refuse.load(Ordering::SeqCst) {
-            return Err(HostrixError::other(
-                "nft refused the rules: Operation not permitted",
-            ));
+        if let Some(refused) = self.refusal(script) {
+            return Err(refused);
         }
         self.scripts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(script.to_owned());
+        let mut tables = self
+            .tables
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for name in tables_of(script) {
+            // The table replaced as a whole: what it holds is what follows.
+            let replaced = format!("table inet {name}\ndelete table inet {name}\n");
+            match script.split_once(&replaced) {
+                Some((_, rest)) if rest.trim().is_empty() => {
+                    tables.remove(&name);
+                }
+                Some((_, rest)) => {
+                    tables.insert(name, rest.to_owned());
+                }
+                None => {
+                    let held = tables.entry(name).or_default();
+                    held.push_str(script);
+                }
+            }
+        }
         Ok(())
+    }
+
+    async fn check(&self, script: &str) -> HostrixResult<()> {
+        self.refusal(script).map_or(Ok(()), Err)
+    }
+
+    async fn table(&self, name: &str) -> HostrixResult<Option<String>> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err(HostrixError::other(
+                "nft refused the rules: Operation not permitted",
+            ));
+        }
+        Ok(self
+            .tables
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .cloned())
     }
 }

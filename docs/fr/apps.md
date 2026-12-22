@@ -252,7 +252,10 @@ ailleurs (le préfixe le plus long gagne, `/api` couvre `/api/…` mais pas
   instances (voir [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NOM>` : où se trouve chaque autre application
   (`127.0.0.1:<port>`, stable d'une version à l'autre), pour l'appeler sans
-  passer par le proxy.
+  passer par le proxy. Là où les applications sont cloisonnées
+  (`[network] between_apps = "restricted"`), seulement les applications
+  qu'elle a le droit d'atteindre (`PUT /v1/apps/:id/network/reaches/:other`),
+  et elle-même.
 
 ## Environnements
 

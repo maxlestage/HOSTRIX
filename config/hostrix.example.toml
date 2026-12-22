@@ -104,6 +104,11 @@ service_port_start = 40000
 service_port_end = 40999
 # Add the address of the container bridge (172.17.0.1) for containers.
 listen = ["127.0.0.1"]
+# "open": every application learns where every other is, and may connect.
+# "restricted": an application reaches only its own instances and what it
+# was given (PUT /v1/apps/<app>/network/reaches/<other>); with the firewall
+# on and native_isolation = "systemd", the kernel refuses the rest.
+between_apps = "open"
 
 [firewall]
 # Applied by hostrix-agent (as root): SSH, the ports of the proxy and those
@@ -126,6 +131,10 @@ ban_after_failures = 5
 failure_window_secs = 600
 ban_secs = 3600
 max_ban_secs = 604800
+# A reload that changes what comes in waits this many seconds for
+# `hostrix-agent --confirm-firewall` (run from a new SSH connection), then
+# puts the rules before back. 0: never waits.
+confirm_secs = 0
 
 [updates]
 # hostrix-agent updates HOSTRIX: the latest release downloaded, checked

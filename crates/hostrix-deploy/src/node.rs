@@ -220,11 +220,20 @@ impl std::fmt::Debug for ThisMachine {
     }
 }
 
+/// How the containers of this machine run.
+#[derive(Debug, Clone, Default)]
+pub struct ContainerSettings {
+    /// Where their secrets are kept as files while they run.
+    pub secrets_dir: Option<std::path::PathBuf>,
+    /// Whether they are kept from reaching each other directly
+    /// (applications are kept apart).
+    pub apart: bool,
+}
+
 /// The node of this machine, as hostrixd and hostrix-node run it: native
 /// processes (their logs in `logs`), or `native` when given (systemd
-/// services), containers given their secrets as files kept in
-/// `secrets_dir`, containers when a Docker socket
-/// answers (their volumes in `storage`), the ports of `ports`, crashed
+/// services), containers when a Docker socket answers (their volumes in
+/// `storage`, run as `containers` says), the ports of `ports`, crashed
 /// instances restarted by a supervisor.
 pub fn this_machine(
     logs: &std::path::Path,
@@ -233,8 +242,9 @@ pub fn this_machine(
     events: Arc<dyn hostrix_contracts::events::EventSink>,
     clock: Arc<dyn hostrix_core::clock::Clock>,
     native: Option<Arc<dyn hostrix_contracts::ports::Runtime>>,
-    secrets_dir: Option<std::path::PathBuf>,
+    containers: ContainerSettings,
 ) -> HostrixResult<ThisMachine> {
+    let ContainerSettings { secrets_dir, apart } = containers;
     let native = native.unwrap_or_else(|| {
         Arc::new(hostrix_native::NativeRuntime::new(
             logs.to_path_buf(),
@@ -252,7 +262,8 @@ pub fn this_machine(
         };
     if let Some(engine) = &engine {
         let mut containers =
-            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock));
+            hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock))
+                .kept_apart(apart);
         if let Some(storage) = storage {
             containers = containers.with_storage(storage);
         }

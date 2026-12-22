@@ -6,16 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX internal network: a stable service port per application, forwarded to its live instances, and where each one is for the others"
+description = "HOSTRIX internal network: a stable service port per application, forwarded to its live instances, where each one is for the others, and which application may reach which"
 
 [dependencies]
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
+hostrix-native = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

@@ -6059,3 +6059,232 @@ mod audited {
         }
     }
 }
+
+mod between_apps {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use hostrix_database::audit::AuditQuery;
+    use hostrix_database::stores::NewApp;
+    use hostrix_network::{Network, Reach, Segmenter, ServicePorts};
+
+    use super::*;
+
+    /// Stands for the agent: keeps what it is told, or does not answer.
+    #[derive(Debug, Default)]
+    struct Agent {
+        told: std::sync::Mutex<Vec<Vec<Reach>>>,
+        down: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl Segmenter for Agent {
+        async fn segment(&self, apps: &[Reach]) -> HostrixResult<()> {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(HostrixError::Unavailable(
+                    "hostrix-agent does not answer on /run/hostrix/units.sock".into(),
+                ));
+            }
+            self.told.lock().unwrap().push(apps.to_vec());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_application_reaches_another_once_both_sides_agree() {
+        let (_dir, mut state, sessions) = state_with_every_role().await;
+        let auth = |role: Role| sessions.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+        let stores = state.stores.clone();
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+        let api = stores.apps().create(NewApp::new("api")).await.unwrap().id;
+        let agent = Arc::new(Agent::default());
+        let network = Network::new(
+            ServicePorts::in_memory(23620..=23629),
+            vec!["127.0.0.1".parse().unwrap()],
+        )
+        .restricted(Some(agent.clone()));
+        let api_port = network.expose(api, "api", Vec::new()).await.unwrap();
+        let shop_port = network.expose(shop, "shop", Vec::new()).await.unwrap();
+        network.enforce().await.unwrap();
+        state.network = Some(network.clone());
+        // Someone who manages the shop alone, and someone the API alone.
+        let ana = signed_as(&state, "ana@example.com", Role::Guest).await;
+        let bob = signed_as(&state, "bob@example.com", Role::Guest).await;
+        stores
+            .grants()
+            .give(ana.0, Role::Developer, shop, None, None)
+            .await
+            .unwrap();
+        stores
+            .grants()
+            .give(bob.0, Role::Developer, api, None, None)
+            .await
+            .unwrap();
+        let client = TestClient::new(app(state));
+        let doc: Value = client.get(openapi::PATH).await.json();
+        let reaches = "/v1/apps/:id/network/reaches/:other";
+        let reached_by = "/v1/apps/:id/network/reached-by/:other";
+
+        // Nothing was given: the shop reaches only itself.
+        let shown = client
+            .get("/v1/apps/shop/network")
+            .header("authorization", &auth(Role::Viewer))
+            .await;
+        assert_eq!(shown.status(), 200);
+        let body: Value = shown.json();
+        documented::conforms(&doc, "GET", "/v1/apps/:id/network", 200, &body);
+        assert_eq!(body["between_apps"], "restricted");
+        assert_eq!(body["enforced"], true);
+        assert_eq!(body["service_port"], shop_port);
+        assert_eq!(body["variable"], "HOSTRIX_SERVICE_SHOP");
+        assert_eq!(body["reaches"], serde_json::json!([]));
+        assert!(!network.reaches(shop, api));
+
+        // Managing one side is not enough: who manages the shop does not
+        // open the API to it, nor does who manages the API alone.
+        let put = |from: &str, to: &str, auth: &str| {
+            client
+                .put(&format!("/v1/apps/{from}/network/reaches/{to}"))
+                .header("authorization", auth)
+        };
+        assert_eq!(put("shop", "api", &ana.1).await.status(), 403);
+        assert_eq!(put("shop", "api", &bob.1).await.status(), 403);
+        // What does not exist is refused alike: nothing is learnt of it.
+        assert_eq!(put("shop", "nothing", &ana.1).await.status(), 403);
+        assert_eq!(put("shop", "api", &auth(Role::Viewer)).await.status(), 403);
+        assert!(!network.reaches(shop, api));
+
+        // Someone who manages both.
+        let dev = auth(Role::Developer);
+        let allowed = put("shop", "api", &dev).await;
+        assert_eq!(allowed.status(), 200);
+        let body: Value = allowed.json();
+        documented::conforms(&doc, "PUT", reaches, 200, &body);
+        assert_eq!(body["reaches"][0]["name"], "api");
+        assert_eq!(body["pending"], Value::Null);
+        assert!(network.reaches(shop, api) && !network.reaches(api, shop));
+        // The agent was told at once which ports the shop reaches.
+        let told = agent.told.lock().unwrap().last().cloned().unwrap();
+        let of_shop = told.iter().find(|r| r.app == shop).unwrap();
+        assert_eq!(of_shop.reach, BTreeSet::from([api_port, shop_port]));
+        let of_api = told.iter().find(|r| r.app == api).unwrap();
+        assert_eq!(of_api.reach, BTreeSet::from([api_port]));
+        // Seen from the other side.
+        let seen: Value = client
+            .get("/v1/apps/api/network")
+            .header("authorization", &bob.1)
+            .await
+            .json();
+        assert_eq!(seen["reached_by"][0]["name"], "shop");
+        assert_eq!(seen["reaches"], serde_json::json!([]));
+        // Twice is once; itself, nothing to allow; nothing, not found.
+        assert_eq!(put("shop", "api", &dev).await.status(), 200);
+        assert_eq!(stores.links().all().await.unwrap().len(), 1);
+        let itself = put("shop", "shop", &dev).await;
+        assert_eq!(itself.status(), 400);
+        let nothing = put("shop", "nothing", &dev).await;
+        assert_eq!(nothing.status(), 404);
+
+        // Who manages the API closes it to the shop, without managing the
+        // shop; who manages the shop alone does not decide for the API.
+        let close = |app: &str, from: &str, auth: &str| {
+            client
+                .delete(&format!("/v1/apps/{app}/network/reached-by/{from}"))
+                .header("authorization", auth)
+        };
+        assert_eq!(close("api", "shop", &ana.1).await.status(), 403);
+        let closed = close("api", "shop", &bob.1).await;
+        assert_eq!(closed.status(), 200);
+        let body: Value = closed.json();
+        documented::conforms(&doc, "DELETE", reached_by, 200, &body);
+        assert_eq!(body["reached_by"], serde_json::json!([]));
+        assert!(!network.reaches(shop, api));
+        let told = agent.told.lock().unwrap().last().cloned().unwrap();
+        let of_shop = told.iter().find(|r| r.app == shop).unwrap();
+        assert_eq!(of_shop.reach, BTreeSet::from([shop_port]));
+        let again = close("api", "shop", &bob.1).await;
+        assert_eq!(again.status(), 404);
+        // No link and no such application are answered alike: who manages
+        // one side learns nothing of the applications they do not see.
+        let nothing = close("api", "nothing", &bob.1).await;
+        assert_eq!(nothing.status(), 404);
+        let said = |body: Value, name: &str| body.to_string().replace(name, "<other>");
+        assert_eq!(said(again.json(), "shop"), said(nothing.json(), "nothing"));
+
+        // From the side that connects; and an agent that does not answer
+        // is said, the link kept all the same.
+        assert_eq!(put("shop", "api", &dev).await.status(), 200);
+        agent.down.store(true, Ordering::SeqCst);
+        let denied = client
+            .delete("/v1/apps/shop/network/reaches/api")
+            .header("authorization", &ana.1)
+            .await;
+        assert_eq!(denied.status(), 200);
+        let body: Value = denied.json();
+        documented::conforms(&doc, "DELETE", reaches, 200, &body);
+        assert!(
+            body["pending"]
+                .as_str()
+                .unwrap()
+                .contains("does not answer"),
+            "{body}"
+        );
+        assert_eq!(body["reaches"], serde_json::json!([]));
+        assert_eq!(body["enforced"], false, "the rules no longer follow");
+        assert!(stores.links().all().await.unwrap().is_empty());
+        // What the application learns follows at once, whatever the agent.
+        assert!(!network.reaches(shop, api));
+        agent.down.store(false, Ordering::SeqCst);
+
+        // Each change is in the audit log, on the application it is about.
+        let entries = stores.audit().list(&AuditQuery::default()).await.unwrap();
+        let about: Vec<(String, String)> = entries
+            .iter()
+            .filter(|e| e.action.starts_with("app.network."))
+            .map(|e| (e.action.clone(), e.target.clone().unwrap_or_default()))
+            .collect();
+        let count = |action: &str, target: &str| {
+            about
+                .iter()
+                .filter(|(a, t)| a == action && t == target)
+                .count()
+        };
+        assert_eq!(count("app.network.allow", "shop"), 3);
+        assert_eq!(count("app.network.deny", "api"), 1);
+        assert_eq!(count("app.network.deny", "shop"), 1);
+    }
+
+    #[tokio::test]
+    async fn open_the_links_are_kept_and_change_nothing() {
+        let (_dir, mut state, sessions) = state_with_every_role().await;
+        let owner = sessions
+            .iter()
+            .find(|(r, _)| *r == Role::Owner)
+            .unwrap()
+            .1
+            .clone();
+        let stores = state.stores.clone();
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+        let api = stores.apps().create(NewApp::new("api")).await.unwrap().id;
+        let network = Network::new(
+            ServicePorts::in_memory(23630..=23639),
+            vec!["127.0.0.1".parse().unwrap()],
+        );
+        state.network = Some(network.clone());
+        let client = TestClient::new(app(state));
+        assert!(network.reaches(shop, api));
+        let allowed = client
+            .put("/v1/apps/shop/network/reaches/api")
+            .header("authorization", &owner)
+            .await;
+        assert_eq!(allowed.status(), 200);
+        let body: Value = allowed.json();
+        assert_eq!(body["between_apps"], "open");
+        assert_eq!(body["enforced"], false);
+        assert_eq!(body["service_port"], Value::Null);
+        assert_eq!(body["reaches"][0]["name"], "api");
+        assert_eq!(body["pending"], Value::Null);
+        // Kept for the day the applications are kept apart.
+        assert!(stores.links().allowed(shop, api).await.unwrap());
+    }
+}

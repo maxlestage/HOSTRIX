@@ -105,6 +105,11 @@ impl Stores {
         OrganizationStore(self)
     }
 
+    /// Which application may reach which on the internal network.
+    pub fn links(&self) -> AppLinkStore<'_> {
+        AppLinkStore(self)
+    }
+
     /// The devices people sign in from.
     pub fn devices(&self) -> DeviceStore<'_> {
         DeviceStore(self)
@@ -571,6 +576,14 @@ impl AppStore<'_> {
                         .await?;
                     SecretGiven::delete_many()
                         .filter(SecretGiven::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AppLink::delete_many()
+                        .filter(AppLink::FROM_APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AppLink::delete_many()
+                        .filter(AppLink::TO_APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -2915,7 +2928,9 @@ impl SecretRecordStore<'_> {
     }
 }
 
+mod links;
 mod organizations;
+pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
 
 #[cfg(test)]

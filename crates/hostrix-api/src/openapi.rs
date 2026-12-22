@@ -347,6 +347,33 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "AppLink",
+        object(
+            &["app", "name", "since"],
+            json!({
+                "app": id("app"),
+                "name": { "type": "string" },
+                "since": date()
+            }),
+        ),
+    )
+    .schema(
+        "AppNetwork",
+        object(
+            &["app", "between_apps", "enforced", "service_port", "variable", "reaches", "reached_by", "pending"],
+            json!({
+                "app": id("app"),
+                "between_apps": { "type": "string", "enum": ["open", "restricted"], "description": "`open`: every application reaches every other, the links change nothing. `restricted`: an application reaches only what it was given." },
+                "enforced": { "type": "boolean", "description": "Whether the kernel of the server refuses what was not given (hostrix-agent keeps the applications apart); when false, only what each application learns differs." },
+                "service_port": { "type": ["integer", "null"], "description": "Where the others reach it, once it has a release." },
+                "variable": { "type": "string", "description": "The variable the applications that reach it find it by." },
+                "reaches": { "type": "array", "items": schema("AppLink") },
+                "reached_by": { "type": "array", "items": schema("AppLink") },
+                "pending": { "type": ["string", "null"], "description": "Why the rules of the server do not follow yet, when they do not: the link is kept, and told again at the next change." }
+            }),
+        ),
+    )
+    .schema(
         "Roles",
         object(
             &["roles", "permissions"],
@@ -1163,6 +1190,7 @@ pub fn spec() -> OpenApi {
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
             .tag("access", "Roles given on one application or environment")
+            .tag("network", "What applications reach of each other on the internal network")
             .tag("organizations", "Organisations, their members, invitations, projects and quotas")
             .tag("apps", "Applications")
             .tag("domains", "Domains, DNS verification and sub-domains")
@@ -1581,6 +1609,57 @@ fn describe(method: &str, path: &str) -> Operation {
                     .query("environment", "The environment it was given on alone", json!({ "type": "string" })),
             )
             .response(204, "Taken back"),
+        )),
+        ("GET", "/v1/apps/:id/network") => missing(ok(
+            app_id(
+                op.summary("What an application reaches on the internal network")
+                    .description(
+                        "Whether applications are kept apart on this server, the service port of \
+                         the application, what it was given to reach and what was given it.",
+                    )
+                    .tag("network")
+                    .operation_id("getAppNetwork"),
+            ),
+            "The internal network of the application",
+            schema("AppNetwork"),
+        )),
+        ("PUT", "/v1/apps/:id/network/reaches/:other") => missing(invalid(ok(
+            app_id(
+                op.summary("Lets an application reach another")
+                    .description(
+                        "One way: `:other` does not reach it for that. It takes managing both \
+                         applications: nobody opens an application they do not manage. The \
+                         rules of the server follow at once; the application learns where the \
+                         other is (`HOSTRIX_SERVICE_<NAME>`) when its instances next start.",
+                    )
+                    .tag("network")
+                    .operation_id("allowAppNetwork")
+                    .path_param("other", "The application reached: an id or a name", json!({ "type": "string" })),
+            ),
+            "The internal network of the application",
+            schema("AppNetwork"),
+        ))),
+        ("DELETE", "/v1/apps/:id/network/reaches/:other") => missing(ok(
+            app_id(
+                op.summary("An application no longer reaches another")
+                    .description("From the side that connects. Refused by the server at once, where it keeps the applications apart.")
+                    .tag("network")
+                    .operation_id("denyAppNetwork")
+                    .path_param("other", "The application reached: an id or a name", json!({ "type": "string" })),
+            ),
+            "The internal network of the application",
+            schema("AppNetwork"),
+        )),
+        ("DELETE", "/v1/apps/:id/network/reached-by/:other") => missing(ok(
+            app_id(
+                op.summary("An application is no longer reached by another")
+                    .description("From the side that is reached: who manages an application closes it to another without managing that other.")
+                    .tag("network")
+                    .operation_id("closeAppNetwork")
+                    .path_param("other", "The application that connects: an id or a name", json!({ "type": "string" })),
+            ),
+            "The internal network of the application",
+            schema("AppNetwork"),
         )),
         ("GET", "/v1/organizations") => ok(
             op.summary("The organisations")

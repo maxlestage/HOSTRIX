@@ -108,6 +108,44 @@ async fn an_instance_runs_as_a_container() {
 }
 
 #[tokio::test]
+async fn kept_apart_containers_join_a_network_where_they_do_not_reach_each_other() {
+    let engine = MemoryEngine::new();
+    let clock = Arc::new(ManualClock::default());
+    let together = ContainerRuntime::new(engine.clone(), clock.clone());
+    let apart = ContainerRuntime::new(engine.clone(), clock).kept_apart(true);
+    assert_eq!(together.network(), NETWORK);
+    assert_eq!(apart.network(), NETWORK_APART);
+
+    let first = spec("ghcr.io/acme/shop:v3", 41061);
+    let second = spec("ghcr.io/acme/shop:v3", 41062);
+    together.start(&first, &NullLogs).await.unwrap();
+    let status = apart.start(&second, &NullLogs).await.unwrap();
+    let created = engine.spec_of(&status.handle.unwrap()).unwrap();
+    assert_eq!(created.network.as_deref(), Some(NETWORK_APART));
+    // A network of its own: the one that exists is left as it is, its
+    // containers go on reaching each other until they are started again.
+    assert!(engine.is_apart(NETWORK_APART));
+    assert!(!engine.is_apart(NETWORK));
+
+    // Each container has an address the server knows it by.
+    let listed = engine
+        .list(LABEL_APP, &second.app.to_string())
+        .await
+        .unwrap();
+    let address = listed[0].address.unwrap();
+    assert!(address.is_private(), "{address}");
+    let other = engine
+        .list(LABEL_APP, &first.app.to_string())
+        .await
+        .unwrap();
+    assert_ne!(other[0].address, Some(address));
+    assert_eq!(
+        engine.inspect(&listed[0].id).await.unwrap().address,
+        Some(address)
+    );
+}
+
+#[tokio::test]
 async fn a_failed_container_is_a_crash() {
     let engine = MemoryEngine::new();
     engine.add_image("app:1");

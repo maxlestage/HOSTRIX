@@ -49,21 +49,32 @@ pub struct UnitSettings {
     /// What applications must never see (the data and the configuration
     /// of HOSTRIX).
     pub hidden: Vec<PathBuf>,
+    /// The nftables table (of the `inet` family) whose set `u_<key>`
+    /// ([`key_of`]) systemd fills with the user of the application while
+    /// an instance runs (`NFTSet=`, systemd 255 and later): what the rules
+    /// between applications know it by. `None` writes nothing.
+    pub nft_table: Option<String>,
 }
 
 /// Where the artifact of an instance is seen from inside it, read-only.
 pub const APP_DIR: &str = "/app";
 
-/// The user the instances of `app` run as: `prefix-` then 16 hexadecimal
-/// digits of the id (a Linux user name has at most 32 characters).
-pub fn user_of(prefix: &str, app: hostrix_core::id::AppId) -> String {
+/// What names `app` on the server, where its id is too long: 16
+/// hexadecimal digits of it.
+pub fn key_of(app: hostrix_core::id::AppId) -> String {
     // FNV-1a: stable across builds and machines.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in app.to_string().bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("{prefix}-{hash:016x}")
+    format!("{hash:016x}")
+}
+
+/// The user the instances of `app` run as: `prefix-` then its key
+/// ([`key_of`]; a Linux user name has at most 32 characters).
+pub fn user_of(prefix: &str, app: hostrix_core::id::AppId) -> String {
+    format!("{prefix}-{}", key_of(app))
 }
 
 /// The name of the service of `instance`.
@@ -163,6 +174,11 @@ pub fn unit(spec: &InstanceSpec, settings: &UnitSettings) -> HostrixResult<Strin
     );
     let _ = writeln!(text, "WorkingDirectory={APP_DIR}");
     let _ = writeln!(text, "StateDirectory=hostrix-apps/{user}");
+    if let Some(table) = &settings.nft_table {
+        one_line("nftables table", table)?;
+        // Its user in the set of its application, as long as it runs.
+        let _ = writeln!(text, "NFTSet=user:inet:{table}:u_{}", key_of(spec.app));
+    }
     let _ = writeln!(text, "EnvironmentFile={}", env.display());
     let _ = writeln!(text, "ExecStart=/bin/sh -c {}", exec_quote(command));
     let _ = writeln!(text, "Restart=on-failure");
@@ -307,9 +323,13 @@ impl Systemctl for FakeSystemctl {
                     .get(*unit)
                     .copied()
                     .unwrap_or(("inactive", "dead", 0));
-                let pid = if active == "active" { 4242 } else { 0 };
+                let (pid, uid) = if active == "active" {
+                    (4242, FAKE_UID.to_string())
+                } else {
+                    (0, "[not set]".to_owned())
+                };
                 Ok(format!(
-                    "ActiveState={active}\nSubState={sub}\nMainPID={pid}\nNRestarts={restarts}\n"
+                    "ActiveState={active}\nSubState={sub}\nMainPID={pid}\nNRestarts={restarts}\nUID={uid}\n"
                 ))
             }
             _ => Err(HostrixError::invalid(format!(
@@ -318,6 +338,19 @@ impl Systemctl for FakeSystemctl {
             ))),
         }
     }
+}
+
+/// The user every service of [`FakeSystemctl`] runs as.
+pub const FAKE_UID: u32 = 61_500;
+
+/// The user a service runs as, from what `systemctl show` says of it
+/// (`UID=`); `None` while it does not run.
+pub fn uid_of(show: &str) -> Option<u32> {
+    show.lines()
+        .find_map(|line| line.strip_prefix("UID="))
+        .and_then(|uid| uid.trim().parse().ok())
+        // What systemd says of a user it does not know.
+        .filter(|uid| *uid != u32::MAX)
 }
 
 /// Where the services of the instances are made: the server itself (as
@@ -405,7 +438,7 @@ impl UnitHost for LocalUnits {
             .run(&[
                 "show",
                 &unit_name(instance),
-                "--property=ActiveState,SubState,MainPID,NRestarts",
+                "--property=ActiveState,SubState,MainPID,NRestarts,UID",
             ])
             .await
     }

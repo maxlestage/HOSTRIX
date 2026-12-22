@@ -91,6 +91,7 @@ file works. The commented example is
 | --- | --- | --- |
 | `service_port_start`, `service_port_end` | `40000`, `40999` | A stable port per application, for the others: `HOSTRIX_SERVICE_<NAME>` |
 | `listen` | `["127.0.0.1"]` | Where the service ports listen; add `172.17.0.1` for containers |
+| `between_apps` | `open` | What applications reach of each other: `open` (all of them) or `restricted` (only what each was given). See [Operations](operations.md#applications-kept-apart) |
 
 ## `[firewall]`
 
@@ -108,6 +109,7 @@ Applied by hostrix-agent. See [Operations](operations.md#firewall).
 | `ban_after_failures`, `failure_window_secs` | `5`, `600` | Failed logins that ban an address, and within what time |
 | `ban_secs`, `max_ban_secs` | `3600`, `604800` | First ban; each next one twice as long, up to the maximum |
 | `nft` | `nft` | The nftables program |
+| `confirm_secs` | `0` | After a reload changed what comes in, the seconds the new rules wait for `hostrix-agent --confirm-firewall` before the ones before come back (0: never waits; 3600 at most) |
 
 ## `[updates]`
 

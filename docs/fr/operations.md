@@ -340,6 +340,83 @@ nft list table inet hostrix             # les règles en place
 Mettez votre propre adresse dans `trusted` avant de l'activer, et vérifiez que
 `ssh_ports` contient le port d'écoute de votre serveur SSH.
 
+Un changement de règles ne laisse jamais le serveur dans un état pire. Le noyau
+vérifie les nouvelles règles avant que rien ne change ; elles sont appliquées en
+une transaction (toutes, ou aucune) ; la table est relue ; et si elle ne contient
+pas ce qu'elle doit, les règles précédentes sont remises. Avec
+`[firewall] confirm_secs = 120`, un rechargement qui change ce qui entre attend
+en plus d'être confirmé pendant ce délai :
+
+```sh
+systemctl reload hostrix-agent          # les nouvelles règles sont en place, et attendent
+hostrix-agent --confirm-firewall        # depuis une NOUVELLE connexion SSH : gardées
+```
+
+Personne ne confirme (vous vous êtes enfermé dehors) : les règles précédentes
+reviennent toutes seules, et l'agent continue avec la configuration précédente
+jusqu'au prochain rechargement. Le démarrage du serveur n'attend jamais.
+
+### Applications cloisonnées
+
+Par défaut chaque application apprend où se trouvent toutes les autres, et peut
+s'y connecter. Avec `[network] between_apps = "restricted"` une application
+atteint ses propres instances et les applications qu'on lui a **données**, rien
+d'autre :
+
+```toml
+[network]
+between_apps = "restricted"
+[firewall]
+enabled = true                 # l'agent écrit les règles
+[deployments]
+native_isolation = "systemd"   # chaque application a son propre utilisateur Linux
+```
+
+puis `systemctl reload hostrix-agent` et `systemctl restart hostrixd`.
+
+```sh
+# shop peut atteindre api (dans un seul sens). Il faut gérer les deux applications.
+curl -X PUT -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network/reaches/api
+curl -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network
+# repris, d'un côté ou de l'autre
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network/reaches/api
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://…/v1/apps/api/network/reached-by/shop
+nft list table inet hostrix_apps        # les règles en place
+```
+
+- **Ce qu'une application apprend** : `HOSTRIX_SERVICE_<NOM>` seulement pour
+  elle-même et ce qu'on lui a donné, au prochain démarrage de ses instances.
+- **Ce que le noyau refuse** : l'agent tient une seconde table,
+  `inet hostrix_apps`, pour les ports des instances et les ports de service
+  (`proxy.app_port_*`, `network.service_port_*`) et aucun autre. hostrixd et
+  root les atteignent tous ; une application, reconnue à l'utilisateur Linux de
+  ses instances, atteint ses propres instances et les ports de service qu'on
+  lui a donnés ; un conteneur, reconnu à son adresse, les ports de service
+  donnés à son application ; tout le reste est refusé aussitôt. Un lien donné
+  ou repris est appliqué dans la seconde, sans redémarrer d'instance ni couper
+  de connexion.
+- **Les conteneurs** rejoignent le réseau `hostrix-apart`, où ils ne
+  s'atteignent pas directement. Ceux qui tournent déjà restent sur `hostrix`
+  jusqu'à leur prochaine version.
+- **Les changements sont sûrs** : vérifiés, une transaction, relus, ce qui
+  répondait avant doit encore répondre, sinon les règles précédentes sont
+  remises. L'agent garde ce qui a été demandé en dernier et l'applique de
+  nouveau au démarrage du serveur, avant les applications.
+- Chaque changement est dans le journal d'audit (`app.network.allow`,
+  `app.network.deny`). `enforced: false` dans `GET /v1/apps/:id/network` dit
+  que l'agent ne fait pas refuser le reste par le noyau (pare-feu coupé, agent
+  arrêté) : seul ce que chaque application apprend diffère alors, et `pending`
+  dit pourquoi.
+
+Ce que cela ne fait pas : avec `native_isolation = "process"` les applications
+natives tournent sous l'utilisateur de hostrixd et rien ne les distingue ; les
+applications des autres nœuds d'une grappe ne sont pas cloisonnées ; un
+conteneur redémarré par son moteur peut changer d'adresse, et n'atteint alors
+plus rien des autres jusqu'à sa prochaine version. `NFTSet=` (systemd 255 et
+suivants) met l'utilisateur d'une instance dans son ensemble avant qu'elle
+démarre ; sur un systemd plus ancien l'agent le fait juste après, et une
+connexion ouverte au tout premier instant peut être refusée une fois.
+
 ## Mises à jour
 
 ```sh

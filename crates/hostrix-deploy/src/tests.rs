@@ -3871,3 +3871,62 @@ async fn a_damaged_artifact_is_built_again() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn kept_apart_an_instance_learns_only_the_applications_it_was_given() {
+    let mut world = world_with(|d, _| {
+        d.network = Some(
+            hostrix_network::Network::new(
+                hostrix_network::ServicePorts::in_memory(23410..=23419),
+                vec![std::net::IpAddr::from([127, 0, 0, 1])],
+            )
+            .restricted(None),
+        );
+    })
+    .await;
+    let deployer = world.deployer.clone();
+    let network = deployer.network.clone().unwrap();
+    // Another application, exposed beside the shop.
+    let api = AppId::new();
+    let api_port = network.expose(api, "api", Vec::new()).await.unwrap();
+    // The shop writes what it learnt of itself and of the API.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST.replace(
+            "command = \"exec python3",
+            "command = \"d=$(mktemp -d) && cp built.txt \\\"$d\\\" && printf '%s|%s' \\\"$HOSTRIX_SERVICE_SHOP\\\" \\\"$HOSTRIX_SERVICE_API\\\" > \\\"$d/service.txt\\\" && cd \\\"$d\\\" && exec python3",
+        ),
+    );
+    let first = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let port = network.port(world.app).unwrap();
+    // Nothing was given: it does not know where the API is, exposed as it
+    // is (and not yet where itself is: its first release).
+    assert_eq!(get(port, "/service.txt").await.lines().last().unwrap(), "|");
+
+    // Given the API: its next instances learn where it is.
+    assert!(network.allow(world.app, api));
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(port, "/service.txt").await.lines().last().unwrap(),
+        format!("127.0.0.1:{port}|127.0.0.1:{api_port}")
+    );
+    // The plan for who keeps the server says the same.
+    let plan = network.plan();
+    let shop = plan.iter().find(|r| r.app == world.app).unwrap();
+    assert_eq!(shop.reach, [port, api_port].into());
+    assert_eq!(shop.own.len(), 1, "its one instance");
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

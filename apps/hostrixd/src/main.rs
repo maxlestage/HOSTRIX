@@ -474,6 +474,72 @@ struct Parts {
     storage: hostrix_storage::Storage,
 }
 
+/// The internal network of the applications; kept apart when the
+/// configuration says so, `hostrix-agent` having the kernel refuse what an
+/// application was not given.
+fn network(config: &HostrixConfig) -> HostrixResult<hostrix_network::Network> {
+    let network = hostrix_network::Network::new(
+        hostrix_network::ServicePorts::open(
+            &config.paths.data_dir.join("network/services.json"),
+            config.network.service_port_start..=config.network.service_port_end,
+        )?,
+        config
+            .network
+            .listen
+            .iter()
+            .filter_map(|a| a.parse().ok())
+            .collect(),
+    );
+    Ok(
+        match hostrix_network::Between::parse(&config.network.between_apps)? {
+            hostrix_network::Between::Open => network,
+            hostrix_network::Between::Restricted => network.restricted(Some(Arc::new(
+                hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET),
+            ))),
+        },
+    )
+}
+
+/// At the start, when applications are kept apart: what each was given is
+/// read from the database, and the agent told. Says what does not hold.
+async fn keep_apps_apart(
+    config: &HostrixConfig,
+    stores: &Stores,
+    network: &hostrix_network::Network,
+) -> HostrixResult<()> {
+    let mut given: std::collections::BTreeMap<AppId, std::collections::BTreeSet<AppId>> =
+        std::collections::BTreeMap::new();
+    for link in stores.links().all().await? {
+        given.entry(link.from_app).or_default().insert(link.to_app);
+    }
+    let links: usize = given.values().map(std::collections::BTreeSet::len).sum();
+    network.set_links(given);
+    if network.between() != hostrix_network::Between::Restricted {
+        return Ok(());
+    }
+    if config.deployments.native_isolation != "systemd" {
+        tracing::warn!(
+            "applications are kept apart ([network] between_apps = \"restricted\") but native \
+             applications run as hostrixd itself ([deployments] native_isolation = \"process\"): \
+             each learns only what it was given, and nothing stops one from connecting to another"
+        );
+    }
+    match network.enforce().await {
+        Ok(()) => tracing::info!(
+            links,
+            "applications are kept apart: each reaches its own instances and what it was given"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            links,
+            "applications are kept apart in what each learns only: hostrix-agent does not have \
+             the kernel refuse the rest ([firewall] enabled = true, and the same \
+             [network] between_apps for the agent)"
+        ),
+    }
+    Ok(())
+}
+
 /// What deploys pushes (the Control Plane), and this machine as the node that
 /// runs the instances (the Data Plane, [`hostrix_deploy::node::LocalNode`]):
 /// the deployment engine reaches the node only through
@@ -508,7 +574,10 @@ fn deployer(
                 Arc::clone(&clock),
             )) as Arc<dyn hostrix_contracts::ports::Runtime>
         }),
-        Some(paths.data_dir.join("run/secrets")),
+        hostrix_deploy::node::ContainerSettings {
+            secrets_dir: Some(paths.data_dir.join("run/secrets")),
+            apart: config.network.between_apps == "restricted",
+        },
     )?;
     let toolbox = hostrix_buildpacks::Toolbox {
         installer: installer(config)?,
@@ -564,18 +633,7 @@ fn deployer(
         blue_green: hostrix_deploy::bluegreen::BlueGreen::new(std::time::Duration::from_secs(
             u64::from(config.deployments.blue_green_keep_mins) * 60,
         )),
-        network: Some(hostrix_network::Network::new(
-            hostrix_network::ServicePorts::open(
-                &paths.data_dir.join("network/services.json"),
-                config.network.service_port_start..=config.network.service_port_end,
-            )?,
-            config
-                .network
-                .listen
-                .iter()
-                .filter_map(|a| a.parse().ok())
-                .collect(),
-        )),
+        network: Some(network(config)?),
     };
     Ok((deployer, node))
 }
@@ -1773,6 +1831,10 @@ async fn run(
     }
     api_state.metrics = metrics.clone();
     api_state.canaries = deployer.canaries.clone();
+    api_state.network = deployer.network.clone();
+    if let Some(network) = &deployer.network {
+        keep_apps_apart(&config, &stores, network).await?;
+    }
     // Automatic scaling, as the policies say, on what the metrics measure.
     if let Some(metrics) = &metrics
         && config.autoscaling.enabled

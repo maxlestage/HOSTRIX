@@ -22,6 +22,7 @@ hostrix-logs = { workspace = true }
 hostrix-manifest = { workspace = true }
 hostrix-metrics = { workspace = true }
 hostrix-monitor = { workspace = true }
+hostrix-network = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-storage = { workspace = true }

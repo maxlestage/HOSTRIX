@@ -6,11 +6,17 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use hostrix_config::HostrixConfig;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_native::broker;
-use hostrix_native::systemd::{LocalUnits, RealSystemctl, UNIT_DIR, UnitSettings};
+use hostrix_firewall::NftCommand;
+use hostrix_firewall::apps::APPS_TABLE;
+use hostrix_firewall::safe::TcpDialer;
+use hostrix_native::broker::{self, Segmenter};
+use hostrix_native::systemd::{LocalUnits, RealSystemctl, UNIT_DIR, UnitHost, UnitSettings};
+
+use crate::segments::{self, Apps, KeptApart};
 
 /// The user hostrixd runs as.
 pub const HOSTRIXD_USER: &str = "hostrix";
@@ -41,12 +47,18 @@ pub fn settings(config: &HostrixConfig) -> UnitSettings {
         .map(|d| data.join(d))
         .chain([PathBuf::from("/etc/hostrix")])
         .collect(),
+        nft_table: None,
     }
 }
 
 /// Serves the services of the applications on `socket`, to the user of
-/// hostrixd only.
-pub fn start(config: &HostrixConfig, socket: &Path) -> HostrixResult<tokio::task::JoinHandle<()>> {
+/// hostrixd only; and, when the applications are kept apart
+/// ([`segments::wanted`]), what each may reach.
+pub async fn start(
+    config: &HostrixConfig,
+    socket: &Path,
+    state_dir: &Path,
+) -> HostrixResult<tokio::task::JoinHandle<()>> {
     let passwd = std::fs::read_to_string("/etc/passwd")?;
     let group = std::fs::read_to_string("/etc/group")?;
     let uid = id_of(&passwd, HOSTRIXD_USER).ok_or_else(|| {
@@ -55,14 +67,48 @@ pub fn start(config: &HostrixConfig, socket: &Path) -> HostrixResult<tokio::task
     let gid = id_of(&group, HOSTRIXD_USER);
     let listener = broker::bind(socket)?;
     std::os::unix::fs::chown(socket, None, gid)?;
-    let host = Arc::new(LocalUnits::new(
-        UNIT_DIR,
-        settings(config),
-        Arc::new(RealSystemctl),
-    ));
+    let mut settings = settings(config);
+    let (host, segmenter): (Arc<dyn UnitHost>, Option<Arc<dyn Segmenter>>) = if segments::wanted(
+        config,
+    ) {
+        // systemd puts the user of each instance in the set of its
+        // application, where it can.
+        settings.nft_table = Some(APPS_TABLE.to_owned());
+        let prefix = settings.user_prefix.clone();
+        let local = Arc::new(LocalUnits::new(UNIT_DIR, settings, Arc::new(RealSystemctl)));
+        let apps = Arc::new(Apps::new(
+            config,
+            uid,
+            Arc::new(NftCommand::new(&config.firewall.nft)),
+            Arc::new(TcpDialer {
+                timeout: Duration::from_secs(1),
+            }),
+            state_dir,
+            UNIT_DIR,
+            &prefix,
+        ));
+        match apps.restore(local.as_ref()).await {
+            Ok(kept) => tracing::info!(
+                apps = kept,
+                "the applications are kept apart: each reaches its own instances and what it was given"
+            ),
+            Err(error) => tracing::error!(
+                %error,
+                "the rules between applications could not be put back: nothing keeps the applications apart until hostrixd says again who reaches what"
+            ),
+        }
+        let kept_apart = Arc::new(KeptApart {
+            inner: local,
+            apps: Arc::clone(&apps),
+        });
+        (kept_apart, Some(apps))
+    } else {
+        let local = Arc::new(LocalUnits::new(UNIT_DIR, settings, Arc::new(RealSystemctl)));
+        (local, None)
+    };
     tracing::info!(socket = %socket.display(), "the services of the applications are made here");
     Ok(tokio::spawn(async move {
-        if let Err(error) = broker::serve(listener, host, Some(uid)).await {
+        if let Err(error) = broker::serve(listener, host, segmenter, Some(uid)).await {
             tracing::error!(%error, "the services of the applications can no longer be made");
         }
     }))

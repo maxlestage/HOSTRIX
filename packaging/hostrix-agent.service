@@ -3,7 +3,8 @@
 #
 # It runs as root, kept small: it applies the firewall of the server
 # ([firewall] in /etc/hostrix/hostrix.toml), bans the addresses failing to
-# come in by SSH, and updates HOSTRIX ([updates]; hostrix-agent --update).
+# come in by SSH, keeps the applications apart ([network] between_apps),
+# and updates HOSTRIX ([updates]; hostrix-agent --update).
 # It may change the network, read the files of HOSTRIX, and write only
 # where HOSTRIX is installed. `systemctl reload hostrix-agent` applies the
 # configuration again. When it stops, the firewall stays.
@@ -12,7 +13,9 @@
 Description=HOSTRIX agent: the firewall of the server, the updates of HOSTRIX
 Documentation=https://github.com/maxlestage/HOSTRIX
 After=local-fs.target nftables.service
-Before=network-pre.target hostrixd.service
+# Before the applications: the rules that keep them apart are in place when
+# their instances start.
+Before=network-pre.target hostrixd.service hostrix-apps.target
 Wants=network-pre.target
 
 [Service]

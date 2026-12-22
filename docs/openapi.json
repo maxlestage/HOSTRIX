@@ -161,6 +161,27 @@
           }
         ]
       },
+      "AppLink": {
+        "properties": {
+          "app": {
+            "description": "An identifier starting with `app_`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "name",
+          "since"
+        ],
+        "type": "object"
+      },
       "AppMetrics": {
         "properties": {
           "latest": {
@@ -256,6 +277,67 @@
         "required": [
           "override",
           "current"
+        ],
+        "type": "object"
+      },
+      "AppNetwork": {
+        "properties": {
+          "app": {
+            "description": "An identifier starting with `app_`.",
+            "type": "string"
+          },
+          "between_apps": {
+            "description": "`open`: every application reaches every other, the links change nothing. `restricted`: an application reaches only what it was given.",
+            "enum": [
+              "open",
+              "restricted"
+            ],
+            "type": "string"
+          },
+          "enforced": {
+            "description": "Whether the kernel of the server refuses what was not given (hostrix-agent keeps the applications apart); when false, only what each application learns differs.",
+            "type": "boolean"
+          },
+          "pending": {
+            "description": "Why the rules of the server do not follow yet, when they do not: the link is kept, and told again at the next change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reached_by": {
+            "items": {
+              "$ref": "#/components/schemas/AppLink"
+            },
+            "type": "array"
+          },
+          "reaches": {
+            "items": {
+              "$ref": "#/components/schemas/AppLink"
+            },
+            "type": "array"
+          },
+          "service_port": {
+            "description": "Where the others reach it, once it has a release.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "variable": {
+            "description": "The variable the applications that reach it find it by.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "between_apps",
+          "enforced",
+          "service_port",
+          "variable",
+          "reaches",
+          "reached_by",
+          "pending"
         ],
         "type": "object"
       },
@@ -7366,6 +7448,408 @@
         "summary": "Accepts, modifies or refuses what was proposed",
         "tags": [
           "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/network": {
+      "get": {
+        "description": "Whether applications are kept apart on this server, the service port of the application, what it was given to reach and what was given it.",
+        "operationId": "getAppNetwork",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppNetwork"
+                }
+              }
+            },
+            "description": "The internal network of the application"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What an application reaches on the internal network",
+        "tags": [
+          "network"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/network/reached-by/{other}": {
+      "delete": {
+        "description": "From the side that is reached: who manages an application closes it to another without managing that other.",
+        "operationId": "closeAppNetwork",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The application that connects: an id or a name",
+            "in": "path",
+            "name": "other",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppNetwork"
+                }
+              }
+            },
+            "description": "The internal network of the application"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "An application is no longer reached by another",
+        "tags": [
+          "network"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/network/reaches/{other}": {
+      "delete": {
+        "description": "From the side that connects. Refused by the server at once, where it keeps the applications apart.",
+        "operationId": "denyAppNetwork",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The application reached: an id or a name",
+            "in": "path",
+            "name": "other",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppNetwork"
+                }
+              }
+            },
+            "description": "The internal network of the application"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "An application no longer reaches another",
+        "tags": [
+          "network"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "One way: `:other` does not reach it for that. It takes managing both applications: nobody opens an application they do not manage. The rules of the server follow at once; the application learns where the other is (`HOSTRIX_SERVICE_<NAME>`) when its instances next start.",
+        "operationId": "allowAppNetwork",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The application reached: an id or a name",
+            "in": "path",
+            "name": "other",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppNetwork"
+                }
+              }
+            },
+            "description": "The internal network of the application"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets an application reach another",
+        "tags": [
+          "network"
         ],
         "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
@@ -15891,6 +16375,10 @@
     {
       "description": "Roles given on one application or environment",
       "name": "access"
+    },
+    {
+      "description": "What applications reach of each other on the internal network",
+      "name": "network"
     },
     {
       "description": "Organisations, their members, invitations, projects and quotas",
