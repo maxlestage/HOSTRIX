@@ -12,6 +12,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- `hostrix-sdk`, the Rust client of the API: sign-in and tokens,
+  applications, deployments, releases and rollbacks, logs, status, incidents
+  and reports, domains, nodes. Typed answers checked against `openapi.json`,
+  refusals with their code, no redirect followed with the token, no plain
+  HTTP beyond this machine unless asked.
 - `hostrixd --doctor` examines the server and says what is wrong with what
   to do about it: configuration, permissions, ports, systemd, Docker, disk,
   database, certificates, backups, the agent and the nodes, versions. It

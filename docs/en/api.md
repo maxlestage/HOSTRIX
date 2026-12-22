@@ -48,6 +48,39 @@ signed with `Authorization: Bearer`, or, from a browser, which cannot send that
 header on a WebSocket, with `?ticket=` from `POST /v1/events/ticket` (short
 lived, used once).
 
+## A Rust client
+
+The crate `hostrix-sdk` (in `crates/hostrix-sdk`) is this API as Rust
+functions: signing in and tokens, applications, deployments, releases and
+rollbacks, logs, status, incidents and reports, domains, nodes.
+
+```rust
+use hostrix_sdk::{Client, models::{LogQuery, NewApp}};
+
+let mut hostrix = Client::new("https://hostrix.example.com")?;
+hostrix.sign_in("you@example.com", "…", None).await?;   // or .with_token("…")
+let app = hostrix.create_app(&NewApp::named("shop")).await?;
+hostrix.deploy("shop", "production", None).await?;
+for line in hostrix.logs("shop", &LogQuery::default()).await? {
+    println!("{}", line.line);
+}
+```
+
+- Every method is one route and answers a typed value; a field the API adds
+  later is ignored, so a client built today works with a newer server. The
+  tests of the crate read every model against `openapi.json`.
+- A refusal is `Error::Api` with the `status`, the `code`, what was said,
+  `retryable` and the number of the request; a server not reached is
+  `Error::Transport`.
+- The token goes to the server the client was made for and nowhere else:
+  redirects are not followed, and `http://` is refused except to this
+  machine (`Client::insecure` accepts it on a private network). Tokens and
+  private keys are not printed by `{:?}`.
+- A route without a method is called with
+  `hostrix.request("GET", "/v1/apps/shop/secrets", &[], None)`.
+- Backups have no route: they are handled on the server. How they are is in
+  `hostrix.status()` (`status.of("backup")`).
+
 ## Routes
 
 What each route needs: **public**, **signed in**, or a permission (held by the

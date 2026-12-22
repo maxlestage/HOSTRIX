@@ -50,6 +50,41 @@ filtrado con `app=`, `kinds=`, y `replay=` para los más recientes. Se firma con
 en un WebSocket, con `?ticket=` obtenido de `POST /v1/events/ticket` (de corta
 duración, de un solo uso).
 
+## Un cliente Rust
+
+La crate `hostrix-sdk` (en `crates/hostrix-sdk`) es esta API en forma de
+funciones Rust: inicio de sesión y tokens, aplicaciones, despliegues,
+releases y vueltas atrás, registros, estado, incidentes e informes, dominios,
+nodos.
+
+```rust
+use hostrix_sdk::{Client, models::{LogQuery, NewApp}};
+
+let mut hostrix = Client::new("https://hostrix.example.com")?;
+hostrix.sign_in("you@example.com", "…", None).await?;   // o .with_token("…")
+let app = hostrix.create_app(&NewApp::named("shop")).await?;
+hostrix.deploy("shop", "production", None).await?;
+for line in hostrix.logs("shop", &LogQuery::default()).await? {
+    println!("{}", line.line);
+}
+```
+
+- Cada método es una ruta y responde un valor tipado; un campo que la API
+  añada más tarde se ignora, así que un cliente construido hoy funciona con
+  un servidor más reciente. Las pruebas de la crate leen cada modelo frente a
+  `openapi.json`.
+- Un rechazo es `Error::Api` con el `status`, el `code`, lo que se dijo,
+  `retryable` y el número de la petición; un servidor inalcanzable es
+  `Error::Transport`.
+- El token va al servidor para el que se creó el cliente y a ningún otro
+  sitio: las redirecciones no se siguen, y `http://` se rechaza salvo hacia
+  esta máquina (`Client::insecure` lo acepta en una red privada). Los tokens
+  y las claves privadas no se muestran con `{:?}`.
+- Una ruta sin método se llama con
+  `hostrix.request("GET", "/v1/apps/shop/secrets", &[], None)`.
+- Las copias de seguridad no tienen ruta: se gestionan en el servidor. Su
+  estado está en `hostrix.status()` (`status.of("backup")`).
+
 ## Rutas
 
 Lo que pide cada ruta: **público**, **con sesión**, o un permiso (que tienen los
