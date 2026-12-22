@@ -400,7 +400,37 @@ supprimées après chaque déploiement.
 - `GET /v1/apps/:id/logs` avec `q` (recherche), `instance`, `since`, `until`,
   `after`, `limit` ; `GET /v1/apps/:id/logs/follow` les suit en direct.
 - `GET /v1/apps/:id/metrics` : processeur et mémoire, par instance.
+- `GET /v1/apps/:id/traffic` : les requêtes pour l'application, telles que le
+  proxy les a comptées (voir ci-dessous).
 - Dans le tableau de bord, la même chose, sur téléphone aussi.
+
+### Les requêtes, vues du proxy
+
+Le proxy compte chaque requête à laquelle c'est à l'application de répondre :
+celles de ses domaines, et des chemins routés vers elle. Rien n'est ajouté à
+l'application. Toutes les 15 secondes, HOSTRIX garde ce qui a été compté,
+pendant un jour ; `GET /v1/apps/:id/traffic?window=1h` (de `15m` à `24h`)
+répond le dernier relevé (`latest`), toute la fenêtre en un seul (`window`) et
+la fenêtre en 120 points au plus (`points`). Chacun dit :
+
+| Champ | Ce qu'il dit |
+| --- | --- |
+| `requests`, `requests_per_sec` | Les requêtes répondues ou échouées, et par seconde |
+| `by_class` | Celles répondues 1xx, 2xx, 3xx, 4xx, 5xx |
+| `errors`, `error_percent` | Celles qui ont échoué du côté de l'application : répondues 5xx, ou sans réponse |
+| `unanswered` | Parmi elles, celles auxquelles aucune instance n'a répondu : aucune en marche (503), aucune jointe (502), aucune à temps (504) |
+| `availability_percent` | La part des requêtes qui n'ont pas échoué ; vide sans requête, rien ne dit alors si l'application était là |
+| `p50_ms`, `p95_ms`, `p99_ms` | La moitié, 95 % et 99 % des requêtes ont eu les en-têtes de leur réponse dans ce délai |
+| `under_way` | Les requêtes demandées dont la réponse n'est pas encore envoyée en entier |
+| `upgraded` | Les connexions passées en WebSocket ouvertes |
+
+Les temps sont comptés par paliers (5, 10, 25, 50, 100, 200, 300, 500, 750 ms,
+1, 1,5, 2, 3, 5, 7,5, 10 s) : un centile est la borne haute de son palier, et
+`10001` veut dire plus de 10 secondes. Un 4xx est l'erreur du client, il ne
+compte pas contre la disponibilité. Ce qui est compté est ce que le proxy de
+ce serveur a vu depuis son démarrage : un redémarrage de HOSTRIX recommence
+l'historique, et les requêtes qui atteignent une application sans passer par
+le proxy (le réseau interne entre applications) ne sont pas comptées.
 
 ## Volumes
 

@@ -70,14 +70,14 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-health` | HTTP, TCP and command checks, time limits and thresholds, watched all along | `contracts`, `core`, `manifest`, `runtime` | `deploy` |
 | `hostrix-logs` | the output of the instances collected per application, rotated and compressed, searched, followed live | `contracts`, `core`, `runtime` | `api`, `healing`, `hostrixd` |
 | `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked; the needs proposed, then decided | `contracts`, `core`, `detector` | `api`, `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository` |
-| `hostrix-metrics` | CPU, memory, disk and network of the server and of each application, sampled and kept a day | `container`, `contracts`, `core`, `runtime`, `storage` | `api`, `healing`, `monitor`, `node`, `hostrixd` |
+| `hostrix-metrics` | CPU, memory, disk and network of the server and of each application, and the requests the proxy counted for each, sampled and kept a day | `container`, `contracts`, `core`, `runtime`, `storage` | `api`, `healing`, `monitor`, `node`, `hostrixd` |
 | `hostrix-monitor` | every kind of trouble in one report (processes, answers, load, disk, proxy, certificates, backups, corruption, nodes), alerts when it gets worse | `artifacts`, `backup`, `contracts`, `core`, `database`, `metrics`, `release`, `runtime`, `supervisor` | `api`, `healing`, `hostrixd` |
 | `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `agent`, `deploy`, `network`, `hostrixd` |
 | `hostrix-network` | a stable service port per application, forwarded to its live instances, where each one is for the others, and which application may reach which | `contracts`, `core`, `native` | `api`, `deploy`, `hostrixd` |
 | `hostrix-nodes` | registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found | `agent-protocol`, `contracts`, `core`, `database` | `api`, `node`, `hostrixd` |
 | `hostrix-permissions` | what each role may do, on the installation or on one thing | `contracts`, `core`, `database` | `api` |
 | `hostrix-process` | signals to processes and groups, graceful stops, ports handed out automatically | `contracts`, `core` | `deploy`, `native`, `hostrixd` |
-| `hostrix-proxy` | HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits | `contracts`, `core`, `ssl` | `proxy-ha`, `hostrixd` |
+| `hostrix-proxy` | HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits, requests counted by application | `contracts`, `core`, `ssl` | `proxy-ha`, `hostrixd` |
 | `hostrix-proxy-ha` | hot reload of its configuration, process replaced on a shared port | `config`, `contracts`, `core`, `proxy`, `ssl` | `hostrixd` |
 | `hostrix-recovery` | after a restart, fails what was cut short, removes leftover containers and starts every current release again | `container`, `contracts`, `core`, `database`, `deploy` | `hostrixd` |
 | `hostrix-release` | numbered per environment, their configuration frozen, fingerprinted and compared | `contracts`, `core`, `database`, `manifest` | `api`, `deploy`, `monitor`, `rollback` |

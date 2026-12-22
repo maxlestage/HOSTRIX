@@ -12,6 +12,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- The proxy counts the requests for each application, with nothing added to
+  the application: requests per second, time to answer (p50, p95, p99), share
+  of errors (5xx, and those no instance answered), availability, requests
+  under way and upgraded connections. Kept every 15 seconds for a day
+  (`GET /v1/apps/:id/traffic`), shown in the Metrics tab of the dashboard.
 - Applications can be kept apart on the internal network
   (`[network] between_apps = "restricted"`): an application learns and reaches
   only its own instances and the applications it was given

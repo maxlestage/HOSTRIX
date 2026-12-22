@@ -387,6 +387,44 @@
         ],
         "type": "object"
       },
+      "AppTraffic": {
+        "properties": {
+          "latest": {
+            "description": "The last sample; null until the proxy has had a request for the application.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrafficPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/TrafficPoint"
+            },
+            "type": "array"
+          },
+          "window": {
+            "description": "The whole window as one; null when nothing was sampled in it.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrafficPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latest",
+          "window",
+          "points"
+        ],
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "action": {
@@ -3264,6 +3302,103 @@
         "required": [
           "secret",
           "uri"
+        ],
+        "type": "object"
+      },
+      "TrafficPoint": {
+        "properties": {
+          "at": {
+            "description": "When it ends.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "availability_percent": {
+            "description": "The share of requests that did not fail; null without requests.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "by_class": {
+            "description": "Those answered 1xx, 2xx, 3xx, 4xx and 5xx, in that order.",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 5,
+            "minItems": 5,
+            "type": "array"
+          },
+          "error_percent": {
+            "description": "The share of errors; null without requests.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "errors": {
+            "description": "Those answered 5xx, or not answered.",
+            "type": "integer"
+          },
+          "p50_ms": {
+            "description": "Half the requests had the headers of their answer within this many milliseconds: the upper bound of the bucket it falls in (5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10000), 10001 past the last; null without requests.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p95_ms": {
+            "description": "The same for 95 requests in 100.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p99_ms": {
+            "description": "The same for 99 requests in 100.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "requests": {
+            "description": "The requests answered, or failed.",
+            "type": "integer"
+          },
+          "requests_per_sec": {
+            "type": "number"
+          },
+          "seconds": {
+            "description": "The seconds it covers.",
+            "type": "number"
+          },
+          "unanswered": {
+            "description": "Among the errors, those no instance answered: none running, none reached, none in time.",
+            "type": "integer"
+          },
+          "under_way": {
+            "description": "The requests under way at its end (the most at once, over several samples).",
+            "type": "integer"
+          },
+          "upgraded": {
+            "description": "The upgraded connections (WebSockets) open at its end (the most at once, over several samples).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "seconds",
+          "requests",
+          "requests_per_sec",
+          "by_class",
+          "errors",
+          "unanswered",
+          "error_percent",
+          "availability_percent",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "under_way",
+          "upgraded"
         ],
         "type": "object"
       },
@@ -9921,6 +10056,129 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/traffic": {
+      "get": {
+        "description": "What the proxy counted of the requests it was the application's to answer                          (those of its domains, and of the paths routed to it): how many per second,                          how long until the headers of the answer, how many failed (answered 5xx, or                          not answered by any instance), how available it was (the share that did not                          fail), and how many requests and upgraded connections were under way. The                          last sample (every 15 seconds), the whole `window` as one, and the window                          gathered into at most 120 points. Counted by the proxy of this server, since                          it started.",
+        "operationId": "appTraffic",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How far back: 15m, 1h, 24h",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTraffic"
+                }
+              }
+            },
+            "description": "The requests for the application"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics, or does not count the requests of its proxy"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The requests for an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]

@@ -7,7 +7,12 @@
 //!   of the data, the network in and out per second;
 //! - **each application** ([`AppSample`]): the CPU and memory of its live
 //!   instances (a native process with its children, a container from its
-//!   engine), the network of its containers, the size of its volumes.
+//!   engine), the network of its containers, the size of its volumes;
+//! - **the requests for each application** ([`TrafficSample`]), as the
+//!   proxy counted them ([`Metrics::with_proxy`]): how many per second,
+//!   how long until they were answered, how many failed, how available
+//!   the application was, and how many requests and upgraded connections
+//!   were under way ([`Metrics::traffic`], answered as [`TrafficPoint`]s).
 //!
 //! What the system says comes through the [`Probe`] port: [`SystemProbe`]
 //! reads it (`sysinfo`), the tests give their own. The history is kept in
@@ -21,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use hostrix_container::ContainerEngine;
-use hostrix_contracts::model::ExecutionMode;
+use hostrix_contracts::model::{AppTraffic, ExecutionMode, LATENCY_OVER_MS};
+use hostrix_contracts::ports::Proxy;
 use hostrix_core::id::{AppId, InstanceId};
 use hostrix_runtime::{Instances, is_alive};
 use hostrix_storage::Storage;
@@ -86,6 +92,122 @@ pub struct AppSample {
     pub net_rx_per_sec: Option<u64>,
     /// Bytes sent per second, by its containers.
     pub net_tx_per_sec: Option<u64>,
+}
+
+/// The requests for an application over a stretch of time, as the proxy
+/// counted them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TrafficSample {
+    /// When it ends.
+    pub at: DateTime<Utc>,
+    /// The seconds it covers.
+    pub seconds: f64,
+    /// What was counted over them; under way and upgraded: at their end
+    /// (the most at once, for several samples together).
+    pub counted: AppTraffic,
+}
+
+impl TrafficSample {
+    /// Several samples in a row, as one: `None` without any.
+    pub fn together(samples: &[TrafficSample]) -> Option<TrafficSample> {
+        let last = samples.last()?;
+        let mut counted = AppTraffic::default();
+        for sample in samples {
+            let (under_way, upgraded) = (counted.under_way, counted.upgraded);
+            counted = counted.plus(&sample.counted);
+            counted.under_way = under_way.max(sample.counted.under_way);
+            counted.upgraded = upgraded.max(sample.counted.upgraded);
+        }
+        Some(TrafficSample {
+            at: last.at,
+            seconds: samples.iter().map(|s| s.seconds).sum(),
+            counted,
+        })
+    }
+
+    /// What it says, worked out.
+    pub fn point(&self) -> TrafficPoint {
+        let counted = &self.counted;
+        let percentile = |percent| {
+            counted
+                .percentile_ms(percent)
+                .map(|ms| ms.min(LATENCY_OVER_MS))
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let requests_per_sec = if self.seconds > 0.0 {
+            counted.requests as f64 / self.seconds
+        } else {
+            0.0
+        };
+        TrafficPoint {
+            at: self.at,
+            seconds: self.seconds,
+            requests: counted.requests,
+            requests_per_sec,
+            by_class: counted.by_class,
+            errors: counted.errors(),
+            unanswered: counted.unanswered,
+            error_percent: counted.error_percent(),
+            availability_percent: counted.availability_percent(),
+            p50_ms: percentile(50),
+            p95_ms: percentile(95),
+            p99_ms: percentile(99),
+            under_way: counted.under_way,
+            upgraded: counted.upgraded,
+        }
+    }
+}
+
+/// The requests for an application over a stretch of time, worked out.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TrafficPoint {
+    /// When it ends.
+    pub at: DateTime<Utc>,
+    /// The seconds it covers.
+    pub seconds: f64,
+    /// The requests answered, or failed.
+    pub requests: u64,
+    /// The same, per second.
+    pub requests_per_sec: f64,
+    /// Those answered 1xx, 2xx, 3xx, 4xx and 5xx, in that order.
+    pub by_class: [u64; 5],
+    /// Those that failed on the side of the application: answered 5xx,
+    /// or not answered.
+    pub errors: u64,
+    /// Among them, those no instance answered (none running, none
+    /// reached, none in time).
+    pub unanswered: u64,
+    /// The share of errors, in percent; `None` without requests.
+    pub error_percent: Option<f64>,
+    /// The share of requests that did not fail, in percent; `None`
+    /// without requests: nothing says whether the application was there.
+    pub availability_percent: Option<f64>,
+    /// Half the requests were answered (their headers sent) within this
+    /// many milliseconds: the upper bound of the bucket it falls in
+    /// ([`hostrix_contracts::model::LATENCY_BUCKETS_MS`]), or
+    /// [`LATENCY_OVER_MS`] past the last one. `None` without requests.
+    pub p50_ms: Option<u64>,
+    /// The same for 95 requests in 100.
+    pub p95_ms: Option<u64>,
+    /// The same for 99 requests in 100.
+    pub p99_ms: Option<u64>,
+    /// The requests under way at its end (the most at once, over several
+    /// samples): asked, their answer not yet sent whole.
+    pub under_way: u64,
+    /// The upgraded connections (WebSockets) open at its end (the most at
+    /// once, over several samples).
+    pub upgraded: u64,
+}
+
+/// The requests for an application over a window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrafficHistory {
+    /// The last sample.
+    pub latest: Option<TrafficPoint>,
+    /// The whole window as one; `None` when nothing was sampled in it.
+    pub window: Option<TrafficPoint>,
+    /// The samples of the window, gathered into at most [`POINTS`] points.
+    pub points: Vec<TrafficPoint>,
 }
 
 /// A process and its children at one moment.
@@ -327,6 +449,16 @@ impl Average for AppSample {
     }
 }
 
+impl Average for TrafficSample {
+    fn at(&self) -> DateTime<Utc> {
+        self.at
+    }
+
+    fn average(group: &[Self]) -> Self {
+        Self::together(group).unwrap_or(group[0])
+    }
+}
+
 fn history<T: Average>(ring: &Ring<T>, window: Duration) -> History<T> {
     let since = Utc::now() - chrono::Duration::from_std(window).unwrap_or_default();
     let chosen: Vec<T> = ring
@@ -357,6 +489,10 @@ pub struct Metrics {
     host: Mutex<Ring<HostSample>>,
     apps: Mutex<HashMap<AppId, Ring<AppSample>>>,
     last_net: Mutex<HashMap<InstanceId, (Instant, u64, u64)>>,
+    proxy: Option<Arc<dyn Proxy>>,
+    traffic: Mutex<HashMap<AppId, Ring<TrafficSample>>>,
+    /// What the proxy had counted at the last sample, and when.
+    last_traffic: Mutex<Option<(Instant, HashMap<AppId, AppTraffic>)>>,
 }
 
 impl std::fmt::Debug for Metrics {
@@ -392,12 +528,61 @@ impl Metrics {
             host: Mutex::new(Ring::new(capacity)),
             apps: Mutex::default(),
             last_net: Mutex::default(),
+            proxy: None,
+            traffic: Mutex::default(),
+            last_traffic: Mutex::default(),
         }
     }
 
-    /// Takes a sample of the server and of every application with live
-    /// instances.
+    /// The same, keeping also what `proxy` counts of the requests for
+    /// each application.
+    #[must_use]
+    pub fn with_proxy(mut self, proxy: Arc<dyn Proxy>) -> Self {
+        self.proxy = Some(proxy);
+        self
+    }
+
+    /// Keeps what the proxy counted since the last sample, for every
+    /// application it counts.
+    async fn sample_traffic(&self) {
+        let Some(proxy) = &self.proxy else { return };
+        // A proxy that does not count, or does not answer: nothing kept.
+        let Ok(Some(counted)) = proxy.traffic().await else {
+            return;
+        };
+        let (now, at) = (Instant::now(), Utc::now());
+        let before = self
+            .last_traffic
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace((now, counted.clone()));
+        // The first look only says where the counting starts.
+        let Some((then, before)) = before else { return };
+        let seconds = (now - then).as_secs_f64();
+        let mut traffic = self.traffic.lock().unwrap_or_else(PoisonError::into_inner);
+        for (app, counted) in counted {
+            // Counted from nothing: new to the proxy, or forgotten by it
+            // and back since.
+            let from = before
+                .get(&app)
+                .filter(|b| b.requests <= counted.requests)
+                .copied()
+                .unwrap_or_default();
+            traffic
+                .entry(app)
+                .or_insert_with(|| Ring::new(self.capacity))
+                .push(TrafficSample {
+                    at,
+                    seconds,
+                    counted: counted.since(&from),
+                });
+        }
+    }
+
+    /// Takes a sample of the server, of every application with live
+    /// instances, and of the requests the proxy counted.
     pub async fn sample(&self) {
+        self.sample_traffic().await;
         let host = self
             .probe
             .lock()
@@ -512,9 +697,40 @@ impl Metrics {
             )
     }
 
+    /// The requests for `app` over the last `window`, as the proxy
+    /// counted them; `None` when no proxy is listened to.
+    pub fn traffic(&self, app: AppId, window: Duration) -> Option<TrafficHistory> {
+        self.proxy.as_ref()?;
+        let traffic = self.traffic.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(ring) = traffic.get(&app) else {
+            return Some(TrafficHistory {
+                latest: None,
+                window: None,
+                points: Vec::new(),
+            });
+        };
+        let since = Utc::now() - chrono::Duration::from_std(window).unwrap_or_default();
+        let within: Vec<TrafficSample> = ring
+            .samples
+            .iter()
+            .filter(|s| s.at >= since)
+            .copied()
+            .collect();
+        let gathered = history(ring, window);
+        Some(TrafficHistory {
+            latest: gathered.latest.map(|s| s.point()),
+            window: TrafficSample::together(&within).map(|s| s.point()),
+            points: gathered.points.iter().map(TrafficSample::point).collect(),
+        })
+    }
+
     /// Forgets `app` (it is deleted).
     pub fn forget(&self, app: AppId) {
         self.apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&app);
+        self.traffic
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&app);

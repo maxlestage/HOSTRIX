@@ -376,7 +376,37 @@ without a tag are removed after each deployment.
 - `GET /v1/apps/:id/logs` with `q` (search), `instance`, `since`, `until`,
   `after`, `limit`; `GET /v1/apps/:id/logs/follow` follows them live.
 - `GET /v1/apps/:id/metrics`: processor and memory, by instance.
+- `GET /v1/apps/:id/traffic`: the requests for the application, as the proxy
+  counted them (see below).
 - In the dashboard, the same, on a phone too.
+
+### Requests, as the proxy sees them
+
+The proxy counts every request it is the application's to answer: those of
+its domains, and of the paths routed to it. Nothing is added to the
+application. Every 15 seconds HOSTRIX keeps what was counted, for a day;
+`GET /v1/apps/:id/traffic?window=1h` (`15m` to `24h`) answers the last sample
+(`latest`), the whole window as one (`window`) and the window in at most 120
+points (`points`). Each says:
+
+| Field | What it says |
+| --- | --- |
+| `requests`, `requests_per_sec` | The requests answered or failed, and per second |
+| `by_class` | Those answered 1xx, 2xx, 3xx, 4xx, 5xx |
+| `errors`, `error_percent` | Those that failed on the side of the application: answered 5xx, or not answered |
+| `unanswered` | Among them, those no instance answered: none running (503), none reached (502), none in time (504) |
+| `availability_percent` | The share of requests that did not fail; empty without requests, nothing says then whether the application was there |
+| `p50_ms`, `p95_ms`, `p99_ms` | Half, 95 % and 99 % of the requests had the headers of their answer within this time |
+| `under_way` | The requests asked whose answer is not yet sent whole |
+| `upgraded` | The upgraded connections (WebSockets) open |
+
+The times are counted in steps (5, 10, 25, 50, 100, 200, 300, 500, 750 ms, 1,
+1.5, 2, 3, 5, 7.5, 10 s): a percentile is the upper bound of its step, and
+`10001` means over 10 seconds. A 4xx is the client's mistake, not counted
+against the availability. What is counted is what the proxy of this server
+saw since it started: a restart of HOSTRIX starts the history again, and the
+requests that reach an application without going through the proxy (the
+internal network between applications) are not counted.
 
 ## Volumes
 

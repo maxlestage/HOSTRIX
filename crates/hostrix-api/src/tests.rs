@@ -3372,12 +3372,208 @@ async fn metrics_of_the_server_and_of_an_application() {
             "{bad}"
         );
     }
+    // Nothing listens to the proxy here: its requests are not counted.
+    assert_eq!(get("/v1/apps/shop/traffic").await.status(), 503);
     assert_eq!(client.get("/v1/metrics").await.status(), 401);
     let res = TestClient::new(app(ApiState::new(stores.clone())))
         .get("/v1/metrics")
         .header("authorization", &token)
         .await;
     assert_eq!(res.status(), 503);
+}
+
+#[tokio::test]
+async fn the_requests_the_proxy_counted_for_an_application() {
+    use hostrix_contracts::ports::Proxy as _;
+    use hostrix_database::stores::NewApp;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    struct Quiet;
+    impl hostrix_metrics::Probe for Quiet {
+        fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
+            hostrix_metrics::HostSample {
+                at: chrono::Utc::now(),
+                cpu_percent: 0.0,
+                load: [0.0; 3],
+                memory_used: 0,
+                memory_total: 0,
+                swap_used: 0,
+                swap_total: 0,
+                disk_used: 0,
+                disk_total: 0,
+                net_rx_per_sec: 0,
+                net_tx_per_sec: 0,
+            }
+        }
+        fn processes(
+            &mut self,
+            _pids: &[u32],
+        ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
+            std::collections::HashMap::new()
+        }
+    }
+
+    /// An instance: answers 500 on `/broken`, 200 elsewhere.
+    async fn instance() -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut asked = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !asked.ends_with(b"\r\n\r\n") {
+                        let n = stream.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        asked.extend_from_slice(&buf[..n]);
+                    }
+                    let status = if asked.starts_with(b"GET /broken ") {
+                        "500 Internal Server Error"
+                    } else {
+                        "200 OK"
+                    };
+                    let _ = stream
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+                            )
+                            .as_bytes(),
+                        )
+                        .await;
+                });
+            }
+        });
+        addr
+    }
+
+    /// Asks the proxy at `addr` for `path` of `host`: the status answered.
+    async fn ask(addr: std::net::SocketAddr, host: &str, path: &str) -> u16 {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        answer
+            .split_whitespace()
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .unwrap()
+    }
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+    stores.apps().create(NewApp::new("quiet")).await.unwrap();
+
+    // The real proxy, in front of one instance.
+    let proxy = hostrix_proxy::HttpProxy::new();
+    let listener = hostrix_proxy::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let served = tokio::spawn(proxy.clone().serve(
+        listener,
+        stopped,
+        std::time::Duration::from_secs(2),
+    ));
+    proxy
+        .set_route(hostrix_contracts::model::Route {
+            domain: "shop.example.com".into(),
+            app: shop.id,
+            upstreams: vec![instance().await.to_string()],
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+        })
+        .await
+        .unwrap();
+
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(ManualClock::default()),
+    );
+    let metrics = Arc::new(
+        hostrix_metrics::Metrics::new(Box::new(Quiet), instances, None, None, dir.path())
+            .with_proxy(Arc::new(proxy.clone())),
+    );
+    metrics.sample().await;
+    state.metrics = Some(Arc::clone(&metrics));
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    // A viewer: the least that may see the metrics.
+    let viewer = &roles[0].1;
+    let traffic = |name: &str, window: &str| {
+        client
+            .get(&format!("/v1/apps/{name}/traffic{window}"))
+            .header("authorization", viewer)
+    };
+
+    // Nothing asked yet.
+    let res = traffic("shop", "").await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/apps/:id/traffic", 200, &body);
+    assert_eq!(
+        body,
+        serde_json::json!({ "latest": null, "window": null, "points": [] })
+    );
+
+    // Three answered, one of them 500 by the instance.
+    for (path, status) in [("/", 200), ("/cart", 200), ("/broken", 500)] {
+        assert_eq!(ask(addr, "shop.example.com", path).await, status);
+    }
+    metrics.sample().await;
+    let body: Value = traffic("shop", "?window=15m").await.json();
+    documented::conforms(&doc, "GET", "/v1/apps/:id/traffic", 200, &body);
+    let latest = &body["latest"];
+    assert_eq!(latest["requests"], 3);
+    assert_eq!(latest["by_class"], serde_json::json!([0, 2, 0, 0, 1]));
+    assert_eq!(
+        (&latest["errors"], &latest["unanswered"]),
+        (&1.into(), &0.into())
+    );
+    let availability = latest["availability_percent"].as_f64().unwrap();
+    assert!((availability - 200.0 / 3.0).abs() < 1e-9, "{availability}");
+    assert!(latest["requests_per_sec"].as_f64().unwrap() > 0.0);
+    assert!(latest["p95_ms"].as_u64().unwrap() <= 1000, "{latest}");
+    assert_eq!(body["window"]["requests"], 3);
+    assert_eq!(body["points"].as_array().unwrap().len(), 1);
+    // An application nobody asked for has nothing.
+    assert_eq!(
+        traffic("quiet", "").await.json::<Value>()["latest"],
+        Value::Null
+    );
+
+    // Who may not see the metrics learns nothing, not even what exists.
+    assert_eq!(traffic("shop", "?window=1d").await.status(), 400);
+    assert_eq!(traffic("nothing", "").await.status(), 404);
+    assert_eq!(client.get("/v1/apps/shop/traffic").await.status(), 401);
+    for (role, token) in &roles {
+        let may = hostrix_permissions::allows(*role, Permission::ViewMetrics);
+        for name in ["shop", "nothing"] {
+            let status = client
+                .get(&format!("/v1/apps/{name}/traffic"))
+                .header("authorization", token)
+                .await
+                .status();
+            assert_eq!(status == 403, !may, "{role:?} {name}: {status}");
+        }
+    }
+
+    stop.send_replace(true);
+    served.await.unwrap();
 }
 
 #[tokio::test]

@@ -393,6 +393,10 @@ pub const LATENCY_BUCKETS_MS: [u64; 16] = [
     5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10_000,
 ];
 
+/// How a latency over the last of [`LATENCY_BUCKETS_MS`] is said where a
+/// number is wanted: one more than that bound.
+pub const LATENCY_OVER_MS: u64 = 10_001;
+
 /// What the proxy saw of an upstream since it started counting.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpstreamStats {
@@ -447,19 +451,133 @@ impl UpstreamStats {
     /// milliseconds (`u64::MAX` past the last bound); `None` without
     /// requests.
     pub fn p95_ms(&self) -> Option<u64> {
-        let total: u64 = self.buckets.iter().sum();
-        if total == 0 {
-            return None;
+        latency_percentile_ms(&self.buckets, 95)
+    }
+}
+
+/// The upper bound, in milliseconds, of the bucket holding the `percent`th
+/// percentile of `buckets` (as [`LATENCY_BUCKETS_MS`] bounds them, the last
+/// one holding the rest: `u64::MAX`); `None` without anything counted.
+pub fn latency_percentile_ms(buckets: &[u64], percent: u64) -> Option<u64> {
+    let total: u64 = buckets.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let wanted = total.saturating_mul(percent.min(100)).div_ceil(100).max(1);
+    let mut seen = 0;
+    for (i, n) in buckets.iter().enumerate() {
+        seen += n;
+        if seen >= wanted {
+            return Some(LATENCY_BUCKETS_MS.get(i).copied().unwrap_or(u64::MAX));
         }
-        let wanted = total.saturating_mul(95).div_ceil(100);
-        let mut seen = 0;
-        for (i, n) in self.buckets.iter().enumerate() {
-            seen += n;
-            if seen >= wanted {
-                return Some(LATENCY_BUCKETS_MS.get(i).copied().unwrap_or(u64::MAX));
-            }
+    }
+    Some(u64::MAX)
+}
+
+/// What the proxy saw of the requests for an application since it started
+/// counting, and what is under way now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppTraffic {
+    /// The requests answered, or failed.
+    pub requests: u64,
+    /// Those answered 1xx, 2xx, 3xx, 4xx and 5xx, in that order.
+    pub by_class: [u64; 5],
+    /// Among the 5xx, those no instance answered: none was running, none
+    /// could be reached, or none answered in time.
+    pub unanswered: u64,
+    /// How many took up to each of [`LATENCY_BUCKETS_MS`] (until the
+    /// headers of the answer), then more.
+    pub buckets: [u64; LATENCY_BUCKETS_MS.len() + 1],
+    /// The requests under way now: asked, their answer not yet sent whole.
+    pub under_way: u64,
+    /// The connections upgraded (WebSockets) open now.
+    pub upgraded: u64,
+}
+
+impl AppTraffic {
+    /// Counts one request answered `status` after `took`; `unanswered`
+    /// when no instance answered it.
+    pub fn count(&mut self, status: u16, took: std::time::Duration, unanswered: bool) {
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        let bucket = LATENCY_BUCKETS_MS
+            .iter()
+            .position(|bound| ms <= *bound)
+            .unwrap_or(LATENCY_BUCKETS_MS.len());
+        self.requests += 1;
+        let class = usize::from(status / 100).clamp(1, 5) - 1;
+        self.by_class[class] += 1;
+        self.unanswered += u64::from(unanswered);
+        self.buckets[bucket] += 1;
+    }
+
+    /// What was counted from `before` to this; what is under way is that
+    /// of this.
+    #[must_use]
+    pub fn since(&self, before: &AppTraffic) -> AppTraffic {
+        let mut by_class = self.by_class;
+        for (now, then) in by_class.iter_mut().zip(before.by_class) {
+            *now = now.saturating_sub(then);
         }
-        Some(u64::MAX)
+        let mut buckets = self.buckets;
+        for (now, then) in buckets.iter_mut().zip(before.buckets) {
+            *now = now.saturating_sub(then);
+        }
+        AppTraffic {
+            requests: self.requests.saturating_sub(before.requests),
+            by_class,
+            unanswered: self.unanswered.saturating_sub(before.unanswered),
+            buckets,
+            under_way: self.under_way,
+            upgraded: self.upgraded,
+        }
+    }
+
+    /// Both counted together; what is under way is that of `other` (the
+    /// later one).
+    #[must_use]
+    pub fn plus(&self, other: &AppTraffic) -> AppTraffic {
+        let mut by_class = self.by_class;
+        for (sum, more) in by_class.iter_mut().zip(other.by_class) {
+            *sum += more;
+        }
+        let mut buckets = self.buckets;
+        for (sum, more) in buckets.iter_mut().zip(other.buckets) {
+            *sum += more;
+        }
+        AppTraffic {
+            requests: self.requests + other.requests,
+            by_class,
+            unanswered: self.unanswered + other.unanswered,
+            buckets,
+            under_way: other.under_way,
+            upgraded: other.upgraded,
+        }
+    }
+
+    /// The requests that failed on the side of the application: answered
+    /// 5xx, or not answered.
+    pub fn errors(&self) -> u64 {
+        self.by_class[4]
+    }
+
+    /// The share of [`AppTraffic::errors`], in percent; `None` without
+    /// requests.
+    pub fn error_percent(&self) -> Option<f64> {
+        #[allow(clippy::cast_precision_loss)]
+        (self.requests > 0).then(|| self.errors() as f64 * 100.0 / self.requests as f64)
+    }
+
+    /// The share of requests that did not fail on the side of the
+    /// application, in percent; `None` without requests (nothing says
+    /// whether it was there).
+    pub fn availability_percent(&self) -> Option<f64> {
+        self.error_percent().map(|errors| 100.0 - errors)
+    }
+
+    /// The `percent`th percentile of the time to answer, as the upper
+    /// bound of its bucket, in milliseconds ([`latency_percentile_ms`]).
+    pub fn percentile_ms(&self, percent: u64) -> Option<u64> {
+        latency_percentile_ms(&self.buckets, percent)
     }
 }
 

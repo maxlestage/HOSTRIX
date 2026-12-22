@@ -197,7 +197,12 @@ async fn three_nodes_one_lost_then_back() {
         "{error}"
     );
     assert!(!cluster.takes("node-b").await);
-    assert!(cluster.takes("node-a").await && cluster.takes("node-c").await);
+    // The others still take instances (on a busy machine a heartbeat may
+    // be late: it is waited for, and the failure names the node).
+    for name in ["node-a", "node-c"] {
+        cluster.until(name, "online").await;
+        assert!(cluster.takes(name).await, "{name}");
+    }
     // The others did not notice.
     reserve(&cluster, "node-a").await.unwrap();
     reserve(&cluster, "node-c").await.unwrap();

@@ -8,8 +8,8 @@ use super::*;
 
 /// An instance: answers `name host path`, echoes what is posted, waits a
 /// long time on `/slow`, shows what the proxy told it on `/headers`,
-/// answers text on `/text` and `/small`, and echoes a WebSocket-like
-/// upgrade on `/ws`.
+/// answers text on `/text` and `/small`, 500 on `/broken`, 404 on
+/// `/missing`, and echoes a WebSocket-like upgrade on `/ws`.
 async fn instance(name: &'static str) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -97,6 +97,10 @@ async fn instance(name: &'static str) -> SocketAddr {
                                 return Ok(response);
                             }
                             "/slow" => tokio::time::sleep(Duration::from_secs(5)).await,
+                            "/broken" => {
+                                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                            }
+                            "/missing" => *response.status_mut() = StatusCode::NOT_FOUND,
                             _ => {}
                         }
                         let posted = request.into_body().collect().await.unwrap().to_bytes();
@@ -1371,4 +1375,137 @@ async fn an_instance_that_speaks_an_old_http_does_not_close_the_client() {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(body, "old");
     }
+}
+
+/// What the proxy counted for `app`, once `settled` says so.
+async fn counted(
+    proxy: &HttpProxy,
+    app: AppId,
+    settled: impl Fn(&AppTraffic) -> bool,
+) -> AppTraffic {
+    let mut last = AppTraffic::default();
+    for _ in 0..200 {
+        last = proxy
+            .traffic()
+            .await
+            .unwrap()
+            .unwrap()
+            .get(&app)
+            .copied()
+            .unwrap_or_default();
+        if settled(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never settled: {last:?}");
+}
+
+#[tokio::test]
+async fn requests_are_counted_for_their_application() {
+    let site = instance("site").await;
+    let api = instance("api").await;
+    let running = proxy(HttpProxy::with_limits(Limits {
+        upstream_timeout: Duration::from_millis(300),
+        ..Limits::default()
+    }))
+    .await;
+    let p = &running.proxy;
+    let mut shop = route("shop.example.com", &[site]);
+    let (shop_app, api_app) = (shop.app, AppId::new());
+    shop.paths = vec![PathRoute {
+        prefix: "/api".into(),
+        app: api_app,
+        upstreams: vec![api.to_string()],
+    }];
+    p.set_route(shop).await.unwrap();
+    let dead = route("dead.example.com", &[nothing().await]);
+    let dead_app = dead.app;
+    p.set_route(dead).await.unwrap();
+    let empty = route("empty.example.com", &[]);
+    let empty_app = empty.app;
+    p.set_route(empty).await.unwrap();
+    assert!(p.traffic().await.unwrap().unwrap().is_empty());
+
+    // Answered by the instance, whatever it answered; not answered in time.
+    for (path, status) in [
+        ("/", 200),
+        ("/missing", 404),
+        ("/broken", 500),
+        ("/slow", 504),
+    ] {
+        assert_eq!(get(running.addr, "shop.example.com", path).await.0, status);
+    }
+    // A path served by another application is counted for that one.
+    assert_eq!(
+        get(running.addr, "shop.example.com", "/api/orders").await.0,
+        200
+    );
+    // Nobody to answer.
+    assert_eq!(get(running.addr, "dead.example.com", "/").await.0, 502);
+    assert_eq!(get(running.addr, "empty.example.com", "/").await.0, 503);
+    // No application there: counted for none.
+    assert_eq!(get(running.addr, "nowhere.example.com", "/").await.0, 404);
+
+    let done = |t: &AppTraffic| t.under_way == 0;
+    let shop = counted(p, shop_app, done).await;
+    assert_eq!(shop.requests, 4);
+    assert_eq!(shop.by_class, [0, 1, 0, 1, 2]);
+    assert_eq!(shop.errors(), 2);
+    assert_eq!(shop.unanswered, 1, "the 500 was the instance's own answer");
+    assert_eq!(shop.buckets.iter().sum::<u64>(), 4);
+    assert_eq!(shop.availability_percent(), Some(50.0));
+    // Three answered at once, one after the 300 ms it was given.
+    assert!(shop.percentile_ms(50).unwrap() <= 100, "{shop:?}");
+    assert!(
+        (300..=1000).contains(&shop.percentile_ms(100).unwrap()),
+        "{shop:?}"
+    );
+    let api = counted(p, api_app, done).await;
+    assert_eq!((api.requests, api.by_class), (1, [0, 1, 0, 0, 0]));
+    assert_eq!(api.availability_percent(), Some(100.0));
+    for app in [dead_app, empty_app] {
+        let nobody = counted(p, app, done).await;
+        assert_eq!(
+            (nobody.requests, nobody.errors(), nobody.unanswered),
+            (1, 1, 1)
+        );
+        assert_eq!(nobody.availability_percent(), Some(0.0));
+    }
+    assert_eq!(p.traffic().await.unwrap().unwrap().len(), 4);
+
+    // Under way while it is being answered.
+    let addr = running.addr;
+    let slow = tokio::spawn(async move { get(addr, "shop.example.com", "/slow").await.0 });
+    assert_eq!(counted(p, shop_app, |t| t.under_way == 1).await.requests, 4);
+    assert_eq!(slow.await.unwrap(), 504);
+    assert_eq!(counted(p, shop_app, done).await.requests, 5);
+
+    // An upgraded connection is open until one side closes.
+    let mut stream = TcpStream::connect(running.addr).await.unwrap();
+    stream
+        .write_all(
+            b"GET /ws HTTP/1.1\r\nHost: shop.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.unwrap();
+        head.push(byte[0]);
+    }
+    let open = counted(p, shop_app, |t| t.upgraded == 1 && t.under_way == 0).await;
+    assert_eq!((open.requests, open.by_class[0]), (6, 1));
+    drop(stream);
+    counted(p, shop_app, |t| t.upgraded == 0).await;
+
+    // An application that has no route any more is forgotten.
+    p.remove_route("dead.example.com").await.unwrap();
+    let left = p.traffic().await.unwrap().unwrap();
+    assert!(!left.contains_key(&dead_app));
+    assert!(left.contains_key(&shop_app) && left.contains_key(&api_app));
+
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
 }

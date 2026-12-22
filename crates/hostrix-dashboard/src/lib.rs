@@ -203,6 +203,7 @@ pub(crate) enum Key {
     Logs(String),
     Follow(String),
     AppMetrics(String),
+    AppTraffic(String),
     HostMetrics,
     Domains(String),
     DomainChanged(String),
@@ -311,6 +312,8 @@ pub struct Dashboard {
     following_pending: bool,
     /// What the application uses.
     pub app_metrics: Load<model::History<model::AppSample>>,
+    /// The requests the proxy counted for the application.
+    pub app_traffic: Load<model::Traffic>,
     /// What the server uses.
     pub host_metrics: Load<model::History<model::HostSample>>,
     /// Its domains.
@@ -387,6 +390,7 @@ impl Dashboard {
             following: false,
             following_pending: false,
             app_metrics: Load::NotAsked,
+            app_traffic: Load::NotAsked,
             host_metrics: Load::NotAsked,
             domains: Load::NotAsked,
             new_domain: String::new(),
@@ -483,6 +487,7 @@ impl Dashboard {
         self.logs = Load::NotAsked;
         self.following = false;
         self.app_metrics = Load::NotAsked;
+        self.app_traffic = Load::NotAsked;
         self.host_metrics = Load::NotAsked;
         self.domains = Load::NotAsked;
         self.secrets = Load::NotAsked;

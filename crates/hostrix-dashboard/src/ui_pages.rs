@@ -98,6 +98,62 @@ pub(crate) fn app_metrics(d: &mut Dashboard, ui: &mut egui::Ui) {
         d.open_tab(crate::AppTab::Metrics);
         return;
     }
+    app_resources(d, ui);
+    ui.add_space(8.0);
+    app_traffic(d, ui);
+}
+
+/// The requests the proxy counted for the application shown.
+fn app_traffic(d: &Dashboard, ui: &mut egui::Ui) {
+    ui.label(RichText::new("Requests").strong());
+    let traffic = match &d.app_traffic {
+        Load::Loaded(traffic) => traffic,
+        // A server that does not count them says why.
+        Load::Failed(why) => {
+            ui.label(RichText::new(why).color(MUTED));
+            return;
+        }
+        Load::NotAsked | Load::Loading => {
+            ui.spinner();
+            return;
+        }
+    };
+    let Some(window) = &traffic.window else {
+        ui.label(RichText::new("No request came for it yet.").color(MUTED));
+        return;
+    };
+    ui.label(crate::model::traffic_line(window));
+    ui.label(format!(
+        "Answered within: half {} · 95 % {} · 99 % {}",
+        crate::model::latency(window.p50_ms),
+        crate::model::latency(window.p95_ms),
+        crate::model::latency(window.p99_ms),
+    ));
+    if let Some(now) = &traffic.latest {
+        ui.label(format!(
+            "Now: {} under way · {} upgraded connection(s)",
+            now.under_way, now.upgraded
+        ));
+    }
+    let rate: Vec<f64> = traffic.points.iter().map(|p| p.requests_per_sec).collect();
+    ui.label(RichText::new("Requests per second").color(MUTED));
+    curve(
+        ui,
+        &rate,
+        rate.iter().copied().fold(1.0, f64::max) * 1.2,
+        ACCENT,
+    );
+    let failed: Vec<f64> = traffic
+        .points
+        .iter()
+        .map(|p| p.error_percent.unwrap_or(0.0))
+        .collect();
+    ui.label(RichText::new("Failed, in percent").color(MUTED));
+    curve(ui, &failed, 100.0, AMBER);
+}
+
+/// What the instances of the application shown use.
+fn app_resources(d: &Dashboard, ui: &mut egui::Ui) {
     if loading(ui, &d.app_metrics) {
         return;
     }
