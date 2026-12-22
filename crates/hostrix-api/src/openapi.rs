@@ -1053,9 +1053,9 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "AppBackups",
         object(
-            &["health", "policy", "destinations", "next_at", "running", "error", "backups", "restores"],
+            &["health", "policy", "destinations", "next_at", "running", "error", "backups", "restores", "checks"],
             json!({
-                "health": { "type": "string", "enum": ["off", "empty", "waiting", "fine", "partial", "late", "failed"], "description": "`off`: no policy of its own, the backups of the server hold it; `empty`: no volume yet; `waiting`: the first one is to come; `partial`: the last one did not reach every destination; `late`: older than twice what the policy says." },
+                "health": { "type": "string", "enum": ["off", "empty", "waiting", "fine", "partial", "late", "broken", "failed"], "description": "`off`: no policy of its own, the backups of the server hold it; `empty`: no volume yet; `waiting`: the first one is to come; `partial`: the last one did not reach every destination; `late`: older than twice what the policy says; `broken`: one that is kept was found not to restore." },
                 "policy": schema("BackupPolicy"),
                 "destinations": { "type": "array", "items": { "type": "string" }, "description": "Those of the server, which a policy may name." },
                 "next_at": { "type": ["string", "null"], "format": "date-time", "description": "When the next one is due; null when none is." },
@@ -1067,6 +1067,17 @@ fn schemas(spec: OpenApi) -> OpenApi {
                     "took_secs": { "type": "integer", "description": "How long it took." },
                     "bytes": { "type": "integer", "description": "Encrypted." },
                     "destinations": { "type": "array", "items": { "type": "string" }, "description": "Those that hold it." }
+                })) },
+                "checks": { "type": "array", "description": "Its backups restored aside, to know that they can be: the last ten, the newest first.", "items": object(&["backup", "destination", "checked_at", "took_secs", "volumes", "files", "outcome", "error", "held"], json!({
+                    "backup": { "type": "string" },
+                    "destination": { "type": "string", "description": "Where it was fetched from." },
+                    "checked_at": { "type": "string", "format": "date-time" },
+                    "took_secs": { "type": "integer", "description": "Fetched, opened, unpacked." },
+                    "volumes": { "type": "integer" },
+                    "files": { "type": "integer" },
+                    "outcome": { "type": "string", "enum": ["passed", "failed", "skipped"], "description": "`skipped`: nothing is known, the destination did not answer or there was not enough room." },
+                    "error": { "type": ["string", "null"] },
+                    "held": { "type": "boolean", "description": "Whether the destination still holds it." }
                 })) },
                 "restores": { "type": "array", "description": "The last ten, the newest first.", "items": object(&["backup", "volumes", "before", "started_at", "took_secs", "error"], json!({
                     "backup": { "type": "string", "description": "Where the volumes came from." },
@@ -2926,6 +2937,26 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The backups",
             list_of("Restorable"),
+        )),
+        ("POST", "/v1/apps/:id/backups/check") => missing(invalid(
+            app_id(
+                op.summary("Checks that a backup of an application restores")
+                    .description(
+                        "Restored in a folder of its own, from each destination that holds it, in \
+                         the background: the application is not touched. `checks` of \
+                         `GET /v1/apps/:id/backups` says how it went. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("checkAppBackup")
+                    .body(body(&[], json!({
+                        "backup": { "type": ["string", "null"], "description": "Its name; null or not said: the last one." }
+                    })))
+                    .response_json(202, "Begun", object(&["backup"], json!({
+                        "backup": { "type": "string", "description": "The one checked." }
+                    })))
+                    .response_json(409, "Another is being checked", schema("Problem"))
+                    .response_json(503, "No backup destination", schema("Problem")),
+            ),
         )),
         ("POST", "/v1/apps/:id/backups/restore") => missing(invalid(
             app_id(

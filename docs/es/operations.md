@@ -112,6 +112,31 @@ runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume
 systemctl start hostrixd
 ```
 
+### Restauraciones de control
+
+Una copia se prueba justo después de hacerla. Lo que se conserva se prueba otra
+vez, porque un disco o un bucket puede dañarlo más tarde: cada
+`check_every_hours` horas (una semana), en cada destino se restaura una copia
+del servidor y una de cada aplicación — la más reciente nunca comprobada allí,
+y luego por turnos, para que lo sean todas.
+
+Ocurre aparte, en una carpeta de `paths.data_dir/backups` que después se borra:
+traída de ese destino, descifrada, cada archivo comprobado, la base abierta, los
+volúmenes desempaquetados. Nada de la producción se lee ni se escribe, y la
+aplicación **no** se arranca sobre la copia, que podría escribir a sus clientes.
+Las restauraciones se esperan unas a otras, y se aplazan cuando el disco no
+tiene sitio.
+
+Una copia que no se restaura es una alerta inmediata, y sigue crítica en la
+salud del servidor hasta que se restaure de nuevo o deje de conservarse; la
+siguiente se comprueba al día siguiente. Un destino que no responde no dice nada
+de la copia: se vuelve a intentar una hora después.
+
+```sh
+hostrix backups shop check      # la última, ahora
+hostrix backups shop            # cómo fue la última, y cuánto tardó
+```
+
 ## Datos dañados
 
 En cada arranque, hostrixd lee cada página de su base (sumas de control, orden,

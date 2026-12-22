@@ -545,6 +545,24 @@ impl Client {
             .await
     }
 
+    /// Restores a backup of an application aside (its last one when not
+    /// said), in the background, to know that it can be: which one.
+    pub async fn check_app_backup(&self, app: &str, backup: Option<&str>) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Begun {
+            backup: String,
+        }
+        let begun: Begun = self
+            .call(
+                Method::POST,
+                &["v1", "apps", app, "backups", "check"],
+                &[],
+                Some(&serde_json::json!({ "backup": backup })),
+            )
+            .await?;
+        Ok(begun.backup)
+    }
+
     /// Brings the volumes of an application back from `backup`, or only
     /// `volume`, in the background; what they replace is backed up first.
     /// `name` is its name said again: the API replaces nothing without it.

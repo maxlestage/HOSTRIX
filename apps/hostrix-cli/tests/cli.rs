@@ -359,6 +359,11 @@ async fn a_person_works_on_a_server_from_a_terminal() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
     assert!(made.starts_with("fine: "), "{made}");
+    // Restored aside: it can be.
+    ok!("backups", "shop", "check");
+    while !ok!("backups", "shop").out.contains("restores (1 files") {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     // Brought back from it.
     std::fs::write(volume.join("orders"), "order 2").unwrap();
     let from = ok!("backups", "shop", "restorable").out;

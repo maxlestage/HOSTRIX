@@ -576,6 +576,11 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "POST",
+        "/v1/apps/:id/backups/check",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "POST",
         "/v1/apps/:id/backups/restore",
         Access::Needs(Permission::DeleteApps),
     ),

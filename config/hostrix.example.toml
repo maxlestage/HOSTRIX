@@ -184,6 +184,9 @@ keep = 7
 keep_daily = 0
 keep_weekly = 0
 keep_monthly = 0
+# Hours between two control restores, aside: each destination has one of its
+# backups of the server, and of each application, proved to restore. 0: never.
+check_every_hours = 168
 # dir = "/mnt/disk2/hostrix-backups"
 # The keys of the server, sealed under this passphrase beside each backup: a
 # new server needs only the backups and the passphrase (keep it elsewhere).

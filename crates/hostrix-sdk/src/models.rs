@@ -424,6 +424,29 @@ pub struct Restore {
     pub error: Option<String>,
 }
 
+/// A backup restored aside, to know that it can be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupCheck {
+    /// The backup.
+    pub backup: String,
+    /// Where it was fetched from.
+    pub destination: String,
+    /// When.
+    pub checked_at: DateTime<Utc>,
+    /// How long it took, in seconds.
+    pub took_secs: u64,
+    /// The volumes in it.
+    pub volumes: u64,
+    /// The files in them.
+    pub files: u64,
+    /// `passed`, `failed`, or `skipped` (nothing is known).
+    pub outcome: String,
+    /// Why it did not pass.
+    pub error: Option<String>,
+    /// Whether the destination still holds it.
+    pub held: bool,
+}
+
 /// A backup an application can be restored from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Restorable {
@@ -442,7 +465,8 @@ pub struct Restorable {
 /// `GET /v1/apps/:id/backups`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBackups {
-    /// `off`, `empty`, `waiting`, `fine`, `partial`, `late` or `failed`.
+    /// `off`, `empty`, `waiting`, `fine`, `partial`, `late`, `broken` or
+    /// `failed`.
     pub health: String,
     /// Its policy.
     pub policy: BackupPolicy,
@@ -459,6 +483,9 @@ pub struct AppBackups {
     /// The last restores, the newest first.
     #[serde(default)]
     pub restores: Vec<Restore>,
+    /// The last control restores, the newest first.
+    #[serde(default)]
+    pub checks: Vec<BackupCheck>,
 }
 
 /// How much an environment is given: what is `None` is left as it is when

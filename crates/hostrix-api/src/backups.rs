@@ -10,14 +10,16 @@
 //! - `GET /v1/apps/:id/backups/restorable`: the backups its volumes can be
 //!   brought back from, its own and those of the server, asked of the
 //!   destinations (viewers and above);
+//! - `POST /v1/apps/:id/backups/check`: restores one aside now, to know
+//!   that it can be (who may deploy it). Audited;
 //! - `POST /v1/apps/:id/backups/restore`: brings all its volumes or one
 //!   back, in the background (who may delete it: it replaces its data).
 //!   Audited.
 
 use chrono::{DateTime, Utc};
-use hostrix_backup::{AppBackups, Health, Restorable, Standing};
+use hostrix_backup::{AppBackups, Health, Outcome, Restorable, Standing};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{AppBackup, VolumeRestore, names_in};
+use hostrix_database::models::{AppBackup, BackupCheck, VolumeRestore, names_in};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -95,6 +97,35 @@ impl From<VolumeRestore> for RestoreView {
 }
 
 #[derive(Serialize)]
+struct CheckView {
+    backup: String,
+    destination: String,
+    checked_at: DateTime<Utc>,
+    took_secs: i64,
+    volumes: i64,
+    files: i64,
+    outcome: Outcome,
+    error: Option<String>,
+    held: bool,
+}
+
+impl From<BackupCheck> for CheckView {
+    fn from(check: BackupCheck) -> Self {
+        CheckView {
+            outcome: Outcome::of(&check),
+            backup: check.backup,
+            destination: check.destination,
+            checked_at: check.checked_at,
+            took_secs: check.took_secs,
+            volumes: check.volumes,
+            files: check.files,
+            error: check.error,
+            held: check.held,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct BackupsView {
     health: Health,
     policy: Policy,
@@ -105,6 +136,7 @@ struct BackupsView {
     error: Option<String>,
     backups: Vec<BackupView>,
     restores: Vec<RestoreView>,
+    checks: Vec<CheckView>,
 }
 
 fn view(own: &AppBackups, standing: Standing) -> BackupsView {
@@ -126,6 +158,7 @@ fn view(own: &AppBackups, standing: Standing) -> BackupsView {
         error: standing.error,
         backups: standing.backups.into_iter().map(Into::into).collect(),
         restores: standing.restores.into_iter().map(Into::into).collect(),
+        checks: standing.checks.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -200,6 +233,32 @@ async fn list_restorable(req: Request) -> Result<Json<Vec<Restorable>>, ApiError
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CheckBody {
+    /// The last one when not said.
+    #[serde(default)]
+    backup: Option<String>,
+}
+
+async fn check(req: Request) -> Result<Response, ApiError> {
+    let (who, app) = on_app(&req, Permission::Deploy).await?;
+    let own = backups(&req)?;
+    let input: CheckBody = body(&req).await?;
+    let backup = own.check_now(app.id, input.backup.as_deref()).await?;
+    audit(
+        &req,
+        who.user.id,
+        "app.backup.check",
+        &app,
+        serde_json::json!({ "backup": backup }),
+    )
+    .await;
+    Ok(Response::new()
+        .status(202)
+        .json(serde_json::json!({ "backup": backup })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RestoreBody {
     backup: String,
     /// All of them when not said.
@@ -261,6 +320,11 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation(
             "GET",
             "/v1/apps/:id/backups/restorable",
+        ));
+    app.post("/v1/apps/:id/backups/check", check)
+        .doc(crate::openapi::operation(
+            "POST",
+            "/v1/apps/:id/backups/check",
         ));
     app.post("/v1/apps/:id/backups/restore", restore)
         .doc(crate::openapi::operation(

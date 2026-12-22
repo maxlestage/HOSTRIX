@@ -12,6 +12,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- The backups that are kept are proved to restore, not only the one just made:
+  every week (`[backups] check_every_hours`), one backup of the server and one
+  of each application is restored aside from each destination, all of them in
+  turn. One that does not restore is an alert before the day it is needed.
 - One application, or one of its volumes, is restored without touching the
   others, from its own backups or those of the server: `hostrix backups <app>
   restore`, `POST /v1/apps/:id/backups/restore`, or, hostrixd stopped,

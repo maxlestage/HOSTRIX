@@ -28,7 +28,9 @@ use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind, Severity};
 use hostrix_contracts::prelude::{AppId, HostrixError, HostrixResult};
 use hostrix_core::id::SnapshotId;
-use hostrix_database::models::{App, AppBackup, BackupPolicy, VolumeRestore, names_in};
+use hostrix_database::models::{
+    App, AppBackup, BackupCheck, BackupPolicy, VolumeRestore, names_in,
+};
 use hostrix_database::stores::{Held, Stores};
 use hostrix_snapshot::Snapshots;
 use serde::Serialize;
@@ -39,7 +41,7 @@ use crate::{BackupTarget, Backups, Retention, name_of, parts, snapshot_of, taken
 const AGAIN_AFTER_HOURS: i64 = 1;
 
 /// What the names of the backups of the server begin with.
-const SERVER: &str = "hostrix";
+pub(crate) const SERVER: &str = "hostrix";
 
 /// How often the policies are looked at.
 pub const LOOK_EVERY: Duration = Duration::from_secs(60);
@@ -86,6 +88,8 @@ pub enum Health {
     Partial,
     /// The last one is older than twice what the policy says.
     Late,
+    /// One that is kept was found not to restore ([`crate::checks`]).
+    Broken,
     /// The last one failed.
     Failed,
 }
@@ -105,7 +109,10 @@ pub struct Standing {
     pub running: bool,
     /// The last restores, the newest first.
     pub restores: Vec<VolumeRestore>,
-    /// Why the last attempt failed, or what it did not reach.
+    /// The last control restores of its backups, the newest first.
+    pub checks: Vec<BackupCheck>,
+    /// Why the last attempt failed, what it did not reach, or which one does
+    /// not restore.
     pub error: Option<String>,
 }
 
@@ -149,10 +156,11 @@ pub struct Restored {
 /// The backups of the applications that have a policy of their own.
 #[derive(Clone)]
 pub struct AppBackups {
-    backups: Backups,
+    pub(crate) backups: Backups,
     snapshots: Snapshots,
-    destinations: Vec<Destination>,
-    stores: Stores,
+    pub(crate) destinations: Vec<Destination>,
+    pub(crate) stores: Stores,
+    pub(crate) checking: crate::checks::Checking,
     running: Arc<Mutex<HashSet<AppId>>>,
     restarter: Option<Arc<dyn Restarter>>,
 }
@@ -215,6 +223,7 @@ impl AppBackups {
             },
             destinations,
             stores,
+            checking: Default::default(),
             running: Arc::default(),
             restarter: None,
         }
@@ -255,7 +264,7 @@ impl AppBackups {
         Ok(self.snapshots.storage().names(app).is_empty())
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    pub(crate) fn now(&self) -> DateTime<Utc> {
         self.backups.clock.now()
     }
 
@@ -283,10 +292,21 @@ impl AppBackups {
             .first()
             .map_or(policy.updated_at, |b| b.taken_at.max(policy.updated_at));
         let late = self.now() - since > chrono::Duration::hours(policy.every_hours * 2);
+        let mut checks = self.stores.backups().checks(Some(app)).await?;
+        let broken = crate::checks::broken(&checks).map(|check| {
+            format!(
+                "{} of `{}` does not restore: {}",
+                check.backup,
+                check.destination,
+                check.error.as_deref().unwrap_or_default()
+            )
+        });
+        checks.truncate(10);
         let health = match &last {
             _ if !policy.enabled => Health::Off,
             _ if empty => Health::Empty,
             Some(last) if last.name.is_empty() => Health::Failed,
+            _ if broken.is_some() => Health::Broken,
             _ if late => Health::Late,
             None => Health::Waiting,
             Some(last) if last.error.is_some() => Health::Partial,
@@ -303,7 +323,11 @@ impl AppBackups {
             next_at,
             running,
             restores,
-            error: last.and_then(|b| b.error),
+            checks,
+            error: match health {
+                Health::Broken => broken,
+                _ => last.and_then(|b| b.error),
+            },
             policy,
             backups,
         })

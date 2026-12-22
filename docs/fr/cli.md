@@ -69,6 +69,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | Les lignes écrites ; `-f` continue avec les nouvelles |
 | `domains <app> [add\|verify\|remove <domaine>]` | Les domaines d'une application |
 | `backups <app> [now\|policy\|off]` | Les sauvegardes propres à une application : sa politique et celles gardées ; une maintenant ; la fréquence, ce qui est gardé et où |
+| `backups <app> check [<nom>]` | L'une d'elles (la dernière) restaurée à part, pour savoir qu'elle peut l'être |
 | `backups <app> restorable`, `backups <app> restore <nom> --confirm <app>` | Les sauvegardes dont elle peut être restaurée ; ses volumes ramenés, ou un seul (`--volume`), ce qu'ils remplacent étant d'abord sauvegardé |
 | `status`, `incidents [--app] [--open]`, `nodes` | L'état du serveur, ce qui s'est mal passé, le cluster |
 | `report [--days] [--format markdown\|csv]` | Le rapport de la période |

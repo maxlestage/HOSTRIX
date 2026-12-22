@@ -503,6 +503,9 @@ pub struct BackupsSettings {
     pub keep_weekly: u32,
     /// The last one of each of this many months.
     pub keep_monthly: u32,
+    /// Hours between two control restores of what each destination holds,
+    /// aside; 0: never.
+    pub check_every_hours: u32,
     /// A folder they are sent to (another disk, a mounted share): the
     /// destination named `folder`.
     pub dir: Option<PathBuf>,
@@ -525,6 +528,7 @@ impl Default for BackupsSettings {
             keep_daily: 0,
             keep_weekly: 0,
             keep_monthly: 0,
+            check_every_hours: 168,
             dir: None,
             s3: None,
             destinations: Vec::new(),

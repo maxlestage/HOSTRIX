@@ -27,12 +27,13 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, AppBackup, AppLink, AppProject, AppUsage, AutoscalePolicy, BackupPolicy, Build,
-    BuildFingerprint, Deployment, Device, Domain, Environment, EnvironmentSettings, GrantRecord,
-    IncidentRecord, InstancePeak, Invitation, NeedDecision, NodeRecord, NodeSettings, Organization,
-    Preview, Project, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds,
-    SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice,
-    User, VolumeHome, VolumeRestore, WebhookDelivery,
+    ApiToken, App, AppBackup, AppLink, AppProject, AppUsage, AutoscalePolicy, BackupCheck,
+    BackupPolicy, Build, BuildFingerprint, Deployment, Device, Domain, Environment,
+    EnvironmentSettings, GrantRecord, IncidentRecord, InstancePeak, Invitation, NeedDecision,
+    NodeRecord, NodeSettings, Organization, Preview, Project, ProposalRecord, Quarantine,
+    RecoveryCode, Release, RepairRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord,
+    SecretUse, Session, SessionDevice, StrategyChoice, User, VolumeHome, VolumeRestore,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -188,6 +189,7 @@ pub fn changes() -> Vec<Change> {
             .create_table::<BackupPolicy>()
             .create_table::<AppBackup>(),
         Change::expand(27, "volume_restores").create_table::<VolumeRestore>(),
+        Change::expand(28, "backup_checks").create_table::<BackupCheck>(),
     ]
 }
 

@@ -2005,8 +2005,17 @@ async fn run(
             backup_destinations(&config)?,
             stores.clone(),
         )
-        .with_restarter(Arc::new(StartAgain(deployer.clone())));
+        .with_restarter(Arc::new(StartAgain(deployer.clone())))
+        .with_checks(
+            std::time::Duration::from_secs(u64::from(config.backups.check_every_hours) * 3600),
+            match deployer.room.clone() {
+                Some(room) => Arc::new(move || room.free_disk_mib().map(|mib| mib << 20)),
+                None => Arc::new(|| None),
+            },
+        );
+        own.clear_scratch();
         tokio::spawn(own.clone().follow(stopped.clone()));
+        tokio::spawn(own.clone().follow_checks(stopped.clone()));
         api_state.backups = Some(own.clone());
         app_backups = Some(own);
         // The copy of the audit log goes where the backups go.

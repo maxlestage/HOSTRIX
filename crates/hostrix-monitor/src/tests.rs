@@ -883,6 +883,31 @@ async fn the_backups_of_an_application_are_checked_as_its_policy_says() {
     );
     own.run(w.app).await.unwrap();
     assert_eq!(seen().await.unwrap().level, Level::Ok);
+    // One that does not restore, of the application then of the server.
+    let kept = w.stores.backups().of(w.app).await.unwrap().remove(0).name;
+    let file = dir.path().join("near").join(&kept);
+    let whole = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "gone bad").unwrap();
+    let check = own.check(&kept, "near").await.unwrap();
+    let broken = seen().await.unwrap();
+    assert_eq!(
+        (broken.level, broken.symptom),
+        (Level::Critical, Some(Symptom::BackupBroken))
+    );
+    assert!(broken.message.contains(&kept), "{}", broken.message);
+    w.stores
+        .backups()
+        .note_check(hostrix_database::models::BackupCheck { app: None, ..check })
+        .await
+        .unwrap();
+    let report = monitor.check().await.unwrap();
+    assert_eq!(
+        found(&report, "backups").symptom,
+        Some(Symptom::BackupBroken)
+    );
+    std::fs::write(&file, whole).unwrap();
+    own.check(&kept, "near").await.unwrap();
+    assert_eq!(seen().await.unwrap().level, Level::Ok);
     // Not everywhere, then nowhere.
     follow("").await;
     own.run(w.app).await.unwrap();

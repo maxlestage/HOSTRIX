@@ -618,6 +618,10 @@ impl AppStore<'_> {
                         .filter(AppBackup::APP.eq(id))
                         .execute(tx)
                         .await?;
+                    BackupCheck::delete_many()
+                        .filter(BackupCheck::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     VolumeRestore::delete_many()
                         .filter(VolumeRestore::APP.eq(id))
                         .execute(tx)

@@ -561,3 +561,182 @@ async fn a_restore_that_cannot_be_undone_changes_nothing() {
     assert!(standing.restores[0].before.is_some());
     assert!(!standing.running);
 }
+
+/// The world, each backup being checked again every week; `free` says how
+/// many bytes the disk has left.
+fn checked(world: &World, free: Arc<std::sync::atomic::AtomicU64>) -> AppBackups {
+    let key = world.dir.path().join("key");
+    let server = world.server.clone().with_drill(Arc::new(move |dir: &Path| {
+        let mut options = DatabaseOptions::new(dir, &key);
+        options.sync = false;
+        options
+    }));
+    AppBackups::new(
+        &server,
+        world.apps.destinations.clone(),
+        world.stores.clone(),
+    )
+    .with_checks(
+        Duration::from_secs(7 * 24 * 3600),
+        Arc::new(move || Some(free.load(Ordering::SeqCst))),
+    )
+}
+
+/// What was checked, in order: the backup, where, how it ended.
+async fn history(world: &World, app: Option<AppId>) -> Vec<(String, String, String)> {
+    let mut checks = world.stores.backups().checks(app).await.unwrap();
+    checks.reverse();
+    checks
+        .into_iter()
+        .map(|c| (c.backup, c.destination, c.outcome))
+        .collect()
+}
+
+#[tokio::test]
+async fn what_is_kept_is_restored_aside_in_turn_on_each_destination() {
+    let world = world().await;
+    let free = Arc::new(std::sync::atomic::AtomicU64::new(100 << 30));
+    let apps = checked(&world, free);
+    assert_eq!(apps.check_due().await.unwrap(), 0, "nothing to check yet");
+    world.follow(24, 7, &[]).await;
+    let first = apps.run(world.shop).await.unwrap().name;
+    world.pass(1);
+    let second = apps.run(world.shop).await.unwrap().name;
+    let whole = world.server.run(&world.database).await.unwrap().name;
+    let before = std::fs::read_dir(world.dir.path().join("volumes"))
+        .unwrap()
+        .count();
+
+    // The newest of each, of each destination.
+    assert_eq!(apps.check_due().await.unwrap(), 4);
+    let row = |name: &str, on: &str| (name.to_owned(), on.to_owned(), "passed".to_owned());
+    let mut of_shop = history(&world, Some(world.shop)).await;
+    of_shop.sort();
+    assert_eq!(of_shop, [row(&second, "far"), row(&second, "near")]);
+    let mut of_server = history(&world, None).await;
+    of_server.sort();
+    assert_eq!(of_server, [row(&whole, "far"), row(&whole, "near")]);
+    let check = &world.stores.backups().checks(None).await.unwrap()[0];
+    assert_eq!((check.volumes, check.files, check.held), (1, 1, true));
+
+    // Nothing of the production moved, nothing is left aside.
+    assert_eq!(
+        std::fs::read_dir(world.dir.path().join("volumes"))
+            .unwrap()
+            .count(),
+        before
+    );
+    let left: Vec<_> = std::fs::read_dir(world.dir.path().join("work"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with("check-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Not before a week; then the one never checked, then in turn.
+    world.pass(6 * 24);
+    assert_eq!(apps.check_due().await.unwrap(), 0);
+    world.pass(24);
+    apps.check_due().await.unwrap();
+    world.pass(7 * 24);
+    apps.check_due().await.unwrap();
+    let near: Vec<String> = history(&world, Some(world.shop))
+        .await
+        .into_iter()
+        .filter(|(_, on, _)| on == "near")
+        .map(|(name, _, _)| name)
+        .collect();
+    assert_eq!(near, [second.clone(), first, second]);
+}
+
+#[tokio::test]
+async fn a_backup_damaged_since_is_found_before_it_is_needed() {
+    let world = world().await;
+    let free = Arc::new(std::sync::atomic::AtomicU64::new(100 << 30));
+    let apps = checked(&world, free.clone());
+    world.follow(24 * 30, 7, &["near"]).await;
+    let name = apps.run(world.shop).await.unwrap().name;
+    let mut told = world.bus.subscribe(Filter::default());
+    let health = || async { apps.standing(world.shop).await.unwrap().health };
+
+    // A full disk says nothing of the backup: tried again at the next look.
+    free.store(1 << 20, Ordering::SeqCst);
+    apps.check_due().await.unwrap();
+    let skipped = &world
+        .stores
+        .backups()
+        .checks(Some(world.shop))
+        .await
+        .unwrap()[0];
+    assert_eq!(skipped.outcome, "skipped");
+    assert!(skipped.error.as_ref().unwrap().contains("not enough room"));
+    assert_eq!(health().await, Health::Fine);
+
+    // One bit of it, months later.
+    free.store(100 << 30, Ordering::SeqCst);
+    let file = world.dir.path().join("near").join(&name);
+    let whole = std::fs::read(&file).unwrap();
+    let mut damaged = whole.clone();
+    let at = damaged.len() / 2;
+    damaged[at] ^= 1;
+    std::fs::write(&file, damaged).unwrap();
+    assert_eq!(apps.check_due().await.unwrap(), 1);
+    let ends: Vec<String> = history(&world, Some(world.shop))
+        .await
+        .into_iter()
+        .map(|(_, _, end)| end)
+        .collect();
+    assert_eq!(ends, ["failed"], "what was skipped is forgotten");
+    let standing = apps.standing(world.shop).await.unwrap();
+    assert_eq!(standing.health, Health::Broken);
+    let why = standing.error.unwrap();
+    assert!(
+        why.starts_with(&format!("{name} of `near` does not restore: ")),
+        "{why}"
+    );
+    let alert = loop {
+        let event = told.next().await.unwrap();
+        if let EventKind::Alert { severity, message } = &event.kind {
+            break (severity.to_owned(), message.clone(), event.app);
+        }
+    };
+    assert_eq!((alert.0, alert.2), (Severity::Critical, Some(world.shop)));
+    assert!(alert.1.contains("does not restore"), "{}", alert.1);
+
+    // Checked again the next day, not the next week: mended, it is fine.
+    std::fs::write(&file, whole).unwrap();
+    assert_eq!(apps.check_due().await.unwrap(), 0);
+    world.pass(24);
+    assert_eq!(apps.check_due().await.unwrap(), 1);
+    assert_eq!(health().await, Health::Fine);
+
+    // Asked for: at once, of its own backups only.
+    assert_eq!(apps.check_now(world.shop, None).await.unwrap(), name);
+    let error = apps.check_now(world.shop, None).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    drop(apps.checking.turn.lock().await);
+    let error = apps
+        .check_now(world.shop, Some("hostrix-x.hxb"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(history(&world, Some(world.shop)).await.len(), 3);
+    assert!(apps.check("notes.txt", "near").await.is_err());
+    assert!(apps.check(&name, "moon").await.is_err());
+
+    // One no longer kept is not a danger any more.
+    std::fs::write(&file, b"gone bad").unwrap();
+    apps.check(&name, "near").await.unwrap();
+    assert_eq!(health().await, Health::Broken);
+    std::fs::remove_file(&file).unwrap();
+    world.pass(24);
+    apps.check_due().await.unwrap();
+    assert_eq!(health().await, Health::Fine);
+
+    // What a power cut left is cleared at the start.
+    let work = world.dir.path().join("work");
+    std::fs::create_dir_all(work.join("check-1/volumes")).unwrap();
+    std::fs::create_dir_all(work.join("apps")).unwrap();
+    apps.clear_scratch();
+    assert!(!work.join("check-1").exists() && work.join("apps").exists());
+}

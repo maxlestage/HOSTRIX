@@ -10,7 +10,10 @@ use memoire_orm::prelude::*;
 
 use super::Stores;
 use crate::db_error;
-use crate::models::{AppBackup, BackupPolicy, VolumeRestore, names_in};
+use crate::models::{AppBackup, BackupCheck, BackupPolicy, VolumeRestore, names_in};
+
+/// How long the control restores are remembered.
+pub const CHECKS_KEPT_DAYS: i64 = 400;
 
 /// The policies and the backups of the applications.
 #[derive(Debug, Clone, Copy)]
@@ -189,5 +192,64 @@ impl AppBackupStore<'_> {
             .all(self.0.db())
             .await
             .map_err(db_error)
+    }
+
+    /// Notes a control restore. What was skipped before of the same, and
+    /// what is older than 400 days, is forgotten.
+    pub async fn note_check(&self, mut check: BackupCheck) -> HostrixResult<BackupCheck> {
+        if let Some(app) = check.app {
+            self.0.apps().get(app).await?;
+        }
+        let forgotten = check.checked_at - chrono::Duration::days(CHECKS_KEPT_DAYS);
+        BackupCheck::delete_many()
+            .filter(BackupCheck::CHECKED_AT.lt(forgotten))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        for old in self.checks(check.app).await? {
+            if old.outcome == "skipped" && old.destination == check.destination {
+                BackupCheck::delete_by_key(self.0.db(), old.id)
+                    .await
+                    .map_err(db_error)?;
+            }
+        }
+        check.id = 0;
+        check.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(check)
+    }
+
+    /// The control restores of the backups of `app` (of the server when
+    /// `None`), the newest first.
+    pub async fn checks(&self, app: Option<AppId>) -> HostrixResult<Vec<BackupCheck>> {
+        let query = match app {
+            Some(app) => BackupCheck::query().filter(BackupCheck::APP.eq(app)),
+            None => BackupCheck::query().filter(BackupCheck::APP.is_null()),
+        };
+        query
+            .order_by(BackupCheck::ID.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Those of the backups of `destination`, which holds `names`: the
+    /// others are noted gone.
+    pub async fn checks_on(
+        &self,
+        destination: &str,
+        names: &[String],
+    ) -> HostrixResult<Vec<BackupCheck>> {
+        let mut checks = BackupCheck::query()
+            .filter(BackupCheck::DESTINATION.eq(destination.to_owned()))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        for check in checks.iter_mut().filter(|c| c.held) {
+            if !names.contains(&check.backup) {
+                check.held = false;
+                check.update(self.0.db()).await.map_err(db_error)?;
+            }
+        }
+        Ok(checks)
     }
 }

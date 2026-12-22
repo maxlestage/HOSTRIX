@@ -377,6 +377,16 @@ async fn applications_are_made_deployed_read_and_deleted() {
     assert_eq!((made.health.as_str(), made.error), ("fine", None));
     assert_eq!(made.backups[0].destinations, ["near"]);
     assert!(made.backups[0].bytes > 0);
+    let name = hostrix.check_app_backup("shop", None).await.unwrap();
+    assert_eq!(name, made.backups[0].name);
+    let check = loop {
+        let now = hostrix.app_backups("shop").await.unwrap();
+        if let Some(check) = now.checks.first() {
+            break check.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!((check.outcome.as_str(), check.files), ("passed", 1));
     std::fs::write(volume.join("orders"), "order 2").unwrap();
     let from = hostrix.restorable("shop").await.unwrap();
     assert_eq!(

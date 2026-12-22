@@ -110,6 +110,31 @@ runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume
 systemctl start hostrixd
 ```
 
+### Control restores
+
+A backup is proved right after it is made. What is kept is proved again,
+because a disk or a bucket may damage it later: every `check_every_hours`
+(a week), each destination has one backup of the server and one of each
+application restored — the newest never checked there, then in turn, so that
+all of them are.
+
+It happens aside, in a folder of `paths.data_dir/backups` that goes afterwards:
+fetched from that destination, decrypted, every file checked, the database
+opened, the volumes unpacked. Nothing of the production is read nor written,
+and the application is **not** started on the copy, which could write to its
+customers. The restores wait for each other, and are put off when the disk has
+no room for them.
+
+One that does not restore is an alert at once, and stays critical in the health
+of the server until it restores again or is no longer kept; the next one is
+checked the day after. A destination that does not answer says nothing of the
+backup: it is tried again an hour later.
+
+```sh
+hostrix backups shop check      # the last one, now
+hostrix backups shop            # how the last one went, and how long it took
+```
+
 ## Damaged data
 
 At each start, hostrixd reads every page of its database (checksums, order,

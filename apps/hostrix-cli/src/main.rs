@@ -288,7 +288,7 @@ enum Command {
         #[command(subcommand)]
         action: Option<DomainAction>,
     },
-    /// The backups of an application; `now`, `policy`, `off`, `restorable`, `restore`.
+    /// The backups of an application; `now`, `policy`, `off`, `check`, `restorable`, `restore`.
     Backups {
         /// The application.
         app: String,
@@ -396,6 +396,11 @@ enum BackupAction {
     },
     /// Leaves it to the backups of the whole server.
     Off,
+    /// Restores one aside, to know that it can be: nothing else changes.
+    Check {
+        /// The backup; its last one when not said.
+        backup: Option<String>,
+    },
     /// The backups it can be restored from, those of the server included.
     Restorable,
     /// Brings its volumes back from a backup, the rest left as it is.
@@ -1304,6 +1309,12 @@ async fn backups(hostrix: &Client, out: &Out, app: &str, action: Option<BackupAc
                 table(&["TAKEN (UTC)", "OF THE", "SIZE", "ON", "NAME"], &rows)
             });
         }
+        Some(BackupAction::Check { backup }) => {
+            let name = hostrix.check_app_backup(app, backup.as_deref()).await?;
+            return out.show(&serde_json::json!({ "backup": name }), |_| {
+                format!("{name} is being restored aside: hostrix backups {app}\n")
+            });
+        }
         Some(BackupAction::Restore {
             backup,
             volume,
@@ -1321,9 +1332,10 @@ async fn backups(hostrix: &Client, out: &Out, app: &str, action: Option<BackupAc
     let known = hostrix.app_backups(app).await?;
     let mut policy = known.policy.clone();
     match action {
-        None | Some(BackupAction::Restorable | BackupAction::Restore { .. }) => {
-            out.show(&known, |known| backups_text(app, known))
-        }
+        None
+        | Some(
+            BackupAction::Check { .. } | BackupAction::Restorable | BackupAction::Restore { .. },
+        ) => out.show(&known, |known| backups_text(app, known)),
         Some(BackupAction::Now) => out.show(&hostrix.back_up_app(app).await?, |_| {
             format!("{app} is being backed up: hostrix backups {app}\n")
         }),
@@ -1403,6 +1415,18 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
             })
             .collect();
         text.push_str(&table(&["TAKEN (UTC)", "SIZE", "ON", "NAME"], &rows));
+    }
+    if let Some(last) = known.checks.first() {
+        text.push_str(&format!(
+            "Checked {} (UTC), {} of {}: {}\n",
+            day_time(last.checked_at),
+            last.backup,
+            last.destination,
+            match &last.error {
+                None => format!("restores ({} files, {} s)", last.files, last.took_secs),
+                Some(error) => format!("{}, {error}", last.outcome),
+            }
+        ));
     }
     if let Some(last) = known.restores.first() {
         text.push_str(&format!(

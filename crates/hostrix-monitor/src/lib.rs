@@ -285,7 +285,10 @@ impl Monitor {
         }
         checks.extend(self.check_proxy().await?);
         checks.extend(self.check_nodes().await?);
-        checks.push(self.check_backups(now));
+        checks.push(match self.check_restores().await? {
+            Some(broken) => broken,
+            None => self.check_backups(now),
+        });
         checks.extend(self.check_host());
         checks.extend(self.check_damages());
         {
@@ -790,6 +793,7 @@ impl Monitor {
                 format!("{last}, one is due every {} h", standing.policy.every_hours),
                 Some(Symptom::BackupLate),
             ),
+            Health::Broken => (Level::Critical, why, Some(Symptom::BackupBroken)),
             Health::Failed => (
                 Level::Critical,
                 format!("the last backup failed: {why} ({last})"),
@@ -806,6 +810,29 @@ impl Monitor {
         Ok(Some(match symptom {
             Some(symptom) => found.showing(symptom),
             None => found,
+        }))
+    }
+
+    /// A backup of the server that is kept and was found not to restore.
+    async fn check_restores(&self) -> HostrixResult<Option<Check>> {
+        if self.app_backups.is_none() {
+            return Ok(None);
+        }
+        let checks = self.stores.backups().checks(None).await?;
+        Ok(hostrix_backup::checks::broken(&checks).map(|broken| {
+            check(
+                Fault::Backup,
+                "backups".into(),
+                None,
+                Level::Critical,
+                format!(
+                    "{} of `{}` does not restore: {}",
+                    broken.backup,
+                    broken.destination,
+                    broken.error.as_deref().unwrap_or_default()
+                ),
+            )
+            .showing(Symptom::BackupBroken)
         }))
     }
 

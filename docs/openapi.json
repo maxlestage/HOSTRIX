@@ -268,6 +268,66 @@
             },
             "type": "array"
           },
+          "checks": {
+            "description": "Its backups restored aside, to know that they can be: the last ten, the newest first.",
+            "items": {
+              "properties": {
+                "backup": {
+                  "type": "string"
+                },
+                "checked_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "destination": {
+                  "description": "Where it was fetched from.",
+                  "type": "string"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "files": {
+                  "type": "integer"
+                },
+                "held": {
+                  "description": "Whether the destination still holds it.",
+                  "type": "boolean"
+                },
+                "outcome": {
+                  "description": "`skipped`: nothing is known, the destination did not answer or there was not enough room.",
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "skipped"
+                  ],
+                  "type": "string"
+                },
+                "took_secs": {
+                  "description": "Fetched, opened, unpacked.",
+                  "type": "integer"
+                },
+                "volumes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "backup",
+                "destination",
+                "checked_at",
+                "took_secs",
+                "volumes",
+                "files",
+                "outcome",
+                "error",
+                "held"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "destinations": {
             "description": "Those of the server, which a policy may name.",
             "items": {
@@ -283,7 +343,7 @@
             ]
           },
           "health": {
-            "description": "`off`: no policy of its own, the backups of the server hold it; `empty`: no volume yet; `waiting`: the first one is to come; `partial`: the last one did not reach every destination; `late`: older than twice what the policy says.",
+            "description": "`off`: no policy of its own, the backups of the server hold it; `empty`: no volume yet; `waiting`: the first one is to come; `partial`: the last one did not reach every destination; `late`: older than twice what the policy says; `broken`: one that is kept was found not to restore.",
             "enum": [
               "off",
               "empty",
@@ -291,6 +351,7 @@
               "fine",
               "partial",
               "late",
+              "broken",
               "failed"
             ],
             "type": "string"
@@ -367,7 +428,8 @@
           "running",
           "error",
           "backups",
-          "restores"
+          "restores",
+          "checks"
         ],
         "type": "object"
       },
@@ -6402,6 +6464,158 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/backups/check": {
+      "post": {
+        "description": "Restored in a folder of its own, from each destination that holds it, in the background: the application is not touched. `checks` of `GET /v1/apps/:id/backups` says how it went. Audited.",
+        "operationId": "checkAppBackup",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "backup": {
+                    "description": "Its name; null or not said: the last one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "backup": {
+                      "description": "The one checked.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "backup"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Begun"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Another is being checked"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Checks that a backup of an application restores",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
           "admin",
           "owner"
         ]

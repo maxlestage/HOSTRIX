@@ -3667,6 +3667,27 @@ async fn an_application_is_backed_up_as_asked() {
     let log = stores.audit().list(&Default::default()).await.unwrap();
     assert!(log.iter().any(|e| e.action == "app.restore"));
 
+    // Restored aside, to know that it can be.
+    let check = |token: &str, asked: Value| {
+        client
+            .post("/v1/apps/shop/backups/check")
+            .header("authorization", token)
+            .json(&asked)
+    };
+    assert_eq!(check(vera, json!({})).await.status(), 403);
+    assert_eq!(check(max, json!({ "backup": "x" })).await.status(), 404);
+    let res = check(max, json!({})).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let done = loop {
+        let now: Value = client.get(path).header("authorization", max).await.json();
+        if now["checks"][0].is_object() {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(done["checks"][0]["outcome"], "passed", "{done}");
+    assert_eq!(done["checks"][0]["files"], 1);
+
     // A server without a destination says so.
     let res = TestClient::new(app(ApiState::new(stores)))
         .get(path)

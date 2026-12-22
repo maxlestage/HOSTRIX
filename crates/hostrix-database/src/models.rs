@@ -1380,6 +1380,37 @@ pub struct VolumeRestore {
     pub error: Option<String>,
 }
 
+/// A backup restored aside, to know whether it can be.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "backup_checks")]
+pub struct BackupCheck {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application; `None`: a backup of the whole server.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// The backup.
+    pub backup: String,
+    /// The destination it was fetched from.
+    #[memoire(index)]
+    pub destination: String,
+    /// When.
+    pub checked_at: DateTime<Utc>,
+    /// How long it took, in seconds: fetched, opened, unpacked.
+    pub took_secs: i64,
+    /// The volumes in it.
+    pub volumes: i64,
+    /// The files in them.
+    pub files: i64,
+    /// `passed`, `failed`, or `skipped` (nothing is known).
+    pub outcome: String,
+    /// Why it did not pass.
+    pub error: Option<String>,
+    /// Whether the destination still holds it, when last listed.
+    pub held: bool,
+}
+
 /// The names in a list separated by commas, as kept in a column.
 pub fn names_in(list: &str) -> Vec<String> {
     list.split(',')
