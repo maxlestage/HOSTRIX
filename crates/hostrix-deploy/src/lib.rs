@@ -1355,6 +1355,10 @@ impl Deployer {
                         app,
                         upstreams: upstreams.clone(),
                         force_https: *secure,
+                        weights: Vec::new(),
+                        paths: Vec::new(),
+                        balance: frozen.routing.balance,
+                        sticky: frozen.routing.sticky,
                     })
                     .collect();
                 if let Err(error) = proxy.set_routes(routes).await {
@@ -1694,6 +1698,18 @@ impl Deployer {
                     .collect();
                 self.expose(app, &ports).await;
             }
+            let routing = match environment.current_release {
+                Some(current) => self
+                    .stores
+                    .releases()
+                    .get(current)
+                    .await
+                    .ok()
+                    .and_then(|r| ReleaseConfig::parse(&r.config).ok())
+                    .map(|c| c.routing)
+                    .unwrap_or_default(),
+                None => Default::default(),
+            };
             for (domain, secure) in &own {
                 proxy
                     .set_route(Route {
@@ -1701,6 +1717,10 @@ impl Deployer {
                         app,
                         upstreams: upstreams.clone(),
                         force_https: *secure,
+                        weights: Vec::new(),
+                        paths: Vec::new(),
+                        balance: routing.balance,
+                        sticky: routing.sticky,
                     })
                     .await?;
             }
@@ -1796,6 +1816,9 @@ impl Deployer {
             .iter()
             .map(|(_, port)| format!("127.0.0.1:{port}"))
             .collect();
+        let routing = ReleaseConfig::parse(&release.config)
+            .map(|c| c.routing)
+            .unwrap_or_default();
         let routes: Vec<Route> = self
             .stores
             .domains()
@@ -1808,6 +1831,10 @@ impl Deployer {
                 app,
                 upstreams: upstreams.clone(),
                 force_https: d.tls == hostrix_database::models::TlsStatus::Active,
+                weights: Vec::new(),
+                paths: Vec::new(),
+                balance: routing.balance,
+                sticky: routing.sticky,
             })
             .collect();
         match (&self.proxy, routes.is_empty()) {

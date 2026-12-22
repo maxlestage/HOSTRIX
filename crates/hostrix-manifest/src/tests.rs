@@ -443,3 +443,21 @@ fn the_strategy_is_one_of_four() {
         .to_string();
     assert!(error.contains("unknown variant `yolo`"), "{error}");
 }
+
+#[test]
+fn the_routing_says_how_requests_spread() {
+    use hostrix_contracts::model::{Balance, Routing};
+
+    let manifest =
+        Manifest::parse("[routing]\nbalance = \"least_connections\"\nsticky = true\n").unwrap();
+    assert_eq!(
+        manifest.routing,
+        Routing {
+            balance: Balance::LeastConnections,
+            sticky: true
+        }
+    );
+    assert_eq!(Manifest::parse("").unwrap().routing, Routing::default());
+    assert!(Manifest::parse("[routing]\nbalance = \"random\"\n").is_err());
+    assert!(Manifest::parse("[routing]\nweights = [1]\n").is_err());
+}

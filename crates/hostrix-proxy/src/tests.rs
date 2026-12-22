@@ -1,3 +1,4 @@
+use hostrix_contracts::model::{Balance, PathRoute};
 use hostrix_core::id::AppId;
 use http_body_util::BodyExt;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -154,6 +155,10 @@ fn route(domain: &str, upstreams: &[SocketAddr]) -> Route {
         app: AppId::new(),
         upstreams: upstreams.iter().map(ToString::to_string).collect(),
         force_https: false,
+        weights: Vec::new(),
+        paths: Vec::new(),
+        balance: Default::default(),
+        sticky: false,
     }
 }
 
@@ -967,4 +972,182 @@ fn several_routes_change_together_or_not_at_all() {
             .iter()
             .all(|r| r.upstreams == vec![green.to_string()])
     );
+}
+
+fn first_choices(
+    routes: &Routes,
+    host: &str,
+    path: &str,
+    n: usize,
+) -> std::collections::BTreeMap<String, usize> {
+    let entry = routes.find(host).unwrap();
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..n {
+        let first = entry.order_for(path, None).remove(0);
+        *seen.entry(first).or_default() += 1;
+    }
+    seen
+}
+
+#[test]
+fn weights_share_the_traffic_and_zero_takes_none() {
+    let routes = Routes::default();
+    let mut weighted = route(
+        "shop.example.com",
+        &[
+            "127.0.0.1:41001".parse().unwrap(),
+            "127.0.0.1:41002".parse().unwrap(),
+            "127.0.0.1:41003".parse().unwrap(),
+        ],
+    );
+    weighted.weights = vec![90, 10, 0];
+    routes.set(weighted).unwrap();
+    let seen = first_choices(&routes, "shop.example.com", "/", 1000);
+    assert_eq!(seen.get("127.0.0.1:41001"), Some(&900));
+    assert_eq!(seen.get("127.0.0.1:41002"), Some(&100));
+    assert_eq!(seen.get("127.0.0.1:41003"), None, "weight 0: no traffic");
+    // A retry still has somewhere to go, the weight-0 upstream excepted.
+    let order = routes
+        .find("shop.example.com")
+        .unwrap()
+        .order_for("/", None);
+    assert_eq!(order.len(), 2);
+}
+
+#[test]
+fn a_path_goes_where_its_longest_prefix_says() {
+    let routes = Routes::default();
+    let mut shop = route("shop.example.com", &["127.0.0.1:41001".parse().unwrap()]);
+    shop.paths = vec![
+        PathRoute {
+            prefix: "/api".into(),
+            app: AppId::new(),
+            upstreams: vec!["127.0.0.1:42001".into()],
+        },
+        PathRoute {
+            prefix: "/api/admin/".into(),
+            app: AppId::new(),
+            upstreams: vec!["127.0.0.1:43001".into()],
+        },
+    ];
+    routes.set(shop).unwrap();
+    let entry = routes.find("shop.example.com").unwrap();
+    let first = |path: &str| entry.order_for(path, None).remove(0);
+    assert_eq!(first("/api"), "127.0.0.1:42001");
+    assert_eq!(first("/api/orders/7"), "127.0.0.1:42001");
+    assert_eq!(first("/api/admin/users"), "127.0.0.1:43001");
+    assert_eq!(first("/apis"), "127.0.0.1:41001", "not under /api");
+    assert_eq!(first("/"), "127.0.0.1:41001");
+    let mut wrong = route("shop.example.com", &[]);
+    wrong.paths = vec![PathRoute {
+        prefix: "api".into(),
+        app: AppId::new(),
+        upstreams: vec![],
+    }];
+    assert!(routes.set(wrong).is_err());
+}
+
+#[test]
+fn the_least_busy_upstream_comes_first() {
+    let routes = Routes::default();
+    let mut least = route(
+        "shop.example.com",
+        &[
+            "127.0.0.1:41001".parse().unwrap(),
+            "127.0.0.1:41002".parse().unwrap(),
+        ],
+    );
+    least.balance = Balance::LeastConnections;
+    routes.set(least).unwrap();
+    let entry = routes.find("shop.example.com").unwrap();
+    let busy = [
+        entry.track("127.0.0.1:41001").unwrap(),
+        entry.track("127.0.0.1:41001").unwrap(),
+    ];
+    for _ in 0..5 {
+        assert_eq!(entry.order_for("/", None)[0], "127.0.0.1:41002");
+    }
+    assert_eq!(entry.under_way("127.0.0.1:41001"), 2);
+    drop(busy);
+    assert_eq!(entry.under_way("127.0.0.1:41001"), 0);
+    let seen = first_choices(&routes, "shop.example.com", "/", 10);
+    assert_eq!(seen.len(), 2, "equal again: each in turn");
+}
+
+#[tokio::test]
+async fn a_sticky_route_keeps_each_client_on_its_instance() {
+    let a = instance("a").await;
+    let b = instance("b").await;
+    let running = proxy(HttpProxy::new()).await;
+    let mut sticky = route("shop.example.com", &[a, b]);
+    sticky.sticky = true;
+    running.proxy.set_route(sticky).await.unwrap();
+
+    let (status, headers, _) = get(running.addr, "shop.example.com", "/").await;
+    assert_eq!(status, 200);
+    let first = headers["x-instance"].to_str().unwrap().to_owned();
+    let set = headers[header::SET_COOKIE].to_str().unwrap().to_owned();
+    assert!(
+        set.starts_with("hostrix_affinity=") && set.contains("HttpOnly"),
+        "{set}"
+    );
+    assert!(!set.contains("127.0.0.1"), "the address is not given away");
+    let pair = set.split(';').next().unwrap().to_owned();
+    for _ in 0..6 {
+        let (_, headers, _) = send(
+            running.addr,
+            "shop.example.com",
+            "/",
+            Bytes::new(),
+            &[("cookie", &pair)],
+        )
+        .await;
+        assert_eq!(headers["x-instance"], first.as_str());
+        assert!(
+            !headers.contains_key(header::SET_COOKIE),
+            "kept: nothing to set"
+        );
+    }
+    // Without the cookie, the turns go on.
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..4 {
+        let (_, headers, _) = get(running.addr, "shop.example.com", "/").await;
+        seen.insert(headers["x-instance"].to_str().unwrap().to_owned());
+    }
+    assert_eq!(seen.len(), 2);
+    // An instance gone: the client moves, with a new cookie.
+    let gone = if first == "a" { a } else { b };
+    let left = if first == "a" { b } else { a };
+    let mut moved = route("shop.example.com", &[left]);
+    moved.sticky = true;
+    running.proxy.set_route(moved).await.unwrap();
+    let (_, headers, _) = send(
+        running.addr,
+        "shop.example.com",
+        "/",
+        Bytes::new(),
+        &[("cookie", &pair)],
+    )
+    .await;
+    assert_ne!(headers["x-instance"], first.as_str());
+    assert!(headers.contains_key(header::SET_COOKIE));
+    let _ = gone;
+}
+
+#[tokio::test]
+async fn paths_reach_other_instances_through_the_proxy() {
+    let site = instance("site").await;
+    let api = instance("api").await;
+    let running = proxy(HttpProxy::new()).await;
+    let mut shop = route("shop.example.com", &[site]);
+    shop.paths = vec![PathRoute {
+        prefix: "/api".into(),
+        app: AppId::new(),
+        upstreams: vec![api.to_string()],
+    }];
+    running.proxy.set_route(shop).await.unwrap();
+    let (_, headers, _) = get(running.addr, "shop.example.com", "/api/orders?page=2").await;
+    assert_eq!(headers["x-instance"], "api");
+    let (_, headers, _) = get(running.addr, "shop.example.com", "/apis").await;
+    assert_eq!(headers["x-instance"], "site");
 }

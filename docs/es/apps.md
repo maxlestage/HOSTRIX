@@ -112,6 +112,10 @@ branch = "main"
 auto = true
 strategy = "zero_downtime" # standard, zero_downtime (por defecto)
 
+[routing]
+balance = "round_robin"     # o "least_connections"
+sticky = false
+
 [env]                     # ajustes en claro; los secretos van en el panel
 RUST_LOG = "info"
 ```
@@ -135,6 +139,18 @@ el manifiesto), para cada despliegue, vuelta atrás y escalado:
   una vuelta atrás en ese tiempo devuelve las rutas, sin arrancar nada. Tras un
   reinicio del servidor, no se conserva nada listo;
 - `canary` la rechaza esta versión.
+
+## Cómo reparte el proxy las peticiones
+
+`[routing] balance`: `round_robin` (por defecto, cada instancia por turno) o
+`least_connections` (la que tiene menos peticiones en curso, cuerpo incluido).
+`[routing] sticky = true` mantiene a cada cliente en su instancia: una cookie
+`hostrix_affinity` (HttpOnly, SameSite=Lax, Secure en HTTPS) la designa por una
+huella, nunca por su dirección; si esa instancia desaparece, el cliente cambia
+y recibe una nueva cookie. El proxy también admite un peso por instancia (una
+instancia en 0 no recibe nada) y rutas enviadas a otro sitio (gana el prefijo
+más largo, `/api` cubre `/api/…` pero no `/apis`); los despliegues canario usan
+los pesos.
 
 ## Lo que recibe una instancia
 

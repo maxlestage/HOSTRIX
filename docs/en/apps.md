@@ -108,6 +108,10 @@ branch = "main"
 auto = true
 strategy = "zero_downtime" # standard, zero_downtime (default)
 
+[routing]
+balance = "round_robin"     # or "least_connections"
+sticky = false
+
 [env]                     # plain settings; secrets go in the dashboard
 RUST_LOG = "info"
 ```
@@ -130,6 +134,17 @@ manifest says), for each deployment, rollback and scale:
   switch of the routes back, nothing started. After a restart of the server,
   nothing is kept ready;
 - `canary` is refused by this version.
+
+## How the proxy spreads the requests
+
+`[routing] balance`: `round_robin` (the default, each instance in turn) or
+`least_connections` (the one with the fewest requests under way, its body
+included). `[routing] sticky = true` keeps each client on its instance: a
+`hostrix_affinity` cookie (HttpOnly, SameSite=Lax, Secure over HTTPS) names it
+by a hash, never its address; when that instance is gone, the client moves and
+gets a new cookie. The proxy also takes weights per instance (an instance at 0
+gets nothing) and paths sent elsewhere (the longest prefix wins, `/api` covers
+`/api/…` but not `/apis`); the canary deployments use the weights.
 
 ## What an instance receives
 

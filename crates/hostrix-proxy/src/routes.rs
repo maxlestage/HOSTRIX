@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use hostrix_contracts::model::Route;
+use hostrix_contracts::model::{Balance, Route};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
 /// The host of a `Host` header or an authority: lower case, without port
@@ -28,19 +28,158 @@ pub fn normalize_host(host: &str) -> String {
 pub(crate) struct Entry {
     pub(crate) route: Route,
     next: AtomicUsize,
+    /// The requests under way, by upstream.
+    inflight: HashMap<String, Arc<AtomicUsize>>,
+}
+
+/// The cookie that keeps a client on its upstream.
+pub const AFFINITY_COOKIE: &str = "hostrix_affinity";
+
+/// What the affinity cookie holds for `upstream`: not its address.
+pub fn affinity_of(upstream: &str) -> String {
+    // FNV-1a: stable across restarts and versions.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in upstream.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// A request under way to an upstream, until dropped.
+pub(crate) struct InFlight(Arc<AtomicUsize>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether `path` is under `prefix` (`/api`: `/api`, `/api/x`, not `/apis`).
+fn under(path: &str, prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('/');
+    prefix.is_empty()
+        || path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'))
 }
 
 impl Entry {
-    /// The upstreams in the order to try them: the next in turn first.
-    pub(crate) fn order(&self) -> Vec<String> {
-        let count = self.route.upstreams.len();
-        if count == 0 {
+    fn new(route: Route, before: Option<&Entry>) -> Self {
+        let next = before
+            .filter(|e| e.route.upstreams == route.upstreams)
+            .map_or(0, |e| e.next.load(Ordering::Relaxed));
+        let mut inflight = HashMap::new();
+        let all = route
+            .upstreams
+            .iter()
+            .chain(route.paths.iter().flat_map(|p| p.upstreams.iter()));
+        for upstream in all {
+            let counter = before
+                .and_then(|e| e.inflight.get(upstream).cloned())
+                .unwrap_or_default();
+            inflight.insert(upstream.clone(), counter);
+        }
+        Entry {
+            route,
+            next: AtomicUsize::new(next),
+            inflight,
+        }
+    }
+
+    /// The upstreams for a request to `path`, in the order to try them:
+    /// those of the longest matching path, else those of the domain, the
+    /// one of the client's `affinity` first when the route keeps clients,
+    /// then as its balance says.
+    pub(crate) fn order_for(&self, path: &str, affinity: Option<&str>) -> Vec<String> {
+        let rotate = |list: &[String]| -> Vec<String> {
+            if list.is_empty() {
+                return Vec::new();
+            }
+            let first = self.next.fetch_add(1, Ordering::Relaxed) % list.len();
+            (0..list.len())
+                .map(|i| list[(first + i) % list.len()].clone())
+                .collect()
+        };
+        if let Some(rule) = self
+            .route
+            .paths
+            .iter()
+            .filter(|p| under(path, &p.prefix))
+            .max_by_key(|p| p.prefix.trim_end_matches('/').len())
+        {
+            return rotate(&rule.upstreams);
+        }
+        let route = &self.route;
+        let weight = |i: usize| route.weights.get(i).copied().unwrap_or(1);
+        let mut candidates: Vec<(String, u32)> = route
+            .upstreams
+            .iter()
+            .enumerate()
+            .map(|(i, u)| (u.clone(), weight(i)))
+            .filter(|(_, w)| *w > 0)
+            .collect();
+        if candidates.is_empty() {
+            candidates = route.upstreams.iter().map(|u| (u.clone(), 1)).collect();
+        }
+        if candidates.is_empty() {
             return Vec::new();
         }
-        let first = self.next.fetch_add(1, Ordering::Relaxed) % count;
+        if route.sticky
+            && let Some(wanted) = affinity
+            && let Some(at) = candidates
+                .iter()
+                .position(|(u, _)| affinity_of(u) == wanted)
+        {
+            let kept = candidates.remove(at);
+            let mut order = vec![kept.0];
+            order.extend(candidates.into_iter().map(|(u, _)| u));
+            return order;
+        }
+        let turn = self.next.fetch_add(1, Ordering::Relaxed);
+        let count = candidates.len();
+        let first = match route.balance {
+            Balance::LeastConnections => {
+                // The fewest under way; among equals, each in turn.
+                (0..count)
+                    .map(|i| (turn + i) % count)
+                    .min_by_key(|i| self.under_way(&candidates[*i].0))
+                    .unwrap_or(0)
+            }
+            Balance::RoundRobin => {
+                let total: u64 = candidates.iter().map(|(_, w)| u64::from(*w)).sum();
+                let mut at = (turn as u64) % total.max(1);
+                candidates
+                    .iter()
+                    .position(|(_, w)| {
+                        if at < u64::from(*w) {
+                            true
+                        } else {
+                            at -= u64::from(*w);
+                            false
+                        }
+                    })
+                    .unwrap_or(0)
+            }
+        };
         (0..count)
-            .map(|i| self.route.upstreams[(first + i) % count].clone())
+            .map(|i| candidates[(first + i) % count].0.clone())
             .collect()
+    }
+
+    /// The requests under way to `upstream`.
+    pub(crate) fn under_way(&self, upstream: &str) -> usize {
+        self.inflight
+            .get(upstream)
+            .map_or(0, |c| c.load(Ordering::Relaxed))
+    }
+
+    /// Counts a request to `upstream` until the guard goes.
+    pub(crate) fn track(&self, upstream: &str) -> Option<InFlight> {
+        let counter = self.inflight.get(upstream)?;
+        counter.fetch_add(1, Ordering::Relaxed);
+        Some(InFlight(Arc::clone(counter)))
     }
 }
 
@@ -109,10 +248,24 @@ impl Routes {
         let mut checked = Vec::with_capacity(routes.len());
         for mut route in routes {
             route.domain = check_domain(&route.domain)?;
-            for upstream in &route.upstreams {
+            for upstream in route
+                .upstreams
+                .iter()
+                .chain(route.paths.iter().flat_map(|p| p.upstreams.iter()))
+            {
                 upstream.parse::<SocketAddr>().map_err(|_| {
                     HostrixError::invalid(format!("`{upstream}` is not an address and a port"))
                 })?;
+            }
+            if let Some(bad) = route
+                .paths
+                .iter()
+                .find(|p| !p.prefix.starts_with('/') || p.prefix.contains(['?', '#', ' ']))
+            {
+                return Err(HostrixError::invalid(format!(
+                    "`{}` is not a path prefix (it starts with /)",
+                    bad.prefix
+                )));
             }
             checked.push(route);
         }
@@ -125,18 +278,9 @@ impl Routes {
     }
 
     fn put(table: &mut Table, route: Route) {
-        // The turn goes on where it was when the instances are the same.
-        let next = table
-            .get(&route.domain)
-            .filter(|e| e.route.upstreams == route.upstreams)
-            .map_or(0, |e| e.next.load(Ordering::Relaxed));
-        table.insert(
-            route.domain.clone(),
-            Arc::new(Entry {
-                route,
-                next: AtomicUsize::new(next),
-            }),
-        );
+        let domain = route.domain.clone();
+        let entry = Entry::new(route, table.get(&domain).map(|e| &**e));
+        table.insert(domain, Arc::new(entry));
     }
 
     /// Removes the route of `domain`; whether there was one.

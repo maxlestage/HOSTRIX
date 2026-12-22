@@ -194,3 +194,29 @@ async fn the_history_marks_the_current_release() {
     );
     assert_eq!(history(&stores, environment.id, 1).await.unwrap().len(), 1);
 }
+
+#[test]
+fn the_routing_and_strategy_are_frozen_and_older_releases_still_read() {
+    use hostrix_contracts::model::{Balance, Strategy};
+
+    let manifest = format!(
+        "{MANIFEST}[deploy]\nstrategy = \"blue_green\"\n[routing]\nbalance = \"least_connections\"\nsticky = true\n"
+    );
+    let config = ReleaseConfig::freeze(
+        &plan(&manifest),
+        artifact(BuildId::new()),
+        origin(&"1".repeat(40)),
+        Vec::new(),
+    );
+    assert_eq!(config.strategy, Strategy::BlueGreen);
+    assert_eq!(config.routing.balance, Balance::LeastConnections);
+    assert!(config.routing.sticky);
+    // A release frozen before these existed: the defaults.
+    let mut older = config.to_value();
+    let object = older.as_object_mut().unwrap();
+    object.remove("strategy");
+    object.remove("routing");
+    let back = ReleaseConfig::parse(&older.to_string()).unwrap();
+    assert_eq!(back.strategy, Strategy::ZeroDowntime);
+    assert_eq!(back.routing, Default::default());
+}

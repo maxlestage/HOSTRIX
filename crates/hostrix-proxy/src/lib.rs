@@ -416,7 +416,15 @@ impl HttpProxy {
         }
         *request.version_mut() = http::Version::HTTP_11;
 
-        let upstreams = entry.order();
+        let path = path_and_query
+            .split_once('?')
+            .map_or(path_and_query.as_str(), |(p, _)| p);
+        let affinity = entry
+            .route
+            .sticky
+            .then(|| cookie(&cookies_of(&request), routes::AFFINITY_COOKIE))
+            .flatten();
+        let upstreams = entry.order_for(path, affinity.as_deref());
         if upstreams.is_empty() {
             return page(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -437,17 +445,36 @@ impl HttpProxy {
             *attempt.uri_mut() = uri;
             *attempt.version_mut() = parts.version;
             *attempt.headers_mut() = parts.headers.clone();
+            let under_way = entry.track(&upstream);
             match tokio::time::timeout(limits.upstream_timeout, self.client.request(attempt)).await
             {
                 Ok(Ok(response)) => {
-                    let response = match (client_upgrade, upgrade.as_ref()) {
+                    let mut response = match (client_upgrade, upgrade.as_ref()) {
                         (Some(client), Some(protocol))
                             if response.status() == StatusCode::SWITCHING_PROTOCOLS =>
                         {
                             tunnel(response, client, protocol.clone())
                         }
-                        _ => self.answer(response, gzip),
+                        // Under way until its body is sent.
+                        _ => self.answer(response, gzip).map(|body| match under_way {
+                            Some(guard) => Guarded {
+                                body,
+                                _guard: guard,
+                            }
+                            .boxed(),
+                            None => body,
+                        }),
                     };
+                    let chosen = routes::affinity_of(&upstream);
+                    if entry.route.sticky && affinity.as_deref() != Some(chosen.as_str()) {
+                        let secure = if self.https { "; Secure" } else { "" };
+                        if let Ok(value) = HeaderValue::from_str(&format!(
+                            "{}={chosen}; Path=/; HttpOnly; SameSite=Lax{secure}",
+                            routes::AFFINITY_COOKIE
+                        )) {
+                            response.headers_mut().append(header::SET_COOKIE, value);
+                        }
+                    }
                     return with_request_id(response, request_id);
                 }
                 Ok(Err(error)) => {
@@ -713,6 +740,51 @@ pub fn listen(addr: SocketAddr) -> std::io::Result<TcpListener> {
     socket.bind(&addr.into())?;
     socket.listen(1024)?;
     TcpListener::from_std(socket.into())
+}
+
+/// The `Cookie` headers of a request, together.
+fn cookies_of<B>(request: &Request<B>) -> String {
+    request
+        .headers()
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The value of the cookie `name` in `cookies`.
+fn cookie(cookies: &str, name: &str) -> Option<String> {
+    cookies.split(';').find_map(|pair| {
+        let (key, value) = pair.trim().split_once('=')?;
+        (key == name).then(|| value.trim().to_owned())
+    })
+}
+
+/// A body that keeps its request counted as under way until it ends.
+struct Guarded {
+    body: Body,
+    _guard: routes::InFlight,
+}
+
+impl hyper::body::Body for Guarded {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        std::pin::Pin::new(&mut self.get_mut().body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
 }
 
 fn with_request_id(mut response: Response<Body>, id: Option<HeaderValue>) -> Response<Body> {

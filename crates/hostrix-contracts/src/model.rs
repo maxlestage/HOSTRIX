@@ -282,6 +282,52 @@ pub struct Route {
     pub upstreams: Vec<String>,
     /// Whether HTTP is redirected to HTTPS.
     pub force_https: bool,
+    /// The share of each upstream, in the same order (`[90, 10]`); none:
+    /// equal shares. An upstream at 0 takes no traffic.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weights: Vec<u32>,
+    /// Paths that go elsewhere (`/api` to another application), the
+    /// longest prefix first; the rest goes to `upstreams`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PathRoute>,
+    /// How an upstream is chosen.
+    #[serde(default)]
+    pub balance: Balance,
+    /// Whether a client keeps the same upstream (a cookie says which).
+    #[serde(default)]
+    pub sticky: bool,
+}
+
+/// How the proxy spreads the requests of an application.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Routing {
+    /// How an instance is chosen.
+    pub balance: Balance,
+    /// Whether a client keeps its instance (a cookie says which).
+    pub sticky: bool,
+}
+
+/// A path of a domain served by other upstreams.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathRoute {
+    /// The prefix (`/api`): `/api` and `/api/…`, not `/apis`.
+    pub prefix: String,
+    /// The application serving it.
+    pub app: AppId,
+    /// Its upstreams.
+    pub upstreams: Vec<String>,
+}
+
+/// How the proxy chooses among the upstreams of a route.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Balance {
+    /// Each in turn, as their weights say.
+    #[default]
+    RoundRobin,
+    /// The one with the fewest requests under way.
+    LeastConnections,
 }
 
 /// How to tell that an instance is healthy.

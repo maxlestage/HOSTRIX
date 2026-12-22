@@ -136,6 +136,7 @@ mod tests {
             commit: "0".repeat(40),
             branch: None,
             strategy: Default::default(),
+            routing: Default::default(),
         }
     }
 

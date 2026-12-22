@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The proxy: weights per instance (0: no traffic), paths sent to other
+  instances (the longest prefix), `least_connections` beside round robin
+  (requests counted until their body is sent), and session affinity by an
+  HttpOnly cookie that never gives the address away; `[routing] balance` and
+  `sticky` in `hostrix.toml`, frozen with each release.
 - Blue-green deployments (`strategy = "blue_green"`): the new release
   prepared beside, checked, the routes of every domain switched in one change
   (`Proxy::set_routes`, atomic in the HOSTRIX proxy); the release before kept
