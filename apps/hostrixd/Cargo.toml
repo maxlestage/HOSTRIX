@@ -54,6 +54,7 @@ hostrix-snapshot = { workspace = true }
 hostrix-supervisor = { workspace = true }
 hostrix-templates = { workspace = true }
 hostrix-tasks = { workspace = true }
+hostrix-traces = { workspace = true }
 
 clap = { workspace = true }
 listenfd = { workspace = true }

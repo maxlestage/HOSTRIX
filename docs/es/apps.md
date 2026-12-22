@@ -250,6 +250,11 @@ los pesos.
   (`[network] between_apps = "restricted"`), solo las aplicaciones que puede
   alcanzar (`PUT /v1/apps/:id/network/reaches/:other`), y ella misma.
 
+- Con cada petición, de parte del proxy: `X-Forwarded-For`,
+  `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Request-Id`, y `traceparent`, el
+  lugar de la petición en su traza (vea
+  [Seguir una petición](#seguir-una-petición-las-trazas)).
+
 ## Entornos
 
 Cada aplicación tiene `production`, y tantos otros entornos como se quiera
@@ -509,6 +514,59 @@ Las medidas dicen lo que una instancia tomó cuando se la midió (cada 15
 segundos): un pico más corto puede pasar inadvertido, y un periodo sin su día
 más cargado no dice nada de ese día. Mire un periodo que contenga uno
 (`days`, hasta 90) antes de bajar.
+
+### Seguir una petición: las trazas
+
+Cada petición que el proxy transmite está en una **traza**, como lo dice
+[W3C Trace Context](https://www.w3.org/TR/trace-context/): un identificador
+para todo lo que la petición provoca, a través de todos los servicios que
+atraviesa.
+
+- Una petición que llega con una cabecera `traceparent` sigue en su traza;
+  una que llega sin ella empieza una aquí.
+- La aplicación recibe `traceparent: 00-<id de traza>-<id de span>-<banderas>`,
+  donde el span es el del proxy. Una biblioteca de trazas (OpenTelemetry y
+  las demás) lo lee sola: lo que la aplicación llama a su vez está en la
+  misma traza. `tracestate` se transmite tal como llegó.
+- La respuesta dice su traza en `traceresponse`, junto a `X-Request-Id`: las
+  dos cosas que dar al preguntar «¿qué le pasó a mi petición?».
+
+Lo que el proxy hizo de cada petición registrada es un **span**: método,
+host, ruta (sin lo que sigue a `?`), estado, tiempo hasta que empezó la
+respuesta, instancia que respondió. Los más recientes se guardan en memoria
+(`[tracing] keep`, 10000 por defecto, para todo el servidor):
+
+- `GET /v1/apps/:id/traces` responde los más recientes de una aplicación, el
+  más reciente primero; `?failed=true` solo los que recibieron un 5xx o
+  ninguna respuesta, `?min_ms=500` los lentos, `?path=/cart` los de una ruta;
+- `GET /v1/apps/:id/traces/<id de traza>` responde una traza: sus peticiones
+  a la aplicación, y **las líneas de sus registros que la nombran**.
+
+Una línea de los registros se encuentra cuando contiene el identificador de
+traza (el segundo campo de `traceparent`) o el `X-Request-Id` de la petición:
+HOSTRIX no adivina qué línea pertenece a qué petición, la aplicación lo dice
+escribiendo uno de los dos. La mayoría de las bibliotecas de registros lo
+hacen en cuanto hay una biblioteca de trazas; a mano, es un campo que añadir
+a cada línea.
+
+**Hacia un colector OpenTelemetry.** Con `[tracing] otlp_endpoint`
+(`http://127.0.0.1:4318`), los spans también se envían, cada pocos segundos,
+en el protocolo OpenTelemetry (OTLP sobre HTTP, en JSON, a `/v1/traces`),
+como spans de servidor del servicio `hostrix-proxy` con los atributos HTTP
+habituales y `hostrix.app`. Apunte la biblioteca de trazas de la aplicación
+al mismo colector, y cada traza muestra el proxy y la aplicación juntos. Un
+colector que no responde no hace perder nada al principio: los spans esperan
+en memoria, y los que salen de ella antes de que vuelva se cuentan y se dicen
+en el diario.
+
+A saber: `[tracing] sample_percent` es la parte de las trazas empezadas aquí
+que se registran (100 por defecto); una petición que llega con una traza dice
+ella misma si se registra, así que en un servidor cuyos visitantes no deben
+decidir, ponga `continue_incoming = false`. Los spans en memoria no
+sobreviven a un reinicio; el tiempo de un span se detiene cuando empieza la
+respuesta, no cuando se envía su cuerpo; las peticiones entre aplicaciones
+por la red interna no pasan por el proxy y no tienen span suyo. Al colector
+se llega sin credenciales: ejecute uno junto a HOSTRIX y deje que reenvíe.
 
 ## Volúmenes
 

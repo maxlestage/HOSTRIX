@@ -134,6 +134,19 @@ Used by hostrix-agent. See [Operations](operations.md#updates).
 | --- | --- | --- |
 | `keep_days` | `90` | Days the hours of use of each application are kept in the database (1 to 730); see [Applications](apps.md#what-an-application-used-over-the-days) |
 
+## `[tracing]`
+
+How the requests are followed through the proxy; see
+[Applications](apps.md#following-a-request-traces). Read when HOSTRIX starts.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sample_percent` | `100` | Of a hundred traces the proxy starts, how many are recorded (0 to 100) |
+| `continue_incoming` | `true` | A request that comes with a `traceparent` stays in its trace, recorded or not as it says; `false`: every request starts its own |
+| `keep` | `10000` | The spans kept in memory, the newest (100 to 1000000) |
+| `otlp_endpoint` | `""` | An OpenTelemetry collector the spans are sent to (OTLP over HTTP, `http://127.0.0.1:4318`); empty: not sent |
+| `export_every_secs` | `5` | Seconds between two sends (1 to 300) |
+
 ## `[backups]`
 
 See [Operations](operations.md#backups).

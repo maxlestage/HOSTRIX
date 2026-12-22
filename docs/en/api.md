@@ -142,6 +142,8 @@ exists or not.
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/traces` | view_logs |
+| `GET /v1/apps/:id/traces/:trace` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
 | `GET /v1/apps/:id/traffic` | view_metrics |
 | `GET /v1/apps/:id/usage` | view_metrics |

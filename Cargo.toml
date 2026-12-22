@@ -70,6 +70,7 @@ hostrix-supervisor = { path = "crates/hostrix-supervisor" }
 hostrix-templates = { path = "crates/hostrix-templates" }
 hostrix-tasks = { path = "crates/hostrix-tasks" }
 hostrix-testkit = { path = "crates/hostrix-testkit" }
+hostrix-traces = { path = "crates/hostrix-traces" }
 hostrix-webhooks = { path = "crates/hostrix-webhooks" }
 
 # Serialization

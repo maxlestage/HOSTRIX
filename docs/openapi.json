@@ -3365,6 +3365,79 @@
         ],
         "type": "object"
       },
+      "Span": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "parent_span_id": {
+            "description": "The span of who sent the request, when it came with a trace.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Without what follows `?`.",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Its `X-Request-Id`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "span_id": {
+            "description": "The span of the proxy: what the application received as its parent.",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "took_ms": {
+            "description": "Until the answer started.",
+            "type": "number"
+          },
+          "trace_id": {
+            "description": "The trace: 32 hexadecimal digits.",
+            "type": "string"
+          },
+          "unanswered": {
+            "description": "No instance answered: the proxy made the answer.",
+            "type": "boolean"
+          },
+          "upstream": {
+            "description": "The instance that answered.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "trace_id",
+          "span_id",
+          "parent_span_id",
+          "method",
+          "host",
+          "path",
+          "status",
+          "unanswered",
+          "started_at",
+          "took_ms",
+          "upstream",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "Status": {
         "properties": {
           "at": {
@@ -3589,6 +3662,33 @@
         "required": [
           "secret",
           "uri"
+        ],
+        "type": "object"
+      },
+      "Trace": {
+        "properties": {
+          "logs": {
+            "description": "The lines that name the trace or one of its requests, in order.",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            },
+            "type": "array"
+          },
+          "spans": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Span"
+            },
+            "type": "array"
+          },
+          "trace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace_id",
+          "spans",
+          "logs"
         ],
         "type": "object"
       },
@@ -10855,6 +10955,284 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/traces": {
+      "get": {
+        "description": "Every request the proxy forwards is in a trace (W3C Trace Context): the application receives it in `traceparent`, the answer says it in `traceresponse`. The span of each request recorded (`[tracing] sample_percent`) is kept in memory, the newest `[tracing] keep` for the whole server; a restart starts again from nothing. The newest first, 50 by default (500 at most).",
+        "operationId": "recentTraces",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many, the newest first: 1 to 500 (50 by default)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Those that took this long or more, in milliseconds",
+            "in": "query",
+            "name": "min_ms",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only those answered 5xx, or not answered",
+            "in": "query",
+            "name": "failed",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Those whose path starts with this",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Span"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The requests recorded"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no traces"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The newest requests recorded for an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_logs",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/traces/{trace}": {
+      "get": {
+        "description": "The requests of the trace to this application still kept, the oldest first, and the lines of its logs (200 at most) that hold the trace id or the `X-Request-Id` of one of its first requests: what the application writes is found when it writes one of them. Not found when nothing is kept of it.",
+        "operationId": "trace",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The trace id: 32 hexadecimal digits",
+            "in": "path",
+            "name": "trace",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trace"
+                }
+              }
+            },
+            "description": "The trace"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no traces"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "One trace: its requests and the lines of the logs that name it",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_logs",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]

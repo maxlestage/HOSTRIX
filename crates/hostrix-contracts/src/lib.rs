@@ -14,3 +14,4 @@ pub mod model;
 pub mod node;
 pub mod ports;
 pub mod prelude;
+pub mod trace;

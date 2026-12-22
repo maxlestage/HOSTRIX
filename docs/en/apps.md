@@ -243,6 +243,10 @@ gets nothing) and paths sent elsewhere (the longest prefix wins, `/api` covers
   only the applications it was given to reach
   (`PUT /v1/apps/:id/network/reaches/:other`), and itself.
 
+- With each request, from the proxy: `X-Forwarded-For`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host`, `X-Request-Id`, and `traceparent`, the place of the
+  request in its trace (see [Following a request](#following-a-request-traces)).
+
 ## Environments
 
 Each application has `production`, and as many other environments as wanted
@@ -496,6 +500,58 @@ The measures say what an instance took while it was measured (every 15
 seconds): a peak shorter than that can be missed, and a period without its
 busiest day says nothing of that day. Look over a period that holds one
 (`days`, up to 90) before lowering.
+
+### Following a request: traces
+
+Every request the proxy forwards is in a **trace**, as the
+[W3C Trace Context](https://www.w3.org/TR/trace-context/) says it: one
+identifier for everything the request causes, through every service it
+crosses.
+
+- A request that comes with a `traceparent` header stays in its trace; one
+  that comes without starts a trace here.
+- The application receives `traceparent: 00-<trace id>-<span id>-<flags>`,
+  where the span is the proxy's. A tracing library (OpenTelemetry and the
+  others) reads it by itself: what the application calls in turn is in the
+  same trace. `tracestate` is passed on as it came.
+- The answer says its trace in `traceresponse`, next to `X-Request-Id`: the
+  two things to give when asking "what happened to my request?".
+
+What the proxy did of each request recorded is a **span**: method, host,
+path (without what follows `?`), status, time until the answer started, the
+instance that answered. The newest are kept in memory (`[tracing] keep`,
+10000 by default, for the whole server):
+
+- `GET /v1/apps/:id/traces` answers the newest of an application, the newest
+  first; `?failed=true` only those answered 5xx or not answered,
+  `?min_ms=500` the slow ones, `?path=/cart` those of a path;
+- `GET /v1/apps/:id/traces/<trace id>` answers one trace: its requests to
+  the application, and **the lines of its logs that name it**.
+
+A line of the logs is found when it holds the trace id (the second field of
+`traceparent`) or the `X-Request-Id` of the request: HOSTRIX does not guess
+which line belongs to which request, the application says it by writing one
+of the two. Most logging libraries do it once a tracing library is set up;
+by hand, it is one field to add to each line.
+
+**To an OpenTelemetry collector.** With `[tracing] otlp_endpoint`
+(`http://127.0.0.1:4318`), the spans are also sent, every few seconds, in the
+OpenTelemetry protocol (OTLP over HTTP, in JSON, to `/v1/traces`), as server
+spans of the service `hostrix-proxy` with the usual HTTP attributes and
+`hostrix.app`. Point the tracing library of the application at the same
+collector, and each trace shows the proxy and the application together. A
+collector that does not answer loses nothing at first: the spans wait in
+memory, and those that leave it before the collector is back are counted and
+said in the journal.
+
+What to know: `[tracing] sample_percent` is the share of the traces started
+here that are recorded (100 by default); a request that comes with a trace
+says itself whether it is recorded, so on a server whose visitors should not
+decide, set `continue_incoming = false`. The spans in memory do not survive a
+restart; the time of a span stops when the answer starts, not when its body
+is sent; requests between applications over the internal network do not go
+through the proxy and have no span of it. The collector is reached without
+credentials: run one next to HOSTRIX and let it forward.
 
 ## Volumes
 

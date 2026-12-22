@@ -156,6 +156,24 @@ volume_quota_mib = 10240
 # network, requests): what GET /v1/apps/:id/usage answers. 1 to 730.
 keep_days = 90
 
+[tracing]
+# Every request the proxy forwards is in a trace (W3C Trace Context): the
+# application receives a `traceparent` header and the answer says the trace
+# in `traceresponse`. Of a hundred traces that start here, how many are
+# recorded (0 to 100).
+sample_percent = 100
+# A request that comes with a `traceparent` stays in its trace, recorded or
+# not as it says. false: every request starts a trace of its own.
+continue_incoming = true
+# The spans kept in memory, the newest (100 to 1000000): what
+# GET /v1/apps/:id/traces answers.
+keep = 10000
+# An OpenTelemetry collector to send the spans to (OTLP over HTTP, JSON);
+# empty: they are not sent.
+otlp_endpoint = ""
+# Seconds between two sends (1 to 300).
+export_every_secs = 5
+
 [backups]
 # A snapshot of the database and of every volume, encrypted with the key in
 # data_dir/secrets/backup.key (keep a copy of it elsewhere), sent to each

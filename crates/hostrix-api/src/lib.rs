@@ -89,6 +89,7 @@ pub mod repairs;
 pub mod secrets;
 pub mod status;
 pub mod templates;
+pub mod traces;
 pub mod users;
 pub mod versions;
 pub mod volumes;
@@ -495,6 +496,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/traces",
+        Access::Needs(Permission::ViewLogs),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/traces/:trace",
+        Access::Needs(Permission::ViewLogs),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/logs",
         Access::Needs(Permission::ViewLogs),
     ),
@@ -755,6 +766,8 @@ pub struct ApiState {
     pub canaries: hostrix_release::canary::Canaries,
     /// What the server and its applications use.
     pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
+    /// The requests the proxy recorded.
+    pub traces: Option<hostrix_traces::Traces>,
     /// The state of the whole server.
     pub monitor: Option<std::sync::Arc<hostrix_monitor::Monitor>>,
     /// The copy of the audit log kept apart from the database.
@@ -791,6 +804,7 @@ impl ApiState {
             nodes: None,
             logs: None,
             metrics: None,
+            traces: None,
             canaries: Default::default(),
             monitor: None,
             audit_copy: None,
@@ -1143,6 +1157,7 @@ pub fn app(state: ApiState) -> App {
     logs::routes(&mut app);
     metrics::routes(&mut app);
     advice::routes(&mut app);
+    traces::routes(&mut app);
     incidents::routes(&mut app);
     repairs::routes(&mut app);
     status::routes(&mut app);

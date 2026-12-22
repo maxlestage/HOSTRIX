@@ -902,6 +902,40 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Span",
+        object(
+            &[
+                "trace_id", "span_id", "parent_span_id", "method", "host", "path", "status", "unanswered",
+                "started_at", "took_ms", "upstream", "request_id",
+            ],
+            json!({
+                "trace_id": { "type": "string", "description": "The trace: 32 hexadecimal digits." },
+                "span_id": { "type": "string", "description": "The span of the proxy: what the application received as its parent." },
+                "parent_span_id": { "type": ["string", "null"], "description": "The span of who sent the request, when it came with a trace." },
+                "method": { "type": "string" },
+                "host": { "type": "string" },
+                "path": { "type": "string", "description": "Without what follows `?`." },
+                "status": { "type": "integer" },
+                "unanswered": { "type": "boolean", "description": "No instance answered: the proxy made the answer." },
+                "started_at": { "type": "string", "format": "date-time" },
+                "took_ms": { "type": "number", "description": "Until the answer started." },
+                "upstream": { "type": ["string", "null"], "description": "The instance that answered." },
+                "request_id": { "type": ["string", "null"], "description": "Its `X-Request-Id`." }
+            }),
+        ),
+    )
+    .schema(
+        "Trace",
+        object(
+            &["trace_id", "spans", "logs"],
+            json!({
+                "trace_id": { "type": "string" },
+                "spans": { "type": "array", "items": schema("Span"), "description": "The oldest first." },
+                "logs": { "type": "array", "items": schema("LogLine"), "description": "The lines that name the trace or one of its requests, in order." }
+            }),
+        ),
+    )
+    .schema(
         "LogLine",
         object(
             &["seq", "at", "instance", "line"],
@@ -2480,6 +2514,45 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
             )),
         )),
+        ("GET", "/v1/apps/:id/traces") => missing(invalid(ok(
+            app_id(
+                op.summary("The newest requests recorded for an application")
+                    .description(
+                        "Every request the proxy forwards is in a trace (W3C Trace Context): the \
+                         application receives it in `traceparent`, the answer says it in \
+                         `traceresponse`. The span of each request recorded (`[tracing] \
+                         sample_percent`) is kept in memory, the newest `[tracing] keep` for the \
+                         whole server; a restart starts again from nothing. The newest first, 50 by \
+                         default (500 at most).",
+                    )
+                    .tag("apps")
+                    .operation_id("recentTraces")
+                    .query("limit", "How many, the newest first: 1 to 500 (50 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 500 }))
+                    .query("min_ms", "Those that took this long or more, in milliseconds", json!({ "type": "integer", "minimum": 0 }))
+                    .query("failed", "Only those answered 5xx, or not answered", json!({ "type": "boolean" }))
+                    .query("path", "Those whose path starts with this", json!({ "type": "string" }))
+                    .response_json(503, "The server keeps no traces", schema("Problem")),
+            ),
+            "The requests recorded",
+            list_of("Span"),
+        ))),
+        ("GET", "/v1/apps/:id/traces/:trace") => missing(invalid(ok(
+            app_id(
+                op.summary("One trace: its requests and the lines of the logs that name it")
+                    .description(
+                        "The requests of the trace to this application still kept, the oldest first, \
+                         and the lines of its logs (200 at most) that hold the trace id or the \
+                         `X-Request-Id` of one of its first requests: what the application writes is \
+                         found when it writes one of them. Not found when nothing is kept of it.",
+                    )
+                    .tag("apps")
+                    .operation_id("trace")
+                    .path_param("trace", "The trace id: 32 hexadecimal digits", json!({ "type": "string", "pattern": "^[0-9a-fA-F]{32}$" }))
+                    .response_json(503, "The server keeps no traces", schema("Problem")),
+            ),
+            "The trace",
+            schema("Trace"),
+        ))),
         ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
             app_id(
                 op.summary("Searches the logs of an application")
