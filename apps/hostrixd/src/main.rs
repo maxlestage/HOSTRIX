@@ -457,6 +457,7 @@ fn deployer(
             base: config.domains.base.clone(),
         },
         safeguard: None,
+        canaries: Default::default(),
         blue_green: hostrix_deploy::bluegreen::BlueGreen::new(std::time::Duration::from_secs(
             u64::from(config.deployments.blue_green_keep_mins) * 60,
         )),
@@ -1523,6 +1524,7 @@ async fn run(
         None => tracing::warn!("the system cannot be read: no metrics"),
     }
     api_state.metrics = metrics.clone();
+    api_state.canaries = deployer.canaries.clone();
     // Automatic scaling, as the policies say, on what the metrics measure.
     if let Some(metrics) = &metrics
         && config.autoscaling.enabled

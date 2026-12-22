@@ -1151,3 +1151,27 @@ async fn paths_reach_other_instances_through_the_proxy() {
     let (_, headers, _) = get(running.addr, "shop.example.com", "/apis").await;
     assert_eq!(headers["x-instance"], "site");
 }
+
+#[test]
+fn a_heavy_instance_does_not_take_long_runs_of_requests() {
+    let routes = Routes::default();
+    let mut weighted = route(
+        "shop.example.com",
+        &[
+            "127.0.0.1:41001".parse().unwrap(),
+            "127.0.0.1:41002".parse().unwrap(),
+            "127.0.0.1:41003".parse().unwrap(),
+        ],
+    );
+    weighted.weights = vec![45, 45, 10];
+    routes.set(weighted).unwrap();
+    let entry = routes.find("shop.example.com").unwrap();
+    let (mut run, mut longest, mut last) = (0, 0, String::new());
+    for _ in 0..1000 {
+        let first = entry.order_for("/", None).remove(0);
+        run = if first == last { run + 1 } else { 1 };
+        longest = longest.max(run);
+        last = first;
+    }
+    assert!(longest <= 3, "{longest} in a row");
+}

@@ -46,6 +46,16 @@ pub fn affinity_of(upstream: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// A step prime with `total`, near its golden section.
+fn stride(total: u64) -> u64 {
+    fn gcd(a: u64, b: u64) -> u64 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    (total * 618 / 1000..total)
+        .find(|step| *step > 0 && gcd(*step, total) == 1)
+        .unwrap_or(1)
+}
+
 /// A request under way to an upstream, until dropped.
 pub(crate) struct InFlight(Arc<AtomicUsize>);
 
@@ -149,7 +159,11 @@ impl Entry {
             }
             Balance::RoundRobin => {
                 let total: u64 = candidates.iter().map(|(_, w)| u64::from(*w)).sum();
-                let mut at = (turn as u64) % total.max(1);
+                // Not `turn` itself: an instance of weight 90 would get 90
+                // requests in a row. A stride prime with the total visits
+                // every place once a cycle, far from the one before.
+                let total = total.max(1);
+                let mut at = (turn as u64 % total) * stride(total) % total;
                 candidates
                     .iter()
                     .position(|(_, w)| {

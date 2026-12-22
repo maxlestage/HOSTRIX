@@ -45,6 +45,7 @@ async-trait = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-git = { workspace = true, features = ["testing"] }
 hostrix-logs = { workspace = true }
+hostrix-proxy = { workspace = true }
 hostrix-webhooks = { workspace = true }
 paquets = { workspace = true }
 tempfile = { workspace = true }

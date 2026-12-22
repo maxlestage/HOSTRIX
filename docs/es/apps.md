@@ -138,7 +138,40 @@ el manifiesto), para cada despliegue, vuelta atrás y escalado:
   sigue funcionando, lista, durante `[deployments] blue_green_keep_mins` (30):
   una vuelta atrás en ese tiempo devuelve las rutas, sin arrancar nada. Tras un
   reinicio del servidor, no se conserva nada listo;
-- `canary` la rechaza esta versión.
+- `canary`, para los despliegues de producción: la nueva versión recibe una parte
+  del tráfico, observada, y luego más (ver más abajo). Los demás entornos se
+  despliegan como `zero_downtime`, igual que una vuelta atrás y un escalado, que
+  no deben esperar.
+
+## Despliegues canario
+
+```toml
+[deploy]
+strategy = "canary"
+
+[canary]                  # los valores por defecto
+initial_percent = 10      # la primera parte del tráfico
+steps = [25, 50]          # las siguientes, y luego 100
+observe_secs = 300        # cuánto se observa cada una
+max_error_percent = 2     # vuelta atrás por encima: 5xx, o sin respuesta
+max_p95_ms = 2000         # vuelta atrás si una de cada veinte es más lenta
+min_requests = 50         # menos en una parte: no se juzga
+```
+
+El proxy cuenta lo que responden las nuevas instancias. En cuanto una parte tiene
+`min_requests` peticiones, demasiados fallos o respuestas demasiado lentas
+devuelven todo el tráfico a la versión anterior, que nunca se detuvo, sin esperar
+al final del paso; también si una instancia se detiene. **Un paso que recibe menos
+peticiones no se juzga y sigue adelante**: con poco tráfico, observe más tiempo o
+baje `min_requests`. La latencia se mide hasta las cabeceras de la respuesta, y
+`max_p95_ms` es uno de los límites con los que cuenta el proxy (5, 10, 25, 50,
+100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10000).
+
+`GET /v1/apps/:id/canary` dice por dónde va; `POST` con
+`{"decision": "promote"}` le da todo el tráfico de inmediato, `"back"` lo
+devuelve, como hace una vuelta atrás mientras tanto. Los despliegues siguientes
+de la aplicación esperan al final; los de las demás no. Sin dominio, o si nada
+funcionaba antes, no hay tráfico que repartir: la versión lo recibe entero.
 
 ## Cómo reparte el proxy las peticiones
 

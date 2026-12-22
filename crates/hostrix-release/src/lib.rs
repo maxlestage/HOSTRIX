@@ -86,6 +86,9 @@ pub struct ReleaseConfig {
     /// How the proxy spreads its requests.
     #[serde(default)]
     pub routing: hostrix_contracts::model::Routing,
+    /// How it takes the traffic, when it is a canary.
+    #[serde(default)]
+    pub canary: hostrix_contracts::model::CanaryPolicy,
 }
 
 /// One difference between two releases.
@@ -125,6 +128,7 @@ impl ReleaseConfig {
             branch: origin.branch,
             strategy: plan.strategy,
             routing: plan.routing,
+            canary: plan.canary.clone(),
         }
     }
 
@@ -289,6 +293,7 @@ pub async fn history(
         .collect())
 }
 
+pub mod canary;
 pub mod switch;
 
 #[cfg(test)]

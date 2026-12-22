@@ -21,6 +21,15 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Canary deployments of production (`strategy = "canary"`, `[canary]`): a share
+  of the traffic, watched, then more; back as soon as too many requests fail or
+  are too slow; `GET`/`POST /v1/apps/:id/canary` to follow it and decide; the
+  proxy counts requests, errors and latency per instance.
+- Applications no longer wait for each other: pushes, scales, rollbacks and
+  switches of mode are done in order for each application, side by side
+  between them.
+- Weighted routing spreads its requests instead of sending long runs to the
+  same instance.
 - The proxy: weights per instance (0: no traffic), paths sent to other
   instances (the longest prefix), `least_connections` beside round robin
   (requests counted until their body is sent), and session affinity by an
@@ -33,7 +42,7 @@ repository variable `PUBLISH_RELEASES` is `true`
 - One deployment strategy per application (`[deploy] strategy`, or
   `PUT /v1/apps/:id/strategy`): `zero_downtime` (the default, as before) or
   `standard` (the old instances stop first; the release before started again
-  if the new one fails); `blue_green` and `canary` refused for now.
+  if the new one fails), `blue_green` or `canary`.
 - A deleted application takes its scale bounds and autoscaling policy along.
 - Automatic scaling (`PUT /v1/apps/:id/autoscaling`): CPU thresholds per
   instance, sustained for a time before acting, a cooldown after each change,

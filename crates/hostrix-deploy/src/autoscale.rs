@@ -233,6 +233,11 @@ impl Autoscaler {
             let Ok(place) = stores.environments().get(policy.environment).await else {
                 continue;
             };
+            // Two releases share its traffic: neither load says how many
+            // instances it needs, and the scale would wait for the canary.
+            if self.deployer.canaries.status(place.id).is_some() {
+                continue;
+            }
             let Some(current) = place.current_release else {
                 continue;
             };

@@ -75,6 +75,7 @@ use serde::{Deserialize, Serialize};
 pub mod autoscale;
 pub mod bluegreen;
 pub mod cache;
+pub mod canary;
 pub mod environments;
 pub mod mode;
 pub mod node;
@@ -179,6 +180,38 @@ pub struct Deployer {
     pub safeguard: Option<Arc<dyn Safeguard>>,
     /// The releases kept ready by the blue-green strategy.
     pub blue_green: bluegreen::BlueGreen,
+    /// The canary releases under way.
+    pub canaries: hostrix_release::canary::Canaries,
+}
+
+/// What is asked of each application, one at a time and in order; the
+/// applications do not wait for each other.
+#[derive(Default)]
+struct Queues(HashMap<AppId, tokio::task::JoinHandle<()>>);
+
+impl Queues {
+    fn push(&mut self, app: AppId, job: impl Future<Output = ()> + Send + 'static) {
+        self.0.retain(|_, last| !last.is_finished());
+        let before = self.0.remove(&app);
+        let last = tokio::spawn(async move {
+            if let Some(before) = before {
+                // One that panicked does not stop those after it.
+                let _ = before.await;
+            }
+            job.await;
+        });
+        self.0.insert(app, last);
+    }
+}
+
+/// What is put in service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placed {
+    /// A release just built: as its strategy says.
+    New,
+    /// A release that ran before, or the same with another scale: at once,
+    /// never as a canary.
+    Known,
 }
 
 /// Backs the server up, before something that could lose data.
@@ -549,9 +582,6 @@ impl Deployer {
         environments::apply(&mut plan, &place.name, &settings)?;
         if let Some(chosen) = self.stores.apps().strategy(app).await? {
             plan.strategy = chosen;
-        }
-        if let Some(why) = plan.strategy.unavailable() {
-            return Err(HostrixError::invalid(why));
         }
         let bounds = self.stores.environments().bounds(environment).await?;
         let within = environments::within_bounds(plan.instances, &bounds);
@@ -968,7 +998,7 @@ impl Deployer {
         t.done();
 
         let started = self
-            .put_in_service(t, environment, &release, &frozen)
+            .put_in_service(t, environment, &release, &frozen, Placed::New)
             .await?;
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
 
@@ -1209,6 +1239,7 @@ impl Deployer {
         environment: EnvironmentId,
         release: &hostrix_database::models::Release,
         frozen: &ReleaseConfig,
+        kind: Placed,
     ) -> HostrixResult<Vec<(InstanceId, u16)>> {
         let app = t.app;
         // The values of now: a secret changed since the release was frozen
@@ -1343,6 +1374,18 @@ impl Deployer {
             .iter()
             .map(|(_, port)| format!("127.0.0.1:{port}"))
             .collect();
+        // A canary: a share of the traffic first, judged, then the rest here.
+        if strategy == hostrix_contracts::model::Strategy::Canary
+            && kind == Placed::New
+            && !domains.is_empty()
+            && let Some(proxy) = &self.proxy
+            && let Err(error) = self
+                .canary_first(proxy.as_ref(), app, environment, release, frozen, &started)
+                .await
+        {
+            abandon(started).await;
+            return Err(error);
+        }
         match (&self.proxy, domains.is_empty()) {
             (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
@@ -1462,6 +1505,41 @@ impl Deployer {
         t.done();
 
         Ok(started)
+    }
+
+    /// Takes the instances `started` through the shares of a canary, in
+    /// production, when something serves already.
+    async fn canary_first(
+        &self,
+        proxy: &dyn Proxy,
+        app: AppId,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        frozen: &ReleaseConfig,
+        started: &[(InstanceId, u16)],
+    ) -> HostrixResult<()> {
+        if self.stores.environments().get(environment).await?.name != "production" {
+            return Ok(());
+        }
+        let new: Vec<InstanceId> = started.iter().map(|(id, _)| *id).collect();
+        let old: Vec<String> = self
+            .alive_in(app, environment, &new)
+            .await?
+            .iter()
+            .map(|i| format!("127.0.0.1:{}", i.port))
+            .collect();
+        if old.is_empty() {
+            return Ok(());
+        }
+        let canary = canary::Canary {
+            app,
+            environment,
+            version: release.version,
+            frozen,
+            old,
+            new: started.to_vec(),
+        };
+        self.canary(proxy, &canary).await
     }
 
     /// Scales the environment `environment` of `app` by hand: as many
@@ -1668,6 +1746,10 @@ impl Deployer {
         }
         let mut routed = 0;
         for environment in self.stores.environments().of_app(app).await? {
+            // Its canary sets the routes, and follows the domains itself.
+            if self.canaries.status(environment.id).is_some() {
+                continue;
+            }
             let own: Vec<(String, bool)> = domains
                 .iter()
                 .filter(|d| d.environment == environment.id)
@@ -2089,7 +2171,9 @@ impl Deployer {
         ));
 
         // 12 to 17.
-        let started = self.put_in_service(t, environment, release, frozen).await?;
+        let started = self
+            .put_in_service(t, environment, release, frozen, Placed::Known)
+            .await?;
 
         // 18. Clean up: nothing was made.
         t.begin().await?;
@@ -2187,8 +2271,9 @@ impl Deployer {
         self.redeploy_after_switch(app, previous).await
     }
 
-    /// Deploys every push the webhook marks as to deploy, and every switch
-    /// of mode, one at a time.
+    /// Deploys every push the webhook marks as to deploy, and does what
+    /// people ask (a switch of mode, a scale, a rollback…): for each
+    /// application one at a time, in order.
     pub fn follow(self, bus: &Arc<EventBus>) -> tokio::task::JoinHandle<()> {
         let mut subscription = bus.subscribe(
             Filter::all()
@@ -2204,6 +2289,7 @@ impl Deployer {
                 .kind("pull_request_changed"),
         );
         tokio::spawn(async move {
+            let mut queues = Queues::default();
             while let Some(event) = subscription.next().await {
                 if let (Some(app), EventKind::AppDeleted) = (event.app, &event.kind) {
                     if let Some(network) = &self.network
@@ -2216,13 +2302,21 @@ impl Deployer {
                 if let (Some(app), EventKind::EnvironmentDeleted { environment, name }) =
                     (event.app, &event.kind)
                 {
-                    match self.retire_environment(app, *environment).await {
-                        Ok(stopped) => tracing::info!(%app, %name, stopped, "environment deleted"),
-                        Err(error) => tracing::warn!(%app, %name, %error, "its instances run on"),
-                    }
-                    if let Err(error) = self.reroute(app).await {
-                        tracing::warn!(%app, %error, "the routes did not follow the environments");
-                    }
+                    let deployer = self.clone();
+                    let (environment, name) = (*environment, name.clone());
+                    queues.push(app, async move {
+                        match deployer.retire_environment(app, environment).await {
+                            Ok(stopped) => {
+                                tracing::info!(%app, %name, stopped, "environment deleted");
+                            }
+                            Err(error) => {
+                                tracing::warn!(%app, %name, %error, "its instances run on");
+                            }
+                        }
+                        if let Err(error) = deployer.reroute(app).await {
+                            tracing::warn!(%app, %error, "the routes did not follow the environments");
+                        }
+                    });
                     continue;
                 }
                 if let (
@@ -2255,9 +2349,11 @@ impl Deployer {
                             });
                         }
                         previews::PullRequestOutcome::Close => {
-                            if let Err(error) = self.close_preview(app, number).await {
-                                tracing::warn!(%app, number, %error, "the preview stays");
-                            }
+                            queues.push(app, async move {
+                                if let Err(error) = deployer.close_preview(app, number).await {
+                                    tracing::warn!(%app, number, %error, "the preview stays");
+                                }
+                            });
                         }
                         previews::PullRequestOutcome::Ignore => {
                             if *from_fork {
@@ -2320,32 +2416,58 @@ impl Deployer {
                         memory_mib: *memory_mib,
                         cpu_millis: *cpu_millis,
                     };
-                    let scaled = match self.stores.environments().named(app, environment).await {
-                        Ok(place) => self.scale(app, place.id, scale).await,
-                        Err(error) => Err(error),
-                    };
-                    match scaled {
-                        Ok(_) => tracing::info!(%app, %environment, "scaled"),
-                        Err(error) => {
-                            tracing::warn!(%app, %environment, %error, "the scale failed")
+                    let deployer = self.clone();
+                    let environment = environment.clone();
+                    queues.push(app, async move {
+                        let scaled = match deployer
+                            .stores
+                            .environments()
+                            .named(app, &environment)
+                            .await
+                        {
+                            Ok(place) => deployer.scale(app, place.id, scale).await,
+                            Err(error) => Err(error),
+                        };
+                        match scaled {
+                            Ok(_) => tracing::info!(%app, %environment, "scaled"),
+                            Err(error) => {
+                                tracing::warn!(%app, %environment, %error, "the scale failed");
+                            }
                         }
-                    }
+                    });
                     continue;
                 }
                 if let (Some(app), EventKind::RollbackRequested { to_version }) =
                     (event.app, &event.kind)
                 {
-                    if let Err(error) = self.rollback(app, *to_version).await {
-                        tracing::warn!(%app, %error, "the rollback failed");
+                    // During a canary, going back is sending it back: the
+                    // release before still serves.
+                    let sent_back = match self.stores.environments().production(app).await {
+                        Ok(production) => self.canaries.decide(production.id, false),
+                        Err(_) => false,
+                    };
+                    if sent_back && to_version.is_none() {
+                        continue;
                     }
+                    let deployer = self.clone();
+                    let to_version = *to_version;
+                    queues.push(app, async move {
+                        if let Err(error) = deployer.rollback(app, to_version).await {
+                            tracing::warn!(%app, %error, "the rollback failed");
+                        }
+                    });
                     continue;
                 }
                 if let (Some(app), EventKind::ModeSwitchRequested { previous, .. }) =
                     (event.app, &event.kind)
                 {
-                    if let Err(error) = self.redeploy_after_switch(app, *previous).await {
-                        tracing::warn!(%app, %error, "the switch of mode failed");
-                    }
+                    let deployer = self.clone();
+                    let previous = *previous;
+                    queues.push(app, async move {
+                        if let Err(error) = deployer.redeploy_after_switch(app, previous).await {
+                            tracing::warn!(%app, %error, "the switch of mode failed");
+                        }
+                    });
                     continue;
                 }
                 let (
@@ -2381,8 +2503,14 @@ impl Deployer {
                         }
                     }
                 }
-                if *deploy && let Err(error) = self.deploy(app, commit, Trigger::Push).await {
-                    tracing::warn!(%app, %error, "the deployment failed");
+                if *deploy {
+                    let deployer = self.clone();
+                    let commit = commit.clone();
+                    queues.push(app, async move {
+                        if let Err(error) = deployer.deploy(app, &commit, Trigger::Push).await {
+                            tracing::warn!(%app, %error, "the deployment failed");
+                        }
+                    });
                 }
             }
         })

@@ -133,7 +133,39 @@ manifest says), for each deployment, rollback and scale:
   for `[deployments] blue_green_keep_mins` (30): a rollback in that time is a
   switch of the routes back, nothing started. After a restart of the server,
   nothing is kept ready;
-- `canary` is refused by this version.
+- `canary`, for the deployments of production: the new release takes a share of
+  the traffic, watched, then more (see below). The other environments deploy as
+  `zero_downtime`, and so do a rollback and a scale, which must not wait.
+
+## Canary deployments
+
+```toml
+[deploy]
+strategy = "canary"
+
+[canary]                  # the defaults
+initial_percent = 10      # the first share of the traffic
+steps = [25, 50]          # the next ones, then 100
+observe_secs = 300        # how long each is watched
+max_error_percent = 2     # back above: 5xx, or no answer
+max_p95_ms = 2000         # back when one request in twenty is slower
+min_requests = 50         # fewer at a share: not judged
+```
+
+The proxy counts what the new instances answer. As soon as a share has
+`min_requests`, too many failures or too slow answers send all the traffic back
+to the release before, which never stopped, without waiting for the end of the
+share; so does an instance that stops. **A share that gets fewer requests is not
+judged and goes on**: with little traffic, watch longer or lower `min_requests`.
+Latency is measured up to the headers of the answer, and `max_p95_ms` is one of
+the bounds the proxy counts by (5, 10, 25, 50, 100, 200, 300, 500, 750, 1000,
+1500, 2000, 3000, 5000, 7500, 10000).
+
+`GET /v1/apps/:id/canary` says how far it is; `POST` with
+`{"decision": "promote"}` gives it all the traffic at once, `"back"` sends it
+back, as a rollback does meanwhile. The next deployments of the application wait
+for the end; those of the others do not. Without a domain, or with nothing
+running before, there is no traffic to share: the release takes it all.
 
 ## How the proxy spreads the requests
 

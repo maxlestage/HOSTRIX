@@ -461,3 +461,28 @@ fn the_routing_says_how_requests_spread() {
     assert!(Manifest::parse("[routing]\nbalance = \"random\"\n").is_err());
     assert!(Manifest::parse("[routing]\nweights = [1]\n").is_err());
 }
+
+#[test]
+fn a_canary_is_checked_before_it_is_deployed() {
+    let manifest =
+        Manifest::parse("[canary]\ninitial_percent = 5\nsteps = [20, 60]\nmax_p95_ms = 500\n")
+            .unwrap();
+    assert_eq!(manifest.canary.shares(), [5, 20, 60, 100]);
+    assert_eq!(
+        Manifest::parse("").unwrap().canary.shares(),
+        [10, 25, 50, 100]
+    );
+    for (text, wrong) in [
+        ("initial_percent = 0", "canary.initial_percent"),
+        ("initial_percent = 100", "canary.initial_percent"),
+        ("steps = [50, 20]", "canary.steps"),
+        ("observe_secs = 0", "canary.observe_secs"),
+        ("max_error_percent = 101", "canary.max_error_percent"),
+        ("max_p95_ms = 1234", "canary.max_p95_ms"),
+    ] {
+        let error = Manifest::parse(&format!("[canary]\n{text}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(wrong), "{text}: {error}");
+    }
+}

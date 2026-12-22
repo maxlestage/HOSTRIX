@@ -526,6 +526,26 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Canary",
+        object(
+            &["canary"],
+            json!({
+                "canary": {
+                    "type": ["object", "null"],
+                    "description": "The canary under way; null when there is none.",
+                    "required": ["version", "percent", "requests", "errors", "p95_ms"],
+                    "properties": {
+                        "version": { "type": "integer" },
+                        "percent": { "type": "integer", "description": "Its share of the traffic." },
+                        "requests": { "type": "integer", "description": "Those it got at this share." },
+                        "errors": { "type": "integer" },
+                        "p95_ms": { "type": ["integer", "null"] }
+                    }
+                }
+            }),
+        ),
+    )
+    .schema(
         "DeployStrategy",
         object(
             &["override", "running"],
@@ -1413,6 +1433,32 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Set", schema("AutoscalePolicy")),
             ),
         )),
+        ("GET", "/v1/apps/:id/canary") => missing(app_id(
+            op.summary("The canary release under way in production")
+                .description(
+                    "Its version, its share of the traffic, and what the proxy saw of it at this \
+                     share.",
+                )
+                .tag("apps")
+                .operation_id("getCanary")
+                .response_json(200, "The canary, or null", schema("Canary")),
+        )),
+        ("POST", "/v1/apps/:id/canary") => missing(invalid(
+            app_id(
+                op.summary("Decides of the canary release under way")
+                    .description(
+                        "`promote`: all the traffic to it, now; `back`: the traffic back to the \
+                         release before, which never stopped. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("decideCanary")
+                    .body(body(&["decision"], json!({
+                        "decision": { "type": "string", "enum": ["promote", "back"] }
+                    })))
+                    .response_json(202, "Decided", schema("Canary"))
+                    .response_json(409, "No canary is under way", schema("Problem")),
+            ),
+        )),
         ("GET", "/v1/apps/:id/strategy") => missing(
             app_id(
                 op.summary("How the releases of an application replace each other")
@@ -1421,8 +1467,8 @@ fn describe(method: &str, path: &str) -> Operation {
                          interruption, for an application that cannot run twice at once); \
                          `zero_downtime` (the default): the new ones start and become healthy \
                          first; `blue_green`: prepared and checked beside, switched at once, the \
-                         release before kept ready to switch back; `canary`: not available in this \
-                         version. The choice \
+                         release before kept ready to switch back; `canary`: a share of \
+                         the traffic first, judged, then more (production only). The choice \
                          over `hostrix.toml` (`[deploy] strategy`), and what production runs with.",
                     )
                     .tag("apps")

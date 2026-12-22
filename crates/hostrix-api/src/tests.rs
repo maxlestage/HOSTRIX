@@ -1950,12 +1950,9 @@ async fn switching_the_mode_asks_for_a_redeployment() {
     assert_eq!(res.status(), 200, "{}", res.text());
     assert_eq!(res.json::<Value>()["override"], "standard");
     let res = strategy(serde_json::json!({ "strategy": "canary" })).await;
-    assert_eq!(res.status(), 400);
-    assert!(
-        res.text().contains("not available in this version"),
-        "{}",
-        res.text()
-    );
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let res = strategy(serde_json::json!({ "strategy": "standard" })).await;
+    assert_eq!(res.status(), 200);
     assert_eq!(
         strategy(serde_json::json!({ "strategy": "yolo" }))
             .await
@@ -2134,6 +2131,7 @@ async fn a_rollback_is_asked_for_in_one_action() {
         .await
         .unwrap();
     let token = format!("Bearer {}", session.token.expose());
+    let canaries = state.canaries.clone();
     let bus = Arc::clone(&state.events);
     let client = TestClient::new(app(state));
     let app_id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
@@ -2206,6 +2204,49 @@ async fn a_rollback_is_asked_for_in_one_action() {
         .json(&serde_json::json!({ "version": 7 }))
         .await;
     assert_eq!(res.status(), 404);
+
+    // A canary: nothing to decide when there is none.
+    let decide = |decision: &str| {
+        client
+            .post("/v1/apps/shop/canary")
+            .header("authorization", &token)
+            .json(&serde_json::json!({ "decision": decision }))
+    };
+    assert_eq!(decide("promote").await.status(), 409);
+    assert_eq!(decide("maybe").await.status(), 400);
+    let (under_way, decided) = canaries.start(environment.id, 3);
+    let seen: Value = client
+        .get("/v1/apps/shop/canary")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(seen["canary"]["version"], 3);
+    let res = decide("promote").await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    assert_eq!(*decided.borrow(), Some(true));
+
+    // Going back during a canary: v2 still serves, so back to v2, not v1.
+    let before = bus
+        .history(&Filter::all().app(app_id).kind("rollback_requested"))
+        .len();
+    let res = client
+        .post("/v1/apps/shop/rollback")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    assert_eq!(res.json::<Value>()["to_version"], 2);
+    assert_eq!(*decided.borrow(), Some(false), "the canary is sent back");
+    let after = bus
+        .history(&Filter::all().app(app_id).kind("rollback_requested"))
+        .len();
+    assert_eq!(after, before, "and nothing goes one release further");
+    drop(under_way);
+    let seen: Value = client
+        .get("/v1/apps/shop/canary")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(seen["canary"], Value::Null);
 }
 
 #[tokio::test]
