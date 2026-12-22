@@ -584,10 +584,24 @@ async fn what_is_kept_is_read_again() {
         .unwrap();
     let bus = EventBus::new(64, 100);
     let instances = Instances::new(MemoryRuntime::new(), bus.clone(), clock.clone());
+    let audit_copy =
+        hostrix_database::audit::archive::AuditArchive::new(dir.path().join("backups/audit"));
+    for action in ["app.create", "app.deploy"] {
+        stores
+            .audit()
+            .record(hostrix_database::audit::NewEntry::new(
+                hostrix_database::audit::Actor::System("test".into()),
+                action,
+            ))
+            .await
+            .unwrap();
+    }
+    audit_copy.sync(stores.audit()).await.unwrap();
     let monitor = Monitor::new(stores.clone(), instances, bus, clock).with_integrity(Integrity {
         database,
-        stores,
+        stores: stores.clone(),
         artifacts: artifacts.clone(),
+        audit_copy: Some(audit_copy.clone()),
     });
     let report = monitor.check().await.unwrap();
     assert!(
@@ -619,6 +633,26 @@ async fn what_is_kept_is_read_again() {
         artifact.message.contains("v1 (production)"),
         "{}",
         artifact.message
+    );
+
+    // The copy of the audit log kept apart no longer says what the log
+    // says: one of the two was changed.
+    let file = audit_copy.files().unwrap()[0].clone();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.is_empty(), "something was copied");
+    let cut: String = text.lines().skip(1).map(|l| format!("{l}\n")).collect();
+    std::fs::write(&file, cut).unwrap();
+    monitor.read_again().await;
+    let report = monitor.check().await.unwrap();
+    let integrity = found(&report, "integrity");
+    assert_eq!(integrity.level, Level::Critical);
+    assert_eq!(integrity.symptom, Some(Symptom::AuditBroken));
+    assert!(
+        integrity
+            .message
+            .contains("the copy of the audit log is broken"),
+        "{}",
+        integrity.message
     );
 }
 

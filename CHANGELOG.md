@@ -41,6 +41,19 @@ repository variable `PUBLISH_RELEASES` is `true`
   were given; a credential written in `[env]` of `hostrix.toml` is refused;
   an artifact that holds a secret of its build is refused; hostrixd and the
   instances write no core dump.
+- The audit log is copied apart from the database: files of their own next
+  to the backups, only ever added to, sent to every backup destination
+  encrypted and never deleted with the old backups
+  (`hostrixd --audit-copies`, `--fetch-audit-copy`). The log is checked
+  against its copy at each start, every day, by `--check-integrity` and by
+  `GET /v1/audit/integrity`: entries removed, a log rewritten or a database
+  put back from an older backup are found, and the copy is kept whole aside.
+- Every route of the API that changes something leaves an entry in the audit
+  log, said for each in the API description (`x-hostrix-audit`); a route
+  that forgot would get one all the same (`api.change`). New entries:
+  `github.push`, `github.pull_request` and `github.release` for each
+  application concerned (a deployment is traced back to who pushed),
+  `alerts.test`, `audit.copy.restart`.
 - Changed: a secret is given to the instances only, and decrypted when they
   start. The commands of a build get a secret only when it says so
   (`PUT /v1/apps/:id/secrets/:name` with `"at": ["build"]` or
@@ -253,6 +266,8 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The architecture checked on every run: no crate uses a layer below its
   own, and no dependency, tests included, forms a cycle.
 - HOSTRIX is private: a proprietary license (`LICENSE`), all rights reserved.
+- Fixed: a stop asked at the very moment hostrixd said it was ready ended it
+  at once, without its clean stop; the signals are now listened for first.
 - Fixed: on a new server, the first build in the sandbox failed (a folder of
   the caches not made yet).
 

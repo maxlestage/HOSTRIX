@@ -421,6 +421,42 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "AuditHead",
+        object(
+            &["seq", "hash"],
+            json!({
+                "seq": { "type": "integer", "description": "The number of the last entry (0 when there is none)." },
+                "hash": { "type": "string", "description": "Its hash." }
+            }),
+        ),
+    )
+    .schema(
+        "AuditIntegrity",
+        object(
+            &["intact", "entries", "head", "copy", "problems"],
+            json!({
+                "intact": { "type": "boolean", "description": "The log is whole, and still the one that was copied." },
+                "entries": { "type": "integer" },
+                "head": schema("AuditHead"),
+                "copy": {
+                    "description": "The copy kept apart from the database; `null` when there is none, or when it could not be checked (`problems` says why).",
+                    "oneOf": [
+                        { "type": "null" },
+                        object(
+                            &["entries", "head", "started"],
+                            json!({
+                                "entries": { "type": "integer" },
+                                "head": schema("AuditHead"),
+                                "started": { "type": ["string", "null"], "description": "When this copy was started: a copy the log no longer continued is kept aside, and a new one starts." }
+                            }),
+                        )
+                    ]
+                },
+                "problems": { "type": "array", "items": { "type": "string" } }
+            }),
+        ),
+    )
+    .schema(
         "App",
         object(
             &["id", "name", "repository", "branch", "stack", "mode", "auto_deploy", "created_by", "created_at", "updated_at"],
@@ -1164,6 +1200,17 @@ pub fn operation(method: &str, path: &str) -> Operation {
         "Too many requests: wait for `Retry-After`",
         schema("Problem"),
     );
+    // What it leaves in the audit log.
+    let op = match spec.audit {
+        crate::Audit::Reads => op,
+        crate::Audit::Writes => op.extend(json!({ "x-hostrix-audit": "always" })),
+        crate::Audit::Sometimes(which) => {
+            op.extend(json!({ "x-hostrix-audit": "sometimes", "x-hostrix-audit-note": which }))
+        }
+        crate::Audit::Nothing(why) => {
+            op.extend(json!({ "x-hostrix-audit": "never", "x-hostrix-audit-note": why }))
+        }
+    };
     match spec.access {
         Access::Public => op.public(),
         Access::Signed => op.response_json(
@@ -1779,6 +1826,21 @@ fn describe(method: &str, path: &str) -> Operation {
             "The entries",
             list_of("AuditEntry"),
         )),
+        ("GET", "/v1/audit/integrity") => ok(
+            op.summary("Whether the audit log is whole, and still the one that was copied")
+                .tag("users")
+                .operation_id("checkAudit")
+                .description(
+                    "The whole chain is read again: every number, every link, every hash. \
+                     Then it is checked against its copy, kept apart from the database in \
+                     files of its own and sent with the backups: entries removed from the \
+                     end, a log rewritten or a database put back from an older backup are \
+                     found. A broken log is an answer (`intact` false, `problems` says \
+                     what), not an error.",
+                ),
+            "What was found",
+            schema("AuditIntegrity"),
+        ),
         ("GET", "/v1/apps") => ok(
             op.summary("Every application, by name").tag("apps").operation_id("listApps"),
             "The applications",

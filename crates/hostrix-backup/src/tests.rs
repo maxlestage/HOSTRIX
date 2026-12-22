@@ -545,6 +545,230 @@ async fn backups_are_sent_kept_and_fetched_back() {
 }
 
 #[tokio::test]
+async fn a_file_is_kept_beside_the_backups_and_not_pruned_with_them() {
+    let w = world().await;
+    let (addr, _bucket) = fake_s3("s3cr3t").await;
+    let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));
+    let r2: Arc<dyn BackupTarget> = Arc::new(
+        S3Target::new(
+            &format!("http://{addr}"),
+            "backups",
+            "",
+            "auto",
+            "KEYID",
+            Secret::new("s3cr3t".into()),
+        )
+        .unwrap(),
+    );
+    let all = backups(&w, vec![folder.clone(), r2.clone()], 1);
+    let copy = w.dir.path().join("audit-000000000001.jsonl");
+    std::fs::write(&copy, "{\"seq\":1,\"action\":\"user.sign_in\"}\n").unwrap();
+    let reached = all
+        .send_aside("audit-000000000001.jsonl", &copy)
+        .await
+        .unwrap();
+    assert_eq!(reached.len(), 2);
+    // Encrypted there, as the backups are.
+    let stored = w.dir.path().join("disk2/audit-000000000001.jsonl.hxa");
+    let raw = std::fs::read(&stored).unwrap();
+    assert!(!raw.windows(12).any(|w| w == b"user.sign_in"));
+
+    // Backups come and go: it stays, and is no backup to restore.
+    for _ in 0..2 {
+        all.run(&w.database).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    }
+    for target in [&folder, &r2] {
+        let kept: Vec<String> = target
+            .list()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(kept.len(), 2, "one backup and the file: {kept:?}");
+        assert!(kept.contains(&"audit-000000000001.jsonl.hxa".to_owned()));
+    }
+    assert_eq!(all.list().await.unwrap().len(), 1);
+    let aside = all.list_aside().await.unwrap();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(aside[0].name, "audit-000000000001.jsonl");
+
+    // Sent again with more in it, it replaces what was there; fetched back
+    // from the bucket alone, it is what was sent.
+    std::fs::write(&copy, "{\"seq\":1}\n{\"seq\":2}\n").unwrap();
+    all.send_aside("audit-000000000001.jsonl", &copy)
+        .await
+        .unwrap();
+    let only_r2 = backups(&w, vec![r2.clone()], 1);
+    let back = w.dir.path().join("back.jsonl");
+    only_r2
+        .fetch_aside("audit-000000000001.jsonl", &back)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&back).unwrap(),
+        "{\"seq\":1}\n{\"seq\":2}\n"
+    );
+    // Altered where it is kept, it is refused.
+    let mut raw = std::fs::read(&stored).unwrap();
+    let last = raw.len() - 1;
+    raw[last] ^= 1;
+    std::fs::write(&stored, raw).unwrap();
+    let only_folder = backups(&w, vec![folder.clone()], 1);
+    let refused = only_folder
+        .fetch_aside("audit-000000000001.jsonl", &back)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Conflict, "{refused}");
+    // What was never sent is not found; with no destination, nothing goes.
+    assert!(only_r2.fetch_aside("audit-9.jsonl", &back).await.is_err());
+    let none = backups(&w, Vec::new(), 1);
+    let error = none.send_aside("audit-9.jsonl", &copy).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Config);
+    assert!(
+        std::fs::read_dir(w.dir.path().join("work"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "no file left"
+    );
+}
+
+#[tokio::test]
+async fn the_audit_log_is_copied_apart_and_sent_away() {
+    use hostrix_database::audit::archive::AuditArchive;
+    use hostrix_database::audit::{Actor, AuditQuery, NewEntry};
+
+    let w = world().await;
+    let clock = ManualClock::default();
+    let stores = Stores::new(Arc::clone(&w.database), Arc::new(clock.clone()));
+    let act = async |action: &str| {
+        clock.advance(std::time::Duration::from_secs(1));
+        stores
+            .audit()
+            .record(NewEntry::new(Actor::System("test".into()), action))
+            .await
+            .unwrap()
+    };
+    let archive = AuditArchive::new(w.dir.path().join("backups/audit"));
+    let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));
+    let down: Arc<dyn BackupTarget> = Arc::new(
+        S3Target::new(
+            "http://127.0.0.1:9",
+            "backups",
+            "",
+            "auto",
+            "KEYID",
+            Secret::new("s".into()),
+        )
+        .unwrap(),
+    );
+    let copy = |targets: Vec<Arc<dyn BackupTarget>>| {
+        AuditCopy::new(
+            archive.clone(),
+            stores.clone(),
+            w.bus.clone(),
+            Arc::new(clock.clone()),
+        )
+        .sent_with(backups(&w, targets, 1))
+    };
+
+    // Nothing was copied yet: nothing to find wrong at start.
+    assert_eq!(audit::at_start(&archive, &stores).await.unwrap(), None);
+    act("app.create").await;
+    act("secret.set").await;
+    let there = copy(vec![folder.clone()]);
+    let copied = there.sync().await.unwrap();
+    assert_eq!((copied.added, copied.sent, copied.waiting), (2, 1, 0));
+    assert_eq!(copied.head, stores.audit().head().await.unwrap());
+    let lineage = archive.lineage().unwrap().unwrap();
+    let away = format!("audit-{lineage}-000000000001.jsonl");
+    // Away, it is encrypted; fetched back, it is the copy.
+    let raw = std::fs::read(w.dir.path().join("disk2").join(format!("{away}.hxa"))).unwrap();
+    assert!(!raw.windows(10).any(|w| w == b"secret.set"));
+    let back = w.dir.path().join("back.jsonl");
+    let fetch = backups(&w, vec![folder.clone()], 1);
+    fetch.fetch_aside(&away, &back).await.unwrap();
+    assert_eq!(
+        std::fs::read(&back).unwrap(),
+        std::fs::read(&archive.files().unwrap()[0]).unwrap()
+    );
+    // Nothing new: nothing sent.
+    let copied = there.sync().await.unwrap();
+    assert_eq!((copied.added, copied.sent), (0, 0));
+
+    // A destination that does not answer: the file waits, and goes at the
+    // next sync that reaches one.
+    act("user.sign_in").await;
+    let nowhere = copy(vec![down]);
+    let copied = nowhere.sync().await.unwrap();
+    assert_eq!((copied.added, copied.sent, copied.waiting), (1, 0, 1));
+    let copied = nowhere.sync().await.unwrap();
+    assert_eq!((copied.added, copied.sent, copied.waiting), (0, 0, 1));
+    // The copy on the server has it all the same.
+    assert_eq!(archive.verify_log(stores.audit()).await.unwrap().entries, 3);
+    assert_eq!(audit::at_start(&archive, &stores).await.unwrap(), None);
+
+    // Another database put in the place of this one, with a log of its own
+    // (rewritten, or of another server): nothing more is copied, and a
+    // critical alert says so, once.
+    let w2 = world().await;
+    let other = Stores::new(Arc::clone(&w2.database), Arc::new(clock.clone()));
+    for action in ["user.create", "app.create", "app.delete", "user.delete"] {
+        clock.advance(std::time::Duration::from_secs(1));
+        other
+            .audit()
+            .record(NewEntry::new(Actor::System("test".into()), action))
+            .await
+            .unwrap();
+    }
+    let replaced = AuditCopy::new(
+        archive.clone(),
+        other.clone(),
+        w.bus.clone(),
+        Arc::new(clock.clone()),
+    )
+    .sent_with(backups(&w, vec![folder.clone()], 1));
+    for _ in 0..2 {
+        let refused = replaced.sync().await.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Conflict, "{refused}");
+    }
+    let alerts = w.bus.history(&Filter::all().kind("alert"));
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(matches!(
+        &alerts[0].kind,
+        EventKind::Alert { severity: Severity::Critical, message }
+            if message.contains("the audit log is no longer copied")
+                && message.contains("rewritten up to entry 3")
+    ));
+    assert_eq!(archive.verify().unwrap().entries, 3);
+
+    // At the next start the copy is kept whole aside, the fact is written
+    // in the log, and a new copy starts beside the old one away.
+    clock.advance(std::time::Duration::from_secs(60));
+    let aside = audit::at_start(&archive, &other).await.unwrap().unwrap();
+    assert!(aside.reason.contains("rewritten up to entry 3"), "{aside}");
+    let kept = aside.kept.clone().unwrap();
+    assert_eq!(AuditArchive::new(&kept).verify().unwrap().entries, 3);
+    assert!(aside.to_string().contains("the copy is kept in"), "{aside}");
+    let last = &other.audit().list(&AuditQuery::default()).await.unwrap()[0];
+    assert_eq!(last.action, "audit.copy.restart");
+    assert!(last.details.contains("audit-until-3-"), "{}", last.details);
+    let copied = replaced.sync().await.unwrap();
+    assert_eq!((copied.added, copied.sent), (5, 1));
+    let sent: Vec<String> = folder
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(sent.len(), 2, "the copy before stays away too: {sent:?}");
+    assert_eq!(audit::at_start(&archive, &other).await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_destination_that_fails_is_said() {
     let w = world().await;
     let folder: Arc<dyn BackupTarget> = Arc::new(DirectoryTarget::new(w.dir.path().join("disk2")));

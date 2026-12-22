@@ -54,6 +54,26 @@ fn publish_for(
     apps.len()
 }
 
+/// Writes in the audit log that GitHub said `action` about `repository`,
+/// once for each application it concerns: what a push or a pull request
+/// sets off (a deployment, a preview) is traced back to who pushed.
+async fn audit_for(
+    state: &ApiState,
+    apps: &[AppModel],
+    action: &str,
+    repository: &str,
+    details: impl Fn(&AppModel) -> serde_json::Value,
+) -> HostrixResult<()> {
+    for app in apps {
+        let entry = NewEntry::new(Actor::Webhook("github".into()), action)
+            .target(repository.to_owned())
+            .app(app.id)
+            .details(details(app));
+        state.stores.audit().record(entry).await?;
+    }
+    Ok(())
+}
+
 /// Turns what GitHub says into HOSTRIX events; how many.
 async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
     let apps =
@@ -75,10 +95,33 @@ async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
                     && !push.deleted
                     && push.branch.as_deref() == Some(app.branch.as_str())
             };
+            audit_for(state, &apps, "github.push", &push.repository, |app| {
+                serde_json::json!({
+                    "branch": push.branch,
+                    "tag": push.tag,
+                    "commit": push.after,
+                    "pusher": push.pusher,
+                    "forced": push.forced,
+                    "deleted": push.deleted,
+                    "deploy": deploys(app),
+                })
+            })
+            .await?;
             publish_for(state, &apps, |app| kind(deploys(app)), kind(false))
         }
         GitHubEvent::PullRequest(pr) => {
             let apps = apps(pr.repository.clone()).await?;
+            audit_for(state, &apps, "github.pull_request", &pr.repository, |_| {
+                serde_json::json!({
+                    "number": pr.number,
+                    "action": pr.action,
+                    "branch": pr.head_branch,
+                    "commit": pr.head_commit,
+                    "merged": pr.merged,
+                    "from_fork": pr.from_fork,
+                })
+            })
+            .await?;
             let kind = EventKind::PullRequestChanged {
                 repository: pr.repository,
                 number: pr.number,
@@ -94,6 +137,14 @@ async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
             if matches!(release.action.as_str(), "published" | "released") =>
         {
             let apps = apps(release.repository.clone()).await?;
+            audit_for(
+                state,
+                &apps,
+                "github.release",
+                &release.repository,
+                |_| serde_json::json!({ "tag": release.tag, "prerelease": release.prerelease }),
+            )
+            .await?;
             let kind = EventKind::ReleasePublished {
                 repository: release.repository,
                 tag: release.tag,

@@ -87,6 +87,7 @@ existe ou non.
 | `GET /v1/users/:id/access` | view_users |
 | `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
+| `GET /v1/audit/integrity` | view_audit |
 | `GET /v1/roles` | connecté |
 | `GET /v1/apps/:id/access` | manage_access |
 | `PUT /v1/apps/:id/access/:user` | manage_access |

@@ -64,6 +64,52 @@ hostrixd --restore-snapshot    # the last snapshot of the database put back; the
 checks the restored one, and says from when it is: what was written after is
 lost. With no sound snapshot, restore a backup.
 
+## The audit log
+
+Every change made on the server is written in its audit log: who (a user,
+GitHub, or a part of HOSTRIX), what (`app.create`, `secret.revoke`,
+`github.push`…), on what, from which address, and when. Read it with
+`GET /v1/audit` (`?app=` for one application).
+
+- **Chained.** Each entry carries the SHA-256 hash of the one before it: an
+  entry changed, removed or added in the middle breaks the chain from there,
+  and the check names it.
+- **Copied apart from the database.** Every five minutes, at each stop and
+  with `--backup-now`, the new entries are added to files of their own,
+  `data_dir/backups/audit/audit-<first entry>.jsonl` (one entry a line, ten
+  thousand a file, readable by hostrixd only), which are only ever added to.
+  With `[backups]` configured, each file that changed is sent to every
+  destination, encrypted as the backups are, beside them and never deleted
+  with the old ones.
+- **Checked against its copy** at each start, every day, by
+  `hostrixd --check-integrity` and by `GET /v1/audit/integrity`. A log that
+  is sound by itself but is no longer the one that was copied (its last
+  entries removed, the whole rewritten, a database put back from an older
+  backup) is found, and a critical alert says from which entry.
+- **Never written over.** When the log no longer continues its copy,
+  hostrixd keeps the copy whole in
+  `data_dir/backups/audit-until-<entry>-<when>/` (the proof of what the log
+  held), writes `audit.copy.restart` in the log and starts a new copy. This
+  happens once after a database is restored from a backup: the entries
+  written since that backup are in the copy set aside.
+- **For every change.** Each route of the API that changes something leaves
+  an entry when it succeeds; the API description says so for each
+  (`x-hostrix-audit`: `always`, `sometimes` or `never`, with the reason).
+  Should a route ever forget its entry, hostrixd writes one itself
+  (`api.change`, with the route and the address). A push, a pull request or
+  a release from GitHub is written for each application it concerns
+  (`github.push`…), with who pushed: a deployment is traced back to its push.
+
+```sh
+hostrixd --audit-copies                # the copies kept beside the backups
+hostrixd --fetch-audit-copy <name>     # one of them, decrypted, into data_dir/backups/audit-fetched/
+```
+
+The copy on the server protects against a database changed or replaced;
+whoever is root on the server can change both. The copy sent away is the one
+out of their reach: send it to a bucket that keeps the versions of what it
+receives (the file being filled is sent again as it grows).
+
 ## Monitoring and alerts
 
 - `GET /v1/status` (and the dashboard): everything that can be wrong, checked
@@ -238,9 +284,8 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `POST /v1/me/sessions/end-others` ends all but this one. A sign-in from
   another device is written in the audit log (`new_device`).
 - API tokens (`POST /v1/tokens`), each with its expiry, revocable.
-- Every change is written in an **audit log** chained by hashes: an entry
-  changed or removed is detected at startup ("audit log intact"). Read it with
-  `GET /v1/audit`.
+- Every change is written in an **audit log** chained by hashes and copied
+  apart from the database: see [The audit log](#the-audit-log).
 - Each build is limited in processor, memory and processes (a cgroup of its own,
   delegated by systemd to hostrixd) and in what it writes (`[builds]`).
 - Each build command runs in a sandbox (bubblewrap, installed with

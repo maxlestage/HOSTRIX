@@ -12,9 +12,11 @@
 //!   them (`PATCH`).
 //! - `GET /v1/audit?limit=&before=&app=&action=`: the audit log, newest
 //!   first; with `app`, for whoever reads the audit of that application.
+//! - `GET /v1/audit/integrity`: the whole chain read again, and checked
+//!   against its copy kept apart from the database.
 
 use hostrix_contracts::prelude::*;
-use hostrix_database::audit::{Actor, AuditEntry, AuditQuery, NewEntry};
+use hostrix_database::audit::{Actor, AuditEntry, AuditHead, AuditQuery, NewEntry};
 use hostrix_database::models::Role;
 use hostrix_permissions::{Permission, Place, check_lock, check_user_change, permissions_of};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
@@ -269,6 +271,91 @@ async fn list_audit(req: Request) -> Result<Json<Vec<AuditView>>, ApiError> {
     Ok(Json(entries.into_iter().map(AuditView::from).collect()))
 }
 
+/// The end of a chain, as the API shows it.
+#[derive(Debug, Serialize)]
+struct HeadView {
+    seq: i64,
+    hash: String,
+}
+
+impl From<AuditHead> for HeadView {
+    fn from(head: AuditHead) -> Self {
+        Self {
+            seq: head.seq,
+            hash: head.hash,
+        }
+    }
+}
+
+/// The copy of the audit log kept apart, as the API shows it.
+#[derive(Debug, Serialize)]
+struct CopyView {
+    /// How many entries it holds.
+    entries: u64,
+    head: HeadView,
+    /// When it was started: what tells it from the copies set aside.
+    started: Option<String>,
+}
+
+/// What `GET /v1/audit/integrity` answers.
+#[derive(Debug, Serialize)]
+struct IntegrityView {
+    /// Whether the log is whole, and still the one that was copied.
+    intact: bool,
+    entries: u64,
+    head: HeadView,
+    /// The copy kept apart from the database; `null` when there is none.
+    copy: Option<CopyView>,
+    /// What is wrong, when something is.
+    problems: Vec<String>,
+}
+
+async fn audit_integrity(req: Request) -> Result<Json<IntegrityView>, ApiError> {
+    let caller = caller(&req).await?;
+    caller
+        .access
+        .check(Permission::ViewAudit, &Place::INSTALLATION)?;
+    let state = state(&req);
+    let log = state.stores.audit();
+    let mut problems = Vec::new();
+    // A broken log is an answer, not an error: only what cannot be read at
+    // all is one.
+    let mut said = |error: HostrixError| match error.kind() {
+        ErrorKind::Conflict => {
+            problems.push(error.to_string());
+            Ok(())
+        }
+        _ => Err(ApiError(error)),
+    };
+    let head = match log.verify().await {
+        Ok(verified) => verified.head,
+        Err(error) => {
+            said(error)?;
+            log.head().await?
+        }
+    };
+    let mut copy = None;
+    if let Some(archive) = &state.audit_copy {
+        match archive.matches(log).await {
+            Ok(copied) => {
+                copy = Some(CopyView {
+                    entries: copied.entries,
+                    head: copied.head.into(),
+                    started: archive.lineage()?,
+                });
+            }
+            Err(error) => said(error)?,
+        }
+    }
+    Ok(Json(IntegrityView {
+        intact: problems.is_empty(),
+        entries: u64::try_from(head.seq).unwrap_or_default(),
+        head: head.into(),
+        copy,
+        problems,
+    }))
+}
+
 /// Adds the routes.
 pub fn routes(app: &mut App) {
     app.get("/v1/users", list_users)
@@ -288,4 +375,6 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/users/:id/lock"));
     app.get("/v1/audit", list_audit)
         .doc(crate::openapi::operation("GET", "/v1/audit"));
+    app.get("/v1/audit/integrity", audit_integrity)
+        .doc(crate::openapi::operation("GET", "/v1/audit/integrity"));
 }

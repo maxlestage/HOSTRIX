@@ -13,6 +13,11 @@
 //! user, or a [`Permission`] of `hostrix-permissions`. The tests go through
 //! the whole table, so a route cannot be added without saying who may use it.
 //!
+//! The table also says what each route leaves in the audit log ([`Audit`]):
+//! every call that changes something and succeeds leaves an entry. The few
+//! routes that are not a `GET` and change nothing say why, and a net under
+//! the routes writes the entry one would forget (`api.change`).
+//!
 //! The routes are versioned (`/v1/…`); a version this HOSTRIX does not serve
 //! gets a `404` that lists the versions it serves. Every error is a Problem
 //! Details document (RFC 9457, `application/problem+json`) with a stable
@@ -102,6 +107,19 @@ pub enum Access {
     Needs(Permission),
 }
 
+/// What a route leaves in the audit log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audit {
+    /// It only reads: nothing.
+    Reads,
+    /// It changes something: every call that succeeds leaves an entry.
+    Writes,
+    /// It is not a `GET`, yet changes nothing to keep a trace of; why.
+    Nothing(&'static str),
+    /// It leaves an entry only for the calls that change something; which.
+    Sometimes(&'static str),
+}
+
 /// A route of the API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteSpec {
@@ -111,13 +129,65 @@ pub struct RouteSpec {
     pub path: &'static str,
     /// What it takes.
     pub access: Access,
+    /// What it leaves in the audit log.
+    pub audit: Audit,
+}
+
+impl RouteSpec {
+    /// The same route, known to change nothing to keep a trace of.
+    const fn unaudited(mut self, why: &'static str) -> Self {
+        self.audit = Audit::Nothing(why);
+        self
+    }
+
+    /// The same route, which says itself which of its calls leave an entry.
+    const fn audited_when(mut self, which: &'static str) -> Self {
+        self.audit = Audit::Sometimes(which);
+        self
+    }
+
+    /// Whether `path`, as asked, is this route.
+    pub fn answers(&self, method: &str, path: &str) -> bool {
+        if !self.method.eq_ignore_ascii_case(method) {
+            return false;
+        }
+        let mut asked = path.trim_end_matches('/').split('/');
+        let mut own = self.path.split('/');
+        loop {
+            match (own.next(), asked.next()) {
+                (None, None) => return true,
+                (Some(own), Some(asked)) if own.starts_with(':') => {
+                    if asked.is_empty() {
+                        return false;
+                    }
+                }
+                (Some(own), Some(asked)) if own == asked => {}
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// The route that answers `path`, as asked. A path said literally wins
+/// over a parameter (`/v1/apps/templates` over `/v1/apps/:id`).
+pub fn route_of(method: &str, path: &str) -> Option<&'static RouteSpec> {
+    ROUTES
+        .iter()
+        .filter(|spec| spec.answers(method, path))
+        .min_by_key(|spec| spec.path.matches(':').count())
 }
 
 const fn route(method: &'static str, path: &'static str, access: Access) -> RouteSpec {
+    // Everything but a `GET` changes something, unless it says otherwise.
+    let audit = match method.as_bytes() {
+        b"GET" => Audit::Reads,
+        _ => Audit::Writes,
+    };
     RouteSpec {
         method,
         path,
         access,
+        audit,
     }
 }
 
@@ -129,7 +199,8 @@ pub const ROUTES: &[RouteSpec] = &[
     route("POST", "/v1/auth/sign-in", Access::Public),
     route("POST", "/v1/auth/sign-out", Access::Signed),
     route("GET", "/v1/me", Access::Signed),
-    route("POST", "/v1/me/totp/setup", Access::Signed),
+    route("POST", "/v1/me/totp/setup", Access::Signed)
+        .unaudited("it only proposes a secret: `enable` is what turns the second factor on"),
     route("POST", "/v1/me/totp/enable", Access::Signed),
     route("POST", "/v1/me/totp/disable", Access::Signed),
     route("POST", "/v1/me/recovery-codes", Access::Signed),
@@ -177,6 +248,11 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::LockUsers),
     ),
     route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
+    route(
+        "GET",
+        "/v1/audit/integrity",
+        Access::Needs(Permission::ViewAudit),
+    ),
     route("GET", "/v1/roles", Access::Signed),
     route(
         "GET",
@@ -253,7 +329,8 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/organizations/:org/invitations/:invitation",
         Access::Needs(Permission::ManageAccess),
     ),
-    route("POST", "/v1/invitations/look", Access::Public),
+    route("POST", "/v1/invitations/look", Access::Public)
+        .unaudited("it only reads an invitation: a `POST` keeps its token out of the address"),
     route("POST", "/v1/invitations/accept", Access::Public),
     route(
         "GET",
@@ -472,7 +549,8 @@ pub const ROUTES: &[RouteSpec] = &[
         "POST",
         "/v1/apps/:id/placement",
         Access::Needs(Permission::Deploy),
-    ),
+    )
+    .unaudited("it only plans where a release would run: nothing is placed"),
     route("GET", "/v1/templates", Access::Needs(Permission::ViewApps)),
     route(
         "GET",
@@ -568,9 +646,15 @@ pub const ROUTES: &[RouteSpec] = &[
         "POST",
         "/v1/events/ticket",
         Access::Needs(Permission::ViewApps),
-    ),
+    )
+    .unaudited("a ticket of one minute to follow the events: it only reads"),
     route("GET", "/v1/events", Access::Needs(Permission::ViewApps)),
-    route("POST", "/v1/webhooks/github", Access::Public),
+    route("POST", "/v1/webhooks/github", Access::Public).audited_when(
+        "a push, a pull request or a release of the repository of an application \
+         (`github.push`, `github.pull_request`, `github.release`), and the App \
+         installed, removed or suspended (`github.installation.*`); a ping, a delivery \
+         already received or one that concerns no application changes nothing",
+    ),
     route(
         "GET",
         "/v1/github/repositories",
@@ -630,6 +714,8 @@ pub struct ApiState {
     pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
     /// The state of the whole server.
     pub monitor: Option<std::sync::Arc<hostrix_monitor::Monitor>>,
+    /// The copy of the audit log kept apart from the database.
+    pub audit_copy: Option<hostrix_database::audit::archive::AuditArchive>,
     /// What repairs what goes wrong.
     pub healer: Option<std::sync::Arc<hostrix_healing::Healer>>,
     /// Who is told what happens.
@@ -662,6 +748,7 @@ impl ApiState {
             metrics: None,
             canaries: Default::default(),
             monitor: None,
+            audit_copy: None,
             healer: None,
             alerts: None,
             dashboard_dir: None,
@@ -754,6 +841,79 @@ pub(crate) async fn record(req: &Request, entry: hostrix_database::audit::NewEnt
         None => entry,
     };
     if let Err(e) = state(req).stores.audit().record(entry).await {
+        tracing::error!(error = %e, "could not write the audit log");
+    }
+}
+
+/// The net under the audit log: a call that changed something ([`Audit::Writes`])
+/// and succeeded without an entry being written gets one all the same
+/// (`api.change`, with the route and the address), and is logged as the
+/// fault it is: a handler forgot its entry. In the tests of this crate, it
+/// stops the test.
+struct AuditNet;
+
+impl paquets::vitesse::Middleware for AuditNet {
+    fn handle(
+        &'static self,
+        req: Request,
+        next: paquets::vitesse::Next,
+    ) -> paquets::vitesse::BoxFuture<Response> {
+        let Some(spec) =
+            route_of(req.method().as_str(), req.path()).filter(|spec| spec.audit == Audit::Writes)
+        else {
+            return next.run(req);
+        };
+        let stores = state(&req).stores.clone();
+        let (path, ip) = (req.path().to_owned(), client_ip(&req));
+        Box::pin(async move {
+            let before = stores.audit().head().await.ok().map(|head| head.seq);
+            let res = next.run(req).await;
+            let status = res.status_code();
+            if !status.is_success() {
+                return res;
+            }
+            let after = stores.audit().head().await.ok().map(|head| head.seq);
+            if before.is_none() || before != after {
+                return res;
+            }
+            // In the tests of this crate, a route that forgot its entry
+            // stops the test.
+            if cfg!(test) {
+                panic!(
+                    "{} {} answered {status} and left nothing in the audit log",
+                    spec.method, spec.path
+                );
+            }
+            unaudited_change(&stores, spec, &path, ip, status.as_u16()).await;
+            res
+        })
+    }
+}
+
+/// Writes the entry a route forgot (`api.change`), and says so.
+async fn unaudited_change(
+    stores: &Stores,
+    spec: &RouteSpec,
+    path: &str,
+    ip: Option<String>,
+    status: u16,
+) {
+    tracing::error!(
+        method = spec.method,
+        route = spec.path,
+        "a change was not audited by its route"
+    );
+    let entry = hostrix_database::audit::NewEntry::new(
+        hostrix_database::audit::Actor::System("api".into()),
+        "api.change",
+    )
+    .target(format!("{} {path}", spec.method))
+    .details(serde_json::json!({ "route": spec.path, "status": status }));
+    let entry = match ip {
+        Some(ip) => entry.ip(ip),
+        None => entry,
+    };
+    if let Err(e) = stores.audit().record(entry).await {
         tracing::error!(error = %e, "could not write the audit log");
     }
 }
@@ -904,6 +1064,8 @@ pub fn app(state: ApiState) -> App {
     if let Some(dir) = dashboard_dir {
         app.middleware(dashboard::DashboardFiles::new(dir));
     }
+    // No change goes without an entry of the audit log.
+    app.middleware(AuditNet);
     app.problem_details_with(|err, problem| {
         problem.extension("code", code_for_status(err.status().as_u16()))
     });

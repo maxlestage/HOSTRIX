@@ -39,8 +39,16 @@ async fn list(req: Request) -> Result<Json<Alerts>, ApiError> {
 }
 
 async fn test(req: Request) -> Result<Json<Vec<Delivery>>, ApiError> {
-    require(&req, Permission::ManageSettings).await?;
-    Ok(Json(alerter(&req)?.test().await))
+    let who = require(&req, Permission::ManageSettings).await?;
+    let deliveries = alerter(&req)?.test().await;
+    let failed = deliveries.iter().filter(|d| d.error.is_some()).count();
+    let entry = hostrix_database::audit::NewEntry::new(
+        hostrix_database::audit::Actor::User(who.user.id),
+        "alerts.test",
+    )
+    .details(serde_json::json!({ "sent": deliveries.len(), "failed": failed }));
+    crate::record(&req, entry).await;
+    Ok(Json(deliveries))
 }
 
 /// Adds the routes of the alerts.

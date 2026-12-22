@@ -6,6 +6,9 @@
 //! where. Entries removed from the end are found by comparing with a head
 //! kept elsewhere ([`AuditLog::head`]: `hostrixd` writes it next to the
 //! backups at each stop, and checks the log against it at each start).
+//! The whole log is also copied apart from the database, entry by entry
+//! ([`archive::AuditArchive`]): a database rewritten or replaced by an older
+//! one no longer matches its copy.
 //!
 //! ```
 //! # #[tokio::main(flavor = "current_thread")]
@@ -65,7 +68,7 @@ pub enum Actor {
 }
 
 /// An entry of the audit log.
-#[derive(Model, Debug, Clone, PartialEq)]
+#[derive(Model, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[memoire(table = "audit_log")]
 pub struct AuditEntry {
     /// Its number: 1, 2, 3… with no gap.
@@ -361,6 +364,41 @@ impl AuditLog<'_> {
         })
     }
 
+    /// The entries after number `seq`, in order, `limit` at most.
+    pub async fn after(&self, seq: i64, limit: u64) -> HostrixResult<Vec<AuditEntry>> {
+        AuditEntry::query()
+            .filter(AuditEntry::SEQ.gt(seq))
+            .order_by(AuditEntry::SEQ.asc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Checks that the log still holds the entry `kept` ends with, as it
+    /// was: a quick check, the chain itself is not read again.
+    pub async fn continues(&self, kept: &AuditHead) -> HostrixResult<()> {
+        if kept.seq == 0 {
+            return Ok(());
+        }
+        let entry = AuditEntry::find(self.0.db(), kept.seq)
+            .await
+            .map_err(db_error)?;
+        match entry {
+            None => Err(HostrixError::Conflict(format!(
+                "the audit log ends at entry {} but had reached entry {}: entries were removed, \
+                 or the database was replaced by an older one",
+                self.head().await?.seq,
+                kept.seq
+            ))),
+            Some(entry) if entry.hash != kept.hash => Err(HostrixError::Conflict(format!(
+                "the audit log was rewritten up to entry {}",
+                kept.seq
+            ))),
+            Some(_) => Ok(()),
+        }
+    }
+
     /// Checks the chain and that it still reaches `kept`, a head written
     /// elsewhere earlier: entries removed from the end are found too.
     pub async fn verify_against(&self, kept: &AuditHead) -> HostrixResult<Verification> {
@@ -386,6 +424,8 @@ impl AuditLog<'_> {
         Ok(verification)
     }
 }
+
+pub mod archive;
 
 #[cfg(test)]
 mod tests;

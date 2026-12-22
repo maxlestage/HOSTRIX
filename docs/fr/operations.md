@@ -69,6 +69,54 @@ hostrixd --restore-snapshot    # le dernier instantané de la base remis en plac
 vérifie celle restaurée, et dit de quand elle date : ce qui a été écrit après
 est perdu. Sans instantané sain, restaurez une sauvegarde.
 
+## Le journal d'audit
+
+Chaque changement fait sur le serveur est écrit dans son journal d'audit :
+qui (un utilisateur, GitHub, ou une partie de HOSTRIX), quoi (`app.create`,
+`secret.revoke`, `github.push`…), sur quoi, depuis quelle adresse, et quand.
+Lisez-le avec `GET /v1/audit` (`?app=` pour une application).
+
+- **Chaîné.** Chaque entrée porte l'empreinte SHA-256 de la précédente : une
+  entrée modifiée, supprimée ou ajoutée au milieu rompt la chaîne à partir de
+  là, et la vérification la nomme.
+- **Copié à part de la base.** Toutes les cinq minutes, à chaque arrêt et
+  avec `--backup-now`, les nouvelles entrées sont ajoutées à des fichiers à
+  elles, `data_dir/backups/audit/audit-<première entrée>.jsonl` (une entrée
+  par ligne, dix mille par fichier, lisibles par hostrixd seul), auxquels on
+  ne fait qu'ajouter. Avec `[backups]` configuré, chaque fichier modifié est
+  envoyé vers chaque destination, chiffré comme les sauvegardes, à côté
+  d'elles et jamais supprimé avec les anciennes.
+- **Vérifié contre sa copie** à chaque démarrage, chaque jour, par
+  `hostrixd --check-integrity` et par `GET /v1/audit/integrity`. Un journal
+  cohérent en lui-même mais qui n'est plus celui qui a été copié (ses
+  dernières entrées supprimées, le tout réécrit, une base remise depuis une
+  sauvegarde plus ancienne) est trouvé, et une alerte critique dit à partir
+  de quelle entrée.
+- **Jamais écrasé.** Quand le journal ne continue plus sa copie, hostrixd
+  garde la copie entière dans `data_dir/backups/audit-until-<entrée>-<quand>/`
+  (la preuve de ce que le journal contenait), écrit `audit.copy.restart` dans
+  le journal et commence une nouvelle copie. Cela arrive une fois après la
+  restauration d'une base depuis une sauvegarde : les entrées écrites depuis
+  cette sauvegarde sont dans la copie mise de côté.
+- **Pour chaque changement.** Chaque route de l'API qui change quelque chose
+  laisse une entrée quand elle réussit ; la description de l'API le dit pour
+  chacune (`x-hostrix-audit` : `always`, `sometimes` ou `never`, avec la
+  raison). Si une route oubliait son entrée, hostrixd en écrirait une
+  lui-même (`api.change`, avec la route et l'adresse). Un push, une pull
+  request ou une release venus de GitHub sont écrits pour chaque application
+  concernée (`github.push`…), avec qui a poussé : un déploiement se retrace
+  jusqu'à son push.
+
+```sh
+hostrixd --audit-copies                # les copies gardées à côté des sauvegardes
+hostrixd --fetch-audit-copy <nom>      # l'une d'elles, déchiffrée, dans data_dir/backups/audit-fetched/
+```
+
+La copie sur le serveur protège d'une base modifiée ou remplacée ; qui est
+root sur le serveur peut changer les deux. La copie envoyée ailleurs est celle
+qui lui échappe : envoyez-la vers un bucket qui garde les versions de ce qu'il
+reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
+
 ## Surveillance et alertes
 
 - `GET /v1/status` (et le tableau de bord) : tout ce qui peut aller mal, vérifié
@@ -253,8 +301,8 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   (`new_device`).
 - Jetons d'API (`POST /v1/tokens`), chacun avec son expiration, révocables.
 - Chaque changement est écrit dans un **journal d'audit** chaîné par
-  empreintes : une entrée modifiée ou supprimée est détectée au démarrage
-  (« audit log intact »). Lisez-le avec `GET /v1/audit`.
+  empreintes et copié à part de la base : voir
+  [Le journal d'audit](#le-journal-daudit).
 - Chaque construction est limitée en processeur, mémoire et processus (un
   cgroup à elle, délégué par systemd à hostrixd) et en écriture (`[builds]`).
 - Chaque commande de construction tourne dans un bac à sable (bubblewrap,

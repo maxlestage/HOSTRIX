@@ -83,7 +83,12 @@ fn a_damaged_database_is_found_refused_and_put_back() {
     let checked = hostrixd(data).arg("--check-integrity").output().unwrap();
     let text = said(&checked);
     assert!(checked.status.success(), "{text}");
-    for line in ["database: sound", "audit log: intact", "volumes: readable"] {
+    for line in [
+        "database: sound",
+        "audit log: intact",
+        "audit copy: matches the log",
+        "volumes: readable",
+    ] {
         assert!(text.contains(line), "{line}: {text}");
     }
 
@@ -139,5 +144,61 @@ fn a_damaged_database_is_found_refused_and_put_back() {
         !again.status.success(),
         "the owner was lost: {}",
         said(&again)
+    );
+}
+
+#[test]
+fn a_log_that_no_longer_matches_its_copy_is_said_and_the_copy_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    run_once(data);
+    let copy = data.join("backups/audit/audit-000000000001.jsonl");
+    let copied = std::fs::read_to_string(&copy).unwrap();
+    assert_eq!(copied.lines().count(), 2, "start and stop: {copied}");
+
+    // The copy says something else than the log: the entry of the stop was
+    // not `system.stop` when it was copied (the log was rewritten since,
+    // or the copy was).
+    let other = copied.replacen("system.stop", "system.other", 1);
+    assert_ne!(other, copied);
+    std::fs::write(&copy, &other).unwrap();
+    let checked = hostrixd(data).arg("--check-integrity").output().unwrap();
+    let text = said(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{text}");
+    assert!(text.contains("audit log: intact"), "{text}");
+    assert!(text.contains("audit copy: differs"), "{text}");
+
+    // The server starts all the same and says it; the copy is kept whole
+    // aside, never written over, and a new one starts from the log.
+    run_once(data);
+    let aside: Vec<_> = std::fs::read_dir(data.join("backups"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("audit-until-"))
+        .collect();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(aside[0].path().join("audit-000000000001.jsonl")).unwrap(),
+        other
+    );
+    let copied = std::fs::read_to_string(&copy).unwrap();
+    let actions: Vec<&str> = [
+        "system.start",
+        "system.stop",
+        "audit.copy.restart",
+        "system.start",
+        "system.stop",
+    ]
+    .to_vec();
+    assert_eq!(copied.lines().count(), actions.len(), "{copied}");
+    for (line, action) in copied.lines().zip(actions) {
+        assert!(line.contains(action), "{action}: {line}");
+    }
+    let checked = hostrixd(data).arg("--check-integrity").output().unwrap();
+    let text = said(&checked);
+    assert!(checked.status.success(), "{text}");
+    assert!(
+        text.contains("audit copy: matches the log (5 entries)"),
+        "{text}"
     );
 }
