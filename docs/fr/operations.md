@@ -81,6 +81,104 @@ hostrix backups shop off                   # de nouveau les seules sauvegardes d
 - Les sauvegardes d'une application supprimée restent sur les destinations,
   jusqu'à ce que quelqu'un les y supprime.
 
+### Restaurer une application, ou un volume
+
+Pendant que hostrixd tourne, sans toucher à rien d'autre :
+
+```sh
+hostrix backups shop restorable                          # ses sauvegardes et celles du serveur
+hostrix backups shop restore <nom> --confirm shop        # tous les volumes qu'elle a de shop
+hostrix backups shop restore <nom> --volume data --confirm shop
+hostrix backups shop                                     # comment ça s'est passé
+```
+
+1. La sauvegarde est récupérée, déchiffrée et vérifiée, à part.
+2. Ce qui est en place est **d'abord sauvegardé** : si c'est impossible, rien
+   n'est changé. Pour revenir en arrière, restaurez cette sauvegarde-là ; son
+   nom est donné.
+3. Chaque volume est déballé à côté de celui en place, puis échangé d'un coup :
+   une restauration interrompue laisse le volume comme il était.
+4. Ce qui tourne de l'application (tous ses environnements partagent ses
+   volumes) est redémarré, pour monter ce qui est revenu. Ce qui était arrêté le
+   reste.
+
+Ce que l'application écrit entre la sauvegarde de l'étape 2 et l'échange est
+perdu : arrêtez d'abord ses écritures quand cela compte. Un volume absent de la
+sauvegarde reste comme il est. Seuls les volumes reviennent : les réglages et
+les secrets sont dans la base, restaurée avec le serveur entier. Il faut le
+droit de supprimer l'application.
+
+Sans l'API, hostrixd arrêté, `--into` fait de même, et accepte aussi la
+sauvegarde d'une application supprimée depuis :
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume data
+systemctl start hostrixd
+```
+
+### Restaurations de contrôle
+
+Une sauvegarde est prouvée juste après sa création. Ce qui est conservé est
+prouvé à nouveau, car un disque ou un bucket peut l'abîmer plus tard : toutes
+les `check_every_hours` heures (une semaine), chaque destination voit une
+sauvegarde du serveur et une de chaque application restaurées — la plus récente
+jamais vérifiée là, puis chacune à son tour, pour qu'elles le soient toutes.
+
+Cela se passe à part, dans un dossier de `paths.data_dir/backups` supprimé
+ensuite : récupérée depuis cette destination, déchiffrée, chaque fichier
+vérifié, la base ouverte, les volumes déballés. Rien de la production n'est lu
+ni écrit, et l'application n'est **pas** démarrée sur la copie, qui pourrait
+écrire à ses clients. Les restaurations s'attendent l'une l'autre, et sont
+remises à plus tard quand le disque n'a pas la place.
+
+Une sauvegarde qui ne se restaure pas est une alerte immédiate, et reste
+critique dans la santé du serveur jusqu'à ce qu'elle se restaure à nouveau ou ne
+soit plus conservée ; la suivante est vérifiée le lendemain. Une destination qui
+ne répond pas ne dit rien de la sauvegarde : elle est réessayée une heure après.
+
+```sh
+hostrix backups shop check      # la dernière, maintenant
+hostrix backups shop            # comment la dernière s'est passée, et en combien de temps
+```
+
+### Ce qui peut être perdu, et en combien de temps on revient
+
+Deux objectifs, pour le serveur et les applications qui ne disent rien d'autre :
+
+```toml
+[backups]
+every_hours = 24
+rpo_hours = 30      # au plus 30 heures de données perdues (RPO)
+rto_minutes = 20    # au plus 20 minutes pour restaurer (RTO)
+```
+
+ou pour une application (`0` : pas d'objectif ; `--as-server` revient à ceux du
+serveur) :
+
+```sh
+hostrix recovery shop --rpo 6 --rto 10
+hostrix recovery          # le serveur et chaque application, mesurés
+```
+
+- **Perdu maintenant** : l'âge de la dernière sauvegarde qui contient ses
+  données, la sienne ou une du serveur ; tout depuis sa création quand il n'y en
+  a pas. **Au pire** : le plus long temps sans sauvegarde sur les 30 derniers
+  jours, celles supprimées depuis comprises.
+- **Dernière restauration** : le temps qu'a vraiment pris la dernière, volumes
+  ramenés ou restauration de contrôle ; celle d'une sauvegarde du serveur quand
+  l'application n'a jamais été restaurée seule. Rien n'est estimé : sans
+  restauration, ce n'est pas mesuré. Un serveur entier perdu prend en plus le
+  temps d'en obtenir un nouveau.
+
+Une perte possible au-delà de l'objectif est critique dans la santé du serveur,
+et une sauvegarde est alors faite, selon ce que permet `[healing]` ; une
+restauration trop longue est un avertissement. Un objectif demande des
+sauvegardes plus fréquentes que lui : toutes les 6 heures au plus pour 8 heures,
+car une sauvegarde a l'âge de sa période juste avant la suivante.
+`GET /v1/recovery` et le rapport (`hostrix report`) disent la même chose, et le
+tableau de bord le montre dans l'onglet *Sauvegardes* de l'application.
+
 ## Données endommagées
 
 À chaque démarrage, hostrixd lit chaque page de sa base (sommes de contrôle,
@@ -493,23 +591,72 @@ connexion ouverte au tout premier instant peut être refusée une fois.
 
 ```sh
 hostrix-agent --check-update            # une version plus récente est-elle sortie ?
-hostrix-agent --update                  # l'installe
+hostrix-agent --update                  # sauvegarde, met à jour les nœuds, l'installe
+hostrix updates                         # de partout : comment s'est passée la dernière
 ```
 
-L'agent lit la `VERSION` de la dernière version (`[updates] url`), télécharge
-son archive et la vérifie avec `SHA256SUMS`, la dépaquette à part, lance
-d'abord les nouveaux programmes (leur version, la configuration lue par le
-nouveau hostrixd), garde ce qui est installé dans
-`/var/lib/hostrix-agent/previous`, remplace les fichiers par renommage, et
-redémarre hostrixd. Les ports 80 et 443 restent ouverts pendant ce temps
-(`hostrixd.socket`) : un client attend un instant, aucun n'est refusé. Si le
-nouveau hostrixd ne répond pas avec sa nouvelle version dans
-`health_timeout_secs`, la version précédente est remise. Avec
-`[updates] auto = true`, l'agent le fait toutes les `check_every_hours`.
+Une mise à jour suit cet ordre ; ce qui échoue avant la dernière étape laisse le
+serveur tel qu'il est :
+
+1. **Ce qu'elle est.** L'agent lit la `VERSION` de la dernière version
+   (`[updates] url`), puis `RELEASE` et sa **signature**, `RELEASE.sig`, vérifiée
+   avec `[updates] public_keys` ; l'archive est vérifiée avec `RELEASE`. Une
+   version vers laquelle celle-ci ne va pas directement est refusée, en nommant
+   celle à installer d'abord.
+2. **Les nouveaux programmes sont essayés** à part : leur version, la
+   configuration lue par le nouveau hostrixd.
+3. **Le serveur est sauvegardé**, vers les destinations de `[backups]` ; sans
+   destination, dans un instantané gardé sur le serveur.
+4. **Les nœuds du cluster sont mis à jour, un par un** : écarté du placement,
+   chacun reçoit le programme par sa propre connexion, est attendu avec ses
+   instances, puis repris. Le premier qui ne revient pas dans
+   `node_timeout_secs` arrête la mise à jour. Les instances d'un nœud
+   redémarrent avec lui : celles d'une application répartie sur plusieurs nœuds
+   répondent pendant ce temps.
+5. **Ce serveur** : ce qui est installé est gardé dans
+   `/var/lib/hostrix-agent/previous`, les fichiers remplacés par renommage,
+   hostrixd redémarré. Les ports 80 et 443 restent ouverts pendant ce temps
+   (`hostrixd.socket`) : un client attend un instant, aucun n'est refusé. Si le
+   nouveau hostrixd ne répond pas avec sa nouvelle version dans
+   `health_timeout_secs`, la version précédente est remise.
+
+**Ce qui ne va pas ensemble est bloqué avant tout changement** : un nœud avec
+lequel la nouvelle version ne parlerait plus (absent, ou trop ancien pour se
+mettre à jour seul) doit d'abord être mis à jour à la main ou révoqué. Un nœud
+absent avec lequel elle parle encore est laissé tel quel, et c'est dit ; la mise
+à jour suivante le prendra.
+
+**Un nœud** vérifie lui-même la signature, avec les clés données dans son
+inscription (ou `--release-keys`) : le Control Plane ne peut rien lui faire
+exécuter d'autre. Le nouveau programme est gardé dans `<data-dir>/software` et
+lancé par celui qui est installé ; si le Control Plane ne l'accueille pas dans
+`--trial-secs` (240), ou s'il ne démarre pas trois fois, le précédent tourne de
+nouveau. Un nœud inscrit avant que `public_keys` soit donné a besoin de
+`HOSTRIX_NODE_RELEASE_KEYS=<clé>` dans `/etc/hostrix/node.env`.
+
+Avec `[updates] auto = true`, l'agent fait tout cela toutes les
+`check_every_hours` ; il faut alors `public_keys`. À la main, sans aucune clé,
+`--allow-unsigned` installe une version que personne n'a signée, et laisse les
+nœuds ; quand hostrixd ne tourne plus, `--alone` saute la sauvegarde et les
+nœuds.
+
 Le retour arrière reste possible après une migration de la base : les
 changements d'une nouvelle version ne font qu'ajouter (tables, colonnes), et la
 précédente tourne à côté ; ce qui retire vient dans une version ultérieure
 (`migrations/README.md`).
+
+### La clé des versions
+
+```sh
+hostrix-agent --new-release-key release.key   # affiche la clé publique
+RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
+```
+
+La clé privée signe, et reste loin des serveurs ; ils ne connaissent que la
+publique. `scripts/package.sh` écrit `RELEASE`, et le signe quand `RELEASE_KEY`
+contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Pour changer
+de clé, mettez les deux clés publiques sur les serveurs, signez avec la nouvelle,
+puis retirez l'ancienne.
 
 ## Versions
 

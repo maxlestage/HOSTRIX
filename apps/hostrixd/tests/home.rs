@@ -139,7 +139,8 @@ fn page(path: &str, ca: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Whether Rythme and Facile can be downloaded from here.
+/// Whether Rythme and Facile can be downloaded from here: asked again a few
+/// times, for one answer that does not come is not the network missing.
 fn downloads_reachable() -> bool {
     let url = format!(
         "{}/facile/latest/SHA256SUMS",
@@ -148,7 +149,9 @@ fn downloads_reachable() -> bool {
             .rythme_facile_url
     );
     Command::new("curl")
-        .args(["-sSf", "-o", "/dev/null", "--max-time", "15", &url])
+        .args(["-sSf", "-o", "/dev/null", "--max-time", "15"])
+        .args(["--retry", "4", "--retry-delay", "2", "--retry-all-errors"])
+        .arg(&url)
         .status()
         .is_ok_and(|s| s.success())
 }

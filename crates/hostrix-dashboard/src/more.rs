@@ -324,6 +324,9 @@ impl Dashboard {
             }
             Key::Runtimes => self.runtimes = parse(&answer),
             Key::Database => self.database = parse(&answer),
+            key @ (Key::Backups(_) | Key::Recovery(_) | Key::BackupAsked(..)) => {
+                self.backups_data(key, &answer);
+            }
             Key::Grouped(_, name) => self.grouped_answer(&name, &answer),
             _ => {}
         }

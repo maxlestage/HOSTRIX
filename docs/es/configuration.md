@@ -120,9 +120,11 @@ Usado por hostrix-agent. Vea [Operaciones](operations.md#actualizaciones).
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `auto` | `false` | Actualizarse solo |
-| `url` | la última versión en GitHub | Dónde están `VERSION`, el archivo y `SHA256SUMS` (o `file:///carpeta`) |
+| `url` | la última versión en GitHub | Dónde están `VERSION`, `RELEASE`, su firma y el archivo (o `file:///carpeta`) |
 | `check_every_hours` | `24` | Cada cuánto mirar |
 | `health_timeout_secs` | `60` | Tiempo del nuevo hostrixd para responder antes de volver atrás |
+| `public_keys` | `[]` | Las claves que firman las versiones (64 cifras hexadecimales cada una); necesarias para `auto` y para actualizar los nodos, dadas a cada nodo en su inscripción |
+| `node_timeout_secs` | `300` | Tiempo de cada nodo para volver con su nuevo programa y sus instancias (al menos 30) |
 
 ## `[storage]`
 
@@ -159,6 +161,8 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `every_hours` | `24` | Frecuencia |
 | `keep` | `7` | Copias conservadas en cada destino: las más recientes |
 | `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | Además, la última de cada uno de estos días, semanas y meses |
+| `check_every_hours` | `168` | Cada cuánto se restaura aparte una copia de cada destino, para saber que se puede; `0`: nunca |
+| `rpo_hours`, `rto_minutes` | `0` | Las horas de datos que pueden perderse y los minutos que puede tardar una restauración, como máximo, para el servidor y las aplicaciones sin objetivos propios: medidos, y alertados cuando se superan; `0`: sin objetivo |
 | `dir` | ninguno | Un destino carpeta (otro disco) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | ninguno | Un destino compatible con S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | ninguno | Más destinos: un `name`, y `dir` o `s3.…` como arriba. `dir` y `s3` de `[backups]` se llaman `folder` y `bucket` |

@@ -12,13 +12,15 @@
 //!   told to keep and starts them again when it restarts
 //!   ([`NodeAgent::restore`]); it queues its events; connected again, it
 //!   sends what it runs ([`Message::Inventory`]) and its events, dropped once
-//!   acknowledged ([`Message::Ack`]).
+//!   acknowledged ([`Message::Ack`]);
+//! - it takes another program of itself, signed, and restarts on it
+//!   ([`crate::software`]).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_agent_protocol::{
-    Capacity, Command, Message, Outcome, Receiver, Sender, VERSIONS, frame,
+    Capacity, Command, HELLO, Message, Outcome, Receiver, Sender, VERSIONS, frame,
 };
 use hostrix_contracts::node::{DataPlane, NodeInfo};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -28,6 +30,7 @@ use tokio::sync::mpsc;
 
 use crate::CONTROL;
 use crate::journal::Journal;
+use crate::software::Software;
 
 /// What the machine has free.
 pub trait CapacityProbe: Send + Sync {
@@ -82,6 +85,12 @@ pub async fn execute(node: &dyn DataPlane, command: Command) -> Outcome {
         Command::Instances { app } => Outcome::Instances {
             instances: node.instances_of(app),
         },
+        // Taken by the node itself, in its session.
+        Command::UpdateOffer { .. } | Command::UpdateChunk { .. } | Command::UpdateSwitch => {
+            Outcome::Failed {
+                error: "this node does not update by itself".into(),
+            }
+        }
     }
 }
 
@@ -105,6 +114,16 @@ pub struct NodeAgent {
     /// What it keeps on its disk: its last validated configuration, its
     /// events.
     pub journal: Arc<Journal>,
+    /// How its own program is replaced; `None`: it is not.
+    pub updates: Option<Arc<Software>>,
+}
+
+/// Whether `command` is about the program of the node itself.
+fn is_update(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::UpdateOffer { .. } | Command::UpdateChunk { .. } | Command::UpdateSwitch
+    )
 }
 
 /// The most events sent in one message.
@@ -126,6 +145,8 @@ pub enum Ended {
     Closed,
     /// It refused the node: do not connect again before something changes.
     Refused(String),
+    /// It gave the node another program, checked and in place: start on it.
+    Updated,
 }
 
 impl NodeAgent {
@@ -161,7 +182,7 @@ impl NodeAgent {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (mut reader, mut writer) = tokio::io::split(stream);
-        let mut sender = Sender::new(self.key, &self.name, VERSIONS[VERSIONS.len() - 1])?;
+        let mut sender = Sender::new(self.key, &self.name, HELLO)?;
         let mut receiver = Receiver::new(self.key, CONTROL);
         let hello = Message::Hello {
             node: NodeInfo {
@@ -185,6 +206,10 @@ impl NodeAgent {
             }
         }
         tracing::info!(node = %self.name, "welcomed by the Control Plane");
+        // The program of an update proved itself: it is kept.
+        if let Some(updates) = &self.updates {
+            updates.confirm();
+        }
 
         // Resynchronized: what runs here, then what happened while alone.
         let lost = self.journal.take_lost()?;
@@ -241,6 +266,19 @@ impl NodeAgent {
                         Some(Ok(None)) | None => break Ok(Ended::Closed),
                     };
                     match receiver.open(&envelope, self.now_ms())? {
+                        Message::Command { id, command } if is_update(&command) => {
+                            let last = matches!(command, Command::UpdateSwitch);
+                            let outcome = match &self.updates {
+                                Some(updates) => updates.take(command).await,
+                                None => execute(self.node.as_ref(), command).await,
+                            };
+                            let switched = last && outcome == Outcome::Ok;
+                            let answer = Message::Done { id, outcome };
+                            frame::write(&mut writer, &sender.seal(&answer, self.now_ms())?).await?;
+                            if switched {
+                                break Ok(Ended::Updated);
+                            }
+                        }
                         Message::Command { id, command } => {
                             // The configuration validated: kept on the disk.
                             match &command {

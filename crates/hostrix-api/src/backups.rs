@@ -6,12 +6,20 @@
 //! - `PUT /v1/apps/:id/backups`: how often, what is kept, on which
 //!   destinations (who manages the application). Audited;
 //! - `POST /v1/apps/:id/backups`: one now, in the background (who deploys
-//!   it). Audited.
+//!   it). Audited;
+//! - `GET /v1/apps/:id/backups/restorable`: the backups its volumes can be
+//!   brought back from, its own and those of the server, asked of the
+//!   destinations (viewers and above);
+//! - `POST /v1/apps/:id/backups/check`: restores one aside now, to know
+//!   that it can be (who may deploy it). Audited;
+//! - `POST /v1/apps/:id/backups/restore`: brings all its volumes or one
+//!   back, in the background (who may delete it: it replaces its data).
+//!   Audited.
 
 use chrono::{DateTime, Utc};
-use hostrix_backup::{AppBackups, Health, Standing};
+use hostrix_backup::{AppBackups, Health, Outcome, Restorable, Standing};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{AppBackup, names_in};
+use hostrix_database::models::{AppBackup, BackupCheck, VolumeRestore, names_in};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -20,7 +28,8 @@ use crate::apps::{audit, on_app};
 use crate::auth::body;
 use crate::{ApiError, state};
 
-fn backups(req: &Request) -> Result<AppBackups, ApiError> {
+/// The backups of the applications, or that there is no destination.
+pub(crate) fn backups(req: &Request) -> Result<AppBackups, ApiError> {
     state(req).backups.clone().ok_or_else(|| {
         HostrixError::Unavailable(
             "no backup destination is configured ([backups] of hostrix.toml)".into(),
@@ -66,6 +75,58 @@ impl From<AppBackup> for BackupView {
 }
 
 #[derive(Serialize)]
+struct RestoreView {
+    backup: String,
+    volumes: Vec<String>,
+    before: Option<String>,
+    started_at: DateTime<Utc>,
+    took_secs: i64,
+    error: Option<String>,
+}
+
+impl From<VolumeRestore> for RestoreView {
+    fn from(restore: VolumeRestore) -> Self {
+        RestoreView {
+            volumes: names_in(&restore.volumes),
+            backup: restore.backup,
+            before: restore.before,
+            started_at: restore.started_at,
+            took_secs: restore.took_secs,
+            error: restore.error,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct CheckView {
+    backup: String,
+    destination: String,
+    checked_at: DateTime<Utc>,
+    took_secs: i64,
+    volumes: i64,
+    files: i64,
+    outcome: Outcome,
+    error: Option<String>,
+    held: bool,
+}
+
+impl From<BackupCheck> for CheckView {
+    fn from(check: BackupCheck) -> Self {
+        CheckView {
+            outcome: Outcome::of(&check),
+            backup: check.backup,
+            destination: check.destination,
+            checked_at: check.checked_at,
+            took_secs: check.took_secs,
+            volumes: check.volumes,
+            files: check.files,
+            error: check.error,
+            held: check.held,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct BackupsView {
     health: Health,
     policy: Policy,
@@ -75,6 +136,8 @@ struct BackupsView {
     running: bool,
     error: Option<String>,
     backups: Vec<BackupView>,
+    restores: Vec<RestoreView>,
+    checks: Vec<CheckView>,
 }
 
 fn view(own: &AppBackups, standing: Standing) -> BackupsView {
@@ -95,6 +158,8 @@ fn view(own: &AppBackups, standing: Standing) -> BackupsView {
         running: standing.running,
         error: standing.error,
         backups: standing.backups.into_iter().map(Into::into).collect(),
+        restores: standing.restores.into_iter().map(Into::into).collect(),
+        checks: standing.checks.into_iter().map(Into::into).collect(),
     }
 }
 
@@ -136,9 +201,11 @@ async fn back_up_now(req: Request) -> Result<Response, ApiError> {
     let own = backups(&req)?;
     let before = own.standing(app.id).await?;
     if before.running {
-        return Err(
-            HostrixError::Conflict(format!("{} is already being backed up", app.name)).into(),
-        );
+        return Err(HostrixError::Conflict(format!(
+            "{} is already being backed up or restored",
+            app.name
+        ))
+        .into());
     }
     if own.is_empty(app.id)? {
         return Err(HostrixError::Conflict(format!(
@@ -160,6 +227,88 @@ async fn back_up_now(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(202).json(&answer))
 }
 
+async fn list_restorable(req: Request) -> Result<Json<Vec<Restorable>>, ApiError> {
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
+    Ok(Json(backups(&req)?.restorable(app.id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckBody {
+    /// The last one when not said.
+    #[serde(default)]
+    backup: Option<String>,
+}
+
+async fn check(req: Request) -> Result<Response, ApiError> {
+    let (who, app) = on_app(&req, Permission::Deploy).await?;
+    let own = backups(&req)?;
+    let input: CheckBody = body(&req).await?;
+    let backup = own.check_now(app.id, input.backup.as_deref()).await?;
+    audit(
+        &req,
+        who.user.id,
+        "app.backup.check",
+        &app,
+        serde_json::json!({ "backup": backup }),
+    )
+    .await;
+    Ok(Response::new()
+        .status(202)
+        .json(serde_json::json!({ "backup": backup })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreBody {
+    backup: String,
+    /// All of them when not said.
+    volume: Option<String>,
+    /// The name of the application, again.
+    confirm: String,
+}
+
+async fn restore(req: Request) -> Result<Response, ApiError> {
+    let (who, app) = on_app(&req, Permission::DeleteApps).await?;
+    let own = backups(&req)?;
+    let input: RestoreBody = body(&req).await?;
+    if input.confirm != app.name {
+        return Err(HostrixError::invalid(format!(
+            "its data is replaced: repeat the name of the application, \"confirm\": \"{}\"",
+            app.name
+        ))
+        .into());
+    }
+    own.check_restorable(app.id, &input.backup)?;
+    let before = own.standing(app.id).await?;
+    if before.running {
+        return Err(HostrixError::Conflict(format!(
+            "{} is already being backed up or restored",
+            app.name
+        ))
+        .into());
+    }
+    audit(
+        &req,
+        who.user.id,
+        "app.restore",
+        &app,
+        serde_json::json!({ "backup": input.backup, "volume": input.volume }),
+    )
+    .await;
+    let mut answer = view(&own, before);
+    answer.running = true;
+    tokio::spawn(async move {
+        if let Err(error) = own
+            .restore(app.id, &input.backup, input.volume.as_deref())
+            .await
+        {
+            tracing::error!(app = %app.name, %error, "the restore asked for failed");
+        }
+    });
+    Ok(Response::new().status(202).json(&answer))
+}
+
 /// Adds the routes of the backups.
 pub fn routes(app: &mut App) {
     app.get("/v1/apps/:id/backups", list_backups)
@@ -168,4 +317,19 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("PUT", "/v1/apps/:id/backups"));
     app.post("/v1/apps/:id/backups", back_up_now)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/backups"));
+    app.get("/v1/apps/:id/backups/restorable", list_restorable)
+        .doc(crate::openapi::operation(
+            "GET",
+            "/v1/apps/:id/backups/restorable",
+        ));
+    app.post("/v1/apps/:id/backups/check", check)
+        .doc(crate::openapi::operation(
+            "POST",
+            "/v1/apps/:id/backups/check",
+        ));
+    app.post("/v1/apps/:id/backups/restore", restore)
+        .doc(crate::openapi::operation(
+            "POST",
+            "/v1/apps/:id/backups/restore",
+        ));
 }

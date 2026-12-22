@@ -359,6 +359,54 @@ async fn a_person_works_on_a_server_from_a_terminal() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
     assert!(made.starts_with("fine: "), "{made}");
+    // What may be lost of it, one objective after the other.
+    ok!("recovery", "shop", "--rpo", "4");
+    let goals = ok!("recovery", "shop", "--rto", "15").out;
+    assert!(
+        goals.contains("4 h ") && goals.contains("15 min"),
+        "{goals}"
+    );
+    let all = ok!("recovery").out;
+    assert!(
+        all.contains("(the server)") && all.contains("shop"),
+        "{all}"
+    );
+    let forgotten = ok!("recovery", "shop", "--as-server").out;
+    assert!(!forgotten.contains("4 h"), "{forgotten}");
+    // Restored aside: it can be.
+    ok!("backups", "shop", "check");
+    while !ok!("backups", "shop").out.contains("restores (1 files") {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // Brought back from it.
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let from = ok!("backups", "shop", "restorable").out;
+    let name = from.split_whitespace().last().unwrap().to_owned();
+    assert!(name.ends_with(".hxb"), "{from}");
+    let unsure = run(&["backups", "shop", "restore", &name, "--confirm", "blog"]).await;
+    assert_eq!(unsure.code, 5);
+    ok!(
+        "backups",
+        "shop",
+        "restore",
+        &name,
+        "--volume",
+        "data",
+        "--confirm",
+        "shop"
+    );
+    loop {
+        let seen = ok!("backups", "shop").out;
+        if seen.contains("done; what was there is in app_") {
+            break;
+        }
+        assert!(!seen.contains("failed"), "{seen}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
     ok!("backups", "shop", "off");
     // What was not said stayed as it was.
     let again = ok!("backups", "shop", "policy", "--to", "all");
@@ -453,6 +501,8 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let status: Value = serde_json::from_str(&ok!("status", "--json").out).unwrap();
     assert_eq!(status["level"], "warning");
     assert_eq!(ok!("incidents", "--open").out, "No incident.\n");
+    let updates = run(&["updates"]).await;
+    assert_eq!(updates.code, 6, "this server does not prepare any");
     let nodes = run(&["nodes"]).await;
     assert_eq!(nodes.code, 6, "a server without a cluster cannot answer");
     assert!(

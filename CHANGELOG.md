@@ -12,6 +12,32 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- An update of HOSTRIX is signed (Ed25519, `[updates] public_keys`), and done in
+  order: what does not go together is refused first, the server is backed up,
+  the nodes of the cluster are updated one after the other, then this server. A
+  node goes back to its program when the new one does not work, and the update
+  stops there. `hostrix updates` and `GET /v1/updates` say how it went.
+  **Before updating**: `[updates] auto = true` now needs `public_keys`, and a
+  release nobody signed needs `--allow-unsigned`.
+- What may be lost (RPO) and how long a restore may take (RTO) are objectives,
+  of the server (`[backups] rpo_hours`, `rto_minutes`) and of each application
+  (`hostrix recovery <app> --rpo --rto`). They are measured on the backups and
+  the restores that really happened, held in the report and in
+  `GET /v1/recovery`, and a check of the health when they are not met.
+- The dashboard has a *Backups* tab for each application: how they go, what
+  would be lost, making or checking one now.
+- The backups that are kept are proved to restore, not only the one just made:
+  every week (`[backups] check_every_hours`), one backup of the server and one
+  of each application is restored aside from each destination, all of them in
+  turn. One that does not restore is an alert before the day it is needed.
+- One application, or one of its volumes, is restored without touching the
+  others, from its own backups or those of the server: `hostrix backups <app>
+  restore`, `POST /v1/apps/:id/backups/restore`, or, hostrixd stopped,
+  `hostrixd --restore-backup <name> --into <app>`. What is replaced is backed
+  up first, and what runs of the application is started again.
+- A restore no longer empties a volume before it is sure of what takes its
+  place: each one is unpacked beside, then exchanged at once; its files keep
+  their owner when hostrixd may give them.
 - An application may have a backup policy of its own: how often, a short
   retention (the newest) and a long one (the last of each day, week and
   month), and the destinations it names. `hostrix backups <app>`,

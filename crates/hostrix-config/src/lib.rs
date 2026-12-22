@@ -503,6 +503,16 @@ pub struct BackupsSettings {
     pub keep_weekly: u32,
     /// The last one of each of this many months.
     pub keep_monthly: u32,
+    /// Hours between two control restores of what each destination holds,
+    /// aside; 0: never.
+    pub check_every_hours: u32,
+    /// The objective of data loss (RPO): the hours that may be lost at
+    /// most, of the server and of the applications that say nothing else;
+    /// 0: none.
+    pub rpo_hours: u32,
+    /// The objective of recovery time (RTO): the minutes a restore may take
+    /// at most; 0: none.
+    pub rto_minutes: u32,
     /// A folder they are sent to (another disk, a mounted share): the
     /// destination named `folder`.
     pub dir: Option<PathBuf>,
@@ -525,6 +535,9 @@ impl Default for BackupsSettings {
             keep_daily: 0,
             keep_weekly: 0,
             keep_monthly: 0,
+            check_every_hours: 168,
+            rpo_hours: 0,
+            rto_minutes: 0,
             dir: None,
             s3: None,
             destinations: Vec::new(),
@@ -565,6 +578,13 @@ impl BackupsSettings {
     fn problems(&self, out: &mut Vec<String>) {
         if self.every_hours == 0 {
             out.push("backups.every_hours must be at least 1".into());
+        }
+        if self.rpo_hours > 0 && self.rpo_hours <= self.every_hours {
+            out.push(format!(
+                "backups.rpo_hours ({}) cannot be met with a backup every {} hours \
+                 (backups.every_hours): make them more often than what may be lost",
+                self.rpo_hours, self.every_hours
+            ));
         }
         if self.keep == 0 {
             out.push("backups.keep must be at least 1".into());
@@ -825,6 +845,14 @@ pub struct UpdatesSettings {
     /// How long the new `hostrixd` has to answer, in seconds, before it is
     /// put back.
     pub health_timeout_secs: u64,
+    /// The public keys the releases are signed with (Ed25519, 64
+    /// hexadecimal digits; two while the key changes). With none, nothing
+    /// is installed unless asked by hand with `--allow-unsigned`, and the
+    /// nodes of the cluster are not updated.
+    pub public_keys: Vec<String>,
+    /// How long each node of the cluster has to come back on its new
+    /// program with its instances, in seconds, before the update stops.
+    pub node_timeout_secs: u64,
 }
 
 impl Default for UpdatesSettings {
@@ -834,6 +862,8 @@ impl Default for UpdatesSettings {
             url: "https://github.com/maxlestage/HOSTRIX/releases/latest/download".to_owned(),
             check_every_hours: 24,
             health_timeout_secs: 60,
+            public_keys: Vec::new(),
+            node_timeout_secs: 300,
         }
     }
 }
@@ -1467,6 +1497,22 @@ impl HostrixConfig {
                     .into(),
             );
         }
+        if u.node_timeout_secs < 30 {
+            out.push("updates.node_timeout_secs must be at least 30".into());
+        }
+        for key in &u.public_keys {
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                out.push(format!(
+                    "updates.public_keys: `{key}` is not a public key (64 hexadecimal digits)"
+                ));
+            }
+        }
+        if u.auto && u.public_keys.is_empty() {
+            out.push(
+                "updates.auto needs updates.public_keys: nothing is installed alone without its signature checked"
+                    .into(),
+            );
+        }
         for address in &self.domains.server_addresses {
             if address.parse::<std::net::IpAddr>().is_err() {
                 out.push(format!(
@@ -1965,6 +2011,23 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("updates: url must be given"), "{err}");
+        let err = HostrixConfig::from_toml_str(
+            "[updates]\nauto = true\nnode_timeout_secs = 1\npublic_keys = []",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("auto needs updates.public_keys"), "{err}");
+        assert!(err.contains("node_timeout_secs must be"), "{err}");
+        let err = HostrixConfig::from_toml_str("[updates]\npublic_keys = [\"abc\"]")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`abc` is not a public key"), "{err}");
+        let key = "0a".repeat(32);
+        let signed = HostrixConfig::from_toml_str(&format!(
+            "[updates]\nauto = true\npublic_keys = [\"{key}\"]"
+        ))
+        .unwrap();
+        assert_eq!(signed.updates.public_keys, [key]);
     }
 
     #[test]

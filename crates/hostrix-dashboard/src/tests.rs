@@ -664,6 +664,95 @@ fn what_an_application_uses_and_the_requests_for_it() {
 }
 
 #[test]
+fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let backups = |health: &str, error: Option<&str>| {
+        serde_json::json!({
+            "health": health,
+            "policy": { "enabled": true, "every_hours": 6, "keep_last": 7, "keep_daily": 7,
+                "keep_weekly": 4, "keep_monthly": 3, "destinations": [] },
+            "destinations": ["folder", "bucket"], "next_at": "2026-12-20T21:00:00Z",
+            "running": false, "error": error,
+            "backups": [{ "name": "app_1-20261220T150000Z-snp_1.hxb",
+                "taken_at": "2026-12-20T15:00:00Z", "took_secs": 3, "bytes": 5_242_880,
+                "destinations": ["folder", "bucket"] }],
+            "restores": [],
+            "checks": [{ "backup": "app_1-20261220T150000Z-snp_1.hxb", "destination": "bucket",
+                "checked_at": "2026-12-20T16:00:00Z", "took_secs": 9, "volumes": 1, "files": 40,
+                "outcome": "passed", "error": null, "held": true }]
+        })
+    };
+    let recovery = serde_json::json!({
+        "app": "shop", "days": 30, "last": null,
+        "rpo": { "objective_hours": 8, "own": true, "every_hours": 6, "now_secs": 10_800,
+            "worst_secs": 90_000, "met": true },
+        "rto": { "objective_minutes": 5, "own": true, "last_secs": 540,
+            "measured_at": "2026-12-20T16:00:00Z", "by": "check", "worst_secs": 540, "met": false }
+    });
+    fake.ok("/v1/apps/shop/backups", backups("fine", None));
+    fake.ok("/v1/apps/shop/recovery", recovery);
+    d.open_tab(AppTab::Backups);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    let Load::Loaded(known) = &d.backups else {
+        panic!("{:?}", d.backups)
+    };
+    assert_eq!(known.backups.len(), 1);
+    let Load::Loaded(recovery) = &d.recovery else {
+        panic!("{:?}", d.recovery)
+    };
+    assert_eq!(
+        crate::backups::lost_line(&recovery.rpo),
+        "Would be lost now: 3 h 0 min · at worst over 30 days: 1 d 1 h · allowed: 8 h"
+    );
+    assert_eq!(
+        crate::backups::back_line(&recovery.rto),
+        "Time to be back: 9 min, at the last restore · allowed: 5 min"
+    );
+
+    // Made, or checked, when asked.
+    fake.ok("/v1/apps/shop/backups", backups("fine", None));
+    d.back_up(false);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((true, said)) if said.contains("being made")));
+    fake.ok(
+        "/v1/apps/shop/backups/check",
+        serde_json::json!({ "backup": "x" }),
+    );
+    d.back_up(true);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((true, said)) if said.contains("restored aside")));
+    assert_eq!(
+        last_call(&fake, "/v1/apps/shop/backups/check").method,
+        "POST"
+    );
+
+    // Every state is drawn; a server without a destination says so.
+    for health in [
+        "off", "empty", "waiting", "partial", "late", "broken", "failed",
+    ] {
+        fake.ok("/v1/apps/shop/backups", backups(health, Some("why")));
+        d.open_tab(AppTab::Backups);
+        frame(&ctx, &mut d);
+        assert!(matches!(&d.backups, Load::Loaded(b) if b.health == health));
+    }
+    for path in ["/v1/apps/shop/backups", "/v1/apps/shop/recovery"] {
+        fake.answer(
+            path,
+            Err(Failure {
+                status: 503,
+                message: "no backup destination is configured".into(),
+            }),
+        );
+    }
+    d.open_tab(AppTab::Backups);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.backups, Load::Failed(why) if why.contains("no backup destination")));
+    assert_eq!(d.recovery, Load::NotAsked);
+}
+
+#[test]
 fn domains_are_added_with_what_to_do() {
     let fake = server();
     let (mut d, ctx) = on_shop(&fake);
@@ -925,6 +1014,7 @@ fn texts_of(source: &str) -> Vec<String> {
 fn every_text_has_its_french_and_its_spanish() {
     use crate::i18n::{TEXTS, WORDS};
     let sources = [
+        include_str!("backups.rs"),
         include_str!("lib.rs"),
         include_str!("model.rs"),
         include_str!("more.rs"),

@@ -15,7 +15,11 @@
 //! hostrix-agent --print-firewall          # the rules it would apply, nothing applied
 //! hostrix-agent --unban 203.0.113.5       # lifts a ban (then: systemctl reload hostrix-agent)
 //! hostrix-agent --check-update            # says whether a newer release is out
-//! hostrix-agent --update                  # installs it
+//! hostrix-agent --update                  # backs up, updates the nodes, installs it
+//!
+//! hostrix-agent --new-release-key FILE    # who publishes: a key to sign with
+//! hostrix-agent --describe-release DIR    # writes DIR/RELEASE, signed with
+//!                                         # RELEASE_KEY when it is given
 //! ```
 //!
 //! `systemctl reload hostrix-agent` (SIGHUP) reads the configuration and
@@ -71,6 +75,22 @@ struct Cli {
     /// Installs the latest release if newer, and exits.
     #[arg(long)]
     update: bool,
+    /// With `--update`: takes a release nobody signed, when the
+    /// configuration gives no key (`[updates] public_keys`).
+    #[arg(long, requires = "update")]
+    allow_unsigned: bool,
+    /// With `--update`: does not ask hostrixd to back up nor to update the
+    /// nodes first, for a server where it no longer runs.
+    #[arg(long, requires = "update")]
+    alone: bool,
+    /// Makes a key to sign releases with, kept in this new file, and prints
+    /// its public key.
+    #[arg(long, value_name = "FILE")]
+    new_release_key: Option<PathBuf>,
+    /// Writes what the release in this folder is (`RELEASE`), and its
+    /// signature when RELEASE_KEY holds the key.
+    #[arg(long, value_name = "DIR")]
+    describe_release: Option<PathBuf>,
     /// RUST_LOG-style log filter.
     #[arg(short, long, default_value = "info")]
     log: String,
@@ -216,20 +236,70 @@ async fn firewall_of(
     }
 }
 
+/// Makes a key to sign releases with, in the new file `file`, readable by
+/// its owner only: its public key.
+fn new_release_key(file: &Path) -> HostrixResult<String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let (key, secret) = hostrix_update::ReleaseKey::generate()?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)
+        .map_err(|e| HostrixError::Config(format!("{}: {e}", file.display())))?;
+    writeln!(out, "{secret}")?;
+    out.sync_all()?;
+    Ok(key.public())
+}
+
+/// Writes the `RELEASE` of the archive in `dir`, and its signature with
+/// `key`: what it says.
+fn describe_release(dir: &Path, key: Option<&str>) -> HostrixResult<String> {
+    let archive = std::fs::read(dir.join(format!("{}.tar.gz", hostrix_update::ARCHIVE)))?;
+    let version = hostrix_update::program(&archive, "VERSION")?;
+    let version = String::from_utf8_lossy(&version).trim().to_owned();
+    let release =
+        hostrix_update::Release::describe(&version, &archive, hostrix_agent_protocol::VERSIONS)?;
+    let mut text =
+        serde_json::to_string_pretty(&release).map_err(|e| HostrixError::other(e.to_string()))?;
+    text.push('\n');
+    std::fs::write(dir.join(hostrix_update::MANIFEST), &text)?;
+    let signature = dir.join(hostrix_update::SIGNATURE);
+    match key.filter(|key| !key.trim().is_empty()) {
+        Some(key) => {
+            let key = hostrix_update::ReleaseKey::parse(key)?;
+            std::fs::write(&signature, format!("{}\n", key.sign(&text).signature))?;
+            Ok(format!("{version}, signed by {}", key.public()))
+        }
+        None => {
+            // One left from another build would not be of this one.
+            if signature.exists() {
+                std::fs::remove_file(&signature)?;
+            }
+            Ok(format!("{version}, not signed"))
+        }
+    }
+}
+
 fn updater(
     config: &HostrixConfig,
     path: Option<&Path>,
     state_dir: &Path,
 ) -> HostrixResult<update::Updater> {
-    let services = Arc::new(update::Systemd::new(config.api.listen)?);
+    let services = Arc::new(update::Systemd::new(
+        config.api.listen,
+        &config.paths.data_dir.join(hostrix_update::AGENT_TOKEN),
+    )?);
     let config_file = path.unwrap_or(Path::new(DEFAULT_CONFIG));
     Ok(update::Updater::new(
-        update::releases(&config.updates.url)?,
+        hostrix_update::releases(&config.updates.url)?,
         services,
         update::Layout::system(state_dir),
         hostrix_core::version(),
         config_file,
     )
+    .with_keys(hostrix_update::Keys::parse(&config.updates.public_keys)?)
     .with_health_timeout(Duration::from_secs(config.updates.health_timeout_secs)))
 }
 
@@ -240,7 +310,7 @@ async fn update_every(updater: update::Updater, every: Duration) {
     tokio::time::sleep(Duration::from_secs(600).min(every)).await;
     loop {
         match updater.update(false).await {
-            Ok(update::Outcome::Updated { from, to }) => {
+            Ok(update::Outcome::Updated { from, to, .. }) => {
                 tracing::info!(%from, %to, "HOSTRIX updated: the agent restarts on its new program");
                 return;
             }
@@ -407,9 +477,24 @@ fn main() -> ExitCode {
             );
             return Ok(());
         }
+        if let Some(file) = &cli.new_release_key {
+            let public = new_release_key(file)?;
+            println!(
+                "{} holds the key of the releases: keep it away from the servers.\n\
+                 Its public key, for theirs:\n\n[updates]\npublic_keys = [\"{public}\"]",
+                file.display()
+            );
+            return Ok(());
+        }
+        if let Some(dir) = &cli.describe_release {
+            let key = std::env::var("RELEASE_KEY").ok();
+            println!("RELEASE: {}", describe_release(dir, key.as_deref())?);
+            return Ok(());
+        }
         if cli.check_update || cli.update {
             let config = load(path.as_deref())?;
-            let updater = updater(&config, path.as_deref(), &cli.state_dir)?;
+            let updater = updater(&config, path.as_deref(), &cli.state_dir)?
+                .asked(cli.allow_unsigned, cli.alone);
             if cli.check_update {
                 match updater.newer().await? {
                     Some(version) => println!(
@@ -421,7 +506,12 @@ fn main() -> ExitCode {
                 return Ok(());
             }
             match updater.update(true).await? {
-                update::Outcome::Updated { from, to } => println!("HOSTRIX updated: {from} → {to}"),
+                update::Outcome::Updated { from, to, before } => {
+                    if let Some(before) = before {
+                        println!("before: {before}");
+                    }
+                    println!("HOSTRIX updated: {from} → {to}");
+                }
                 update::Outcome::UpToDate(version) => println!("HOSTRIX {version} is the latest"),
             }
             return Ok(());
@@ -444,6 +534,51 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_publishes_makes_a_key_and_signs_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("release.key");
+        let public = new_release_key(&file).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&file).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(new_release_key(&file).is_err(), "never written over");
+        let secret = std::fs::read_to_string(&file).unwrap();
+
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (name, text) in [("VERSION", "0.2.0\n"), ("hostrix-node", "node")] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(text.len() as u64);
+            header.set_cksum();
+            let path = format!("{}/{name}", hostrix_update::ARCHIVE);
+            tar.append_data(&mut header, path, text.as_bytes()).unwrap();
+        }
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        std::fs::write(
+            dir.path()
+                .join(format!("{}.tar.gz", hostrix_update::ARCHIVE)),
+            &archive,
+        )
+        .unwrap();
+        let said = describe_release(dir.path(), Some(&secret)).unwrap();
+        assert_eq!(said, format!("0.2.0, signed by {public}"));
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        let signed = hostrix_update::Signed {
+            manifest: read("RELEASE"),
+            signature: read("RELEASE.sig"),
+        };
+        let keys = hostrix_update::Keys::parse(&[public]).unwrap();
+        let release = signed.verify(&keys).unwrap();
+        release.holds(&archive).unwrap();
+        assert_eq!(release.protocols, hostrix_agent_protocol::VERSIONS);
+        // Without the key, no signature is left from before.
+        let said = describe_release(dir.path(), None).unwrap();
+        assert_eq!(said, "0.2.0, not signed");
+        assert!(!dir.path().join("RELEASE.sig").exists());
+    }
 
     #[test]
     fn the_policy_comes_from_the_configuration() {

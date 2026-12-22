@@ -18,6 +18,13 @@
 //! its events queued and sent once it is connected again. A lost connection
 //! is tried again, waiting longer each time (up to a minute). Refused by the Control Plane (revoked, unknown, no version in
 //! common), it stops with the code 3, saying why.
+//!
+//! The Control Plane may give it the program of a newer release, signed by
+//! a key of the releases (those of the enrollment, or `--release-keys`):
+//! the node stops its instances, starts on it, starts them again, and goes
+//! back to the program before if it is not welcomed within
+//! `--trial-secs` ([`hostrix_nodes::software`]). The program installed
+//! only starts the one of the last update.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -32,9 +39,10 @@ use hostrix_core::clock::{SharedClock, SystemClock};
 use hostrix_nodes::Enrollment;
 use hostrix_nodes::agent::{CapacityProbe, Ended, NodeAgent};
 use hostrix_nodes::journal::Journal;
+use hostrix_nodes::software::Software;
 
 #[derive(Parser, Debug)]
-#[command(name = "hostrix-node", version, about = "A remote node of HOSTRIX")]
+#[command(name = "hostrix-node", version = version(), about = "A remote node of HOSTRIX")]
 struct Cli {
     /// What `POST /v1/nodes` answered for this node (JSON).
     #[arg(long, env = "HOSTRIX_NODE_ENROLLMENT")]
@@ -54,6 +62,33 @@ struct Cli {
     /// What the volumes of its instances may hold, in MiB.
     #[arg(long, default_value_t = 10_240)]
     volume_quota_mib: u64,
+    /// The public keys the releases of HOSTRIX are signed with, besides
+    /// those of the enrollment: it updates to what they signed only.
+    #[arg(long, env = "HOSTRIX_NODE_RELEASE_KEYS", value_delimiter = ',')]
+    release_keys: Vec<String>,
+    /// Seconds the program of an update has to be welcomed by the Control
+    /// Plane before the one before it runs again.
+    #[arg(long, default_value_t = 240)]
+    trial_secs: u64,
+}
+
+/// Its version, as one text in the program: what `hostrix-node/` names is
+/// what it says of itself.
+static SOFTWARE: &str = concat!("hostrix-node/", env!("CARGO_PKG_VERSION"));
+
+fn version() -> &'static str {
+    std::hint::black_box(SOFTWARE).trim_start_matches("hostrix-node/")
+}
+
+/// How long its instances have to stop before it starts on another program.
+const INSTANCES_STOP: Duration = Duration::from_secs(10);
+
+/// What the node does once it is done.
+enum End {
+    /// Refused by the Control Plane, saying why.
+    Refused(String),
+    /// It starts again on this program.
+    Start(PathBuf),
 }
 
 /// What this machine has free, read by sysinfo.
@@ -112,14 +147,35 @@ async fn session(
     agent.run(stream).await
 }
 
-async fn run(cli: Cli) -> HostrixResult<String> {
+fn enrollment(cli: &Cli) -> HostrixResult<Enrollment> {
     let text = std::fs::read_to_string(&cli.enrollment)?;
-    let enrollment: Enrollment = serde_json::from_str(&text).map_err(|e| {
+    serde_json::from_str(&text).map_err(|e| {
         HostrixError::Config(format!(
             "{}: not an enrollment ({e})",
             cli.enrollment.display()
         ))
-    })?;
+    })
+}
+
+/// Its program, and those of its updates.
+fn software(cli: &Cli, enrollment: &Enrollment) -> HostrixResult<Software> {
+    let keys = [enrollment.release_keys.as_slice(), &cli.release_keys].concat();
+    Ok(Software::new(
+        &cli.data_dir.join("software"),
+        hostrix_update::Keys::parse(&keys)?,
+        version(),
+    ))
+}
+
+async fn run(cli: Cli) -> HostrixResult<End> {
+    let enrollment = enrollment(&cli)?;
+    let software = Arc::new(software(&cli, &enrollment)?);
+    if let Some(program) = software.chosen() {
+        return Ok(End::Start(program));
+    }
+    let trial_ends = software
+        .on_trial()
+        .then(|| tokio::time::Instant::now() + Duration::from_secs(cli.trial_secs));
     let key = enrollment.protocol_key()?;
     let connector = tokio_rustls::TlsConnector::from(tls::client_config(
         &enrollment.ca_pem,
@@ -161,8 +217,9 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         node,
         clock,
         heartbeat: Duration::from_secs(cli.heartbeat_secs.max(1)),
-        software: env!("CARGO_PKG_VERSION").to_owned(),
+        software: version().to_owned(),
         journal,
+        updates: Some(Arc::clone(&software)),
     };
     // Its applications go on, with or without the Control Plane.
     match agent.restore().await {
@@ -170,11 +227,63 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         Ok(started) => tracing::info!(started, "instances started again from the journal"),
         Err(error) => tracing::warn!(%error, "the journal was not read"),
     }
-    tracing::info!(node = %agent.name, control = %cli.control, "hostrix-node starts");
+    tracing::info!(node = %agent.name, version = version(), control = %cli.control, "hostrix-node starts");
+    let talking = talk(&agent, &connector, &cli.control);
+    tokio::pin!(talking);
+    if let Some(ends) = trial_ends {
+        // The program of an update: kept once welcomed, or not at all.
+        loop {
+            tokio::select! {
+                end = &mut talking => match end {
+                    End::Refused(reason) if software.on_trial() => {
+                        software.refuse();
+                        return Err(HostrixError::Unavailable(format!(
+                            "the program of the update is refused by the Control Plane: {reason}"
+                        )));
+                    }
+                    end => return Ok(end),
+                },
+                () = tokio::time::sleep(Duration::from_millis(200)) => {}
+            }
+            if !software.on_trial() {
+                break;
+            }
+            if tokio::time::Instant::now() >= ends {
+                software.refuse();
+                return Err(HostrixError::Timeout(
+                    "the program of the update was not welcomed by the Control Plane in time"
+                        .into(),
+                ));
+            }
+        }
+    }
+    Ok(talking.await)
+}
+
+/// Talks with the Control Plane until it refuses the node, or gives it
+/// another program: its instances are then stopped, for it to start them.
+async fn talk(agent: &NodeAgent, connector: &tokio_rustls::TlsConnector, control: &str) -> End {
     let mut wait = Duration::from_secs(1);
     loop {
-        match session(&agent, &connector, &cli.control).await {
-            Ok(Ended::Refused(reason)) => return Ok(reason),
+        match session(agent, connector, control).await {
+            Ok(Ended::Refused(reason)) => return End::Refused(reason),
+            Ok(Ended::Updated) => {
+                let program = agent.updates.as_ref().and_then(|updates| updates.chosen());
+                let Some(program) = program else {
+                    tracing::error!("the program of the update is not there: this one goes on");
+                    continue;
+                };
+                // Kept in the journal: the next program starts them again.
+                let mut stopping = tokio::task::JoinSet::new();
+                for instance in agent.node.all_instances() {
+                    let node = Arc::clone(&agent.node);
+                    stopping.spawn(async move {
+                        node.retire(instance.id, INSTANCES_STOP).await;
+                    });
+                }
+                while stopping.join_next().await.is_some() {}
+                return End::Start(program);
+            }
             Ok(Ended::Closed) => {
                 tracing::warn!("the Control Plane closed the connection");
                 wait = Duration::from_secs(1);
@@ -184,6 +293,20 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(Duration::from_secs(60));
     }
+}
+
+/// Runs `program` in the place of this one, with the same arguments. Only
+/// comes back when it cannot.
+fn start(program: &std::path::Path) -> ExitCode {
+    tracing::info!(program = %program.display(), "starting on the program of the update");
+    let mut command = std::process::Command::new(program);
+    command.args(std::env::args_os().skip(1));
+    #[cfg(unix)]
+    let error = std::os::unix::process::CommandExt::exec(&mut command);
+    #[cfg(not(unix))]
+    let error = std::io::Error::other("only on Unix");
+    eprintln!("hostrix-node: {}: {error}", program.display());
+    ExitCode::from(1)
 }
 
 fn main() -> ExitCode {
@@ -201,21 +324,28 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    runtime.block_on(async {
+    let next = runtime.block_on(async {
         tokio::select! {
             outcome = run(cli) => match outcome {
-                Ok(reason) => {
+                Ok(End::Start(program)) => Ok(program),
+                Ok(End::Refused(reason)) => {
                     eprintln!("hostrix-node: refused by the Control Plane: {reason}");
-                    ExitCode::from(3)
+                    Err(ExitCode::from(3))
                 }
                 Err(error) => {
                     eprintln!("hostrix-node: {error}");
-                    ExitCode::from(2)
+                    Err(ExitCode::from(2))
                 }
             },
-            _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
+            _ = tokio::signal::ctrl_c() => Err(ExitCode::SUCCESS),
         }
-    })
+    });
+    // Its ports, its files and its threads given back first.
+    runtime.shutdown_timeout(Duration::from_secs(5));
+    match next {
+        Ok(program) => start(&program),
+        Err(code) => code,
+    }
 }
 
 #[cfg(test)]

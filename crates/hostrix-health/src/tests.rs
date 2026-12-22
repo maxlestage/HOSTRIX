@@ -82,12 +82,10 @@ async fn tcp_and_command_checks() {
     let none = CommandContext::default();
     let short = Duration::from_millis(500);
     assert!(probe(&HealthCheck::Tcp, port, short, &none).await.healthy);
-    let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Held without listening: no other test takes it meanwhile.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let closed = held.local_addr().unwrap().port();
     assert!(!probe(&HealthCheck::Tcp, closed, short, &none).await.healthy);
 
     let dir = tempfile::tempdir().unwrap();

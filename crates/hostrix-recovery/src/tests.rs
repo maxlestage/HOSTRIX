@@ -52,6 +52,22 @@ struct Server {
     stores: Stores,
     engine: Arc<MemoryEngine>,
     origin: Origin,
+    /// What each run of `hostrixd` started.
+    started: std::sync::Mutex<Vec<Instances>>,
+}
+
+/// Nothing outlives the test: left behind, its processes would hold the
+/// ports of the next run.
+impl Drop for Server {
+    fn drop(&mut self) {
+        for instance in self.started.lock().unwrap().iter().flat_map(Instances::all) {
+            if let Some(Ok(pid)) = instance.status.handle.map(|h| h.parse())
+                && instance.status.state.is_alive()
+            {
+                let _ = hostrix_process::signal_group(pid, hostrix_process::Signal::Kill);
+            }
+        }
+    }
 }
 
 impl Server {
@@ -70,6 +86,7 @@ impl Server {
             stores,
             engine: MemoryEngine::new(),
             origin,
+            started: Default::default(),
         }
     }
 
@@ -80,6 +97,7 @@ impl Server {
         let bus = EventBus::new(256, 1000);
         let native = NativeRuntime::new(root.join("instance-logs"), Arc::clone(&clock));
         let instances = Instances::new(Arc::new(native), bus.clone(), Arc::clone(&clock));
+        self.started.lock().unwrap().push(instances.clone());
         let url = self.origin.url.clone();
         let deployer = Deployer {
             stores: self.stores.clone(),

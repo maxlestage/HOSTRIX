@@ -202,6 +202,26 @@ fn starts_then_stops_cleanly_on_sigterm() {
     );
     let info = http_get(&api, "/v1/info").unwrap();
     assert!(info.contains(r#""name":"HOSTRIX""#), "{info}");
+    // hostrix-agent is known by the file only root and hostrixd read.
+    let key = dir.path().join("agent.token");
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&key).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+    let key = std::fs::read_to_string(&key).unwrap();
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(&api).unwrap();
+    write!(
+        stream,
+        "GET /v1/updates HTTP/1.1\r\nhost: {api}\r\nauthorization: Bearer {}\r\nconnection: close\r\n\r\n",
+        key.trim()
+    )
+    .unwrap();
+    let mut updates = String::new();
+    stream.read_to_string(&mut updates).unwrap();
+    assert!(updates.starts_with("HTTP/1.1 200"), "{updates}");
+    assert!(updates.contains(r#""preparation":null"#), "{updates}");
+    let refused = http_get(&api, "/v1/updates").unwrap();
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
     // The reverse proxy listens on its port, and knows no application yet.
     let proxied = http_get("127.0.0.1:24310", "/").unwrap();
     assert!(proxied.starts_with("HTTP/1.1 404"), "{proxied}");
@@ -506,6 +526,69 @@ fn a_lost_server_comes_back_from_its_backup() {
     assert!(!again.status.success());
     // A second restore into the database now there is refused.
     assert!(!run(&["--restore-backup", &name]).status.success());
+
+    // One application alone: its volumes, the others left as they are.
+    let shop = {
+        use hostrix_database::{Database, DatabaseOptions, stores};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let options = DatabaseOptions::new(data.join("db"), data.join("secrets/database.key"));
+            let database = std::sync::Arc::new(Database::open(options).unwrap());
+            let clock = std::sync::Arc::new(hostrix_core::clock::SystemClock);
+            let app = stores::Stores::new(database.clone(), clock)
+                .apps()
+                .create(stores::NewApp::new("shop"))
+                .await
+                .unwrap();
+            database.close().unwrap();
+            data.join("volumes").join(app.id.to_string()).join("data")
+        })
+    };
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::write(shop.join("orders"), "shop 1").unwrap();
+    let from_before = run(&["--restore-backup", &name, "--into", "shop"]);
+    assert!(!from_before.status.success(), "it holds nothing of shop");
+    let backup = run(&["--backup-now"]);
+    let name = String::from_utf8_lossy(&backup.stdout)
+        .lines()
+        .find(|l| l.starts_with("hostrix-") && l.ends_with(".hxb"))
+        .unwrap()
+        .to_owned();
+    std::fs::write(shop.join("orders"), "shop 2").unwrap();
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let restored = run(&[
+        "--restore-backup",
+        &name,
+        "--into",
+        "shop",
+        "--volume",
+        "data",
+    ]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored.stdout)
+    );
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("orders")).unwrap();
+    assert_eq!(read(&shop), "shop 1");
+    assert_eq!(read(&volume), "order 2");
+    // What was replaced is kept: brought back from its own backup.
+    let own = std::fs::read_dir(dir.path().join("disk2"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .find(|n| n.starts_with("app_"))
+        .unwrap();
+    assert!(
+        run(&["--restore-backup", &own, "--into", "shop"])
+            .status
+            .success()
+    );
+    assert_eq!(read(&shop), "shop 2");
+    assert!(
+        !run(&["--restore-backup", &own, "--into", "nobody"])
+            .status
+            .success()
+    );
 }
 
 /// Every file under `dir`, with what it holds.
@@ -631,7 +714,8 @@ fn the_doctor_examines_the_server_and_changes_nothing() {
     let file = dir.path().join("hostrix.toml");
     let data = dir.path().join("data");
     // Ports nobody listens on, so that what it says does not depend on
-    // what else runs here.
+    // what else runs here; those of the applications are below the ones the
+    // system picks.
     let free = || {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
@@ -640,6 +724,8 @@ fn the_doctor_examines_the_server_and_changes_nothing() {
         &file,
         format!(
             "[paths]\ndata_dir = {:?}\n[api]\nlisten = \"127.0.0.1:{}\"\n[proxy]\nhttp_port = {}\nhttps_port = {}\n\
+             app_port_start = 21000\napp_port_end = 21999\n\
+             [network]\nservice_port_start = 22000\nservice_port_end = 22999\n\
              [backups]\npassphrase = \"nobody should read this\"\ndir = {:?}\n",
             data.display().to_string(),
             free(),

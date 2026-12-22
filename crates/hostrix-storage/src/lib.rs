@@ -146,21 +146,90 @@ impl Storage {
     /// The folder of the volume, made if it does not exist yet.
     pub fn ensure(&self, app: AppId, name: &str) -> HostrixResult<PathBuf> {
         let path = self.path(app, name)?;
+        self.finish_exchange(app, name)?;
         if !path.is_dir() {
-            std::fs::create_dir_all(&path)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o770))?;
-                if let Some((uid, gid)) = self.owner
-                    && let Err(error) = std::os::unix::fs::chown(&path, Some(uid), Some(gid))
-                {
-                    tracing::warn!(path = %path.display(), %error, "volume not given to the container user");
-                }
-            }
+            self.make(&path)?;
             tracing::info!(%app, volume = name, "volume made");
         }
         Ok(path)
+    }
+
+    /// Where a volume is set aside while it is replaced.
+    fn aside(&self, app: AppId, name: &str) -> PathBuf {
+        self.root.join(format!(".old-{app}-{name}"))
+    }
+
+    /// Ends what [`Storage::replace`] was doing when the server stopped: the
+    /// volume set aside comes back when nothing took its place.
+    fn finish_exchange(&self, app: AppId, name: &str) -> HostrixResult<()> {
+        let (path, old) = (self.path(app, name)?, self.aside(app, name));
+        if old.exists() && !path.exists() {
+            std::fs::create_dir_all(self.root.join(app.to_string()))?;
+            std::fs::rename(&old, &path)?;
+            tracing::warn!(%app, volume = name, "volume put back as it was before a restore cut short");
+        }
+        Ok(())
+    }
+
+    /// Makes the folder `path`, for a volume.
+    fn make(&self, path: &Path) -> HostrixResult<()> {
+        std::fs::create_dir_all(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o770))?;
+            if let Some((uid, gid)) = self.owner
+                && let Err(error) = std::os::unix::fs::chown(path, Some(uid), Some(gid))
+            {
+                tracing::warn!(path = %path.display(), %error, "volume not given to the container user");
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts in place of the volume `name` of `app` what `fill` writes in a
+    /// new folder: beside it, then exchanged at once. When `fill` fails, the
+    /// volume is as it was. An instance that runs keeps the folder it
+    /// mounted, now deleted, until it is started again.
+    pub fn replace(
+        &self,
+        app: AppId,
+        name: &str,
+        fill: impl FnOnce(&Path) -> HostrixResult<()>,
+    ) -> HostrixResult<()> {
+        let path = self.path(app, name)?;
+        // Beside the folders of the applications, on the same disk; what an
+        // exchange cut short left goes first, but never the only copy.
+        let new = self.root.join(format!(".new-{app}-{name}"));
+        let old = self.aside(app, name);
+        self.finish_exchange(app, name)?;
+        if old.exists() {
+            std::fs::remove_dir_all(&old)?;
+        }
+        if new.exists() {
+            std::fs::remove_dir_all(&new)?;
+        }
+        self.make(&new)?;
+        if let Err(error) = fill(&new) {
+            let _ = std::fs::remove_dir_all(&new);
+            return Err(error);
+        }
+        std::fs::create_dir_all(self.root.join(app.to_string()))?;
+        let had_one = path.exists();
+        if had_one {
+            std::fs::rename(&path, &old)?;
+        }
+        if let Err(error) = std::fs::rename(&new, &path) {
+            if had_one {
+                std::fs::rename(&old, &path)?;
+            }
+            let _ = std::fs::remove_dir_all(&new);
+            return Err(error.into());
+        }
+        if had_one {
+            std::fs::remove_dir_all(&old)?;
+        }
+        Ok(())
     }
 
     /// The names of the volumes of `app`, without measuring them.

@@ -377,6 +377,54 @@ async fn applications_are_made_deployed_read_and_deleted() {
     assert_eq!((made.health.as_str(), made.error), ("fine", None));
     assert_eq!(made.backups[0].destinations, ["near"]);
     assert!(made.backups[0].bytes > 0);
+    let goals = hostrix
+        .set_app_recovery("shop", Some(4), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (goals.rpo.objective_hours, goals.rpo.met),
+        (Some(4), Some(true))
+    );
+    assert!(hostrix.app_recovery("shop").await.unwrap().rpo.own);
+    assert_eq!(hostrix.recovery().await.unwrap().apps, [goals]);
+    let name = hostrix.check_app_backup("shop", None).await.unwrap();
+    assert_eq!(name, made.backups[0].name);
+    let check = loop {
+        let now = hostrix.app_backups("shop").await.unwrap();
+        if let Some(check) = now.checks.first() {
+            break check.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!((check.outcome.as_str(), check.files), ("passed", 1));
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let from = hostrix.restorable("shop").await.unwrap();
+    assert_eq!(
+        (from[0].name.as_str(), from[0].server),
+        (made.backups[0].name.as_str(), false)
+    );
+    let unsure = refused(
+        hostrix
+            .restore_app("shop", &from[0].name, None, "blog")
+            .await,
+    );
+    assert_eq!(unsure.status, 400);
+    hostrix
+        .restore_app("shop", &from[0].name, Some("data"), "shop")
+        .await
+        .unwrap();
+    let done = loop {
+        let now = hostrix.app_backups("shop").await.unwrap();
+        if let Some(restore) = now.restores.first() {
+            break restore.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!((done.volumes, done.error), (vec!["data".to_owned()], None));
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
 
     // What it wrote.
     served
@@ -747,7 +795,11 @@ async fn the_token_follows_no_redirect_and_a_dead_server_is_said() {
         (502, "Bad Gateway")
     );
     assert!(gateway.retryable);
-    // Nobody listens any more.
+    // Nobody listens there: a port held, so that no other test takes it.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let address = format!("http://{}", held.local_addr().unwrap());
+    let hostrix = Client::new(&address).unwrap().with_token("tok_secret");
     let down = hostrix.me().await.unwrap_err();
     assert!(matches!(down, Error::Transport(_)), "{down}");
     assert!(!down.to_string().contains("tok_secret"));
@@ -862,6 +914,7 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<DomainChecked>(&doc, "DomainChecked", &named("DomainChecked"));
     reads::<DomainVerification>(&doc, "DomainVerification", &named("DomainVerification"));
     reads::<Status>(&doc, "Status", &named("Status"));
+    reads::<Updates>(&doc, "Updates", &named("Updates"));
     reads::<Incident>(&doc, "Incident", &named("Incident"));
     reads::<Node>(&doc, "Node", &named("Node"));
     reads::<Enrollment>(&doc, "Enrollment", &named("Enrollment"));
@@ -901,6 +954,7 @@ fn every_model_reads_what_the_reference_promises() {
             "DomainChecked",
         ),
         ("get", "/v1/status", "200", "Status"),
+        ("get", "/v1/updates", "200", "Updates"),
         ("post", "/v1/nodes", "201", "Enrollment"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
         ("post", "/v1/nodes/{name}/drain", "200", "Node"),

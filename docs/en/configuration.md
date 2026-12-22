@@ -118,9 +118,11 @@ Used by hostrix-agent. See [Operations](operations.md#updates).
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `auto` | `false` | Update by itself |
-| `url` | the latest GitHub release | Where `VERSION`, the archive and `SHA256SUMS` are (or `file:///dir`) |
+| `url` | the latest GitHub release | Where `VERSION`, `RELEASE`, its signature and the archive are (or `file:///dir`) |
 | `check_every_hours` | `24` | How often to look |
 | `health_timeout_secs` | `60` | Time for the new hostrixd to answer before it is put back |
+| `public_keys` | `[]` | The keys the releases are signed with (64 hexadecimal digits each); needed by `auto` and by the updates of the nodes, given to each node at its registration |
+| `node_timeout_secs` | `300` | How long each node has to come back on its new program with its instances (at least 30) |
 
 ## `[storage]`
 
@@ -156,6 +158,8 @@ See [Operations](operations.md#backups).
 | `every_hours` | `24` | How often |
 | `keep` | `7` | Backups kept on each destination: the newest |
 | `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | Besides them, the last one of each of this many days, weeks and months |
+| `check_every_hours` | `168` | How often a backup of each destination is restored aside, to know that it can be; `0`: never |
+| `rpo_hours`, `rto_minutes` | `0` | The hours of data that may be lost and the minutes a restore may take, at most, for the server and the applications without objectives of their own: measured, and alerted when they are not met; `0`: no objective |
 | `dir` | none | A directory destination (another disk) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | none | An S3-compatible destination (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | none | More destinations: a `name`, and either `dir` or `s3.…` as above. `dir` and `s3` of `[backups]` are named `folder` and `bucket` |

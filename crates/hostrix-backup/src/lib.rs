@@ -22,6 +22,8 @@
 //!   the volumes restore;
 //! - an application may have **a policy of its own** ([`AppBackups`]): its
 //!   volumes alone, as often as it needs, to the destinations it names;
+//!   its volumes are brought back, all or one, without touching the others,
+//!   from its own backups or those of the server;
 //! - what a destination keeps is a [`Retention`]: the newest, whatever
 //!   their age, then the last one of each day, week and month;
 //! - the **audit log** is copied apart from the database and sent to the
@@ -30,9 +32,11 @@
 
 pub mod apps;
 pub mod audit;
+pub mod checks;
 pub mod crypt;
 pub mod keys;
 pub mod manifest;
+pub mod recovery;
 pub mod retention;
 pub mod target;
 
@@ -51,11 +55,15 @@ use hostrix_snapshot::Snapshots;
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
-pub use apps::{AppBackups, AppReport, Destination, Health, Standing};
+pub use apps::{
+    AppBackups, AppReport, Destination, Health, Restarter, Restorable, Restored, Standing,
+};
 pub use audit::{AuditCopy, Copied, SetAside};
+pub use checks::{FreeSpace, Outcome};
 pub use crypt::BackupKey;
 pub use keys::{KEY_FILES, KEYS_SUFFIX};
 pub use manifest::{MANIFEST, Manifest};
+pub use recovery::{Objectives, Recovery};
 pub use retention::Retention;
 pub use target::{BackupTarget, DirectoryTarget, S3Target, Stored};
 
@@ -142,6 +150,11 @@ pub fn taken_at(name: &str) -> Option<DateTime<Utc>> {
     parts(name).map(|(_, at, _)| at)
 }
 
+/// The application the backup `name` is of; `None` for one of the server.
+pub fn app_of(name: &str) -> Option<hostrix_core::id::AppId> {
+    parts(name).and_then(|(of, _, _)| of.parse().ok())
+}
+
 /// The name of a backup: of what (`hostrix`, or an application), when, and
 /// its snapshot.
 fn name_of(what: &str, at: DateTime<Utc>, id: SnapshotId) -> String {
@@ -156,6 +169,16 @@ fn parts(name: &str) -> Option<(&str, DateTime<Utc>, SnapshotId)> {
         .next()
         .is_none()
         .then_some((what, at.and_utc(), id.parse().ok()?))
+}
+
+/// The files `storage` holds of the volumes of `manifest`.
+fn files_of(manifest: &hostrix_snapshot::Manifest, storage: &Storage) -> HostrixResult<u64> {
+    let owners: std::collections::BTreeSet<_> = manifest.volumes.iter().map(|v| v.app).collect();
+    let mut files = 0;
+    for app in owners {
+        files += storage.usage(app)?.iter().map(|v| v.files).sum::<u64>();
+    }
+    Ok(files)
 }
 
 /// The backups of the server.
@@ -333,7 +356,18 @@ impl Backups {
 
     /// Backs the server up now.
     pub async fn run(&self, database: &Database) -> HostrixResult<Report> {
+        let started = std::time::Instant::now();
         let outcome = self.run_once(database).await;
+        if let Ok(report) = &outcome {
+            let took = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
+            let at = taken_at(&report.name).unwrap_or_else(|| self.clock.now());
+            // The backup is made: that it is not noted does not undo it.
+            if let Err(error) =
+                hostrix_database::stores::note_point(database, None, &report.name, at, took).await
+            {
+                tracing::warn!(name = %report.name, %error, "the backup is not remembered");
+            }
+        }
         let mut state = self
             .state
             .lock()
@@ -387,8 +421,10 @@ impl Backups {
                 "no backup destination is configured".into(),
             ));
         }
+        // What is written from now on may not be in it.
+        let at = self.clock.now();
         let manifest = self.snapshots.take(database).await?;
-        let name = name_of("hostrix", manifest.taken_at, manifest.id);
+        let name = name_of("hostrix", at, manifest.id);
         let folder = self.snapshots.path(manifest.id);
         let (sealed, bytes) = self.seal(&name, folder, self.extras.clone()).await?;
 
@@ -637,9 +673,17 @@ impl Backups {
     }
 
     async fn fetch_into(&self, name: &str, snapshots: &Snapshots) -> HostrixResult<SnapshotId> {
-        let id = snapshot_of(name)?;
+        let downloaded = self.download(name).await?;
+        self.open(name, downloaded, snapshots).await
+    }
+
+    /// The backup `name`, still sealed, in the work folder: from the first
+    /// destination that gives it.
+    async fn download(&self, name: &str) -> HostrixResult<PathBuf> {
+        snapshot_of(name)?;
         tokio::fs::create_dir_all(&self.work).await?;
-        let downloaded = self.work.join(format!("{name}.download"));
+        // A name of its own: the same backup may be fetched twice at once.
+        let downloaded = self.work.join(format!("{}.download", SnapshotId::new()));
         let mut fetched = Err(HostrixError::not_found("backup", name));
         for target in &self.targets {
             fetched = target.get(name, &downloaded).await;
@@ -651,6 +695,18 @@ impl Backups {
             let _ = tokio::fs::remove_file(&downloaded).await;
             return Err(error);
         }
+        Ok(downloaded)
+    }
+
+    /// Opens the backup `name` that [`Backups::download`] left in
+    /// `downloaded` as one of `snapshots`: decrypted, unpacked, checked.
+    async fn open(
+        &self,
+        name: &str,
+        downloaded: PathBuf,
+        snapshots: &Snapshots,
+    ) -> HostrixResult<SnapshotId> {
+        let id = snapshot_of(name)?;
         let folder = snapshots.path(id);
         let unpacked = {
             let (key, name, downloaded, folder) = (
@@ -765,6 +821,21 @@ impl Backups {
             Arc::new(hostrix_snapshot::NoFreezer),
         );
         let id = self.fetch_into(name, &snapshots).await?;
+        self.drill_opened(name, id, &snapshots, &storage, scratch, options)
+            .await
+    }
+
+    /// The drill of the backup opened as `id` of `snapshots`, whose volumes
+    /// go to `storage`, all of them in `scratch`.
+    async fn drill_opened(
+        &self,
+        name: &str,
+        id: SnapshotId,
+        snapshots: &Snapshots,
+        storage: &Storage,
+        scratch: &Path,
+        options: &(dyn Fn(&Path) -> DatabaseOptions + Send + Sync),
+    ) -> HostrixResult<Drill> {
         let copy = snapshots.path(id).join("database");
         let restore_options = options(&scratch.join("db"));
         let mut open_options = options(&scratch.join("db"));
@@ -782,13 +853,7 @@ impl Backups {
         let tables = database.tables().await?.len();
         database.close()?;
         let volumes = snapshots.restore_volumes(id, None).await?;
-        let manifest = snapshots.get(id)?;
-        let owners: std::collections::BTreeSet<_> =
-            manifest.volumes.iter().map(|v| v.app).collect();
-        let mut files = 0;
-        for app in owners {
-            files += storage.usage(app)?.iter().map(|v| v.files).sum::<u64>();
-        }
+        let files = files_of(&snapshots.get(id)?, storage)?;
         tracing::info!(%name, apps, tables, volumes, "restore drill passed");
         Ok(Drill {
             name: name.to_owned(),

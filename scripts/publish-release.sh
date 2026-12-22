@@ -24,7 +24,10 @@ name=hostrix-linux-x86_64
 tag="v$version"
 die() { echo "publish-release: $*" >&2; exit 1; }
 
-for file in "$name.tar.gz" SHA256SUMS VERSION; do
+files="$name.tar.gz SHA256SUMS VERSION RELEASE"
+# Its signature, when it was packed with the key of the releases.
+if [ -f "$dist/RELEASE.sig" ]; then files="$files RELEASE.sig"; fi
+for file in $files; do
   [ -f "$dist/$file" ] || die "$dist/$file is missing: run scripts/package.sh first"
 done
 [ "$(cat "$dist/VERSION")" = "$version" ] ||
@@ -34,6 +37,9 @@ done
 packed=$(tar -xzOf "$dist/$name.tar.gz" "$name/VERSION" 2>/dev/null) ||
   die "$name.tar.gz holds no VERSION"
 [ "$packed" = "$version" ] || die "$name.tar.gz holds version $packed, not $version"
+sum=$(sha256sum "$dist/$name.tar.gz" | cut -d' ' -f1)
+grep -q "\"archive_sha256\": *\"$sum\"" "$dist/RELEASE" ||
+  die "RELEASE is not of this $name.tar.gz: run scripts/package.sh again"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -41,7 +47,7 @@ trap 'rm -rf "$work"' EXIT
 
 if assets=$(gh api "repos/$repository/releases/tags/$tag" --jq '.assets[].name' 2>/dev/null); then
   missing=""
-  for file in "$name.tar.gz" SHA256SUMS VERSION; do
+  for file in $files; do
     printf '%s\n' "$assets" | grep -qx "$file" || missing="$missing $dist/$file"
   done
   if [ -z "$missing" ]; then
@@ -56,7 +62,9 @@ fi
 if gh api "repos/$repository/git/ref/tags/$tag" >/dev/null 2>&1; then
   die "the tag $tag exists but no release does: publish it by hand, or raise the version"
 fi
+set --
+for file in $files; do set -- "$@" "$dist/$file"; done
 gh release create "$tag" --repo "$repository" --target "$target" \
   --title "HOSTRIX $version" --notes-file "$work/notes.md" \
-  "$dist/$name.tar.gz" "$dist/SHA256SUMS" "$dist/VERSION"
+  "$@"
 echo "published $tag ($target): https://github.com/$repository/releases/tag/$tag"

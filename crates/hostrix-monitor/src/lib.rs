@@ -277,6 +277,7 @@ impl Monitor {
             checks.extend(self.check_app(&app).await?);
             checks.extend(self.check_traffic(&app));
             checks.extend(self.check_app_backups(&app).await?);
+            checks.extend(self.check_recovery(Some(&app)).await?);
             for domain in self.stores.domains().of_app(app.id).await? {
                 if let Some(found) = self.check_certificate(&domain, now).await {
                     checks.push(found);
@@ -285,7 +286,11 @@ impl Monitor {
         }
         checks.extend(self.check_proxy().await?);
         checks.extend(self.check_nodes().await?);
-        checks.push(self.check_backups(now));
+        checks.extend(self.check_recovery(None).await?);
+        checks.push(match self.check_restores().await? {
+            Some(broken) => broken,
+            None => self.check_backups(now),
+        });
         checks.extend(self.check_host());
         checks.extend(self.check_damages());
         {
@@ -790,6 +795,7 @@ impl Monitor {
                 format!("{last}, one is due every {} h", standing.policy.every_hours),
                 Some(Symptom::BackupLate),
             ),
+            Health::Broken => (Level::Critical, why, Some(Symptom::BackupBroken)),
             Health::Failed => (
                 Level::Critical,
                 format!("the last backup failed: {why} ({last})"),
@@ -806,6 +812,91 @@ impl Monitor {
         Ok(Some(match symptom {
             Some(symptom) => found.showing(symptom),
             None => found,
+        }))
+    }
+
+    /// The objectives of `app` (of the server when `None`): whether what
+    /// would be lost now, and the time the last restore took, are within.
+    /// Nothing without an objective, nor without any data to lose.
+    async fn check_recovery(
+        &self,
+        app: Option<&hostrix_database::models::App>,
+    ) -> HostrixResult<Option<Check>> {
+        let Some(own) = &self.app_backups else {
+            return Ok(None);
+        };
+        if let Some(app) = app
+            && own.is_empty(app.id)?
+        {
+            return Ok(None);
+        }
+        let found = own.recovery(app.map(|app| app.id), 0).await?;
+        let (rpo, rto) = (&found.rpo, &found.rto);
+        if rpo.objective_hours.is_none() && rto.objective_minutes.is_none() {
+            return Ok(None);
+        }
+        let mut over = Vec::new();
+        if let (Some(false), Some(hours), Some(secs)) = (rpo.met, rpo.objective_hours, rpo.now_secs)
+        {
+            over.push(format!(
+                "{} h of data would be lost, {hours} h may be",
+                secs / 3600
+            ));
+        }
+        if let (Some(false), Some(allowed), Some(secs)) =
+            (rto.met, rto.objective_minutes, rto.last_secs)
+        {
+            over.push(format!(
+                "the last restore took {} min, {allowed} min may pass",
+                (secs + 59) / 60
+            ));
+        }
+        let level = match (rpo.met, rto.met) {
+            (Some(false), _) => Level::Critical,
+            (_, Some(false)) => Level::Warning,
+            _ => Level::Ok,
+        };
+        let check = check(
+            Fault::Backup,
+            match app {
+                Some(app) => format!("recovery of {}", app.name),
+                None => "recovery".into(),
+            },
+            app.map(|app| app.id),
+            level,
+            if over.is_empty() {
+                "within its objectives".into()
+            } else {
+                over.join("; ")
+            },
+        );
+        Ok(Some(if rpo.met == Some(false) {
+            check.showing(Symptom::BackupLate)
+        } else {
+            check
+        }))
+    }
+
+    /// A backup of the server that is kept and was found not to restore.
+    async fn check_restores(&self) -> HostrixResult<Option<Check>> {
+        if self.app_backups.is_none() {
+            return Ok(None);
+        }
+        let checks = self.stores.backups().checks(None).await?;
+        Ok(hostrix_backup::checks::broken(&checks).map(|broken| {
+            check(
+                Fault::Backup,
+                "backups".into(),
+                None,
+                Level::Critical,
+                format!(
+                    "{} of `{}` does not restore: {}",
+                    broken.backup,
+                    broken.destination,
+                    broken.error.as_deref().unwrap_or_default()
+                ),
+            )
+            .showing(Symptom::BackupBroken)
         }))
     }
 

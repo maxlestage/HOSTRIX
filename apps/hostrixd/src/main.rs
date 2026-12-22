@@ -73,6 +73,15 @@ struct Cli {
     /// --list-backups, the database directory being empty, then exits.
     #[arg(long, value_name = "NAME")]
     restore_backup: Option<String>,
+    /// With --restore-backup: only the volumes of this application, which
+    /// must exist; the database and the other applications are left as they
+    /// are. From one of its backups, one of the server, or one of an
+    /// application deleted since. hostrixd must be stopped.
+    #[arg(long, value_name = "APP", requires = "restore_backup")]
+    into: Option<String>,
+    /// With --into: only this volume.
+    #[arg(long, value_name = "NAME", requires = "into")]
+    volume: Option<String>,
     /// Lists the copies of the audit log kept beside the backups (on the
     /// first destination that answers), then exits.
     #[arg(long)]
@@ -184,6 +193,9 @@ fn main() -> ExitCode {
     }
     if cli.audit_copies || cli.fetch_audit_copy.is_some() {
         return audit_copies_command(&config, path.as_deref(), cli.fetch_audit_copy.as_deref());
+    }
+    if let (Some(name), Some(app)) = (&cli.restore_backup, &cli.into) {
+        return restore_into_command(&config, name, app, cli.volume.as_deref());
     }
     if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
         return backup_command(
@@ -751,6 +763,28 @@ impl hostrix_deploy::Safeguard for BackupFirst {
             )));
         }
         Ok(report.name)
+    }
+}
+
+/// What is done before an update of HOSTRIX: the backup of the server, or,
+/// without a destination, a snapshot kept on it.
+enum BeforeUpdate {
+    Backup(Arc<BackupFirst>),
+    Snapshot(hostrix_snapshot::Snapshots, Arc<Database>),
+}
+
+#[async_trait::async_trait]
+impl hostrix_nodes::rollout::Precaution for BeforeUpdate {
+    async fn take(&self) -> HostrixResult<String> {
+        use hostrix_deploy::Safeguard as _;
+        match self {
+            BeforeUpdate::Backup(backups) => backups.save("before the update of HOSTRIX").await,
+            BeforeUpdate::Snapshot(snapshots, database) => {
+                tracing::warn!("no backup destination: a snapshot is kept on this server only");
+                let taken = snapshots.take(database).await?;
+                Ok(format!("the snapshot {} on this server", taken.id))
+            }
+        }
     }
 }
 
@@ -1391,6 +1425,85 @@ fn backup_command(
     }
 }
 
+/// `--restore-backup <name> --into <app>`: the volumes of one application,
+/// `hostrixd` stopped.
+fn restore_into_command(
+    config: &HostrixConfig,
+    name: &str,
+    app: &str,
+    volume: Option<&str>,
+) -> ExitCode {
+    if !config.backups.is_configured() {
+        tracing::error!("no backup destination is configured ([backups] dir, s3 or destinations)");
+        return ExitCode::from(2);
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
+    let done = runtime.block_on(async {
+        let database = Arc::new(Database::open(database_options(config))?);
+        let stores = Stores::new(Arc::clone(&database), Arc::clone(&clock));
+        let restored = async {
+            // A database older than this hostrixd: it gets its tables first.
+            hostrix_database::migrations::migrate(&database).await?;
+            let backups = backups(
+                config,
+                None,
+                storage_of(config),
+                Arc::new(hostrix_snapshot::NoFreezer),
+                &EventBus::new(16, 16),
+                &clock,
+            )?;
+            let own = hostrix_backup::AppBackups::new(
+                &backups,
+                backup_destinations(config)?,
+                stores.clone(),
+            );
+            let app = stores.apps().by_name(app).await?;
+            // One of an application deleted since holds the volumes of that
+            // one; one of the server, those of every application.
+            let from = hostrix_backup::app_of(name).unwrap_or(app.id);
+            own.restore_from(from, app.id, name, volume).await
+        }
+        .await;
+        database.close()?;
+        restored
+    });
+    match done {
+        Ok(restored) => {
+            tracing::info!(
+                backup = %restored.name,
+                volumes = %restored.volumes.join(", "),
+                before = restored.before.as_deref().unwrap_or("nothing was there"),
+                "volumes restored: start hostrixd"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "the volumes were not restored");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Starts again what runs of an application whose volumes were restored.
+struct StartAgain(hostrix_deploy::Deployer);
+
+#[async_trait::async_trait]
+impl hostrix_backup::Restarter for StartAgain {
+    async fn restart(&self, app: hostrix_core::id::AppId) -> HostrixResult<usize> {
+        self.0.restart_running(app).await
+    }
+}
+
 /// `--audit-copies` and `--fetch-audit-copy`: the copies of the audit log
 /// kept beside the backups, listed, or one brought back decrypted.
 fn audit_copies_command(
@@ -1892,11 +2005,19 @@ async fn run(
         events.clone(),
         Arc::clone(&clock),
     );
+    let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
+        Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
+        None => Arc::new(hostrix_snapshot::NoFreezer),
+    };
+    let mut before_update = BeforeUpdate::Snapshot(
+        hostrix_snapshot::Snapshots::new(
+            config.paths.data_dir.join("snapshots"),
+            storage.clone(),
+            Arc::clone(&freezer),
+        ),
+        Arc::clone(&database),
+    );
     if config.backups.is_configured() {
-        let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
-            Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
-            None => Arc::new(hostrix_snapshot::NoFreezer),
-        };
         let every = std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600);
         let backups = backups(
             &config,
@@ -1913,17 +2034,34 @@ async fn run(
             &backups,
             backup_destinations(&config)?,
             stores.clone(),
-        );
+        )
+        .with_restarter(Arc::new(StartAgain(deployer.clone())))
+        .with_checks(
+            std::time::Duration::from_secs(u64::from(config.backups.check_every_hours) * 3600),
+            match deployer.room.clone() {
+                Some(room) => Arc::new(move || room.free_disk_mib().map(|mib| mib << 20)),
+                None => Arc::new(|| None),
+            },
+        )
+        .with_objectives(hostrix_backup::Objectives {
+            rpo_hours: config.backups.rpo_hours,
+            rto_minutes: config.backups.rto_minutes,
+        });
+        own.clear_scratch();
         tokio::spawn(own.clone().follow(stopped.clone()));
+        tokio::spawn(own.clone().follow_checks(stopped.clone()));
         api_state.backups = Some(own.clone());
         app_backups = Some(own);
         // The copy of the audit log goes where the backups go.
         audit_copy = audit_copy.sent_with(backups.clone());
         // A change of runtime is preceded by a backup.
-        deployer.safeguard = Some(Arc::new(BackupFirst {
+        let first = Arc::new(BackupFirst {
             backups: backups.clone(),
             database: Arc::clone(&database),
-        }));
+        });
+        deployer.safeguard = Some(first.clone());
+        // So is an update of HOSTRIX itself.
+        before_update = BeforeUpdate::Backup(first);
         tokio::spawn(backups.run_every(Arc::clone(&database), every, stopped.clone()));
     }
     let audit_copy = Arc::new(audit_copy);
@@ -2234,6 +2372,24 @@ async fn run(
         api_state.nodes =
             Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
     }
+    // What hostrix-agent asks before it replaces hostrixd.
+    let mut rollout = hostrix_nodes::rollout::Rollout::new(
+        hostrix_update::releases(&config.updates.url)?,
+        hostrix_update::Keys::parse(&config.updates.public_keys)?,
+        hostrix_core::version(),
+        Arc::new(before_update),
+        Arc::clone(&clock),
+    );
+    if let Some(registry) = &api_state.nodes {
+        rollout = rollout.with_nodes(
+            registry.clone(),
+            std::time::Duration::from_secs(config.updates.node_timeout_secs),
+        );
+    }
+    api_state.updates = Some(hostrix_api::updates::Updates::open(
+        rollout,
+        &config.paths.data_dir.join(hostrix_update::AGENT_TOKEN),
+    )?);
     api_state.github = github;
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
@@ -2395,7 +2551,8 @@ async fn start_cluster(
         Arc::clone(clock),
         Arc::clone(events) as Arc<dyn hostrix_contracts::events::EventSink>,
         std::time::Duration::from_secs(u64::from(config.cluster.heartbeat_timeout_secs)),
-    )?;
+    )?
+    .with_release_keys(hostrix_update::Keys::parse(&config.updates.public_keys)?);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
     let accepting = registry.clone();

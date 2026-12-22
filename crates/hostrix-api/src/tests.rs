@@ -3627,6 +3627,131 @@ async fn an_application_is_backed_up_as_asked() {
         assert_eq!(log.iter().filter(|e| e.action == action).count(), 1);
     }
 
+    // Brought back: confirmed, by who may delete it, from its own.
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let from: Value = client
+        .get("/v1/apps/shop/backups/restorable")
+        .header("authorization", vera)
+        .await
+        .json();
+    assert_eq!(from[0]["server"], false);
+    let restore = |token: &str, asked: Value| {
+        client
+            .post("/v1/apps/shop/backups/restore")
+            .header("authorization", token)
+            .json(&asked)
+    };
+    let asked = json!({ "backup": from[0]["name"], "volume": "data", "confirm": "shop" });
+    assert_eq!(restore(vera, asked.clone()).await.status(), 403);
+    for (field, value) in [("confirm", json!("blog")), ("backup", json!("notes.txt"))] {
+        let mut wrong = asked.clone();
+        wrong[field] = value;
+        assert_eq!(restore(max, wrong).await.status(), 400, "{field}");
+    }
+    let res = restore(max, asked).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let done = loop {
+        let now: Value = client.get(path).header("authorization", max).await.json();
+        if now["restores"][0].is_object() {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(done["restores"][0]["volumes"], json!(["data"]));
+    assert_eq!(done["restores"][0]["error"], Value::Null);
+    assert!(done["restores"][0]["before"].is_string());
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "app.restore"));
+
+    // What would be lost, and what may be.
+    let set = |token: &str, asked: Value| {
+        client
+            .put("/v1/apps/shop/recovery")
+            .header("authorization", token)
+            .json(&asked)
+    };
+    let goals = json!({ "rpo_hours": 4, "rto_minutes": 15 });
+    assert_eq!(set(vera, goals.clone()).await.status(), 403);
+    assert_eq!(set(max, json!({ "rpo_hours": -1 })).await.status(), 400);
+    let res = set(max, goals).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let doc: Value = client.get(crate::openapi::PATH).await.json();
+    let shop: Value = res.json();
+    documented::conforms(&doc, "PUT", "/v1/apps/:id/recovery", 200, &shop);
+    assert_eq!(
+        (&shop["rpo"]["objective_hours"], &shop["rpo"]["met"]),
+        (&json!(4), &json!(true))
+    );
+    assert_eq!(shop["last"]["server"], false);
+    assert_eq!(
+        (&shop["rto"]["by"], &shop["rto"]["met"]),
+        (&json!("restore"), &json!(true)),
+        "the restore above"
+    );
+    let everything = async |token: &str| -> Value {
+        client
+            .get("/v1/recovery?days=7")
+            .header("authorization", token)
+            .await
+            .json()
+    };
+    let seen = everything(vera).await;
+    documented::conforms(&doc, "GET", "/v1/recovery", 200, &seen);
+    assert_eq!(
+        (&seen["days"], &seen["apps"][0]["app"]),
+        (&json!(7), &json!("shop"))
+    );
+    assert_eq!(
+        seen["server"]["last"],
+        Value::Null,
+        "none of the server yet"
+    );
+    let wrong = client
+        .get("/v1/apps/shop/recovery?days=0")
+        .header("authorization", vera)
+        .await;
+    assert_eq!(wrong.status(), 400);
+    let report = async |query: &str| {
+        client
+            .get(&format!("/v1/report{query}"))
+            .header("authorization", max)
+            .await
+    };
+    let told: Value = report("").await.json();
+    documented::conforms(&doc, "GET", "/v1/report", 200, &told);
+    assert_eq!(told["apps"][0]["recovery"]["rpo"]["objective_hours"], 4);
+    let text = report("?format=markdown").await.text();
+    assert!(
+        text.contains("| (the server) | not measured | - |"),
+        "{text}"
+    );
+    assert!(text.contains("| 4 h | 0 s | 15 min |"), "{text}");
+
+    // Restored aside, to know that it can be.
+    let check = |token: &str, asked: Value| {
+        client
+            .post("/v1/apps/shop/backups/check")
+            .header("authorization", token)
+            .json(&asked)
+    };
+    assert_eq!(check(vera, json!({})).await.status(), 403);
+    assert_eq!(check(max, json!({ "backup": "x" })).await.status(), 404);
+    let res = check(max, json!({})).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let done = loop {
+        let now: Value = client.get(path).header("authorization", max).await.json();
+        if now["checks"][0].is_object() {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(done["checks"][0]["outcome"], "passed", "{done}");
+    assert_eq!(done["checks"][0]["files"], 1);
+
     // A server without a destination says so.
     let res = TestClient::new(app(ApiState::new(stores)))
         .get(path)
@@ -5126,6 +5251,139 @@ async fn templates_are_listed_and_read() {
         404
     );
     assert_eq!(client.get("/v1/templates").await.status(), 401);
+}
+
+#[tokio::test]
+async fn an_update_is_prepared_for_the_agent_and_for_who_manages_the_server() {
+    use hostrix_nodes::rollout::{Precaution, Rollout};
+    use hostrix_update::{ARCHIVE, DirReleases, Keys, Release, ReleaseKey};
+    use serde_json::json;
+    struct Backup;
+    #[async_trait::async_trait]
+    impl Precaution for Backup {
+        async fn take(&self) -> HostrixResult<String> {
+            Ok("hostrix-1.hxb".into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let vera = state
+        .auth
+        .create_user("vera@example.com", "Vera", Role::Viewer, PASSWORD)
+        .await;
+    vera.unwrap();
+    let mut tokens = Vec::new();
+    for email in ["max@example.com", "vera@example.com"] {
+        let session = state
+            .auth
+            .sign_in(hostrix_auth::SignIn::new(email, PASSWORD))
+            .await
+            .unwrap();
+        tokens.push(format!("Bearer {}", session.token.expose()));
+    }
+    let without = TestClient::new(app(ApiState::new(stores.clone())));
+    let res = without
+        .get("/v1/updates")
+        .header("authorization", &tokens[0])
+        .await;
+    assert_eq!(res.status(), 503);
+
+    // A release, signed; the archive is only read for the nodes.
+    let (key, _) = ReleaseKey::generate().unwrap();
+    let release = Release {
+        version: "9.0.0".into(),
+        archive_sha256: hostrix_update::sha256(b"archive"),
+        node_sha256: hostrix_update::sha256(b"node"),
+        protocols: vec![1],
+        updates_from: "0.1.0".into(),
+    };
+    let signed = key.sign(&serde_json::to_string(&release).unwrap());
+    let from = dir.path().join("releases");
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::write(from.join("RELEASE"), signed.manifest).unwrap();
+    std::fs::write(from.join("RELEASE.sig"), signed.signature).unwrap();
+    std::fs::write(from.join(format!("{ARCHIVE}.tar.gz")), b"archive").unwrap();
+    let rollout = Rollout::new(
+        Arc::new(DirReleases(from)),
+        Keys::parse(&[key.public()]).unwrap(),
+        "1.0.0",
+        Arc::new(Backup),
+        Arc::new(ManualClock::default()),
+    );
+    let file = dir.path().join("agent.token");
+    std::fs::write(&file, "left from before").unwrap();
+    state.updates = Some(crate::updates::Updates::open(rollout, &file).unwrap());
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+    let agent = std::fs::read_to_string(&file).unwrap();
+    let agent = format!("Bearer {}", agent.trim());
+
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(crate::openapi::PATH).await.json();
+    let show = async |token: &str| {
+        client
+            .get("/v1/updates")
+            .header("authorization", token)
+            .await
+    };
+    let ask = async |token: &str, version: &str| {
+        client
+            .post("/v1/updates")
+            .header("authorization", token)
+            .json(&json!({ "version": version }))
+            .await
+    };
+    assert_eq!(client.get("/v1/updates").await.status(), 401);
+    assert_eq!(show("Bearer left from before").await.status(), 401);
+    assert_eq!(show(&tokens[1]).await.status(), 403);
+    assert_eq!(ask(&tokens[1], "9.0.0").await.status(), 403);
+    let before: Value = show(&tokens[0]).await.json();
+    documented::conforms(&doc, "GET", "/v1/updates", 200, &before);
+    assert_eq!(
+        before,
+        json!({ "version": "1.0.0", "signed": true, "preparation": null })
+    );
+    assert_eq!(ask(&agent, "0.9.0").await.status(), 409);
+    assert_eq!(ask(&agent, "../..").await.status(), 400);
+
+    let res = ask(&agent, "9.0.0").await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    documented::conforms(&doc, "POST", "/v1/updates", 202, &res.json());
+    let mut now = Value::Null;
+    for _ in 0..200 {
+        now = show(&agent).await.json();
+        if !now["preparation"]["ended_at"].is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    documented::conforms(&doc, "GET", "/v1/updates", 200, &now);
+    assert_eq!(now["preparation"]["phase"], "ready", "{now}");
+    assert_eq!(now["preparation"]["backup"], "hostrix-1.hxb");
+    // The agent is known here only, and what it asked is kept.
+    let res = client.get("/v1/me").header("authorization", &agent).await;
+    assert_eq!(res.status(), 401);
+    let entries: Value = client
+        .get("/v1/audit")
+        .header("authorization", &tokens[0])
+        .await
+        .json();
+    let text = entries.to_string();
+    assert!(
+        text.contains("update.prepare") && text.contains("agent"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -7701,10 +7959,10 @@ async fn a_report_of_the_period_is_taken_away_in_three_forms() {
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].starts_with("app,hours,instances_max,cpu_percent_avg,"));
     assert_eq!(lines.len(), 3);
-    assert_eq!(lines[1], "blog,,,,,,,,,,,,,1,0,300");
+    assert_eq!(lines[1], "blog,,,,,,,,,,,,,1,0,300,,,,");
     assert_eq!(
         lines[2],
-        "shop,1,2,50.0,120.0,300,400,5,200,10,2,95.000,5,1,1,3600"
+        "shop,1,2,50.0,120.0,300,400,5,200,10,2,95.000,5,1,1,3600,,,,"
     );
     let text = get("?format=csv&section=incidents", viewer).await.text();
     let lines: Vec<&str> = text.lines().collect();
@@ -7739,6 +7997,7 @@ async fn a_report_of_the_period_is_taken_away_in_three_forms() {
         "{text}"
     );
     assert!(text.contains("| blog | - | - | - | - | - | - | - | 1 |"));
+    assert!(text.contains("No backup destination is configured"));
     assert!(
         text.contains("| 1 h 0 min | critical | app shop | no instance runs | repair |"),
         "{text}"

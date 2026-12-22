@@ -237,6 +237,12 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/apps/:id/backups` | view_apps |
 | `PUT /v1/apps/:id/backups` | manage_apps |
 | `POST /v1/apps/:id/backups` | deploy |
+| `POST /v1/apps/:id/backups/check` | deploy |
+| `GET /v1/apps/:id/backups/restorable` | view_apps |
+| `POST /v1/apps/:id/backups/restore` | delete_apps |
+| `GET /v1/recovery` | view_apps |
+| `GET /v1/apps/:id/recovery` | view_apps |
+| `PUT /v1/apps/:id/recovery` | manage_apps |
 | `GET /v1/apps/:id/environments` | view_apps |
 | `POST /v1/apps/:id/environments` | manage_apps |
 | `PUT /v1/apps/:id/environments/:env` | manage_apps |
@@ -259,6 +265,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/nodes/:name/drain` | manage_settings |
 | `POST /v1/nodes/:name/reintegrate` | manage_settings |
 | `PUT /v1/nodes/:name/labels` | manage_settings |
+| `GET /v1/updates` | manage_settings |
+| `POST /v1/updates` | manage_settings |
 | `POST /v1/apps/:id/placement` | deploy |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |

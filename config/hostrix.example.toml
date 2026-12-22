@@ -137,14 +137,20 @@ max_ban_secs = 604800
 confirm_secs = 0
 
 [updates]
-# hostrix-agent updates HOSTRIX: the latest release downloaded, checked
-# against its SHA256SUMS, tried, then installed; hostrixd restarted without a
+# hostrix-agent updates HOSTRIX: the latest release, its signature checked
+# (public_keys), what it does not go with refused, the server backed up, the
+# nodes of the cluster updated one by one, then hostrixd restarted without a
 # client refused (the ports stay open), and put back if it does not answer
 # within health_timeout_secs. By hand: hostrix-agent --update
 auto = false
 url = "https://github.com/maxlestage/HOSTRIX/releases/latest/download"
 check_every_hours = 24
 health_timeout_secs = 60
+# The keys the releases are signed with (hostrix-agent --new-release-key
+# makes one); needed by auto and by the nodes.
+public_keys = []
+# How long each node has to come back with its instances.
+node_timeout_secs = 300
 
 [storage]
 # What all the persistent volumes of one application may hold (MiB); an alert
@@ -184,6 +190,14 @@ keep = 7
 keep_daily = 0
 keep_weekly = 0
 keep_monthly = 0
+# Hours between two control restores, aside: each destination has one of its
+# backups of the server, and of each application, proved to restore. 0: never.
+check_every_hours = 168
+# What may be lost at most, in hours (RPO), and how long a restore may take at
+# most, in minutes (RTO), for the server and the applications that say nothing
+# else: measured, reported, alerted when they are not met. 0: no objective.
+rpo_hours = 0
+rto_minutes = 0
 # dir = "/mnt/disk2/hostrix-backups"
 # The keys of the server, sealed under this passphrase beside each backup: a
 # new server needs only the backups and the passphrase (keep it elsewhere).

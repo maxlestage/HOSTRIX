@@ -3,15 +3,21 @@
 //!
 //! 1. the version of the latest release is read (`VERSION`); nothing more
 //!    when it is not newer than this one;
-//! 2. its archive is downloaded and checked against its `SHA256SUMS`, then
-//!    unpacked aside (`staging/`), and what it holds checked;
-//! 3. the new programs are tried first: their version, and the
+//! 2. what it is (`RELEASE`) and its signature are read and checked with
+//!    the keys of `[updates] public_keys`; a version that this one does not
+//!    go to directly is refused;
+//! 3. its archive is downloaded, checked against `RELEASE`, unpacked aside
+//!    (`staging/`), and what it holds checked;
+//! 4. the new programs are tried first: their version, and the
 //!    configuration of the server read by the new `hostrixd`;
-//! 4. what is installed is kept (`previous/`), then replaced: each file
+//! 5. `hostrixd` prepares the server ([`Services::prepare`]): it is backed
+//!    up, then the nodes of the cluster are updated, one after the other.
+//!    Whatever fails until there leaves this server as it is;
+//! 6. what is installed is kept (`previous/`), then replaced: each file
 //!    written next to the old one then renamed over it, never half there;
-//! 5. `hostrixd` restarts: the ports of the proxy stay open meanwhile
+//! 7. `hostrixd` restarts: the ports of the proxy stay open meanwhile
 //!    (`hostrixd.socket`), a client waits instead of being refused;
-//! 6. the new `hostrixd` must answer with the new version within the
+//! 8. the new `hostrixd` must answer with the new version within the
 //!    while given; if not, what was kept goes back and `hostrixd`
 //!    restarts on it (a rollback).
 //!
@@ -27,10 +33,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use sha2::{Digest, Sha256};
-
-/// The name of the archive of a release (`.tar.gz`), and of its folder.
-pub const ARCHIVE: &str = "hostrix-linux-x86_64";
+use hostrix_update::{ARCHIVE, Keys, Release, Releases, run_fresh};
 
 /// The programs of HOSTRIX.
 const PROGRAMS: [&str; 2] = ["hostrixd", "hostrix-agent"];
@@ -42,77 +45,6 @@ const UNITS: [&str; 3] = [
     "hostrix-agent.service",
 ];
 
-/// Where the releases are.
-#[async_trait]
-pub trait Releases: Send + Sync + std::fmt::Debug {
-    /// The file `name` of the latest release.
-    async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>>;
-}
-
-/// Releases on the web (`https://…/releases/latest/download`).
-#[derive(Debug)]
-pub struct HttpReleases {
-    base: String,
-    client: reqwest::Client,
-}
-
-impl HttpReleases {
-    /// The releases at `base`.
-    pub fn new(base: &str) -> HostrixResult<Self> {
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("hostrix-agent/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(20))
-            .timeout(Duration::from_secs(600))
-            .build()
-            .map_err(|e| HostrixError::other(e.to_string()))?;
-        Ok(HttpReleases {
-            base: base.trim_end_matches('/').to_owned(),
-            client,
-        })
-    }
-}
-
-#[async_trait]
-impl Releases for HttpReleases {
-    async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>> {
-        let url = format!("{}/{name}", self.base);
-        let failed = |e: reqwest::Error| HostrixError::other(format!("{url}: {e}"));
-        let response = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(failed)?;
-        Ok(response.bytes().await.map_err(failed)?.to_vec())
-    }
-}
-
-/// Releases in a folder (`file:///srv/hostrix-releases`, or a path): a
-/// server without the web, the tests.
-#[derive(Debug)]
-pub struct DirReleases(pub PathBuf);
-
-#[async_trait]
-impl Releases for DirReleases {
-    async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>> {
-        let file = self.0.join(name);
-        tokio::fs::read(&file)
-            .await
-            .map_err(|e| HostrixError::other(format!("{}: {e}", file.display())))
-    }
-}
-
-/// The releases at `url`: on the web, or in a folder.
-pub fn releases(url: &str) -> HostrixResult<Arc<dyn Releases>> {
-    if url.starts_with("https://") || url.starts_with("http://") {
-        Ok(Arc::new(HttpReleases::new(url)?))
-    } else {
-        let dir = url.strip_prefix("file://").unwrap_or(url);
-        Ok(Arc::new(DirReleases(PathBuf::from(dir))))
-    }
-}
-
 /// The services of the server.
 #[async_trait]
 pub trait Services: Send + Sync + std::fmt::Debug {
@@ -122,6 +54,10 @@ pub trait Services: Send + Sync + std::fmt::Debug {
     async fn restart(&self, unit: &str, wait: bool) -> HostrixResult<()>;
     /// The version `hostrixd` answers with, if it answers.
     async fn running_version(&self) -> Option<String>;
+    /// Has `hostrixd` prepare the server for `version`, and waits until it
+    /// is done: backed up, the nodes of the cluster updated. What it says
+    /// of it.
+    async fn prepare(&self, version: &str, unsigned: bool) -> HostrixResult<String>;
 }
 
 /// systemd, and the API of `hostrixd` at `api`.
@@ -129,17 +65,29 @@ pub trait Services: Send + Sync + std::fmt::Debug {
 pub struct Systemd {
     api: std::net::SocketAddr,
     client: reqwest::Client,
+    token: PathBuf,
 }
 
+/// How long `hostrixd` may not answer while it prepares the server.
+const SILENCE: Duration = Duration::from_secs(120);
+
 impl Systemd {
-    /// systemd, the API listening on `api`.
-    pub fn new(api: std::net::SocketAddr) -> HostrixResult<Self> {
+    /// systemd, the API listening on `api`; the agent is known there by
+    /// what `hostrixd` wrote in the file `token`.
+    pub fn new(mut api: std::net::SocketAddr, token: &Path) -> HostrixResult<Self> {
+        if api.ip().is_unspecified() {
+            api.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        }
         let client = reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(5))
             .build()
             .map_err(|e| HostrixError::other(e.to_string()))?;
-        Ok(Systemd { api, client })
+        Ok(Systemd {
+            api,
+            client,
+            token: token.to_path_buf(),
+        })
     }
 
     async fn systemctl(args: &[&str]) -> HostrixResult<()> {
@@ -176,10 +124,7 @@ impl Services for Systemd {
     }
 
     async fn running_version(&self) -> Option<String> {
-        let mut api = self.api;
-        if api.ip().is_unspecified() {
-            api.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
-        }
+        let api = self.api;
         let info: serde_json::Value = self
             .client
             .get(format!("http://{api}/v1/info"))
@@ -191,6 +136,105 @@ impl Services for Systemd {
             .ok()?;
         info["version"].as_str().map(str::to_owned)
     }
+
+    async fn prepare(&self, version: &str, unsigned: bool) -> HostrixResult<String> {
+        let token = std::fs::read_to_string(&self.token).map_err(|e| {
+            HostrixError::Unavailable(format!(
+                "hostrixd cannot be asked to prepare the server ({}: {e}): start it, or update without it (--alone)",
+                self.token.display()
+            ))
+        })?;
+        let url = format!("http://{}/v1/updates", self.api);
+        let asked = self
+            .client
+            .post(&url)
+            .bearer_auth(token.trim())
+            .json(&serde_json::json!({ "version": version, "unsigned": unsigned }))
+            .send()
+            .await
+            .map_err(|e| {
+                HostrixError::Unavailable(format!(
+                    "hostrixd does not answer ({e}): start it, or update without it (--alone)"
+                ))
+            })?;
+        if !asked.status().is_success() {
+            let status = asked.status();
+            let said: serde_json::Value = asked.json().await.unwrap_or_default();
+            return Err(HostrixError::Conflict(format!(
+                "hostrixd does not prepare the update ({status}): {}",
+                said["detail"].as_str().unwrap_or("it does not say why")
+            )));
+        }
+        let mut heard = tokio::time::Instant::now();
+        let mut step = String::new();
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let answer = async {
+                self.client
+                    .get(&url)
+                    .bearer_auth(token.trim())
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json::<serde_json::Value>()
+                    .await
+            };
+            let now = match answer.await {
+                Ok(answer) => answer["preparation"].clone(),
+                Err(error) if heard.elapsed() > SILENCE => {
+                    return Err(HostrixError::Unavailable(format!(
+                        "hostrixd stopped answering while it prepared the server: {error}"
+                    )));
+                }
+                Err(_) => continue,
+            };
+            heard = tokio::time::Instant::now();
+            // Another one, or none: it restarted since.
+            if now["version"] != version {
+                return Err(HostrixError::Unavailable(
+                    "hostrixd restarted while it prepared the server".into(),
+                ));
+            }
+            let phase = now["phase"].as_str().unwrap_or_default();
+            if phase != step {
+                tracing::info!(phase, "update: hostrixd prepares the server");
+                step = phase.to_owned();
+            }
+            match phase {
+                "ready" => return Ok(prepared(&now)),
+                "failed" => {
+                    return Err(HostrixError::Conflict(
+                        now["error"]
+                            .as_str()
+                            .unwrap_or("it does not say why")
+                            .to_owned(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// What was done before, in a line: the backup, the nodes, those left.
+fn prepared(now: &serde_json::Value) -> String {
+    let nodes = now["nodes"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let done = nodes.iter().filter(|n| n["state"] == "updated").count();
+    let mut line = format!(
+        "backed up ({}), {done} node(s) up to date",
+        now["backup"].as_str().unwrap_or("-")
+    );
+    for node in nodes.iter().filter(|n| n["state"] == "left") {
+        line.push_str(&format!(
+            "; {} left: {}",
+            node["node"].as_str().unwrap_or("-"),
+            node["note"].as_str().unwrap_or("-")
+        ));
+    }
+    line
 }
 
 /// Where HOSTRIX is installed.
@@ -218,28 +262,6 @@ impl Layout {
     }
 }
 
-/// `1.2.3` as numbers (what follows `-` or `+` left out).
-fn numbers(version: &str) -> Vec<u64> {
-    version
-        .trim()
-        .trim_start_matches('v')
-        .split(['-', '+'])
-        .next()
-        .unwrap_or_default()
-        .split('.')
-        .map(|part| part.parse().unwrap_or(0))
-        .collect()
-}
-
-/// Whether `candidate` comes after `current`.
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    numbers(candidate) > numbers(current)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// What an update did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -251,6 +273,8 @@ pub enum Outcome {
         from: String,
         /// The version now.
         to: String,
+        /// What `hostrixd` did before; `None`: it was not asked.
+        before: Option<String>,
     },
 }
 
@@ -263,6 +287,9 @@ pub struct Updater {
     current: String,
     config: PathBuf,
     health_timeout: Duration,
+    keys: Keys,
+    unsigned: bool,
+    alone: bool,
 }
 
 /// Removes the lock of the update when the update ends, however it ends.
@@ -341,7 +368,25 @@ impl Updater {
             current: current.to_owned(),
             config: config.to_path_buf(),
             health_timeout: Duration::from_secs(60),
+            keys: Keys::default(),
+            unsigned: false,
+            alone: false,
         }
+    }
+
+    /// The keys the releases are signed with.
+    pub fn with_keys(mut self, keys: Keys) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// `unsigned`: a release nobody signed is taken, when no key is known.
+    /// `alone`: `hostrixd` is not asked to back up nor to update the nodes,
+    /// for a server where it no longer runs.
+    pub fn asked(mut self, unsigned: bool, alone: bool) -> Self {
+        self.unsigned = unsigned;
+        self.alone = alone;
+        self
     }
 
     /// How long the new `hostrixd` has to answer.
@@ -354,10 +399,10 @@ impl Updater {
     pub async fn newer(&self) -> HostrixResult<Option<String>> {
         let latest = self.releases.fetch("VERSION").await?;
         let latest = String::from_utf8_lossy(&latest).trim().to_owned();
-        if numbers(&latest).iter().all(|n| *n == 0) {
+        if !hostrix_update::is_version(&latest) {
             return Err(HostrixError::other(format!("`{latest}` is not a version")));
         }
-        Ok(is_newer(&latest, &self.current).then_some(latest))
+        Ok(hostrix_update::is_newer(&latest, &self.current).then_some(latest))
     }
 
     fn lock(&self) -> HostrixResult<Lock> {
@@ -381,23 +426,37 @@ impl Updater {
         Ok(Lock(file))
     }
 
-    /// Downloads, checks and unpacks `version`: the folder of its files.
-    async fn stage(&self, version: &str) -> HostrixResult<PathBuf> {
-        let name = format!("{ARCHIVE}.tar.gz");
-        let sums = self.releases.fetch("SHA256SUMS").await?;
-        let archive = self.releases.fetch(&name).await?;
-        let expected = String::from_utf8_lossy(&sums)
-            .lines()
-            .find_map(|line| {
-                let (sum, file) = line.split_once(char::is_whitespace)?;
-                (file.trim().trim_start_matches('*') == name).then(|| sum.to_ascii_lowercase())
-            })
-            .ok_or_else(|| HostrixError::other(format!("SHA256SUMS lists no {name}")))?;
-        if hex(&Sha256::digest(&archive)) != expected {
+    /// What the release `version` is, its signature checked.
+    async fn release(&self, version: &str) -> HostrixResult<Release> {
+        let unsigned = self.unsigned && self.keys.is_empty();
+        if self.keys.is_empty() && !unsigned {
+            return Err(HostrixError::Config(
+                "no key to check the signature of the release with: give [updates] public_keys, or --allow-unsigned"
+                    .into(),
+            ));
+        }
+        let (release, _) =
+            hostrix_update::latest(self.releases.as_ref(), &self.keys, unsigned).await?;
+        if unsigned {
+            tracing::warn!("update: nobody signed this release, installed because it is asked");
+        }
+        if release.version != version {
             return Err(HostrixError::other(format!(
-                "{name} does not match its SHA256SUMS: not installed"
+                "RELEASE is of version {}, not {version}",
+                release.version
             )));
         }
+        match release.refuses(&self.current) {
+            Some(why) => Err(HostrixError::Conflict(why)),
+            None => Ok(release),
+        }
+    }
+
+    /// Downloads, checks and unpacks `release`: the folder of its files.
+    async fn stage(&self, release: &Release) -> HostrixResult<PathBuf> {
+        let version = release.version.as_str();
+        let name = format!("{ARCHIVE}.tar.gz");
+        let archive = hostrix_update::archive(self.releases.as_ref(), release).await?;
         let staging = self.layout.state.join("staging");
         remove_dir(&staging)?;
         std::fs::create_dir_all(&staging)?;
@@ -432,16 +491,7 @@ impl Updater {
     /// The new programs tried before anything is replaced.
     async fn preflight(&self, staged: &Path, version: &str) -> HostrixResult<()> {
         for program in PROGRAMS {
-            let output = run_fresh(&staged.join(program), &["--version".as_ref()])
-                .await
-                .map_err(|e| HostrixError::other(format!("the new {program} cannot run: {e}")))?;
-            let said = String::from_utf8_lossy(&output.stdout);
-            if !output.status.success() || !said.contains(version) {
-                return Err(HostrixError::other(format!(
-                    "the new {program} is not version {version}: {}",
-                    said.trim()
-                )));
-            }
+            hostrix_update::tried(&staged.join(program), program, version).await?;
         }
         let output = run_fresh(
             &staged.join("hostrixd"),
@@ -524,8 +574,18 @@ impl Updater {
         };
         let _lock = self.lock()?;
         tracing::info!(from = %self.current, to = %version, "update: downloading");
-        let staged = self.stage(&version).await?;
+        let release = self.release(&version).await?;
+        let staged = self.stage(&release).await?;
         self.preflight(&staged, &version).await?;
+        // The last moment to stop with nothing changed here.
+        let before = if self.alone {
+            tracing::warn!("update: no backup, the nodes not updated (--alone)");
+            None
+        } else {
+            let done = self.services.prepare(&version, self.unsigned).await?;
+            tracing::info!(to = %version, "update: {done}");
+            Some(done)
+        };
 
         let previous = self.previous();
         remove_dir(&previous.state)?;
@@ -567,33 +627,8 @@ impl Updater {
         Ok(Outcome::Updated {
             from: self.current.clone(),
             to: version,
+            before,
         })
-    }
-}
-
-/// Runs `program`, just written, with `args`. Another thread forking while
-/// it was being written may still hold it open for a moment (`ETXTBSY`):
-/// tried again, a little later, a few times.
-async fn run_fresh(
-    program: &Path,
-    args: &[&std::ffi::OsStr],
-) -> std::io::Result<std::process::Output> {
-    let mut attempt = 0u64;
-    loop {
-        match tokio::process::Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .await
-        {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 20 =>
-            {
-                attempt += 1;
-                tokio::time::sleep(Duration::from_millis(25 * attempt)).await;
-            }
-            other => return other,
-        }
     }
 }
 

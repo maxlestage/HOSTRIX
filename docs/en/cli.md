@@ -67,7 +67,11 @@ server; `--server` wins over them.
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | The lines written; `-f` goes on with the new ones |
 | `domains <app> [add\|verify\|remove <hostname>]` | The domains of an application |
 | `backups <app> [now\|policy\|off]` | The backups an application has of its own: its policy and those kept; one now; how often, what is kept and where |
+| `backups <app> check [<name>]` | One of them (the last one) restored aside, to know that it can be |
+| `backups <app> restorable`, `backups <app> restore <name> --confirm <app>` | The backups it can be restored from; its volumes brought back, or one (`--volume`), what they replace backed up first |
+| `recovery [<app>] [--rpo <hours>] [--rto <minutes>]` | What would be lost and how long a restore takes, measured against the objectives; sets those of an application (`--as-server` forgets them) |
 | `status`, `incidents [--app] [--open]`, `nodes` | How the server is, what went wrong, the cluster |
+| `updates` | The version of HOSTRIX that runs, and how its last update went: the backup, each node |
 | `report [--days] [--format markdown\|csv]` | The report of the period |
 | `doctor` | Whether this computer can speak to the server: the file of the tokens, TLS, the versions of both, the account, how long the token still holds, the status |
 | `api <METHOD> <path> [--data JSON] [-q name=value]` | Any route of the [API](api.md) |

@@ -33,7 +33,14 @@ pub mod frame;
 pub mod tls;
 
 /// The versions of the protocol this build speaks, the newest last.
-pub const VERSIONS: &[u16] = &[1];
+///
+/// - 1: the Data Plane;
+/// - 2: the updates of the program of a node ([`Command::UpdateOffer`]).
+pub const VERSIONS: &[u16] = &[1, 2];
+
+/// The version the hello and its refusal are written in, whatever is spoken
+/// after: a node updated before its Control Plane, or after, is understood.
+pub const HELLO: u16 = 1;
 
 /// The largest frame, in bytes.
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -190,6 +197,23 @@ pub enum Command {
         /// The application.
         app: AppId,
     },
+    /// Offers a node the program of another release of HOSTRIX (version 2
+    /// of the protocol): it checks the signature before it takes a byte.
+    UpdateOffer {
+        /// The text of the `RELEASE` of the release.
+        manifest: String,
+        /// Its signature, in hexadecimal.
+        signature: String,
+    },
+    /// A part of the program offered, in order.
+    UpdateChunk {
+        /// Where it goes.
+        offset: u64,
+        /// Its bytes, in base64.
+        data: String,
+    },
+    /// All of it was sent: the node checks it, then restarts on it.
+    UpdateSwitch,
 }
 
 /// How a command ended.
@@ -389,7 +413,7 @@ impl Receiver {
     /// reads its message: refused unless it comes from the peer, in its
     /// session, with the right MAC, on time, and never seen.
     pub fn open(&mut self, envelope: &Envelope, now: i64) -> HostrixResult<Message> {
-        if !VERSIONS.contains(&envelope.v) {
+        if envelope.v != HELLO && !VERSIONS.contains(&envelope.v) {
             return Err(refused(format!(
                 "version {} of the protocol is not spoken here ({VERSIONS:?})",
                 envelope.v

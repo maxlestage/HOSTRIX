@@ -192,13 +192,33 @@ fn archive(from: &Path, to: &Path) -> HostrixResult<()> {
     Ok(())
 }
 
-/// Unpacks `from` into the empty folder `to`.
+/// Unpacks `from` into the empty folder `to`, the files given back to who
+/// they were of when the server may.
 fn unpack(from: &Path, to: &Path) -> HostrixResult<()> {
     let file = std::fs::File::open(from)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
     tar.set_preserve_permissions(true);
+    tar.set_preserve_ownerships(may_give(to));
     tar.unpack(to)?;
     Ok(())
+}
+
+/// Whether the server may give the folder `dir` to another user: tried, and
+/// taken back.
+fn may_give(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, chown};
+        std::fs::metadata(dir).is_ok_and(|meta| {
+            chown(dir, Some(meta.uid().wrapping_add(1)), None).is_ok()
+                && chown(dir, Some(meta.uid()), None).is_ok()
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        false
+    }
 }
 
 /// The snapshots of the server.
@@ -435,10 +455,10 @@ impl Snapshots {
             .join(format!("{}.tar.gz", volume.name))
     }
 
-    /// Puts the volumes of `id` back (those of `app` only, when given):
-    /// each volume emptied, then filled from its archive, the application
-    /// frozen meanwhile. The archives are checked first: a damaged one
-    /// changes nothing.
+    /// Puts the volumes of `id` back (those of `app` only, when given).
+    /// The archives are checked first: a damaged one changes nothing. Each
+    /// volume is unpacked beside, then exchanged at once, its application
+    /// frozen meanwhile.
     pub async fn restore_volumes(
         &self,
         id: SnapshotId,
@@ -446,34 +466,61 @@ impl Snapshots {
     ) -> HostrixResult<usize> {
         let _alone = self.busy.lock().await;
         let manifest = self.verify(id)?;
-        let chosen: Vec<&VolumeEntry> = manifest
+        let mut restored = 0;
+        for volume in manifest
             .volumes
             .iter()
             .filter(|v| app.is_none_or(|a| a == v.app))
-            .collect();
-        for volume in &chosen {
-            let target = self.storage.path(volume.app, &volume.name)?;
-            let source = self.archive_path(id, volume);
-            self.freezer.freeze(volume.app).await?;
-            let restored = tokio::task::spawn_blocking({
-                let storage = self.storage.clone();
-                let (app, name) = (volume.app, volume.name.clone());
-                move || -> HostrixResult<()> {
-                    if target.exists() {
-                        std::fs::remove_dir_all(&target)?;
-                    }
-                    let target = storage.ensure(app, &name)?;
-                    unpack(&source, &target)
-                }
-            })
-            .await
-            .map_err(|e| HostrixError::other(format!("the restore stopped: {e}")));
-            let thawed = self.freezer.thaw(volume.app).await;
-            restored??;
-            thawed?;
+        {
+            self.put_back(id, volume, volume.app).await?;
+            restored += 1;
         }
-        tracing::info!(snapshot = %id, volumes = chosen.len(), "volumes restored");
-        Ok(chosen.len())
+        tracing::info!(snapshot = %id, volumes = restored, "volumes restored");
+        Ok(restored)
+    }
+
+    /// Puts the volumes of `from` in `id` (or only `volume`) in those of
+    /// `to`, as [`Snapshots::restore_volumes`]; the others are left as they
+    /// are. Answers their names; not found when `id` holds none of them.
+    pub async fn restore_into(
+        &self,
+        id: SnapshotId,
+        from: AppId,
+        to: AppId,
+        volume: Option<&str>,
+    ) -> HostrixResult<Vec<String>> {
+        let _alone = self.busy.lock().await;
+        let manifest = self.verify(id)?;
+        let chosen: Vec<&VolumeEntry> = manifest
+            .volumes
+            .iter()
+            .filter(|v| v.app == from && volume.is_none_or(|name| name == v.name))
+            .collect();
+        if chosen.is_empty() {
+            return Err(HostrixError::not_found(
+                "volume in the backup",
+                volume.unwrap_or("any"),
+            ));
+        }
+        for volume in &chosen {
+            self.put_back(id, volume, to).await?;
+        }
+        tracing::info!(snapshot = %id, app = %to, volumes = chosen.len(), "volumes restored");
+        Ok(chosen.iter().map(|v| v.name.clone()).collect())
+    }
+
+    async fn put_back(&self, id: SnapshotId, volume: &VolumeEntry, to: AppId) -> HostrixResult<()> {
+        let source = self.archive_path(id, volume);
+        self.freezer.freeze(to).await?;
+        let restored = tokio::task::spawn_blocking({
+            let (storage, name) = (self.storage.clone(), volume.name.clone());
+            move || storage.replace(to, &name, |folder| unpack(&source, folder))
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("the restore stopped: {e}")));
+        let thawed = self.freezer.thaw(to).await;
+        restored??;
+        thawed
     }
 }
 

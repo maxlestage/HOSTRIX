@@ -5,7 +5,7 @@
 # - the notes of a version are its section of CHANGELOG.md, and a version
 #   without notes is refused before anything is published;
 # - a new version is published once, on the commit given, with its notes and
-#   its three files; published again, nothing changes; a file missing from a
+#   its files, the signature with them when there is one; published again, nothing changes; a file missing from a
 #   published release is added;
 # - files that do not match (VERSION, SHA256SUMS, the VERSION in the archive)
 #   are refused, and so is a tag that exists without a release.
@@ -96,6 +96,8 @@ pack() { # pack VERSION-OUTSIDE VERSION-INSIDE
   tar -C "$work/pack" -czf "$work/dist/hostrix-linux-x86_64.tar.gz" hostrix-linux-x86_64
   (cd "$work/dist" && sha256sum hostrix-linux-x86_64.tar.gz > SHA256SUMS)
   echo "$1" > "$work/dist/VERSION"
+  sum=$(sha256sum "$work/dist/hostrix-linux-x86_64.tar.gz" | cut -d' ' -f1)
+  printf '{\n  "version": "%s",\n  "archive_sha256": "%s"\n}\n' "$2" "$sum" > "$work/dist/RELEASE"
 }
 
 # Refused before anything is published.
@@ -108,6 +110,10 @@ pack 1.0.0 1.0.0
 echo altered >> "$work/dist/hostrix-linux-x86_64.tar.gz"
 ! publish 2>"$work/err" || fail "an altered archive accepted"
 grep -q "does not match its SHA256SUMS" "$work/err" || fail "unexplained: $(cat "$work/err")"
+pack 1.0.0 1.0.0
+sed -i 's/"archive_sha256": ".*"/"archive_sha256": "0"/' "$work/dist/RELEASE"
+! publish 2>"$work/err" || fail "the RELEASE of another archive accepted"
+grep -q "RELEASE is not of this" "$work/err" || fail "unexplained: $(cat "$work/err")"
 pack 0.9.0 0.9.0
 ! DIST="$work/dist" RELEASE_VERSION=0.9.0 ./scripts/publish-release.sh 2>"$work/err" ||
   fail "a version without notes published"
@@ -116,12 +122,13 @@ grep -q "no notes for 0.9.0" "$work/err" || fail "unexplained: $(cat "$work/err"
 
 # Published once, on the commit given.
 pack 1.0.0 1.0.0
+echo signature > "$work/dist/RELEASE.sig"
 publish > "$work/out"
 release="$work/github/releases/v1.0.0"
 [ "$(cat "$release/target")" = "$GITHUB_SHA" ] || fail "published on another commit"
 [ "$(cat "$release/title")" = "HOSTRIX 1.0.0" ] || fail "title $(cat "$release/title")"
 [ "$(cat "$release/notes")" = "$(printf -- '- One.\n- Still one.')" ] || fail "notes $(cat "$release/notes")"
-for file in hostrix-linux-x86_64.tar.gz SHA256SUMS VERSION; do
+for file in hostrix-linux-x86_64.tar.gz SHA256SUMS VERSION RELEASE RELEASE.sig; do
   [ -f "$release/files/$file" ] || fail "$file not published"
 done
 cmp -s "$release/files/hostrix-linux-x86_64.tar.gz" "$work/dist/hostrix-linux-x86_64.tar.gz" ||

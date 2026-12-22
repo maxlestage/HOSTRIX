@@ -29,7 +29,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use hostrix_sdk::models::{AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Scale};
+use hostrix_sdk::models::{
+    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Scale, Updates,
+};
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -288,7 +290,7 @@ enum Command {
         #[command(subcommand)]
         action: Option<DomainAction>,
     },
-    /// The backups an application has of its own, or `now`, `policy`, `off`.
+    /// The backups of an application; `now`, `policy`, `off`, `check`, `restorable`, `restore`.
     Backups {
         /// The application.
         app: String,
@@ -309,8 +311,40 @@ enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// What would be lost, and how long it would take to be back.
+    ///
+    /// Without an application: the server and each of them, against their
+    /// objectives (RPO, the hours of data that may be lost; RTO, the
+    /// minutes a restore may take).
+    Recovery {
+        /// The application.
+        app: Option<String>,
+        /// The hours of data that may be lost of it; 0: no objective.
+        #[arg(
+            long,
+            value_name = "HOURS",
+            requires = "app",
+            conflicts_with = "as_server"
+        )]
+        rpo: Option<u32>,
+        /// The minutes a restore of it may take; 0: no objective.
+        #[arg(
+            long,
+            value_name = "MINUTES",
+            requires = "app",
+            conflicts_with = "as_server"
+        )]
+        rto: Option<u32>,
+        /// Forgets its own objectives: those of the server count.
+        #[arg(long, requires = "app")]
+        as_server: bool,
+    },
     /// The nodes of the cluster.
     Nodes,
+    /// The version of HOSTRIX that runs, and how its last update went.
+    ///
+    /// It is installed on the server, by root: hostrix-agent --update.
+    Updates,
     /// The report of the last days: usage and incidents.
     Report {
         /// How many days back.
@@ -396,6 +430,27 @@ enum BackupAction {
     },
     /// Leaves it to the backups of the whole server.
     Off,
+    /// Restores one aside, to know that it can be: nothing else changes.
+    Check {
+        /// The backup; its last one when not said.
+        backup: Option<String>,
+    },
+    /// The backups it can be restored from, those of the server included.
+    Restorable,
+    /// Brings its volumes back from a backup, the rest left as it is.
+    ///
+    /// What they replace is backed up first; then the application is
+    /// started again.
+    Restore {
+        /// The backup, as `restorable` names it.
+        backup: String,
+        /// Only this volume.
+        #[arg(long)]
+        volume: Option<String>,
+        /// The name of the application again: nothing is replaced without it.
+        #[arg(long, value_name = "NAME")]
+        confirm: String,
+    },
 }
 
 /// Where what was asked for is written.
@@ -1055,6 +1110,13 @@ async fn served(session: &Session, command: Command) -> Done {
         }
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
+        Command::Updates => out.show(&hostrix.updates().await?, updates_text),
+        Command::Recovery {
+            app,
+            rpo,
+            rto,
+            as_server,
+        } => recovery(&hostrix, out, app.as_deref(), (rpo, rto), as_server).await,
         Command::Status => {
             let status = hostrix.status().await?;
             out.show(&status, |status| {
@@ -1267,10 +1329,54 @@ async fn logs(hostrix: &Client, out: &Out, app: &str, which: &LogQuery, follow: 
 }
 
 async fn backups(hostrix: &Client, out: &Out, app: &str, action: Option<BackupAction>) -> Done {
+    match &action {
+        Some(BackupAction::Restorable) => {
+            return out.show(&hostrix.restorable(app).await?, |found| {
+                if found.is_empty() {
+                    return "No backup on the destinations yet.\n".into();
+                }
+                let rows: Vec<Vec<String>> = found
+                    .iter()
+                    .map(|r| {
+                        vec![
+                            day_time(r.taken_at),
+                            if r.server { "server" } else { "application" }.into(),
+                            format!("{} KiB", r.bytes.div_ceil(1024)),
+                            r.destinations.join(", "),
+                            r.name.clone(),
+                        ]
+                    })
+                    .collect();
+                table(&["TAKEN (UTC)", "OF THE", "SIZE", "ON", "NAME"], &rows)
+            });
+        }
+        Some(BackupAction::Check { backup }) => {
+            let name = hostrix.check_app_backup(app, backup.as_deref()).await?;
+            return out.show(&serde_json::json!({ "backup": name }), |_| {
+                format!("{name} is being restored aside: hostrix backups {app}\n")
+            });
+        }
+        Some(BackupAction::Restore {
+            backup,
+            volume,
+            confirm,
+        }) => {
+            let begun = hostrix
+                .restore_app(app, backup, volume.as_deref(), confirm)
+                .await?;
+            return out.show(&begun, |_| {
+                format!("{app} is being restored: hostrix backups {app}\n")
+            });
+        }
+        _ => {}
+    }
     let known = hostrix.app_backups(app).await?;
     let mut policy = known.policy.clone();
     match action {
-        None => out.show(&known, |known| backups_text(app, known)),
+        None
+        | Some(
+            BackupAction::Check { .. } | BackupAction::Restorable | BackupAction::Restore { .. },
+        ) => out.show(&known, |known| backups_text(app, known)),
         Some(BackupAction::Now) => out.show(&hostrix.back_up_app(app).await?, |_| {
             format!("{app} is being backed up: hostrix backups {app}\n")
         }),
@@ -1329,7 +1435,7 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
         )
     };
     if known.running {
-        text.push_str("One is being made.\n");
+        text.push_str("One is being made, or restored.\n");
     } else if let Some(next) = known.next_at {
         text.push_str(&format!("The next one: {} (UTC)\n", day_time(next)));
     }
@@ -1351,7 +1457,141 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
             .collect();
         text.push_str(&table(&["TAKEN (UTC)", "SIZE", "ON", "NAME"], &rows));
     }
+    if let Some(last) = known.checks.first() {
+        text.push_str(&format!(
+            "Checked {} (UTC), {} of {}: {}\n",
+            day_time(last.checked_at),
+            last.backup,
+            last.destination,
+            match &last.error {
+                None => format!("restores ({} files, {} s)", last.files, last.took_secs),
+                Some(error) => format!("{}, {error}", last.outcome),
+            }
+        ));
+    }
+    if let Some(last) = known.restores.first() {
+        text.push_str(&format!(
+            "Restored {} (UTC) from {}: {}\n",
+            day_time(last.started_at),
+            last.backup,
+            match (&last.error, &last.before) {
+                (Some(error), _) => format!("failed, {error}"),
+                (None, Some(before)) => format!("done; what was there is in {before}"),
+                (None, None) => "done".into(),
+            }
+        ));
+    }
     text
+}
+
+fn updates_text(updates: &Updates) -> String {
+    let mut text = format!("HOSTRIX {}", updates.version);
+    if !updates.signed {
+        text.push_str("\nno key of the releases is known ([updates] public_keys)");
+    }
+    let Some(last) = &updates.preparation else {
+        return text;
+    };
+    text.push_str(&format!(
+        "\nupdate to {}: {}{}",
+        last.version,
+        last.phase,
+        last.error
+            .as_ref()
+            .map(|why| format!(": {why}"))
+            .unwrap_or_default()
+    ));
+    if let Some(backup) = &last.backup {
+        text.push_str(&format!("\nbacked up first: {backup}"));
+    }
+    if !last.nodes.is_empty() {
+        let rows: Vec<Vec<String>> = last
+            .nodes
+            .iter()
+            .map(|step| {
+                vec![
+                    step.node.clone(),
+                    step.from.clone().unwrap_or_else(|| "-".into()),
+                    step.state.clone(),
+                    step.note.clone().unwrap_or_default(),
+                ]
+            })
+            .collect();
+        text.push('\n');
+        text.push_str(&table(&["NODE", "FROM", "STATE", "WHY"], &rows));
+    }
+    text
+}
+
+async fn recovery(
+    hostrix: &Client,
+    out: &Out,
+    app: Option<&str>,
+    (rpo, rto): (Option<u32>, Option<u32>),
+    as_server: bool,
+) -> Done {
+    let Some(app) = app else {
+        return out.show(&hostrix.recovery().await?, |found| {
+            recovery_text(&found.server.iter().chain(&found.apps).collect::<Vec<_>>())
+        });
+    };
+    let found = if as_server {
+        hostrix.set_app_recovery(app, None, None).await?
+    } else if rpo.is_some() || rto.is_some() {
+        // What is not said stays as it is.
+        let now = hostrix.app_recovery(app).await?;
+        let kept = |own: bool, value: Option<i64>| {
+            own.then(|| u32::try_from(value.unwrap_or(0)).unwrap_or(0))
+        };
+        hostrix
+            .set_app_recovery(
+                app,
+                rpo.or(kept(now.rpo.own, now.rpo.objective_hours)),
+                rto.or(kept(now.rto.own, now.rto.objective_minutes)),
+            )
+            .await?
+    } else {
+        hostrix.app_recovery(app).await?
+    };
+    out.show(&found, |found| recovery_text(&[found]))
+}
+
+/// What would be lost and how long it would take, a line each.
+fn recovery_text(all: &[&Recovery]) -> String {
+    let lasted = |secs: Option<i64>| match secs {
+        None => "-".to_owned(),
+        Some(s) if s >= 86_400 => format!("{} d {} h", s / 86_400, s % 86_400 / 3600),
+        Some(s) if s >= 3600 => format!("{} h {} min", s / 3600, s % 3600 / 60),
+        Some(s) if s >= 60 => format!("{} min", s / 60),
+        Some(s) => format!("{s} s"),
+    };
+    let allowed = |value: Option<i64>, unit: &str, met: Option<bool>| match (value, met) {
+        (None, _) => "-".to_owned(),
+        (Some(value), Some(false)) => format!("{value} {unit}, OVER"),
+        (Some(value), _) => format!("{value} {unit}"),
+    };
+    let rows: Vec<Vec<String>> = all
+        .iter()
+        .map(|one| {
+            vec![
+                one.app.clone().unwrap_or_else(|| "(the server)".into()),
+                lasted(one.rpo.now_secs),
+                lasted(one.rpo.worst_secs),
+                allowed(one.rpo.objective_hours, "h", one.rpo.met),
+                lasted(one.rto.last_secs),
+                allowed(one.rto.objective_minutes, "min", one.rto.met),
+            ]
+        })
+        .collect();
+    let head = [
+        "WHAT",
+        "LOST NOW",
+        "AT WORST",
+        "ALLOWED",
+        "LAST RESTORE",
+        "ALLOWED",
+    ];
+    table(&head, &rows)
 }
 
 async fn domains(hostrix: &Client, out: &Out, app: &str, action: Option<DomainAction>) -> Done {
@@ -1561,6 +1801,38 @@ mod tests {
     #[test]
     fn the_command_line_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn an_update_says_what_it_did_and_where_it_stopped() {
+        let mut updates: Updates = serde_json::from_value(serde_json::json!({
+            "version": "1.0.0", "signed": false, "preparation": null
+        }))
+        .unwrap();
+        let text = updates_text(&updates);
+        assert!(text.starts_with("HOSTRIX 1.0.0\nno key"), "{text}");
+        updates.signed = true;
+        updates.preparation = serde_json::from_value(serde_json::json!({
+            "version": "1.1.0", "phase": "failed", "signed": true,
+            "backup": "hostrix-1.hxb",
+            "nodes": [
+                { "node": "paris-1", "from": "1.0.0", "state": "updated", "note": null },
+                { "node": "paris-2", "from": null, "state": "failed", "note": "not back" }
+            ],
+            "error": "paris-2 is not back",
+            "started_at": "2026-12-22T10:00:00Z", "ended_at": "2026-12-22T10:05:00Z"
+        }))
+        .unwrap();
+        let text = updates_text(&updates);
+        for part in [
+            "update to 1.1.0: failed: paris-2 is not back",
+            "backed up first: hostrix-1.hxb",
+            "paris-1",
+            "not back",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("no key"), "{text}");
     }
 
     #[test]

@@ -1,0 +1,461 @@
+//! # Hostrix hostrix-update
+//!
+//! The releases of HOSTRIX itself, for the programs that install them:
+//! `hostrix-agent` on the server, `hostrix-node` on each machine of the
+//! cluster, `hostrixd` which updates the nodes first.
+//!
+//! A release is a folder, or an address, holding:
+//!
+//! - `hostrix-linux-x86_64.tar.gz`, the programs;
+//! - `RELEASE` ([`Release`]): its version, the SHA-256 of the archive and of
+//!   the program of the nodes, the versions of the protocol of the nodes it
+//!   speaks, the oldest version that goes to it directly;
+//! - `RELEASE.sig`: the Ed25519 signature of `RELEASE`, made with the
+//!   [`ReleaseKey`] of who publishes. Everything else is checked against
+//!   `RELEASE`, so one signature holds it all;
+//! - `VERSION` and `SHA256SUMS`, for the installer and to know that
+//!   something newer is out.
+//!
+//! What is signed says its version: an old release, though signed, is never
+//! taken for a new one, for only a newer one is installed.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// The name of the archive of a release (`.tar.gz`), and of its folder.
+pub const ARCHIVE: &str = "hostrix-linux-x86_64";
+/// The file that says what a release is.
+pub const MANIFEST: &str = "RELEASE";
+/// The file of its signature.
+pub const SIGNATURE: &str = "RELEASE.sig";
+/// The program of the nodes, in the archive.
+pub const NODE_PROGRAM: &str = "hostrix-node";
+/// The oldest version that goes to this one directly: raised when a
+/// migration that an older version needs is taken out.
+pub const UPDATES_FROM: &str = "0.1.0";
+/// The file of the data folder where `hostrixd` writes, at each start, what
+/// `hostrix-agent` signs its requests with: who may read it is root.
+pub const AGENT_TOKEN: &str = "agent.token";
+/// What a program of a release may weigh.
+pub const MAX_PROGRAM: u64 = 512 * 1024 * 1024;
+
+/// What is signed starts with this: a signature made for something else is
+/// never one of a release.
+const CONTEXT: &[u8] = b"hostrix release\n";
+
+/// `1.2.3` as numbers (what follows `-` or `+` left out).
+fn numbers(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
+/// Whether `candidate` comes after `current`.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    numbers(candidate) > numbers(current)
+}
+
+/// Whether `text` is a version: a number that is not zero, and nothing but
+/// what versions are written with (it names folders).
+pub fn is_version(text: &str) -> bool {
+    text.len() <= 64
+        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+        && numbers(text).iter().any(|n| *n > 0)
+}
+
+/// Bytes in hexadecimal.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// The SHA-256 of `bytes`, in hexadecimal.
+pub fn sha256(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+/// What a release is (`RELEASE`, in JSON).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    /// Its version.
+    pub version: String,
+    /// The SHA-256 of its archive.
+    pub archive_sha256: String,
+    /// The SHA-256 of the program of the nodes, `hostrix-node`.
+    pub node_sha256: String,
+    /// The versions of the protocol of the nodes it speaks.
+    pub protocols: Vec<u16>,
+    /// The oldest version that goes to it directly.
+    pub updates_from: String,
+}
+
+impl Release {
+    /// What the release of `version` whose archive is `archive` is, when
+    /// it speaks `protocols`.
+    pub fn describe(version: &str, archive: &[u8], protocols: &[u16]) -> HostrixResult<Self> {
+        Ok(Release {
+            version: version.to_owned(),
+            archive_sha256: sha256(archive),
+            node_sha256: sha256(&program(archive, NODE_PROGRAM)?),
+            protocols: protocols.to_vec(),
+            updates_from: UPDATES_FROM.to_owned(),
+        })
+    }
+
+    /// Why a HOSTRIX at `current` does not go to it, when it does not.
+    pub fn refuses(&self, current: &str) -> Option<String> {
+        if !is_newer(&self.version, current) {
+            return Some(format!("{} is not newer than {current}", self.version));
+        }
+        is_newer(&self.updates_from, current).then(|| {
+            format!(
+                "{current} does not go to {} directly: install {} first",
+                self.version, self.updates_from
+            )
+        })
+    }
+
+    /// Whether it speaks with who speaks `protocols`.
+    pub fn speaks_with(&self, protocols: &[u16]) -> bool {
+        self.protocols.iter().any(|p| protocols.contains(p))
+    }
+
+    /// Checks `archive` against it.
+    pub fn holds(&self, archive: &[u8]) -> HostrixResult<()> {
+        if sha256(archive).eq_ignore_ascii_case(&self.archive_sha256) {
+            Ok(())
+        } else {
+            Err(HostrixError::invalid(format!(
+                "{ARCHIVE}.tar.gz does not match its {MANIFEST}: not installed"
+            )))
+        }
+    }
+}
+
+/// The program `name` of `archive`.
+pub fn program(archive: &[u8], name: &str) -> HostrixResult<Vec<u8>> {
+    let wrong = |e: std::io::Error| {
+        HostrixError::invalid(format!("{ARCHIVE}.tar.gz cannot be unpacked: {e}"))
+    };
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    let wanted = Path::new(ARCHIVE).join(name);
+    for entry in tar.entries().map_err(wrong)? {
+        let entry = entry.map_err(wrong)?;
+        if entry.path().map_err(wrong)? == wanted {
+            let mut bytes = Vec::new();
+            entry
+                .take(MAX_PROGRAM)
+                .read_to_end(&mut bytes)
+                .map_err(wrong)?;
+            return Ok(bytes);
+        }
+    }
+    Err(HostrixError::invalid(format!(
+        "{ARCHIVE}.tar.gz holds no {name}"
+    )))
+}
+
+/// A `RELEASE` as it was published, and its signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signed {
+    /// The text of `RELEASE`, as signed.
+    pub manifest: String,
+    /// Its signature, in hexadecimal; empty when there is none.
+    pub signature: String,
+}
+
+impl Signed {
+    /// What it says, whoever signed it.
+    pub fn read(&self) -> HostrixResult<Release> {
+        let release: Release = serde_json::from_str(&self.manifest)
+            .map_err(|e| HostrixError::invalid(format!("{MANIFEST} does not read: {e}")))?;
+        if !is_version(&release.version) {
+            return Err(HostrixError::invalid(format!(
+                "`{}` is not a version",
+                release.version
+            )));
+        }
+        Ok(release)
+    }
+
+    /// What it says, signed by one of `keys`.
+    pub fn verify(&self, keys: &Keys) -> HostrixResult<Release> {
+        let refused = |why: &str| HostrixError::Unauthenticated(format!("{MANIFEST}: {why}"));
+        if keys.0.is_empty() {
+            return Err(refused("no key to check its signature with"));
+        }
+        if self.signature.trim().is_empty() {
+            return Err(refused("it is not signed"));
+        }
+        let signature =
+            unhex(&self.signature).ok_or_else(|| refused("its signature is not hexadecimal"))?;
+        let message = [CONTEXT, self.manifest.as_bytes()].concat();
+        if !keys.0.iter().any(|key| {
+            UnparsedPublicKey::new(&ED25519, key)
+                .verify(&message, &signature)
+                .is_ok()
+        }) {
+            return Err(refused("its signature is of no key known here"));
+        }
+        self.read()
+    }
+}
+
+/// The public keys a release may be signed with: more than one while the
+/// key changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Keys(Vec<[u8; 32]>);
+
+impl Keys {
+    /// Those written in `texts`, 64 hexadecimal digits each.
+    pub fn parse<S: AsRef<str>>(texts: &[S]) -> HostrixResult<Self> {
+        texts
+            .iter()
+            .map(|text| {
+                unhex(text.as_ref())
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .ok_or_else(|| {
+                        HostrixError::Config(format!(
+                            "`{}` is not the public key of a release (64 hexadecimal digits)",
+                            text.as_ref()
+                        ))
+                    })
+            })
+            .collect::<HostrixResult<_>>()
+            .map(Keys)
+    }
+
+    /// Whether there is none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// As they are written.
+    pub fn texts(&self) -> Vec<String> {
+        self.0.iter().map(|key| hex(key)).collect()
+    }
+}
+
+/// The key who publishes signs with. Kept away from the servers, which
+/// only know the public one.
+pub struct ReleaseKey(Ed25519KeyPair);
+
+impl std::fmt::Debug for ReleaseKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ReleaseKey({})", self.public())
+    }
+}
+
+impl ReleaseKey {
+    /// A new one, and what to keep of it (64 hexadecimal digits, secret).
+    pub fn generate() -> HostrixResult<(Self, String)> {
+        let mut seed = [0u8; 32];
+        aws_lc_rs::rand::fill(&mut seed)
+            .map_err(|_| HostrixError::other("no randomness for a key"))?;
+        let secret = hex(&seed);
+        Ok((Self::parse(&secret)?, secret))
+    }
+
+    /// That kept as `secret`.
+    pub fn parse(secret: &str) -> HostrixResult<Self> {
+        unhex(secret)
+            .and_then(|seed| Ed25519KeyPair::from_seed_unchecked(&seed).ok())
+            .map(ReleaseKey)
+            .ok_or_else(|| {
+                // Never what was given: it may be the key, badly copied.
+                HostrixError::Config("the key of the releases is not 64 hexadecimal digits".into())
+            })
+    }
+
+    /// Its public key, for `[updates] public_keys`.
+    pub fn public(&self) -> String {
+        hex(self.0.public_key().as_ref())
+    }
+
+    /// Signs `manifest`.
+    pub fn sign(&self, manifest: &str) -> Signed {
+        let message = [CONTEXT, manifest.as_bytes()].concat();
+        Signed {
+            manifest: manifest.to_owned(),
+            signature: hex(self.0.sign(&message).as_ref()),
+        }
+    }
+}
+
+/// Where the releases are.
+#[async_trait]
+pub trait Releases: Send + Sync + std::fmt::Debug {
+    /// The file `name` of the latest release.
+    async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>>;
+}
+
+/// Releases on the web (`https://…/releases/latest/download`).
+#[derive(Debug)]
+pub struct HttpReleases {
+    base: String,
+    client: reqwest::Client,
+}
+
+impl HttpReleases {
+    /// The releases at `base`.
+    pub fn new(base: &str) -> HostrixResult<Self> {
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("hostrix/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(600))
+            .build()
+            .map_err(|e| HostrixError::other(e.to_string()))?;
+        Ok(HttpReleases {
+            base: base.trim_end_matches('/').to_owned(),
+            client,
+        })
+    }
+}
+
+#[async_trait]
+impl Releases for HttpReleases {
+    async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>> {
+        let url = format!("{}/{name}", self.base);
+        let failed = |e: reqwest::Error| HostrixError::Unavailable(format!("{url}: {e}"));
+        let response = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(failed)?;
+        Ok(response.bytes().await.map_err(failed)?.to_vec())
+    }
+}
+
+/// Releases in a folder (`file:///srv/hostrix-releases`, or a path): a
+/// server without the web, the tests.
+#[derive(Debug)]
+pub struct DirReleases(pub PathBuf);
+
+#[async_trait]
+impl Releases for DirReleases {
+    async fn fetch(&self, name: &str) -> HostrixResult<Vec<u8>> {
+        let file = self.0.join(name);
+        tokio::fs::read(&file)
+            .await
+            .map_err(|e| HostrixError::Unavailable(format!("{}: {e}", file.display())))
+    }
+}
+
+/// The releases at `url`: on the web, or in a folder.
+pub fn releases(url: &str) -> HostrixResult<Arc<dyn Releases>> {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Ok(Arc::new(HttpReleases::new(url)?))
+    } else {
+        let dir = url.strip_prefix("file://").unwrap_or(url);
+        Ok(Arc::new(DirReleases(PathBuf::from(dir))))
+    }
+}
+
+/// The `RELEASE` of `releases`, its signature by one of `keys` checked
+/// unless `unsigned` is allowed.
+pub async fn latest(
+    releases: &dyn Releases,
+    keys: &Keys,
+    unsigned: bool,
+) -> HostrixResult<(Release, Signed)> {
+    let text = |bytes: Vec<u8>, name: &str| {
+        String::from_utf8(bytes).map_err(|_| HostrixError::invalid(format!("{name} does not read")))
+    };
+    let manifest = text(releases.fetch(MANIFEST).await?, MANIFEST)?;
+    let signature = match releases.fetch(SIGNATURE).await {
+        Ok(bytes) => text(bytes, SIGNATURE)?,
+        Err(_) if unsigned => String::new(),
+        Err(error) => return Err(error),
+    };
+    let signed = Signed {
+        manifest,
+        signature,
+    };
+    let release = if unsigned {
+        signed.read()?
+    } else {
+        signed.verify(keys)?
+    };
+    Ok((release, signed))
+}
+
+/// The archive of `release`, checked against it.
+pub async fn archive(releases: &dyn Releases, release: &Release) -> HostrixResult<Vec<u8>> {
+    let archive = releases.fetch(&format!("{ARCHIVE}.tar.gz")).await?;
+    release.holds(&archive)?;
+    Ok(archive)
+}
+
+/// Runs `program`, just written, with `args`. Another thread forking while
+/// it was being written may still hold it open for a moment (`ETXTBSY`):
+/// tried again, a little later, a few times.
+pub async fn run_fresh(
+    program: &Path,
+    args: &[&std::ffi::OsStr],
+) -> std::io::Result<std::process::Output> {
+    let mut attempt = 0u64;
+    loop {
+        match tokio::process::Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .await
+        {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 20 =>
+            {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(25 * attempt)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Checks that `program` runs here and says it is `version`.
+pub async fn tried(program: &Path, name: &str, version: &str) -> HostrixResult<()> {
+    let output = run_fresh(program, &["--version".as_ref()])
+        .await
+        .map_err(|e| HostrixError::other(format!("the new {name} cannot run: {e}")))?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && said.split_whitespace().any(|word| word == version) {
+        return Ok(());
+    }
+    Err(HostrixError::other(format!(
+        "the new {name} is not version {version}: {}",
+        said.trim()
+    )))
+}
+
+#[cfg(test)]
+mod tests;

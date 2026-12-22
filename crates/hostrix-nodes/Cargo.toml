@@ -6,9 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX nodes: registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found"
+description = "HOSTRIX nodes: registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found, their program updated one after the other"
 
 [dependencies]
+async-trait = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
@@ -16,6 +18,7 @@ hostrix-agent-protocol = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
+hostrix-update = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -24,7 +27,8 @@ tokio-rustls = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

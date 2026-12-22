@@ -47,8 +47,8 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
-    LogLine, LogQuery, Me, NewApp, Node, Release, Restarting, RollingBack, Scale, SignedIn, Status,
-    Token,
+    LogLine, LogQuery, Me, NewApp, Node, Recovery, RecoveryOverview, Release, Restarting,
+    Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -536,6 +536,85 @@ impl Client {
     pub async fn back_up_app(&self, app: &str) -> Result<AppBackups> {
         self.call(Method::POST, &["v1", "apps", app, "backups"], &[], NOTHING)
             .await
+    }
+
+    /// The backups an application can be restored from: its own, and those
+    /// of the whole server.
+    pub async fn restorable(&self, app: &str) -> Result<Vec<Restorable>> {
+        self.get(&["v1", "apps", app, "backups", "restorable"], &[])
+            .await
+    }
+
+    /// Restores a backup of an application aside (its last one when not
+    /// said), in the background, to know that it can be: which one.
+    pub async fn check_app_backup(&self, app: &str, backup: Option<&str>) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Begun {
+            backup: String,
+        }
+        let begun: Begun = self
+            .call(
+                Method::POST,
+                &["v1", "apps", app, "backups", "check"],
+                &[],
+                Some(&serde_json::json!({ "backup": backup })),
+            )
+            .await?;
+        Ok(begun.backup)
+    }
+
+    /// Brings the volumes of an application back from `backup`, or only
+    /// `volume`, in the background; what they replace is backed up first.
+    /// `name` is its name said again: the API replaces nothing without it.
+    pub async fn restore_app(
+        &self,
+        app: &str,
+        backup: &str,
+        volume: Option<&str>,
+        name: &str,
+    ) -> Result<AppBackups> {
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "backups", "restore"],
+            &[],
+            Some(&serde_json::json!({ "backup": backup, "volume": volume, "confirm": name })),
+        )
+        .await
+    }
+
+    /// The version of HOSTRIX that runs, and its last update prepared: the
+    /// backup made first, each node of the cluster.
+    pub async fn updates(&self) -> Result<Updates> {
+        self.get(&["v1", "updates"], &[]).await
+    }
+
+    /// What would be lost of the server and of each application, and how
+    /// long it would take to be back.
+    pub async fn recovery(&self) -> Result<RecoveryOverview> {
+        self.get(&["v1", "recovery"], &[]).await
+    }
+
+    /// The same, of one application.
+    pub async fn app_recovery(&self, app: &str) -> Result<Recovery> {
+        self.get(&["v1", "apps", app, "recovery"], &[]).await
+    }
+
+    /// Says what may be lost of an application, in hours, and how long a
+    /// restore may take, in minutes: 0 is no objective, `None` is as the
+    /// server says.
+    pub async fn set_app_recovery(
+        &self,
+        app: &str,
+        rpo_hours: Option<u32>,
+        rto_minutes: Option<u32>,
+    ) -> Result<Recovery> {
+        self.call(
+            Method::PUT,
+            &["v1", "apps", app, "recovery"],
+            &[],
+            Some(&serde_json::json!({ "rpo_hours": rpo_hours, "rto_minutes": rto_minutes })),
+        )
+        .await
     }
 
     // Deployments.

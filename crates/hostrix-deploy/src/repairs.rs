@@ -37,7 +37,32 @@ impl Deployer {
     /// there are any left. Ends its quarantine.
     pub async fn restart(&self, app: AppId) -> HostrixResult<Deployed> {
         let production = self.stores.environments().production(app).await?;
-        let current = production.current_release.ok_or_else(|| {
+        self.restart_in(app, &production).await
+    }
+
+    /// The same, for each environment of `app` that runs: they share its
+    /// volumes, and mount what is there when they start. Those stopped stay
+    /// so; how many were started again.
+    pub async fn restart_running(&self, app: AppId) -> HostrixResult<usize> {
+        let mut started = 0;
+        for environment in self.stores.environments().of_app(app).await? {
+            if environment.current_release.is_none()
+                || self.alive_in(app, environment.id, &[]).await?.is_empty()
+            {
+                continue;
+            }
+            self.restart_in(app, &environment).await?;
+            started += 1;
+        }
+        Ok(started)
+    }
+
+    async fn restart_in(
+        &self,
+        app: AppId,
+        environment: &hostrix_database::models::Environment,
+    ) -> HostrixResult<Deployed> {
+        let current = environment.current_release.ok_or_else(|| {
             HostrixError::Conflict("nothing was deployed yet: nothing to start again".into())
         })?;
         let release = self.stores.releases().get(current).await?;
@@ -47,7 +72,7 @@ impl Deployer {
                 release.version
             ))
         })?;
-        self.back_to(app, production.id, &release, &frozen, Trigger::Recovery)
+        self.back_to(app, environment.id, &release, &frozen, Trigger::Recovery)
             .await
     }
 

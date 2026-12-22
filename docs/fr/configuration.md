@@ -118,9 +118,11 @@ Utilisé par hostrix-agent. Voir [Exploitation](operations.md#mises-à-jour).
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `auto` | `false` | Se mettre à jour tout seul |
-| `url` | la dernière version sur GitHub | Où se trouvent `VERSION`, l'archive et `SHA256SUMS` (ou `file:///dossier`) |
+| `url` | la dernière version sur GitHub | Où se trouvent `VERSION`, `RELEASE`, sa signature et l'archive (ou `file:///dossier`) |
 | `check_every_hours` | `24` | Fréquence de vérification |
 | `health_timeout_secs` | `60` | Temps laissé au nouveau hostrixd pour répondre avant d'être remis en arrière |
+| `public_keys` | `[]` | Les clés qui signent les versions (64 chiffres hexadécimaux chacune) ; nécessaires à `auto` et à la mise à jour des nœuds, données à chaque nœud à son inscription |
+| `node_timeout_secs` | `300` | Temps laissé à chaque nœud pour revenir sur son nouveau programme avec ses instances (au moins 30) |
 
 ## `[storage]`
 
@@ -157,6 +159,8 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `every_hours` | `24` | Fréquence |
 | `keep` | `7` | Sauvegardes gardées sur chaque destination : les plus récentes |
 | `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | En plus, la dernière de chacun de ces jours, de ces semaines et de ces mois |
+| `check_every_hours` | `168` | Fréquence à laquelle une sauvegarde de chaque destination est restaurée à part, pour savoir qu'elle peut l'être ; `0` : jamais |
+| `rpo_hours`, `rto_minutes` | `0` | Les heures de données qui peuvent être perdues et les minutes que peut prendre une restauration, au plus, pour le serveur et les applications sans objectifs à elles : mesurées, et alertées quand elles sont dépassées ; `0` : pas d'objectif |
 | `dir` | aucune | Une destination dossier (un autre disque) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | aucune | Une destination compatible S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | aucune | D'autres destinations : un `name`, et soit `dir`, soit `s3.…` comme ci-dessus. `dir` et `s3` de `[backups]` se nomment `folder` et `bucket` |

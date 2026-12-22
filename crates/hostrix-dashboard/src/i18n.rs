@@ -245,6 +245,106 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Domains & SSL", "Domaines et SSL", "Dominios y SSL"),
     ("Secrets", "Secrets", "Secretos"),
     ("Deployments", "Déploiements", "Despliegues"),
+    ("Backups", "Sauvegardes", "Copias de seguridad"),
+    (
+        "No backup is known yet.",
+        "Aucune sauvegarde n'est connue pour l'instant.",
+        "Todavía no se conoce ninguna copia.",
+    ),
+    (
+        "Would be lost now: {} · at worst over 30 days: {}",
+        "Serait perdu maintenant : {} · au pire sur 30 jours : {}",
+        "Se perdería ahora: {} · en el peor momento de 30 días: {}",
+    ),
+    (" · allowed: {} h", " · permis : {} h", " · permitido: {} h"),
+    (
+        "Time to be back: not measured yet",
+        "Durée du retour : pas encore mesurée",
+        "Tiempo de vuelta: sin medir todavía",
+    ),
+    (
+        "Time to be back: {}, at the last restore",
+        "Durée du retour : {}, à la dernière restauration",
+        "Tiempo de vuelta: {}, en la última restauración",
+    ),
+    (
+        " · allowed: {} min",
+        " · permis : {} min",
+        " · permitido: {} min",
+    ),
+    (
+        "Held by the backups of the whole server only",
+        "Seulement dans les sauvegardes du serveur entier",
+        "Solo en las copias del servidor entero",
+    ),
+    (
+        "No volume: nothing to back up",
+        "Aucun volume : rien à sauvegarder",
+        "Ningún volumen: nada que copiar",
+    ),
+    (
+        "The first one is to come",
+        "La première est à venir",
+        "La primera está por venir",
+    ),
+    ("Fine", "Tout va bien", "Todo bien"),
+    (
+        "Not on every destination",
+        "Pas sur toutes les destinations",
+        "No en todos los destinos",
+    ),
+    ("Late", "En retard", "Con retraso"),
+    (
+        "One that is kept does not restore",
+        "L'une de celles conservées ne se restaure pas",
+        "Una de las conservadas no se restaura",
+    ),
+    (
+        "The last one failed",
+        "La dernière a échoué",
+        "La última falló",
+    ),
+    (
+        "The last one is being restored aside: refresh to see how it went.",
+        "La dernière est restaurée à part : actualisez pour voir le résultat.",
+        "La última se está restaurando aparte: actualice para ver el resultado.",
+    ),
+    (
+        "A backup is being made: refresh to see how it went.",
+        "Une sauvegarde est en cours : actualisez pour voir le résultat.",
+        "Se está haciendo una copia: actualice para ver el resultado.",
+    ),
+    (
+        "Every {} h, to {}",
+        "Toutes les {} h, vers {}",
+        "Cada {} h, hacia {}",
+    ),
+    (
+        "One is being made, or restored.",
+        "Une sauvegarde ou une restauration est en cours.",
+        "Hay una copia o una restauración en curso.",
+    ),
+    (
+        "The next one: {} (UTC)",
+        "La prochaine : {} (UTC)",
+        "La próxima: {} (UTC)",
+    ),
+    ("Back up now", "Sauvegarder maintenant", "Copiar ahora"),
+    (
+        "Check the last one",
+        "Vérifier la dernière",
+        "Comprobar la última",
+    ),
+    (
+        "Checked {} (UTC), from {}: {}",
+        "Vérifiée le {} (UTC), depuis {} : {}",
+        "Comprobada el {} (UTC), desde {}: {}",
+    ),
+    (
+        "To restore one: hostrix backups <app> restore",
+        "Pour en restaurer une : hostrix backups <app> restore",
+        "Para restaurar una: hostrix backups <app> restore",
+    ),
     (
         "{} — deploying",
         "{} — déploiement en cours",
@@ -574,6 +674,8 @@ pub(crate) static WORDS: &[(&str, &str, &str)] = &[
     ("integrity", "intégrité", "integridad"),
     ("snapshots", "instantanés", "instantáneas"),
     ("push", "push", "push"),
+    ("passed", "réussie", "correcta"),
+    ("skipped", "remise à plus tard", "aplazada"),
     ("manual", "manuel", "manual"),
     ("rollback", "retour en arrière", "vuelta atrás"),
 ];

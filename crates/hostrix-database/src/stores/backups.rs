@@ -9,8 +9,13 @@ use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 
 use super::Stores;
-use crate::db_error;
-use crate::models::{AppBackup, BackupPolicy, names_in};
+use crate::models::{
+    AppBackup, BackupCheck, BackupPolicy, RecoveryObjective, RecoveryPoint, VolumeRestore, names_in,
+};
+use crate::{Database, db_error};
+
+/// How long the backups made and the control restores are remembered.
+pub const KEPT_DAYS: i64 = 400;
 
 /// The policies and the backups of the applications.
 #[derive(Debug, Clone, Copy)]
@@ -171,4 +176,212 @@ impl AppBackupStore<'_> {
         }
         Ok(())
     }
+
+    /// Notes a restore of volumes, done or failed.
+    pub async fn note_restore(&self, mut restore: VolumeRestore) -> HostrixResult<VolumeRestore> {
+        self.0.apps().get(restore.app).await?;
+        restore.id = 0;
+        restore.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(restore)
+    }
+
+    /// The last restores of `app`, the newest first.
+    pub async fn restores(&self, app: AppId, limit: u64) -> HostrixResult<Vec<VolumeRestore>> {
+        VolumeRestore::query()
+            .filter(VolumeRestore::APP.eq(app))
+            .order_by(VolumeRestore::ID.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Notes a control restore. What was skipped before of the same, and
+    /// what is older than 400 days, is forgotten.
+    pub async fn note_check(&self, mut check: BackupCheck) -> HostrixResult<BackupCheck> {
+        if let Some(app) = check.app {
+            self.0.apps().get(app).await?;
+        }
+        let forgotten = check.checked_at - chrono::Duration::days(KEPT_DAYS);
+        BackupCheck::delete_many()
+            .filter(BackupCheck::CHECKED_AT.lt(forgotten))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        for old in self.checks(check.app).await? {
+            if old.outcome == "skipped" && old.destination == check.destination {
+                BackupCheck::delete_by_key(self.0.db(), old.id)
+                    .await
+                    .map_err(db_error)?;
+            }
+        }
+        check.id = 0;
+        check.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(check)
+    }
+
+    /// The control restores of the backups of `app` (of the server when
+    /// `None`), the newest first.
+    pub async fn checks(&self, app: Option<AppId>) -> HostrixResult<Vec<BackupCheck>> {
+        let query = match app {
+            Some(app) => BackupCheck::query().filter(BackupCheck::APP.eq(app)),
+            None => BackupCheck::query().filter(BackupCheck::APP.is_null()),
+        };
+        query
+            .order_by(BackupCheck::ID.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Those of the backups of `destination`, which holds `names`: the
+    /// others are noted gone.
+    pub async fn checks_on(
+        &self,
+        destination: &str,
+        names: &[String],
+    ) -> HostrixResult<Vec<BackupCheck>> {
+        let mut checks = BackupCheck::query()
+            .filter(BackupCheck::DESTINATION.eq(destination.to_owned()))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        for check in checks.iter_mut().filter(|c| c.held) {
+            if !names.contains(&check.backup) {
+                check.held = false;
+                check.update(self.0.db()).await.map_err(db_error)?;
+            }
+        }
+        Ok(checks)
+    }
+
+    /// The objectives `app` has of its own, if any.
+    pub async fn objective(&self, app: AppId) -> HostrixResult<Option<RecoveryObjective>> {
+        RecoveryObjective::query()
+            .filter(RecoveryObjective::APP.eq(app))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Replaces the objectives of `app`: `None` is as the server says, 0
+    /// is none.
+    pub async fn set_objective(
+        &self,
+        app: AppId,
+        rpo_hours: Option<i64>,
+        rto_minutes: Option<i64>,
+    ) -> HostrixResult<RecoveryObjective> {
+        self.0.apps().get(app).await?;
+        if rpo_hours.is_some_and(|hours| !(0..=8760).contains(&hours)) {
+            return Err(HostrixError::invalid("rpo_hours: from 0 to 8760"));
+        }
+        if rto_minutes.is_some_and(|minutes| !(0..=43_200).contains(&minutes)) {
+            return Err(HostrixError::invalid("rto_minutes: from 0 to 43200"));
+        }
+        let known = self.objective(app).await?;
+        let mut objective = RecoveryObjective {
+            id: known.as_ref().map_or(0, |o| o.id),
+            app,
+            rpo_hours,
+            rto_minutes,
+            updated_at: self.0.now(),
+        };
+        if known.is_none() {
+            objective.insert(self.0.db()).await.map_err(db_error)?;
+        } else {
+            objective.update(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(objective)
+    }
+
+    /// Remembers that the backup `name` of `app` (of the server when
+    /// `None`) was made.
+    pub async fn note_point(
+        &self,
+        app: Option<AppId>,
+        name: &str,
+        taken_at: DateTime<Utc>,
+        took_secs: i64,
+    ) -> HostrixResult<()> {
+        note_point(self.0.database(), app, name, taken_at, took_secs).await
+    }
+
+    /// Those of `names` that are not remembered.
+    pub async fn unknown_points(&self, names: &[String]) -> HostrixResult<Vec<String>> {
+        let mut unknown = Vec::new();
+        for name in names {
+            let known = RecoveryPoint::query()
+                .filter(RecoveryPoint::BACKUP.eq(name.clone()))
+                .first(self.0.db())
+                .await
+                .map_err(db_error)?;
+            if known.is_none() {
+                unknown.push(name.clone());
+            }
+        }
+        Ok(unknown)
+    }
+
+    /// The backups of `app` (of the server when `None`) taken since
+    /// `since`, and the last one before.
+    pub async fn points(
+        &self,
+        app: Option<AppId>,
+        since: DateTime<Utc>,
+    ) -> HostrixResult<Vec<RecoveryPoint>> {
+        let of_it = || match app {
+            Some(app) => RecoveryPoint::query().filter(RecoveryPoint::APP.eq(app)),
+            None => RecoveryPoint::query().filter(RecoveryPoint::APP.is_null()),
+        };
+        let mut found = of_it()
+            .filter(RecoveryPoint::TAKEN_AT.ge(since))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        found.extend(
+            of_it()
+                .filter(RecoveryPoint::TAKEN_AT.lt(since))
+                .order_by(RecoveryPoint::TAKEN_AT.desc())
+                .limit(1)
+                .all(self.0.db())
+                .await
+                .map_err(db_error)?,
+        );
+        Ok(found)
+    }
+}
+
+/// Remembers in `database` that the backup `name` of `app` (of the server
+/// when `None`) was made; once. Those older than 400 days are forgotten.
+pub async fn note_point(
+    database: &Database,
+    app: Option<AppId>,
+    name: &str,
+    taken_at: DateTime<Utc>,
+    took_secs: i64,
+) -> HostrixResult<()> {
+    let db = database.db();
+    let known = RecoveryPoint::query()
+        .filter(RecoveryPoint::BACKUP.eq(name.to_owned()))
+        .first(db)
+        .await
+        .map_err(db_error)?;
+    if known.is_some() {
+        return Ok(());
+    }
+    let mut point = RecoveryPoint {
+        id: 0,
+        app,
+        backup: name.to_owned(),
+        taken_at,
+        took_secs,
+    };
+    point.insert(db).await.map_err(db_error)?;
+    RecoveryPoint::delete_many()
+        .filter(RecoveryPoint::TAKEN_AT.lt(taken_at - chrono::Duration::days(KEPT_DAYS)))
+        .execute(db)
+        .await
+        .map_err(db_error)?;
+    Ok(())
 }

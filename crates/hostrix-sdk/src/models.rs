@@ -406,10 +406,186 @@ pub struct AppBackup {
     pub destinations: Vec<String>,
 }
 
+/// Volumes brought back from a backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restore {
+    /// The backup.
+    pub backup: String,
+    /// The volumes.
+    pub volumes: Vec<String>,
+    /// The backup made just before, of what they replaced: restore it to
+    /// go back.
+    pub before: Option<String>,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// How long it took, in seconds.
+    pub took_secs: u64,
+    /// Why it failed.
+    pub error: Option<String>,
+}
+
+/// A backup restored aside, to know that it can be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupCheck {
+    /// The backup.
+    pub backup: String,
+    /// Where it was fetched from.
+    pub destination: String,
+    /// When.
+    pub checked_at: DateTime<Utc>,
+    /// How long it took, in seconds.
+    pub took_secs: u64,
+    /// The volumes in it.
+    pub volumes: u64,
+    /// The files in them.
+    pub files: u64,
+    /// `passed`, `failed`, or `skipped` (nothing is known).
+    pub outcome: String,
+    /// Why it did not pass.
+    pub error: Option<String>,
+    /// Whether the destination still holds it.
+    pub held: bool,
+}
+
+/// A backup an application can be restored from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restorable {
+    /// Its name.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: DateTime<Utc>,
+    /// Its bytes, encrypted.
+    pub bytes: u64,
+    /// Whether it is one of the whole server.
+    pub server: bool,
+    /// The destinations that hold it.
+    pub destinations: Vec<String>,
+}
+
+/// What happens to a node while an update is prepared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateStep {
+    /// The node.
+    pub node: String,
+    /// The version it ran.
+    pub from: Option<String>,
+    /// `waiting`, `updating`, `updated`, `left` or `failed`.
+    pub state: String,
+    /// Why it is left, or failed.
+    pub note: Option<String>,
+}
+
+/// An update of HOSTRIX being prepared, or the last one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePreparation {
+    /// The version it goes to.
+    pub version: String,
+    /// `checking`, `backing_up`, `nodes`, `ready` or `failed`.
+    pub phase: String,
+    /// Whether its signature was checked.
+    pub signed: bool,
+    /// The backup made first.
+    pub backup: Option<String>,
+    /// The nodes of the cluster.
+    pub nodes: Vec<UpdateStep>,
+    /// Why it stopped.
+    pub error: Option<String>,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+/// `GET /v1/updates`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Updates {
+    /// The version that runs.
+    pub version: String,
+    /// Whether a release must be signed by a key known there.
+    pub signed: bool,
+    /// The last update prepared.
+    pub preparation: Option<UpdatePreparation>,
+}
+
+/// The newest backup that holds the data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastPoint {
+    /// Its name.
+    pub backup: String,
+    /// When it was taken: the data comes back as it was then.
+    pub taken_at: DateTime<Utc>,
+    /// Whether it is one of the whole server.
+    pub server: bool,
+}
+
+/// What would be lost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rpo {
+    /// The hours that may be lost; `None`: no objective.
+    pub objective_hours: Option<i64>,
+    /// Whether the objective is its own, not the server's.
+    pub own: bool,
+    /// How often a backup holding the data is made.
+    pub every_hours: i64,
+    /// What would be lost now, in seconds.
+    pub now_secs: Option<i64>,
+    /// The most that could have been lost over the period.
+    pub worst_secs: Option<i64>,
+    /// Whether it is met now.
+    pub met: Option<bool>,
+}
+
+/// How long it would take to be back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rto {
+    /// The minutes it may take; `None`: no objective.
+    pub objective_minutes: Option<i64>,
+    /// Whether the objective is its own, not the server's.
+    pub own: bool,
+    /// How long the last restore took, in seconds.
+    pub last_secs: Option<i64>,
+    /// When.
+    pub measured_at: Option<DateTime<Utc>>,
+    /// `restore`, `check` or `server_check`.
+    pub by: Option<String>,
+    /// The longest of the period.
+    pub worst_secs: Option<i64>,
+    /// Whether it is met.
+    pub met: Option<bool>,
+}
+
+/// What would be lost of an application or of the server, and how long it
+/// would take to be back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recovery {
+    /// The application; `None`: the server.
+    pub app: Option<String>,
+    /// The days the worst measures are taken over.
+    pub days: i64,
+    /// The newest backup.
+    pub last: Option<LastPoint>,
+    /// What would be lost.
+    pub rpo: Rpo,
+    /// How long it would take.
+    pub rto: Rto,
+}
+
+/// `GET /v1/recovery`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryOverview {
+    /// The days the worst measures are taken over.
+    pub days: i64,
+    /// The server, for who sees the whole installation.
+    pub server: Option<Recovery>,
+    /// The applications.
+    pub apps: Vec<Recovery>,
+}
+
 /// `GET /v1/apps/:id/backups`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBackups {
-    /// `off`, `empty`, `waiting`, `fine`, `partial`, `late` or `failed`.
+    /// `off`, `empty`, `waiting`, `fine`, `partial`, `late`, `broken` or
+    /// `failed`.
     pub health: String,
     /// Its policy.
     pub policy: BackupPolicy,
@@ -417,12 +593,18 @@ pub struct AppBackups {
     pub destinations: Vec<String>,
     /// When the next one is due.
     pub next_at: Option<DateTime<Utc>>,
-    /// Whether one is being made.
+    /// Whether one is being made, or restored.
     pub running: bool,
     /// Why the last attempt failed, or what it did not reach.
     pub error: Option<String>,
     /// Its backups, the newest first.
     pub backups: Vec<AppBackup>,
+    /// The last restores, the newest first.
+    #[serde(default)]
+    pub restores: Vec<Restore>,
+    /// The last control restores, the newest first.
+    #[serde(default)]
+    pub checks: Vec<BackupCheck>,
 }
 
 /// How much an environment is given: what is `None` is left as it is when

@@ -41,6 +41,7 @@ hostrix-monitor = { workspace = true }
 hostrix-native = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-nodes = { workspace = true }
+hostrix-update = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-scheduler = { workspace = true }

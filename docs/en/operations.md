@@ -76,6 +76,100 @@ hostrix backups shop off                   # only the backups of the server agai
 - The backups of a deleted application stay on the destinations, until someone
   deletes them there.
 
+### Restore one application, or one volume
+
+While hostrixd runs, without touching anything else:
+
+```sh
+hostrix backups shop restorable                          # its own backups and those of the server
+hostrix backups shop restore <name> --confirm shop       # all the volumes it holds of shop
+hostrix backups shop restore <name> --volume data --confirm shop
+hostrix backups shop                                     # how it went
+```
+
+1. The backup is fetched, decrypted and checked, apart.
+2. What is there now is **backed up first**: when it cannot be, nothing is
+   changed. To change your mind, restore that backup; its name is given.
+3. Each volume is unpacked beside the one in place, then exchanged at once: a
+   restore cut short leaves the volume as it was.
+4. What runs of the application (all its environments share its volumes) is
+   started again, to mount what was brought back. What was stopped stays so.
+
+What the application writes between the backup of step 2 and the exchange is
+lost: stop its writes first when it matters. A volume the backup does not hold
+stays as it is. Only the volumes come back: the settings and the secrets are in
+the database, restored with the whole server. It takes the right to delete the
+application.
+
+Without the API, hostrixd stopped, `--into` does the same, and also takes the
+backup of an application deleted since:
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume data
+systemctl start hostrixd
+```
+
+### Control restores
+
+A backup is proved right after it is made. What is kept is proved again,
+because a disk or a bucket may damage it later: every `check_every_hours`
+(a week), each destination has one backup of the server and one of each
+application restored — the newest never checked there, then in turn, so that
+all of them are.
+
+It happens aside, in a folder of `paths.data_dir/backups` that goes afterwards:
+fetched from that destination, decrypted, every file checked, the database
+opened, the volumes unpacked. Nothing of the production is read nor written,
+and the application is **not** started on the copy, which could write to its
+customers. The restores wait for each other, and are put off when the disk has
+no room for them.
+
+One that does not restore is an alert at once, and stays critical in the health
+of the server until it restores again or is no longer kept; the next one is
+checked the day after. A destination that does not answer says nothing of the
+backup: it is tried again an hour later.
+
+```sh
+hostrix backups shop check      # the last one, now
+hostrix backups shop            # how the last one went, and how long it took
+```
+
+### What may be lost, and how long it may take
+
+Two objectives, for the server and the applications that say nothing else:
+
+```toml
+[backups]
+every_hours = 24
+rpo_hours = 30      # at most 30 hours of data lost (RPO)
+rto_minutes = 20    # at most 20 minutes to restore (RTO)
+```
+
+or for one application (`0` is no objective, `--as-server` goes back to those of
+the server):
+
+```sh
+hostrix recovery shop --rpo 6 --rto 10
+hostrix recovery          # the server and each application, measured
+```
+
+- **Lost now**: the age of the newest backup that holds its data, its own or one
+  of the server; all of it since it exists when there is none. **At worst**: the
+  longest time without a backup over the last 30 days, those pruned since
+  counted.
+- **Last restore**: how long the last one really took, volumes brought back or a
+  control restore; of a backup of the server when the application was never
+  restored alone. Nothing is estimated: without a restore, it is not measured. A
+  whole server lost also takes the time of a new one.
+
+What would be lost over its objective is critical in the health of the server,
+and a backup is then made, as `[healing]` allows; a restore too long is a
+warning. An objective needs backups more often than it: every 6 hours at most
+for 8 hours, since a backup is as old as its period just before the next one.
+`GET /v1/recovery` and the report (`hostrix report`) hold the same, the dashboard
+shows it in the *Backups* tab of the application.
+
 ## Damaged data
 
 At each start, hostrixd reads every page of its database (checksums, order,
@@ -466,21 +560,68 @@ connection made in the first instant can be refused once.
 
 ```sh
 hostrix-agent --check-update            # is a newer release out?
-hostrix-agent --update                  # installs it
+hostrix-agent --update                  # backs up, updates the nodes, installs it
+hostrix updates                         # from anywhere: how the last one went
 ```
 
-The agent reads the `VERSION` of the latest release (`[updates] url`),
-downloads its archive and checks it against `SHA256SUMS`, unpacks it aside,
-runs the new programs first (their version, the configuration read by the new
-hostrixd), keeps what is installed in `/var/lib/hostrix-agent/previous`,
-replaces the files by renaming, and restarts hostrixd. Ports 80 and 443 stay
-open meanwhile (`hostrixd.socket`): a client waits a moment, none is refused.
-If the new hostrixd does not answer with its new version within
-`health_timeout_secs`, the previous version is put back. With
-`[updates] auto = true`, the agent does this every `check_every_hours`.
+An update goes in this order; whatever fails before the last step leaves the
+server as it is:
+
+1. **What it is.** The agent reads the `VERSION` of the latest release
+   (`[updates] url`), then `RELEASE` and its **signature**, `RELEASE.sig`,
+   checked with `[updates] public_keys`; the archive is checked against it. A
+   version this one does not go to directly is refused, naming the one to
+   install first.
+2. **The new programs are tried** aside: their version, the configuration read
+   by the new hostrixd.
+3. **The server is backed up**, to the destinations of `[backups]`; without
+   one, in a snapshot kept on the server.
+4. **The nodes of the cluster are updated, one after the other**: held out of
+   placement, given the program over their own connection, awaited with their
+   instances, then taken back. The first that does not come back within
+   `node_timeout_secs` stops the update. The instances of a node restart with
+   it: those of an application spread on several nodes answer meanwhile.
+5. **This server**: what is installed is kept in
+   `/var/lib/hostrix-agent/previous`, the files replaced by renaming, hostrixd
+   restarted. Ports 80 and 443 stay open meanwhile (`hostrixd.socket`): a
+   client waits a moment, none is refused. If the new hostrixd does not answer
+   with its new version within `health_timeout_secs`, the previous version is
+   put back.
+
+**What does not go together is blocked before anything changes**: a node the
+new version would no longer speak with (away, or too old to update by itself)
+must be updated by hand or revoked first. One that is away but still spoken
+with is left as it is, and said; the next update takes it.
+
+**A node** checks the signature itself, with the keys given in its enrollment
+(or `--release-keys`): the Control Plane cannot make it run anything else. The
+new program is kept in `<data-dir>/software` and started by the one installed;
+if the Control Plane does not welcome it within `--trial-secs` (240), or if it
+does not start three times, the one before runs again. A node enrolled before
+`public_keys` was set needs `HOSTRIX_NODE_RELEASE_KEYS=<key>` in
+`/etc/hostrix/node.env`.
+
+With `[updates] auto = true`, the agent does all this every
+`check_every_hours`; that needs `public_keys`. By hand, without any key,
+`--allow-unsigned` installs a release nobody signed, and leaves the nodes; when
+hostrixd no longer runs, `--alone` skips the backup and the nodes.
+
 Going back stays possible after the database was migrated: the changes of a
 new version only add (tables, columns), and the previous one runs beside
 them; what removes comes in a later version (`migrations/README.md`).
+
+### The key of the releases
+
+```sh
+hostrix-agent --new-release-key release.key   # prints the public key
+RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
+```
+
+The private key signs, and stays away from the servers; they only know the
+public one. `scripts/package.sh` writes `RELEASE`, and signs it when `RELEASE_KEY`
+holds the key; the CI does with the repository secret of that name. To change
+the key, put both public keys on the servers, sign with the new one, then
+remove the old.
 
 ## Versions
 

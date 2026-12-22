@@ -1355,6 +1355,102 @@ pub struct AppBackup {
     pub error: Option<String>,
 }
 
+/// Volumes brought back from a backup.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "volume_restores")]
+pub struct VolumeRestore {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The backup they come from.
+    pub backup: String,
+    /// The volumes, separated by commas; those asked for when it failed
+    /// (empty: all).
+    pub volumes: String,
+    /// The backup made just before, of what they replaced.
+    pub before: Option<String>,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// How long it took, in seconds, the application started again.
+    pub took_secs: i64,
+    /// Why it failed.
+    pub error: Option<String>,
+}
+
+/// A backup restored aside, to know whether it can be.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "backup_checks")]
+pub struct BackupCheck {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application; `None`: a backup of the whole server.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// The backup.
+    pub backup: String,
+    /// The destination it was fetched from.
+    #[memoire(index)]
+    pub destination: String,
+    /// When.
+    pub checked_at: DateTime<Utc>,
+    /// How long it took, in seconds: fetched, opened, unpacked.
+    pub took_secs: i64,
+    /// The volumes in it.
+    pub volumes: i64,
+    /// The files in them.
+    pub files: i64,
+    /// `passed`, `failed`, or `skipped` (nothing is known).
+    pub outcome: String,
+    /// Why it did not pass.
+    pub error: Option<String>,
+    /// Whether the destination still holds it, when last listed.
+    pub held: bool,
+}
+
+/// A backup that was made, remembered once it is no longer kept: how much
+/// could have been lost at any moment is measured from these.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "recovery_points")]
+pub struct RecoveryPoint {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application; `None`: the whole server.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// The backup.
+    #[memoire(unique)]
+    pub backup: String,
+    /// When it was taken.
+    #[memoire(index)]
+    pub taken_at: DateTime<Utc>,
+    /// How long it took, in seconds; 0 when it is not known.
+    pub took_secs: i64,
+}
+
+/// What may be lost of an application, and how long it may take to be
+/// back. What is `None` is as the server says; 0 is no objective.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "recovery_objectives")]
+pub struct RecoveryObjective {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// The hours of data that may be lost.
+    pub rpo_hours: Option<i64>,
+    /// The minutes a restore may take.
+    pub rto_minutes: Option<i64>,
+    /// When it was said.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The names in a list separated by commas, as kept in a column.
 pub fn names_in(list: &str) -> Vec<String> {
     list.split(',')

@@ -7,13 +7,15 @@
 //!
 //! For each application the caller may see the metrics of: the hours
 //! measured, its processor, memory and instances, its requests, errors,
-//! availability and time to answer, and how many incidents it had. Then
+//! availability and time to answer, how many incidents it had, and what
+//! would be lost of it ([`crate::recovery`]). Then
 //! the incidents themselves, those of the server included for who sees the
 //! whole installation.
 
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Utc};
+use hostrix_backup::Recovery;
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::IncidentRecord;
 use hostrix_metrics::{Step, UsagePoint, usage};
@@ -38,6 +40,9 @@ struct AppReport {
     critical: usize,
     /// How long they lasted within the period, in seconds.
     incident_secs: i64,
+    /// What would be lost of it, and how long it would take to be back;
+    /// null without a backup destination.
+    recovery: Option<Recovery>,
 }
 
 /// One incident of the period.
@@ -67,6 +72,8 @@ struct Report {
     until: DateTime<Utc>,
     /// Whether the hours of use are kept on this server.
     usage_kept: bool,
+    /// What would be lost of the server, for who sees all of it.
+    recovery: Option<Recovery>,
     apps: Vec<AppReport>,
     incidents: Vec<IncidentLine>,
 }
@@ -100,6 +107,11 @@ async fn gather(req: &Request, days: i64) -> Result<Report, ApiError> {
         .collect();
     let all = stores.incidents().between(since, now).await?;
     let metrics = state(req).metrics.clone();
+    let backups = state(req).backups.clone();
+    let recovery = match &backups {
+        Some(own) if everything => Some(own.recovery(None, days).await?),
+        _ => None,
+    };
     let mut usage_kept = false;
     let mut apps = Vec::new();
     for app in &visible {
@@ -115,6 +127,10 @@ async fn gather(req: &Request, days: i64) -> Result<Report, ApiError> {
             incidents: theirs.len(),
             critical: theirs.iter().filter(|i| i.level == "critical").count(),
             incident_secs: theirs.iter().map(|i| within(i, since, now)).sum(),
+            recovery: match &backups {
+                Some(own) => Some(own.recovery(Some(app.id), days).await?),
+                None => None,
+            },
         });
     }
     let incidents = all
@@ -145,6 +161,7 @@ async fn gather(req: &Request, days: i64) -> Result<Report, ApiError> {
         since,
         until,
         usage_kept,
+        recovery,
         apps,
         incidents,
     })
@@ -177,7 +194,7 @@ const MIB: u64 = 1 << 20;
 
 const APPS_HEADER: &str = "app,hours,instances_max,cpu_percent_avg,cpu_percent_max,memory_mib_avg,\
 memory_mib_max,disk_mib,requests,errors,unanswered,availability_percent,p95_ms,incidents,critical,\
-incident_secs";
+incident_secs,rpo_objective_hours,rpo_worst_secs,rto_objective_minutes,rto_last_secs";
 
 /// The applications, a line each.
 fn apps_csv(report: &Report) -> String {
@@ -204,6 +221,10 @@ fn apps_csv(report: &Report) -> String {
             app.incidents.to_string(),
             app.critical.to_string(),
             app.incident_secs.to_string(),
+            number(app.recovery.as_ref().and_then(|r| r.rpo.objective_hours)),
+            number(app.recovery.as_ref().and_then(|r| r.rpo.worst_secs)),
+            number(app.recovery.as_ref().and_then(|r| r.rto.objective_minutes)),
+            number(app.recovery.as_ref().and_then(|r| r.rto.last_secs)),
         ];
         let _ = writeln!(out, "{}", cells.join(","));
     }
@@ -242,6 +263,34 @@ fn lasted(secs: i64) -> String {
         s if s >= 60 => format!("{} min", s / 60),
         s => format!("{s} s"),
     }
+}
+
+/// One line of the recovery; what goes over its objective says so.
+fn recovery_line(one: &Recovery) -> String {
+    let measure = |secs: Option<i64>, allowed: Option<i64>| match secs {
+        None => "not measured".to_owned(),
+        Some(secs) if allowed.is_some_and(|allowed| secs > allowed) => {
+            format!("**{}, over**", lasted(secs))
+        }
+        Some(secs) => lasted(secs),
+    };
+    let allowed = |value: Option<i64>, unit: &str| {
+        value.map_or_else(|| "-".to_owned(), |value| format!("{value} {unit}"))
+    };
+    format!(
+        "| {} | {} | {} | {} | {} |",
+        cell(one.app.as_deref().unwrap_or("(the server)")),
+        measure(
+            one.rpo.worst_secs,
+            one.rpo.objective_hours.map(|hours| hours * 3600)
+        ),
+        allowed(one.rpo.objective_hours, "h"),
+        measure(
+            one.rto.last_secs,
+            one.rto.objective_minutes.map(|minutes| minutes * 60)
+        ),
+        allowed(one.rto.objective_minutes, "min"),
+    )
 }
 
 /// The report, to read.
@@ -289,6 +338,25 @@ fn markdown(report: &Report) -> String {
     }
     if report.apps.is_empty() {
         out.push_str("| (none) | | | | | | | | |\n");
+    }
+    out.push_str("\n## Recovery\n\n");
+    let measured: Vec<&Recovery> = report
+        .recovery
+        .iter()
+        .chain(report.apps.iter().filter_map(|app| app.recovery.as_ref()))
+        .collect();
+    if measured.is_empty() {
+        out.push_str("No backup destination is configured: nothing would come back.\n");
+    } else {
+        out.push_str(
+            "What could have been lost at worst over the period, and how long the last restore \
+             took, against what is allowed.\n\n\
+             | What | Lost at worst | Allowed (RPO) | Last restore | Allowed (RTO) |\n\
+             | --- | ---: | ---: | ---: | ---: |\n",
+        );
+        for one in measured {
+            let _ = writeln!(out, "{}", recovery_line(one));
+        }
     }
     out.push_str("\n## Incidents\n\n");
     if report.incidents.is_empty() {

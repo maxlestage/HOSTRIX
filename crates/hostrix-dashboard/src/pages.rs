@@ -27,6 +27,7 @@ impl Dashboard {
         }
         match tab {
             AppTab::Overview => {}
+            AppTab::Backups => self.ask_backups(&name),
             AppTab::Logs => self.search_logs(),
             AppTab::Metrics => {
                 self.app_metrics = Load::Loading;
