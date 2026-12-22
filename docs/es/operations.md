@@ -68,8 +68,22 @@ una instantánea sana, restaure una copia.
 
 ## Vigilancia y alertas
 
-- `GET /v1/status` (y el panel): el estado de cada aplicación, de los
-  certificados (¿caducan pronto?), de las copias (¿con retraso?), del disco.
+- `GET /v1/status` (y el panel): todo lo que puede ir mal, comprobado cada
+  minuto, con su tipo (`fault`) y desde cuándo:
+
+  | `fault` | Lo que se mira | Aviso | Crítico |
+  | --- | --- | --- | --- |
+  | `process` | Las instancias de cada versión | Faltan algunas | Ninguna funciona, o cae en bucle |
+  | `tcp` | Una instancia enferma no acepta conexiones | Algunas | Ninguna está bien |
+  | `http` | Una instancia enferma que escucha; la parte de peticiones fallidas en 5 minutos (desde 20 peticiones) | Algunas; 10 % | Ninguna está bien; 50 % |
+  | `memory` | El servidor en 3 minutos; las instancias frente a su límite | 90 % | 95 % (servidor) |
+  | `cpu` | Los procesadores en 10 minutos | 95 % | nunca |
+  | `disk` | El disco de los datos | 90 % | 95 % |
+  | `proxy` | Sus puertos responden; cada dominio lleva a una instancia viva | | Si no |
+  | `certificate` | Su fin; sus archivos están en el servidor | 21 días, fallo, ausente | 7 días |
+  | `backup` | Su edad, su último ensayo de restauración | Ninguna configurada | Con retraso, fallida, no se restaura |
+  | `corruption` | La base, el registro de auditoría, los artefactos en servicio, releídos cada día | | Dañado |
+  | `node` | Cada nodo del clúster | De vuelta tras un incidente | Perdido |
 - `GET /v1/metrics`: el servidor, procesador, memoria, disco, red.
 - Las alertas (un despliegue que falla, una aplicación que cae en bucle, un
   certificado que caduca, una copia con retraso, un disco casi lleno, un volumen

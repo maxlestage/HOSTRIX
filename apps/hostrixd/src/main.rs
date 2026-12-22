@@ -1566,6 +1566,17 @@ async fn run(
     if let Some(metrics) = &metrics {
         monitor = monitor.with_metrics(Arc::clone(metrics));
     }
+    monitor = monitor
+        .with_proxy(
+            Arc::new(proxy.clone()),
+            config.proxy.http_port,
+            certificates.is_some().then_some(config.proxy.https_port),
+        )
+        .with_integrity(hostrix_monitor::Integrity {
+            database: Arc::clone(&database),
+            stores: stores.clone(),
+            artifacts: deployer.artifacts.clone(),
+        });
     let monitor = Arc::new(monitor);
     api_state.monitor = Some(Arc::clone(&monitor));
     // Who is told what happens.

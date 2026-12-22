@@ -302,8 +302,10 @@ fn schemas(spec: OpenApi) -> OpenApi {
             json!({
                 "at": { "type": "string", "format": "date-time" },
                 "level": { "type": "string", "enum": ["ok", "warning", "critical"], "description": "The worst of the checks." },
-                "checks": { "type": "array", "items": object(&["subject", "app", "level", "message"], json!({
-                    "subject": { "type": "string", "description": "app <name>, certificate <domain>, backups, disk" },
+                "checks": { "type": "array", "items": object(&["subject", "fault", "app", "level", "message", "since"], json!({
+                    "subject": { "type": "string", "description": "app <name>, requests <name>, memory <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity" },
+                    "fault": { "type": "string", "enum": ["process", "http", "tcp", "memory", "cpu", "disk", "proxy", "certificate", "backup", "corruption", "node"], "description": "What kind of trouble it looks for, or found." },
+                    "since": { "type": "string", "format": "date-time", "description": "Since when it is at this level, as far as the server saw." },
                     "app": { "type": ["string", "null"] },
                     "level": { "type": "string", "enum": ["ok", "warning", "critical"] },
                     "message": { "type": "string" }
@@ -1181,9 +1183,11 @@ fn describe(method: &str, path: &str) -> Operation {
             op.summary("The state of the whole server")
                 .description(
                     "Checked now: each application against its release (instances running, \
-                     unhealthy, crash loop), each certificate against its end, the backups against \
-                     their interval and their last restore drill, the disk of the data. The worst \
-                     first; `level` is the worst of all.",
+                     unhealthy, crash loop) and the share of its requests that fail, the proxy and \
+                     its routes, each certificate against its end, the backups against their \
+                     interval and their last restore drill, the disk, memory and processors, the \
+                     nodes, and what is kept (read again every day). `fault` says what kind of \
+                     trouble, `since` since when. The worst first; `level` is the worst of all.",
                 )
                 .tag("system")
                 .operation_id("status")

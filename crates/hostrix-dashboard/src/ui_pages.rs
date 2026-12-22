@@ -299,16 +299,19 @@ pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
         curve(ui, &memory, now.memory_total as f64, AMBER);
     }
     ui.add_space(8.0);
-    ui.label(RichText::new("Backups, certificates, disk").strong());
+    ui.label(RichText::new("The server").strong());
     if loading(ui, &d.status) {
         return;
     }
     let Load::Loaded(status) = &d.status else {
         return;
     };
-    for check in status.checks.iter().filter(|c| {
-        c.subject == "backups" || c.subject == "disk" || c.subject.starts_with("certificate ")
-    }) {
+    // The applications have their own page.
+    for check in status
+        .checks
+        .iter()
+        .filter(|c| !c.subject.starts_with("app "))
+    {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("●").color(level_color(&check.level)));
             ui.label(RichText::new(&check.subject).strong());

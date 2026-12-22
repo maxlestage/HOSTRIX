@@ -66,8 +66,22 @@ lost. With no sound snapshot, restore a backup.
 
 ## Monitoring and alerts
 
-- `GET /v1/status` (and the dashboard): the state of every application, of the
-  certificates (expiring soon?), of the backups (late?), of the disk.
+- `GET /v1/status` (and the dashboard): everything that can be wrong, checked
+  every minute, with its kind (`fault`) and since when:
+
+  | `fault` | What is looked at | Warning | Critical |
+  | --- | --- | --- | --- |
+  | `process` | The instances of each release | Some missing | None runs, or a crash loop |
+  | `tcp` | An unhealthy instance accepts no connection | Some | None is well |
+  | `http` | An unhealthy instance that listens; the share of failed requests over 5 minutes (from 20 requests) | Some; 10 % | None is well; 50 % |
+  | `memory` | The server over 3 minutes; the instances against their limit | 90 % | 95 % (server) |
+  | `cpu` | The processors over 10 minutes | 95 % | never |
+  | `disk` | The disk of the data | 90 % | 95 % |
+  | `proxy` | Its ports answer; each domain leads to a live instance | | Otherwise |
+  | `certificate` | Its end; its files are on the server | 21 days, failed, missing | 7 days |
+  | `backup` | Its age, its last restore drill | None configured | Late, failed, does not restore |
+  | `corruption` | The database, the audit log, the artifacts running, read again every day | | Damaged |
+  | `node` | Each node of the cluster | Back after an incident | Lost |
 - `GET /v1/metrics`: the server, processor, memory, disk, network.
 - Alerts (a deployment failing, an application crashing in a loop, a
   certificate expiring, a backup late, a disk nearly full, a volume over 90 %
