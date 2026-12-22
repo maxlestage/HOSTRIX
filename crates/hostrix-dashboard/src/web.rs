@@ -6,6 +6,7 @@ use std::sync::Arc;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
+use crate::i18n::t;
 use crate::{Answer, Call, Dashboard, Done, Failure, Live, OnLive, Platform};
 
 /// Where the session's token is kept for the tab (gone when it closes).
@@ -18,7 +19,7 @@ struct Browser {
 }
 
 async fn fetch(call: Call) -> Answer {
-    let window = web_sys::window().ok_or_else(|| Failure::network("no window"))?;
+    let window = web_sys::window().ok_or_else(|| Failure::network(t("no window")))?;
     let init = web_sys::RequestInit::new();
     init.set_method(call.method);
     init.set_credentials(web_sys::RequestCredentials::SameOrigin);
@@ -26,7 +27,7 @@ async fn fetch(call: Call) -> Answer {
         init.set_body(&JsValue::from_str(body));
     }
     let request = web_sys::Request::new_with_str_and_init(&call.path, &init)
-        .map_err(|_| Failure::network("the request cannot be made"))?;
+        .map_err(|_| Failure::network(t("the request cannot be made")))?;
     let headers = request.headers();
     let _ = headers.set("accept", "application/json");
     if call.body.is_some() {
@@ -38,9 +39,9 @@ async fn fetch(call: Call) -> Answer {
     let response: web_sys::Response =
         wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request))
             .await
-            .map_err(|_| Failure::network("the network failed"))?
+            .map_err(|_| Failure::network(t("the network failed")))?
             .dyn_into()
-            .map_err(|_| Failure::network("not a response"))?;
+            .map_err(|_| Failure::network(t("not a response")))?;
     let text = match response.text() {
         Ok(promise) => wasm_bindgen_futures::JsFuture::from(promise)
             .await
@@ -150,6 +151,37 @@ impl Platform for Browser {
         web_sys::window()
             .and_then(|w| w.performance())
             .map_or(0.0, |p| p.now() / 1000.0)
+    }
+
+    fn keep(&self, key: &str, value: Option<&str>) {
+        if let Some(storage) = lasting() {
+            let _ = match value {
+                Some(value) => storage.set_item(key, value),
+                None => storage.remove_item(key),
+            };
+        }
+    }
+
+    fn kept(&self, key: &str) -> Option<String> {
+        lasting()?.get_item(key).ok()?
+    }
+
+    fn language(&self) -> Option<String> {
+        web_sys::window()?.navigator().language()
+    }
+
+    fn page(&self, light: bool, lang: crate::Lang) {
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        if let Some(root) = document.document_element() {
+            let _ = root.set_attribute("lang", lang.code());
+            let _ = root.set_attribute("data-theme", if light { "light" } else { "dark" });
+        }
+        // The bar of the phone, above the page.
+        if let Ok(Some(bar)) = document.query_selector("meta[name=theme-color]") {
+            let _ = bar.set_attribute("content", if light { "#f8fafc" } else { "#0b1120" });
+        }
     }
 }
 

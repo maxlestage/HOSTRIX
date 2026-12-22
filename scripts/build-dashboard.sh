@@ -20,7 +20,8 @@ mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
   target/wasm32-unknown-unknown/release/hostrix_dashboard.wasm
 cp crates/hostrix-dashboard/web/index.html crates/hostrix-dashboard/web/dashboard.css \
-  crates/hostrix-dashboard/web/start.js crates/hostrix-dashboard/web/manifest.webmanifest "$out/"
+  crates/hostrix-dashboard/web/start.js crates/hostrix-dashboard/web/sw.js \
+  crates/hostrix-dashboard/web/manifest.webmanifest "$out/"
 # The icons of the site: one logo for both.
 mkdir -p "$out/icons"
 cp site/public/img/icon.svg site/public/img/icon-192.png site/public/img/icon-512.png \

@@ -2011,8 +2011,18 @@ secret = "signing-secret-1"
         }
         // Held by a hostrixd that runs: left alone.
         assert_eq!(read_base(&config, options(), true).await, Base::InUse);
-        let Base::Sound(facts) = read_base(&config, options(), false).await else {
-            panic!("it is sound");
+        // A program another test starts at this very moment holds, until it
+        // runs, a copy of the lock just let go: the next look finds it free.
+        let mut tries = 0;
+        let facts = loop {
+            match read_base(&config, options(), false).await {
+                Base::Sound(facts) => break facts,
+                Base::Unreadable(why) if why.contains("already open") && tries < 100 => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                other => panic!("it is sound: {other:?}"),
+            }
         };
         assert_eq!((facts.apps, facts.containers), (2, 0));
         assert_eq!(facts.domains.len(), 1);

@@ -12,6 +12,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- The dashboard has pages for the nodes (drain, reintegrate), the alerts
+  (incidents, channels, a test), the runtimes and NUAGE; one search field for
+  everything; favorites; restart or deploy of several applications at once; a
+  light mode; English, French and Spanish; and it can be installed like an
+  application, opening without the network (nothing the API answers is kept).
+  New routes: `GET /v1/runtimes`, `GET /v1/database`.
 - Live over WebSocket, beside the events (builds, deployments, alerts, the
   nodes of a cluster): the logs of an application as it writes them
   (`GET /v1/apps/:id/logs/live`, with `tail`, `q`, `instance`, and `after` to

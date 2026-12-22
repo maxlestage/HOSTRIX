@@ -84,6 +84,26 @@ then <http://localhost:7070>. To reach it on a domain of its own instead, put
 it behind a proxy forwarding that domain to `127.0.0.1:7070`, and set
 `api.public_url` and `api.trust_proxy = true`.
 
+What it shows and does:
+
+- **Pages**: the overview, the applications (deployments, logs, monitoring,
+  domains, secrets), the nodes of a cluster (drain, reintegrate), the alerts
+  (incidents, what was sent to each channel, a test), the server, the
+  runtimes installed, NUAGE (the embedded database, its encryption, its
+  backup), the users.
+- **One search field** for the applications, the nodes and the pages.
+- **Favorites** (the star) come first in the list; **tick several
+  applications** to restart them or deploy them (their `production`
+  environment) at once.
+- **English, French or Spanish**, **dark or light**: the language is the one of
+  the browser until you choose. The messages of the server itself (checks,
+  errors, incidents) stay in English. These choices and the favorites are
+  kept by the browser, not by the server.
+- **Installed like an application**, from the menu of the browser ("Add to
+  Home Screen"): this takes HTTPS, or `localhost`. It then opens even without
+  the network, to say the server cannot be reached; nothing the API answers
+  is kept on the device.
+
 ## Upgrades
 
 - Running the installer again upgrades the programs, the dashboard and the

@@ -1,0 +1,331 @@
+//! Beyond one application: the preferences of the browser (language,
+//! colors, favorites), the search over everything, the actions on several
+//! applications at once, and the pages of the nodes, the alerts, the
+//! runtimes and the database.
+
+use std::collections::BTreeSet;
+
+use crate::i18n::{Lang, fill, n, t};
+use crate::model;
+use crate::{Answer, Dashboard, Failure, Key, Load, Platform, Screen, parse, problem};
+
+const LANG_KEY: &str = "hostrix.lang";
+const THEME_KEY: &str = "hostrix.theme";
+const FAVORITES_KEY: &str = "hostrix.favorites";
+
+/// What the browser kept: the language (or the one it asks for), whether
+/// the colors are light, the favorites.
+pub(crate) fn preferences(platform: &dyn Platform) -> (Lang, bool, BTreeSet<String>) {
+    let lang = platform
+        .kept(LANG_KEY)
+        .and_then(|code| Lang::from_tag(&code))
+        .or_else(|| platform.language().and_then(|tag| Lang::from_tag(&tag)))
+        .unwrap_or_default();
+    let light = platform.kept(THEME_KEY).as_deref() == Some("light");
+    let favorites = platform
+        .kept(FAVORITES_KEY)
+        .map(|names| {
+            names
+                .split(',')
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    (lang, light, favorites)
+}
+
+/// Something the search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// What it is called.
+    pub label: String,
+    /// What it is: a page, an application, a node.
+    pub kind: &'static str,
+    /// Where it leads.
+    pub screen: Screen,
+}
+
+/// An action asked on several applications, and how far it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Grouped {
+    /// `restart` or `deploy`.
+    action: &'static str,
+    /// The answers still awaited.
+    waiting: usize,
+    /// Those accepted.
+    done: usize,
+    /// Those refused, and why.
+    refused: Vec<String>,
+}
+
+/// The pages, with the title each has in the menu.
+pub(crate) const PAGES: [(Screen, &str); 8] = [
+    (Screen::Overview, n("Overview")),
+    (Screen::Apps, n("Applications")),
+    (Screen::Nodes, n("Nodes")),
+    (Screen::Alerts, n("Alerts")),
+    (Screen::Server, n("Server")),
+    (Screen::Runtimes, n("Runtimes")),
+    // A name: the same in every language.
+    (Screen::Database, "NUAGE"),
+    (Screen::Users, n("Users")),
+];
+
+impl Dashboard {
+    /// Speaks `lang` from now on, in this browser.
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+        crate::i18n::speak(lang);
+        self.platform.keep(LANG_KEY, Some(lang.code()));
+    }
+
+    /// Light colors, or dark ones, from now on, in this browser.
+    pub fn set_light(&mut self, light: bool) {
+        self.light = light;
+        self.platform
+            .keep(THEME_KEY, Some(if light { "light" } else { "dark" }));
+    }
+
+    /// Whether `app` is a favorite.
+    pub fn is_favorite(&self, app: &str) -> bool {
+        self.favorites.contains(app)
+    }
+
+    /// Makes `app` a favorite, or no longer one: favorites come first.
+    pub fn toggle_favorite(&mut self, app: &str) {
+        if !self.favorites.remove(app) {
+            self.favorites.insert(app.to_owned());
+        }
+        let names: Vec<&str> = self.favorites.iter().map(String::as_str).collect();
+        self.platform.keep(
+            FAVORITES_KEY,
+            (!names.is_empty()).then(|| names.join(",")).as_deref(),
+        );
+    }
+
+    /// The applications, favorites first, then by name.
+    pub fn apps_in_order(&self) -> Vec<&model::App> {
+        let Load::Loaded(list) = &self.apps else {
+            return Vec::new();
+        };
+        let mut apps: Vec<&model::App> = list.iter().collect();
+        apps.sort_by_key(|app| (!self.is_favorite(&app.name), app.name.clone()));
+        apps
+    }
+
+    /// Ticks `app` for an action on several, or unticks it.
+    pub fn toggle_selected(&mut self, app: &str) {
+        if !self.selected.remove(app) {
+            self.selected.insert(app.to_owned());
+        }
+    }
+
+    /// Ticks every application, or none when all are.
+    pub fn select_all(&mut self) {
+        let Load::Loaded(list) = &self.apps else {
+            return;
+        };
+        if self.selected.len() == list.len() {
+            self.selected.clear();
+        } else {
+            self.selected = list.iter().map(|app| app.name.clone()).collect();
+        }
+    }
+
+    /// Asks `action` (`restart` or `deploy`) for every application ticked.
+    pub fn act_on_selected(&mut self, action: &'static str) {
+        if self.selected.is_empty() || self.grouped.is_some() {
+            return;
+        }
+        self.said = None;
+        self.grouped = Some(Grouped {
+            action,
+            waiting: self.selected.len(),
+            done: 0,
+            refused: Vec::new(),
+        });
+        for name in &self.selected {
+            let path = match action {
+                "deploy" => format!("/v1/apps/{name}/environments/production/deploy"),
+                _ => format!("/v1/apps/{name}/restart"),
+            };
+            let body = (action == "deploy").then(|| "{}".to_owned());
+            self.ask(Key::Grouped(action, name.clone()), "POST", path, body);
+        }
+    }
+
+    fn grouped_answer(&mut self, name: &str, answer: &Answer) {
+        let Some(grouped) = &mut self.grouped else {
+            return;
+        };
+        grouped.waiting = grouped.waiting.saturating_sub(1);
+        match answer {
+            Ok(_) => grouped.done += 1,
+            Err(failure) => grouped
+                .refused
+                .push(format!("{name}: {}", problem(failure))),
+        }
+        if grouped.waiting > 0 {
+            return;
+        }
+        let Some(grouped) = self.grouped.take() else {
+            return;
+        };
+        let asked = match grouped.action {
+            "deploy" => t("{} deployment(s) asked."),
+            _ => t("{} restart(s) asked."),
+        };
+        let mut text = fill(asked, &[&grouped.done.to_string()]);
+        if !grouped.refused.is_empty() {
+            text.push(' ');
+            text.push_str(&fill(t("Refused: {}"), &[&grouped.refused.join("; ")]));
+        }
+        self.said = Some((grouped.refused.is_empty(), text));
+        self.selected.clear();
+    }
+
+    /// What the action on several under way is, and how many answers it
+    /// still waits for.
+    pub fn grouped_progress(&self) -> Option<(&'static str, usize)> {
+        self.grouped.as_ref().map(|g| (g.action, g.waiting))
+    }
+
+    /// The search changed: what it looks through is asked, once.
+    pub fn search_changed(&mut self) {
+        if self.search.trim().is_empty() || !self.signed_in() {
+            return;
+        }
+        if self.apps == Load::NotAsked {
+            self.apps = Load::Loading;
+            self.send("GET", "/v1/apps".into(), None, crate::Message::Apps);
+        }
+        if self.nodes == Load::NotAsked {
+            self.nodes = Load::Loading;
+            self.ask(Key::Nodes, "GET", "/v1/nodes".into(), None);
+        }
+    }
+
+    /// What the search finds: pages by their title (in the language shown
+    /// or in English), applications by name, repository or branch, nodes
+    /// by name. Nothing while the search is empty.
+    pub fn found(&self) -> Vec<Found> {
+        let wanted = self.search.trim().to_lowercase();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let has = |text: &str| text.to_lowercase().contains(&wanted);
+        let mut found = Vec::new();
+        for app in self.apps_in_order() {
+            if has(&app.name) || app.repository.as_deref().is_some_and(has) || has(&app.branch) {
+                found.push(Found {
+                    label: app.name.clone(),
+                    kind: n("Application"),
+                    screen: Screen::App(app.name.clone()),
+                });
+            }
+        }
+        if let Load::Loaded(nodes) = &self.nodes {
+            for node in nodes.iter().filter(|node| has(&node.name)) {
+                found.push(Found {
+                    label: node.name.clone(),
+                    kind: n("Node"),
+                    screen: Screen::Nodes,
+                });
+            }
+        }
+        for (screen, title) in PAGES {
+            if has(title) || has(t(title)) {
+                found.push(Found {
+                    label: t(title).to_owned(),
+                    kind: n("Page"),
+                    screen,
+                });
+            }
+        }
+        found
+    }
+
+    /// Stops a node from taking instances, and moves those it has.
+    pub fn drain_node(&mut self, name: &str) {
+        self.ask(
+            Key::NodeChanged,
+            "POST",
+            format!("/v1/nodes/{}/drain", model::encode(name)),
+            None,
+        );
+    }
+
+    /// Lets a drained node take instances again.
+    pub fn reintegrate_node(&mut self, name: &str) {
+        self.ask(
+            Key::NodeChanged,
+            "POST",
+            format!("/v1/nodes/{}/reintegrate", model::encode(name)),
+            None,
+        );
+    }
+
+    /// Sends a test to every channel of the alerts.
+    pub fn test_alerts(&mut self) {
+        self.said = None;
+        self.ask(Key::AlertsTested, "POST", "/v1/alerts/test".into(), None);
+    }
+
+    /// The answers of the pages of this file.
+    pub(crate) fn more_data(&mut self, key: Key, answer: Answer) {
+        match key {
+            Key::Nodes => {
+                self.nodes = match &answer {
+                    // No cluster: one server, no node to list.
+                    Err(Failure { status: 503, .. }) => Load::Loaded(Vec::new()),
+                    _ => parse(&answer),
+                };
+            }
+            Key::NodeChanged => {
+                if let Err(failure) = &answer {
+                    self.said = Some((false, problem(failure)));
+                    return;
+                }
+                self.said = Some((true, t("Asked: the node follows.").to_owned()));
+                self.ask(Key::Nodes, "GET", "/v1/nodes".into(), None);
+            }
+            Key::Incidents => self.incidents = parse(&answer),
+            Key::Alerts => {
+                self.alerts = match &answer {
+                    // No channel configured, or not for this account to see.
+                    Err(Failure {
+                        status: 503 | 403, ..
+                    }) => Load::Loaded(model::Alerts::default()),
+                    _ => parse(&answer),
+                };
+            }
+            Key::AlertsTested => {
+                if let Err(failure) = &answer {
+                    self.said = Some((false, problem(failure)));
+                    return;
+                }
+                let failed = match parse::<Vec<model::Delivery>>(&answer) {
+                    Load::Loaded(sent) => sent.iter().filter(|d| d.error.is_some()).count(),
+                    _ => 0,
+                };
+                self.said = Some(if failed == 0 {
+                    (true, t("The test was sent to every channel.").to_owned())
+                } else {
+                    (
+                        false,
+                        fill(
+                            t("{} channel(s) failed: see below."),
+                            &[&failed.to_string()],
+                        ),
+                    )
+                });
+                self.ask(Key::Alerts, "GET", "/v1/alerts".into(), None);
+            }
+            Key::Runtimes => self.runtimes = parse(&answer),
+            Key::Database => self.database = parse(&answer),
+            Key::Grouped(_, name) => self.grouped_answer(&name, &answer),
+            _ => {}
+        }
+    }
+}

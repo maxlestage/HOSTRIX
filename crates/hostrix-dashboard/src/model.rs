@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::i18n::{fill, t};
 use serde::Deserialize;
 
 /// What `/v1/info` says of the server.
@@ -365,33 +366,37 @@ pub struct Usage {
 /// [`asked_line`].
 pub fn used_line(point: &UsagePoint) -> String {
     if point.samples == 0 {
-        return "Nothing ran.".into();
+        return t("Nothing ran.").into();
     }
-    format!(
-        "CPU {:.0} % (at most {:.0} %) · memory {} (at most {}) · volumes {}",
-        point.cpu_percent_avg,
-        point.cpu_percent_max,
-        bytes(point.memory_bytes_avg),
-        bytes(point.memory_bytes_max),
-        bytes(point.disk_bytes),
+    fill(
+        t("CPU {} % (at most {} %) · memory {} (at most {}) · volumes {}"),
+        &[
+            &format!("{:.0}", point.cpu_percent_avg),
+            &format!("{:.0}", point.cpu_percent_max),
+            &bytes(point.memory_bytes_avg),
+            &bytes(point.memory_bytes_max),
+            &bytes(point.disk_bytes),
+        ],
     )
 }
 
 /// What was asked of an application, in a line: `1200 requests · 99.5 %
 /// available · 6 failed · network in 3.0 MiB, out 40 MiB`.
 pub fn asked_line(point: &UsagePoint) -> String {
-    let mut line = format!("{} request(s)", point.requests);
+    let mut line = fill(t("{} request(s)"), &[&point.requests.to_string()]);
     if let Some(percent) = point.availability_percent {
-        line.push_str(&format!(" · {percent:.1} % available"));
+        line.push_str(" · ");
+        line.push_str(&fill(t("{} % available"), &[&format!("{percent:.1}")]));
     }
     if point.errors > 0 {
-        line.push_str(&format!(" · {} failed", point.errors));
+        line.push_str(" · ");
+        line.push_str(&fill(t("{} failed"), &[&point.errors.to_string()]));
     }
     if point.net_rx_bytes > 0 || point.net_tx_bytes > 0 {
-        line.push_str(&format!(
-            " · network in {}, out {}",
-            bytes(point.net_rx_bytes),
-            bytes(point.net_tx_bytes)
+        line.push_str(" · ");
+        line.push_str(&fill(
+            t("network in {}, out {}"),
+            &[&bytes(point.net_rx_bytes), &bytes(point.net_tx_bytes)],
         ));
     }
     line
@@ -415,14 +420,19 @@ pub fn latency(ms: Option<u64>) -> String {
 /// `1.2 req/s · 99.5 % available · 2 failed (1 unanswered)`.
 pub fn traffic_line(point: &TrafficPoint) -> String {
     let mut line = format!("{:.1} req/s", point.requests_per_sec);
+    line.push_str(" · ");
     match point.availability_percent {
-        Some(percent) => line.push_str(&format!(" · {percent:.1} % available")),
-        None => line.push_str(" · no request"),
+        Some(percent) => line.push_str(&fill(t("{} % available"), &[&format!("{percent:.1}")])),
+        None => line.push_str(t("no request")),
     }
     if point.errors > 0 {
-        line.push_str(&format!(" · {} failed", point.errors));
+        line.push_str(" · ");
+        line.push_str(&fill(t("{} failed"), &[&point.errors.to_string()]));
         if point.unanswered > 0 {
-            line.push_str(&format!(" ({} unanswered)", point.unanswered));
+            line.push_str(&fill(
+                t(" ({} unanswered)"),
+                &[&point.unanswered.to_string()],
+            ));
         }
     }
     line
@@ -465,7 +475,10 @@ pub struct SecretInfo {
 
 /// `v3 · 2 kept · build, run`.
 pub fn secret_line(secret: &SecretInfo) -> String {
-    let mut line = format!("v{} · {} kept", secret.version, secret.versions);
+    let mut line = fill(
+        t("v{} · {} kept"),
+        &[&secret.version.to_string(), &secret.versions.to_string()],
+    );
     if !secret.at.is_empty() {
         line.push_str(" · ");
         line.push_str(&secret.at.join(", "));
@@ -503,4 +516,137 @@ pub fn encode(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// A node of the cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Node {
+    /// Its name.
+    pub name: String,
+    /// `joining`, `ready`, `draining`, `drained`, `unreachable`, `revoked`…
+    pub state: String,
+    /// Why it takes no new instance, when held.
+    #[serde(default)]
+    pub held: Option<String>,
+    /// The instances it runs.
+    #[serde(default)]
+    pub instances: i64,
+    /// The version of its program.
+    #[serde(default)]
+    pub software: Option<String>,
+    /// When it was last heard.
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+}
+
+/// Something that went wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Incident {
+    /// Its number.
+    pub id: i64,
+    /// What it is about.
+    pub subject: String,
+    /// `warning` or `critical`.
+    pub level: String,
+    /// What was found.
+    pub message: String,
+    /// When it began.
+    pub started_at: String,
+    /// When it ended; none while it goes on.
+    #[serde(default)]
+    pub ended_at: Option<String>,
+    /// How long it lasted, once over.
+    #[serde(default)]
+    pub lasted_secs: Option<i64>,
+    /// How it ended: `repair`, `deployment`, `by_itself` or `gone`.
+    #[serde(default)]
+    pub how: Option<String>,
+    /// What the repair said.
+    #[serde(default)]
+    pub outcome: Option<String>,
+}
+
+/// A notification sent, or not.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Delivery {
+    /// When.
+    pub at: String,
+    /// The channel.
+    pub channel: String,
+    /// Why it failed, if it did.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// The channels of the alerts and their last deliveries.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct Alerts {
+    /// The channels configured.
+    #[serde(default)]
+    pub channels: Vec<String>,
+    /// The last deliveries, the newest first.
+    #[serde(default)]
+    pub deliveries: Vec<Delivery>,
+}
+
+/// A language runtime of the server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RuntimeInfo {
+    /// Its name.
+    pub runtime: String,
+    /// Whether HOSTRIX installs it itself.
+    #[serde(default)]
+    pub installs: bool,
+    /// The versions ready, the newest first.
+    #[serde(default)]
+    pub versions: Vec<String>,
+    /// The programs it brings.
+    #[serde(default)]
+    pub tools: Vec<String>,
+}
+
+/// The backup of the database.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct DatabaseBackup {
+    /// Whether a destination is configured.
+    #[serde(default)]
+    pub configured: bool,
+    /// The last time everything reached it.
+    #[serde(default)]
+    pub last_at: Option<String>,
+    /// Why the last round failed, if it did.
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// The database was restored from it at this start.
+    #[serde(default)]
+    pub restored: bool,
+}
+
+/// The embedded database.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DatabaseInfo {
+    /// The version of NUAGE.
+    pub nuage: String,
+    /// The version of MEMOIRE.
+    pub memoire: String,
+    /// What was checked of them at start.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// Its pages are encrypted.
+    #[serde(default)]
+    pub encrypted: bool,
+    /// How many tables it holds.
+    #[serde(default)]
+    pub tables: u64,
+    /// What it weighs, in MiB.
+    #[serde(default)]
+    pub size_mib: u64,
+    /// Its backup.
+    #[serde(default)]
+    pub backup: DatabaseBackup,
+}
+
+/// `2026-12-20 18:04` from an RFC 3339 time.
+pub fn day_time(at: &str) -> String {
+    at.get(..16).unwrap_or(at).replace('T', " ")
 }

@@ -91,6 +91,11 @@ fn throwaway_key() -> String {
         .collect()
 }
 
+/// The versions of NUAGE and of MEMOIRE this program is built with.
+pub fn versions() -> (&'static str, &'static str) {
+    (nuage::VERSION, memoire_orm::VERSION)
+}
+
 fn missing(capability: Capability, why: impl std::fmt::Display) -> HostrixError {
     HostrixError::Unavailable(format!(
         "the database engine lacks {} (nuage {}, memoire {}): {why}; HOSTRIX needs it",

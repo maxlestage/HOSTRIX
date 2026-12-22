@@ -12,6 +12,10 @@ html, body {
   font-family: system-ui, sans-serif;
   overscroll-behavior: none;
 }
+html[data-theme="light"], html[data-theme="light"] body {
+  background: #f8fafc;
+  color: #0f172a;
+}
 canvas#hostrix {
   position: absolute;
   top: env(safe-area-inset-top, 0);

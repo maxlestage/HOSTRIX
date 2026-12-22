@@ -84,6 +84,26 @@ y después <http://localhost:7070>. Para llegar a él en un dominio propio,
 colóquelo detrás de un proxy que reenvíe ese dominio a `127.0.0.1:7070`, y
 ajuste `api.public_url` y `api.trust_proxy = true`.
 
+Lo que muestra y lo que hace:
+
+- **Páginas**: el resumen, las aplicaciones (despliegues, registros,
+  supervisión, dominios, secretos), los nodos de un clúster (vaciar,
+  reintegrar), las alertas (incidentes, lo enviado a cada canal, una prueba),
+  el servidor, los runtimes instalados, NUAGE (la base de datos embebida, su
+  cifrado, su copia de seguridad), los usuarios.
+- **Un solo campo de búsqueda** para las aplicaciones, los nodos y las páginas.
+- **Los favoritos** (la estrella) van primero en la lista; **marque varias
+  aplicaciones** para reiniciarlas o desplegarlas (su entorno `production`) a
+  la vez.
+- **Español, inglés o francés**, **oscuro o claro**: el idioma es el del
+  navegador mientras no elija otro. Los mensajes del propio servidor
+  (comprobaciones, errores, incidentes) siguen en inglés. Estas elecciones y
+  los favoritos los guarda el navegador, no el servidor.
+- **Instalado como una aplicación**, desde el menú del navegador («Añadir a la
+  pantalla de inicio»): hace falta HTTPS, o `localhost`. Entonces se abre
+  incluso sin red, para decir que no se alcanza el servidor; nada de lo que
+  responde la API se guarda en el dispositivo.
+
 ## Actualizaciones de versión
 
 - Volver a ejecutar el instalador actualiza los programas, el panel y las

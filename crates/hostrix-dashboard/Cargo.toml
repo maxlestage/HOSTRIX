@@ -20,7 +20,11 @@ serde_json = { workspace = true }
 eframe = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
-web-sys = { workspace = true, features = ["Window", "Document", "HtmlCanvasElement", "Request", "RequestInit", "RequestCredentials", "Response", "Headers", "Element", "Location", "Storage", "WebSocket", "MessageEvent", "Performance"] }
+web-sys = { workspace = true, features = ["Window", "Document", "HtmlCanvasElement", "Request", "RequestInit", "RequestCredentials", "Response", "Headers", "Element", "Location", "Storage", "WebSocket", "MessageEvent", "Performance", "Navigator"] }
+
+[dev-dependencies]
+# The fonts the browser build draws with: the tests measure real text.
+egui = { workspace = true, features = ["default_fonts"] }
 
 [lints]
 workspace = true

@@ -3261,6 +3261,7 @@ dependencies = [
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-dependency",
  "hostrix-domains",
  "hostrix-events",
  "hostrix-github",

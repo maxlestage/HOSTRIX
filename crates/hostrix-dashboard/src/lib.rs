@@ -24,14 +24,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
 
+pub mod i18n;
 pub mod model;
+mod more;
 mod pages;
 mod ui;
+mod ui_more;
 mod ui_pages;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+pub use i18n::Lang;
 pub use model::{Info, LiveDeployments};
+pub use more::Found;
 
 /// The least height of what a finger touches, in points.
 pub const TOUCH: f32 = 36.0;
@@ -134,6 +139,19 @@ pub trait Platform: Send + Sync {
     fn now(&self) -> f64 {
         0.0
     }
+    /// Keeps a preference of this browser beyond the tab: the language,
+    /// the colors, the favorites (`None`: forgets it). Never a credential.
+    fn keep(&self, _key: &str, _value: Option<&str>) {}
+    /// A preference kept, if any.
+    fn kept(&self, _key: &str) -> Option<String> {
+        None
+    }
+    /// The language the browser asks for (`fr-FR`…), when it says.
+    fn language(&self) -> Option<String> {
+        None
+    }
+    /// The page around the drawing follows: light or dark, in `lang`.
+    fn page(&self, _light: bool, _lang: Lang) {}
 }
 
 /// Something loaded from the API.
@@ -154,14 +172,19 @@ pub enum Load<T> {
 pub fn uptime(secs: i64) -> String {
     let secs = secs.max(0);
     let (days, hours, minutes) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
+    let fill = |template: &'static str, values: &[i64]| {
+        let values: Vec<String> = values.iter().map(ToString::to_string).collect();
+        let values: Vec<&str> = values.iter().map(String::as_str).collect();
+        i18n::fill(i18n::t(template), &values)
+    };
     if days > 0 {
-        format!("{days} d {hours} h")
+        fill(i18n::n("{} d {} h"), &[days, hours])
     } else if hours > 0 {
-        format!("{hours} h {minutes} min")
+        fill(i18n::n("{} h {} min"), &[hours, minutes])
     } else if minutes > 0 {
-        format!("{minutes} min")
+        fill(i18n::n("{} min"), &[minutes])
     } else {
-        format!("{secs} s")
+        fill(i18n::n("{} s"), &[secs])
     }
 }
 
@@ -179,6 +202,14 @@ pub enum Screen {
     Server,
     /// The users.
     Users,
+    /// The nodes of the cluster.
+    Nodes,
+    /// What went wrong, and who was told.
+    Alerts,
+    /// The language runtimes of the server.
+    Runtimes,
+    /// The embedded database (NUAGE).
+    Database,
 }
 
 /// The tabs of an application.
@@ -212,6 +243,15 @@ pub(crate) enum Key {
     SecretChanged(String),
     Users,
     UserCreated,
+    Nodes,
+    NodeChanged,
+    Incidents,
+    Alerts,
+    AlertsTested,
+    Runtimes,
+    Database,
+    /// One application of an action on several: the action, the name.
+    Grouped(&'static str, String),
 }
 
 /// The form of a new user.
@@ -333,6 +373,29 @@ pub struct Dashboard {
     pub user_form: UserForm,
     /// What the last action said (an error, or what to do next).
     pub said: Option<(bool, String)>,
+    /// The language of the interface.
+    pub lang: Lang,
+    /// Light colors instead of dark ones.
+    pub light: bool,
+    painted: Option<(bool, Lang)>,
+    /// What is searched everywhere.
+    pub search: String,
+    /// The applications kept first.
+    pub favorites: std::collections::BTreeSet<String>,
+    /// The applications ticked, for an action on several at once.
+    pub selected: std::collections::BTreeSet<String>,
+    /// The action on several under way.
+    pub(crate) grouped: Option<more::Grouped>,
+    /// The nodes of the cluster.
+    pub nodes: Load<Vec<model::Node>>,
+    /// The incidents, the newest first.
+    pub incidents: Load<Vec<model::Incident>>,
+    /// The channels of the alerts and their last deliveries.
+    pub alerts: Load<model::Alerts>,
+    /// The language runtimes.
+    pub runtimes: Load<Vec<model::RuntimeInfo>>,
+    /// The embedded database.
+    pub database: Load<model::DatabaseInfo>,
 }
 
 impl std::fmt::Debug for Dashboard {
@@ -347,7 +410,12 @@ impl std::fmt::Debug for Dashboard {
 fn parse<T: DeserializeOwned>(answer: &Answer) -> Load<T> {
     match answer {
         Ok(body) => serde_json::from_str(body).map_or_else(
-            |e| Load::Failed(format!("the server answered oddly: {e}")),
+            |e| {
+                Load::Failed(i18n::fill(
+                    i18n::t("the server answered oddly: {}"),
+                    &[&e.to_string()],
+                ))
+            },
             Load::Loaded,
         ),
         Err(failure) => Load::Failed(problem(failure)),
@@ -368,7 +436,20 @@ impl Dashboard {
     /// session.
     pub fn new(platform: Arc<dyn Platform>) -> Self {
         let token = platform.recall();
+        let (lang, light, favorites) = more::preferences(platform.as_ref());
         Dashboard {
+            lang,
+            light,
+            painted: None,
+            search: String::new(),
+            favorites,
+            selected: std::collections::BTreeSet::new(),
+            grouped: None,
+            nodes: Load::NotAsked,
+            incidents: Load::NotAsked,
+            alerts: Load::NotAsked,
+            runtimes: Load::NotAsked,
+            database: Load::NotAsked,
             platform,
             inbox: Arc::default(),
             me: if token.is_some() {
@@ -499,6 +580,14 @@ impl Dashboard {
         self.secret_form = (String::new(), String::new());
         self.users = Load::NotAsked;
         self.said = None;
+        self.search.clear();
+        self.selected.clear();
+        self.grouped = None;
+        self.nodes = Load::NotAsked;
+        self.incidents = Load::NotAsked;
+        self.alerts = Load::NotAsked;
+        self.runtimes = Load::NotAsked;
+        self.database = Load::NotAsked;
     }
 
     /// Shows `screen`, asking what it needs.
@@ -526,6 +615,26 @@ impl Dashboard {
                 self.users = Load::Loading;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
             }
+            Screen::Nodes => {
+                self.said = None;
+                self.nodes = Load::Loading;
+                self.ask(Key::Nodes, "GET", "/v1/nodes".into(), None);
+            }
+            Screen::Alerts => {
+                self.said = None;
+                self.incidents = Load::Loading;
+                self.ask(Key::Incidents, "GET", "/v1/incidents?limit=50".into(), None);
+                self.alerts = Load::Loading;
+                self.ask(Key::Alerts, "GET", "/v1/alerts".into(), None);
+            }
+            Screen::Runtimes => {
+                self.runtimes = Load::Loading;
+                self.ask(Key::Runtimes, "GET", "/v1/runtimes".into(), None);
+            }
+            Screen::Database => {
+                self.database = Load::Loading;
+                self.ask(Key::Database, "GET", "/v1/database".into(), None);
+            }
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
                 self.following = false;
@@ -539,6 +648,7 @@ impl Dashboard {
                 self.ask_deployments(name);
             }
         }
+        self.search.clear();
         self.screen = screen;
     }
 
@@ -560,7 +670,7 @@ impl Dashboard {
     /// A failure that means the session is over.
     fn expired(&mut self, answer: &Answer) -> bool {
         if matches!(answer, Err(Failure { status: 401, .. })) && self.token.is_some() {
-            self.forget_session(Some("Your session ended: sign in again.".into()));
+            self.forget_session(Some(i18n::t("Your session ended: sign in again.").into()));
             return true;
         }
         false
@@ -646,7 +756,12 @@ impl Dashboard {
                     self.open(Screen::Overview);
                     self.open_live();
                 }
-                Err(e) => self.form.error = Some(format!("the server answered oddly: {e}")),
+                Err(e) => {
+                    self.form.error = Some(i18n::fill(
+                        i18n::t("the server answered oddly: {}"),
+                        &[&e.to_string()],
+                    ));
+                }
             },
             Err(failure) => {
                 let message = problem(&failure);
@@ -718,21 +833,51 @@ impl Dashboard {
         }
     }
 
-    /// The colors of HOSTRIX on `ctx`.
+    /// The colors of HOSTRIX on `ctx`, dark, and its sizes.
     pub fn style(ctx: &egui::Context) {
-        let mut visuals = egui::Visuals::dark();
-        visuals.selection.bg_fill = ACCENT;
-        visuals.hyperlink_color = ACCENT;
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
-        // Dark whatever the system prefers: the colors are chosen for it.
-        ctx.set_theme(egui::Theme::Dark);
-        ctx.set_visuals_of(egui::Theme::Dark, visuals);
+        Self::paint(ctx, false);
+    }
+
+    /// The colors of HOSTRIX on `ctx`: dark, or light when asked. What the
+    /// system prefers is not followed: the choice is the person's.
+    pub fn paint(ctx: &egui::Context, light: bool) {
+        let mut dark = egui::Visuals::dark();
+        dark.selection.bg_fill = ACCENT;
+        dark.hyperlink_color = ACCENT;
+        dark.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
+        ctx.set_visuals_of(egui::Theme::Dark, dark);
+        // On white, the emerald is darker: it stays readable.
+        let deep = egui::Color32::from_rgb(4, 120, 87);
+        let mut bright = egui::Visuals::light();
+        bright.selection.bg_fill = egui::Color32::from_rgb(167, 243, 208);
+        bright.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(6, 78, 59));
+        bright.hyperlink_color = deep;
+        bright.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, deep);
+        ctx.set_visuals_of(egui::Theme::Light, bright);
+        ctx.set_theme(if light {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        });
         // Made for fingers: larger text, buttons and fields than egui's.
         ctx.all_styles_mut(touch);
     }
 
     /// Draws one frame.
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        // What is drawn and said in this frame is in its language and colors.
+        i18n::speak(self.lang);
+        ui::paint_light(self.light);
+        if self.painted != Some((self.light, self.lang)) {
+            Self::paint(ui.ctx(), self.light);
+            self.platform.page(self.light, self.lang);
+            self.painted = Some((self.light, self.lang));
+        }
+        // The whole screen: nothing else clears it in the colors chosen.
+        let screen = ui.ctx().content_rect();
+        ui.ctx()
+            .layer_painter(egui::LayerId::background())
+            .rect_filled(screen, 0.0, ui::background());
         self.tick();
         ui::draw(self, ui);
         if self.waiting() {
@@ -748,6 +893,11 @@ impl Dashboard {
             || matches!(self.status, Load::Loading)
             || matches!(self.apps, Load::Loading)
             || matches!(self.app, Load::Loading)
+            || self.grouped.is_some()
+            || matches!(self.nodes, Load::Loading)
+            || matches!(self.incidents, Load::Loading)
+            || matches!(self.runtimes, Load::Loading)
+            || matches!(self.database, Load::Loading)
             || !matches!(self.live_state, LiveState::On | LiveState::Off)
             || self.live.values().any(|d| d.done.is_none())
     }

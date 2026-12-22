@@ -52,7 +52,7 @@ y las actualizaciones.
 - **hostrix-agent** (root, solo derechos de red): el cortafuegos nftables, el
   bloqueo de atacantes SSH, las actualizaciones del propio HOSTRIX.
 - **El panel**: Egui compilado a WebAssembly, servido por hostrixd, utilizable
-  en un teléfono.
+  e instalable en un teléfono, en español, inglés y francés.
 
 El diseño se describe en [ARCHITECTURE.md](../ARCHITECTURE.md); el contrato de
 la API en [openapi.json](../openapi.json).

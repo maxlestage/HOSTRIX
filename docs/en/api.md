@@ -235,6 +235,8 @@ exists or not.
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_metrics |
 | `GET /v1/metrics/live` | view_metrics |
+| `GET /v1/runtimes` | view_metrics |
+| `GET /v1/database` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |
