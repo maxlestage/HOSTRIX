@@ -103,6 +103,8 @@ roles of [Operations](operations.md#users-and-security)).
 | `POST /v1/apps/:id/environments/:env/deploy` | deploy |
 | `POST /v1/apps/:id/environments/:env/scale` | deploy |
 | `PUT /v1/apps/:id/environments/:env/bounds` | deploy |
+| `GET /v1/apps/:id/autoscaling` | view_apps |
+| `PUT /v1/apps/:id/autoscaling` | deploy |
 | `GET /v1/apps/:id/previews` | view_apps |
 | `GET /v1/templates` | view_apps |
 | `GET /v1/templates/:name` | view_apps |

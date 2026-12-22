@@ -72,6 +72,7 @@ use hostrix_runtime::is_alive;
 use hostrix_secrets::Vault;
 use serde::{Deserialize, Serialize};
 
+pub mod autoscale;
 pub mod cache;
 pub mod environments;
 pub mod mode;

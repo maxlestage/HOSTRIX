@@ -454,6 +454,35 @@ pub struct ScaleBounds {
     pub updated_at: DateTime<Utc>,
 }
 
+/// How an environment scales by itself, within its bounds: out when its
+/// instances stay busy, in when they stay idle.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "autoscale_policies")]
+pub struct AutoscalePolicy {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// Whether it is followed.
+    pub enabled: bool,
+    /// Out above this CPU, in percent of what each instance may use.
+    pub cpu_high_percent: i64,
+    /// In below this CPU.
+    pub cpu_low_percent: i64,
+    /// Out once above for this long, in seconds.
+    pub out_after_secs: i64,
+    /// In once below for this long, in seconds.
+    pub in_after_secs: i64,
+    /// Nothing more for this long after a change, in seconds.
+    pub cooldown_secs: i64,
+    /// When it last scaled.
+    pub last_change_at: Option<DateTime<Utc>>,
+    /// When it was last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The node that keeps a volume of an application: its instances go there.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "volume_homes", unique(app, volume))]

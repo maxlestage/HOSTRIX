@@ -195,6 +195,19 @@ max_cache_mib = 10240
 # A node not heard from for this long is lost.
 heartbeat_timeout_secs = 30
 
+[autoscaling]
+# Follow the autoscaling policies of the environments (PUT
+# /v1/apps/:id/autoscaling); none scales without one.
+enabled = true
+# How often the load is looked at, in seconds.
+every_secs = 30
+# The most instances of all the applications together.
+max_instances = 32
+# Never scale out when the server would keep less free memory, in MiB.
+# On one server, more instances share its CPU and memory: more throughput
+# for an application that uses several cores, never high availability.
+memory_reserve_mib = 512
+
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".
 level = "info"

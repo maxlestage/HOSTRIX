@@ -509,6 +509,23 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "AutoscalePolicy",
+        object(
+            &["enabled", "cpu_high_percent", "cpu_low_percent", "out_after_secs", "in_after_secs", "cooldown_secs", "bounds", "last_change_at", "note"],
+            json!({
+                "enabled": { "type": "boolean" },
+                "cpu_high_percent": { "type": "integer", "minimum": 10, "maximum": 100, "description": "Out above this CPU, in percent of what each instance may use." },
+                "cpu_low_percent": { "type": "integer", "minimum": 0, "description": "In below this CPU." },
+                "out_after_secs": { "type": "integer", "minimum": 30, "maximum": 3600 },
+                "in_after_secs": { "type": "integer", "minimum": 60, "maximum": 86400 },
+                "cooldown_secs": { "type": "integer", "minimum": 30, "maximum": 86400 },
+                "bounds": schema("ScaleBounds"),
+                "last_change_at": { "type": ["string", "null"], "format": "date-time" },
+                "note": { "type": "string", "description": "What more instances on one server do, and do not." }
+            }),
+        ),
+    )
+    .schema(
         "Scale",
         object(
             &[],
@@ -1350,6 +1367,41 @@ fn describe(method: &str, path: &str) -> Operation {
                     })))
                     .response_json(200, "Set", schema("ScaleBounds")),
             )),
+        )),
+        ("GET", "/v1/apps/:id/autoscaling") => missing(
+            app_id(
+                op.summary("How production scales by itself")
+                    .description(
+                        "Its policy (off unless set), its bounds, when it last scaled, and what more \
+                         instances on one server do: they share its CPU and memory, never making \
+                         the application highly available.",
+                    )
+                    .tag("apps")
+                    .operation_id("getAutoscaling")
+                    .response_json(200, "The policy", schema("AutoscalePolicy")),
+            ),
+        ),
+        ("PUT", "/v1/apps/:id/autoscaling") => missing(invalid(
+            app_id(
+                op.summary("Sets how production scales by itself")
+                    .description(
+                        "One instance more once each stays above `cpu_high_percent` of the CPU it \
+                         may use for `out_after_secs`, one less once below `cpu_low_percent` for \
+                         `in_after_secs`; nothing for `cooldown_secs` after a change; within its \
+                         bounds and the `[autoscaling]` limits of the server. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("setAutoscaling")
+                    .body(body(&["enabled", "cpu_high_percent", "cpu_low_percent", "out_after_secs", "in_after_secs", "cooldown_secs"], json!({
+                        "enabled": { "type": "boolean" },
+                        "cpu_high_percent": { "type": "integer", "minimum": 10, "maximum": 100 },
+                        "cpu_low_percent": { "type": "integer", "minimum": 0 },
+                        "out_after_secs": { "type": "integer", "minimum": 30, "maximum": 3600 },
+                        "in_after_secs": { "type": "integer", "minimum": 60, "maximum": 86400 },
+                        "cooldown_secs": { "type": "integer", "minimum": 30, "maximum": 86400 }
+                    })))
+                    .response_json(200, "Set", schema("AutoscalePolicy")),
+            ),
         )),
         ("GET", "/v1/nodes") => ok(
             op.summary("The nodes of the cluster")

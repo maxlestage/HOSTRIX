@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Automatic scaling (`PUT /v1/apps/:id/autoscaling`): CPU thresholds per
+  instance, sustained for a time before acting, a cooldown after each change,
+  within the bounds and the `[autoscaling]` limits of the server (instances
+  together, free memory kept); an alert for each change. Said plainly: on one
+  server it is never high availability.
 - Scaling by hand (`POST /v1/apps/:id/environments/:env/scale`): instances,
   memory and CPU; the running release made again from the same build,
   nothing rebuilt, kept by the next deployments; bounds per environment

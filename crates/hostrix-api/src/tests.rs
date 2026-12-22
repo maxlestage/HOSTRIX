@@ -3419,6 +3419,49 @@ async fn environments_are_added_changed_deployed_and_deleted() {
         serde_json::json!({ "min_instances": 2, "max_instances": 4 })
     );
 
+    // Automatic scaling of production: off until set, never sold as high
+    // availability.
+    let policy: Value = client
+        .get("/v1/apps/shop/autoscaling")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(policy["enabled"], false);
+    assert!(
+        policy["note"]
+            .as_str()
+            .unwrap()
+            .contains("never make it highly available")
+    );
+    let set = |body: Value| {
+        client
+            .put("/v1/apps/shop/autoscaling")
+            .header("authorization", &token)
+            .json(&body)
+    };
+    let fine = serde_json::json!({
+        "enabled": true, "cpu_high_percent": 75, "cpu_low_percent": 15,
+        "out_after_secs": 180, "in_after_secs": 900, "cooldown_secs": 600
+    });
+    let res = set(fine.clone()).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let saved: Value = res.json();
+    assert_eq!(saved["enabled"], true);
+    assert_eq!(saved["cpu_high_percent"], 75);
+    assert_eq!(saved["bounds"]["max_instances"], 64);
+    let mut wrong = fine.clone();
+    wrong["cpu_low_percent"] = 80.into();
+    let res = set(wrong).await;
+    assert_eq!(res.status(), 400);
+    assert!(
+        res.text().contains("below cpu_high_percent"),
+        "{}",
+        res.text()
+    );
+    let mut wrong = fine;
+    wrong["out_after_secs"] = 5.into();
+    assert_eq!(set(wrong).await.status(), 400);
+
     // Deleted, but not production.
     let delete = |name: &str| {
         client

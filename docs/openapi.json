@@ -290,6 +290,65 @@
         ],
         "type": "object"
       },
+      "AutoscalePolicy": {
+        "properties": {
+          "bounds": {
+            "$ref": "#/components/schemas/ScaleBounds"
+          },
+          "cooldown_secs": {
+            "maximum": 86400,
+            "minimum": 30,
+            "type": "integer"
+          },
+          "cpu_high_percent": {
+            "description": "Out above this CPU, in percent of what each instance may use.",
+            "maximum": 100,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "cpu_low_percent": {
+            "description": "In below this CPU.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "in_after_secs": {
+            "maximum": 86400,
+            "minimum": 60,
+            "type": "integer"
+          },
+          "last_change_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "What more instances on one server do, and do not.",
+            "type": "string"
+          },
+          "out_after_secs": {
+            "maximum": 3600,
+            "minimum": 30,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "cpu_high_percent",
+          "cpu_low_percent",
+          "out_after_secs",
+          "in_after_secs",
+          "cooldown_secs",
+          "bounds",
+          "last_change_at",
+          "note"
+        ],
+        "type": "object"
+      },
       "CreatedToken": {
         "allOf": [
           {
@@ -2560,6 +2619,232 @@
         ],
         "x-hostrix-minimum-role": "developer",
         "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/apps/{id}/autoscaling": {
+      "get": {
+        "description": "Its policy (off unless set), its bounds, when it last scaled, and what more instances on one server do: they share its CPU and memory, never making the application highly available.",
+        "operationId": "getAutoscaling",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoscalePolicy"
+                }
+              }
+            },
+            "description": "The policy"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How production scales by itself",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      },
+      "put": {
+        "description": "One instance more once each stays above `cpu_high_percent` of the CPU it may use for `out_after_secs`, one less once below `cpu_low_percent` for `in_after_secs`; nothing for `cooldown_secs` after a change; within its bounds and the `[autoscaling]` limits of the server. Audited.",
+        "operationId": "setAutoscaling",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "cooldown_secs": {
+                    "maximum": 86400,
+                    "minimum": 30,
+                    "type": "integer"
+                  },
+                  "cpu_high_percent": {
+                    "maximum": 100,
+                    "minimum": 10,
+                    "type": "integer"
+                  },
+                  "cpu_low_percent": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "in_after_secs": {
+                    "maximum": 86400,
+                    "minimum": 60,
+                    "type": "integer"
+                  },
+                  "out_after_secs": {
+                    "maximum": 3600,
+                    "minimum": 30,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "cpu_high_percent",
+                  "cpu_low_percent",
+                  "out_after_secs",
+                  "in_after_secs",
+                  "cooldown_secs"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoscalePolicy"
+                }
+              }
+            },
+            "description": "Set"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sets how production scales by itself",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "deploy"
       }
     },
     "/v1/apps/{id}/deployments": {

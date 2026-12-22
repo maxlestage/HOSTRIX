@@ -189,6 +189,21 @@ ou toutes les raisons pour lesquelles elles ne le peuvent pas.
 | `listen` | aucune | Où les nœuds se connectent (`0.0.0.0:7443`) ; aucune : pas de grappe |
 | `heartbeat_timeout_secs` | `30` | Un nœud silencieux depuis ce temps est perdu |
 
+## `[autoscaling]`
+
+Les limites du scaling automatique pour tout le serveur ; la politique de
+chaque environnement dit quand (`PUT /v1/apps/:id/autoscaling`). Sur un seul
+serveur, plus d'instances se partagent son CPU et sa mémoire : elles aident une
+application qui ne sait pas utiliser plusieurs cœurs, elles ne la rendent
+jamais hautement disponible.
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `enabled` | `true` | Suivre les politiques |
+| `every_secs` | `30` | Tous les combien la charge est regardée |
+| `max_instances` | `32` | Le plus d'instances de toutes les applications ensemble |
+| `memory_reserve_mib` | `512` | Jamais d'instance en plus s'il resterait moins de mémoire libre |
+
 ## `[log]`
 
 | Clé | Par défaut | Sens |

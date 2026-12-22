@@ -142,6 +142,16 @@ healthy, and it can be rolled back. The next deployments keep the scale. `PUT
 (`min_instances`, `max_instances`, from 1 to 64): a scale outside is refused,
 and a deployment asking for more or fewer runs within.
 
+`PUT /v1/apps/:id/autoscaling` lets production scale by itself, within its
+bounds: one instance more once each stays above `cpu_high_percent` (default
+70) of the CPU it may use for `out_after_secs` (120), one less once below
+`cpu_low_percent` (20) for `in_after_secs` (600), nothing for `cooldown_secs`
+(300) after a change, and never past the `[autoscaling]` limits of the server
+(instances together, free memory kept). Each change is a scale as above, and an
+alert says it. On one server, more instances share its CPU and memory: they
+help an application that cannot use several cores by itself, they never make it
+highly available.
+
 With `[deployments] previews`, each pull request gets its environment
 `preview-<number>`, deployed at each push to it, at
 `preview-<number>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` shows

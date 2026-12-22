@@ -21,6 +21,11 @@
 //! - `PUT /v1/apps/:id/environments/:env/bounds` `{min_instances,
 //!   max_instances}`: the fewest and the most instances it may run
 //!   (developers and above);
+//! - `GET /v1/apps/:id/autoscaling`, `PUT` `{enabled, cpu_high_percent,
+//!   cpu_low_percent, out_after_secs, in_after_secs, cooldown_secs}`: how
+//!   production scales by itself, within its bounds (viewers; developers
+//!   and above to change it). On one server it is never high availability,
+//!   and the answer says so;
 //! - `GET /v1/apps/:id/previews`: the previews of its pull requests, each
 //!   with its address, its commit, its health and when it goes.
 //!
@@ -31,7 +36,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{Environment, EnvironmentSettings, ScaleBounds};
+use hostrix_database::models::{AutoscalePolicy, Environment, EnvironmentSettings, ScaleBounds};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -384,6 +389,86 @@ async fn set_bounds(req: Request) -> Result<Json<Bounds>, ApiError> {
     Ok(Json(Bounds::of(&saved)))
 }
 
+/// What is true of automatic scaling on one server, said with each policy.
+pub const ONE_SERVER: &str = "Instances on one server share its CPU and memory: more instances help \
+     an application that cannot use several cores by itself; they never make it highly available.";
+
+/// How production scales by itself, as written.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    enabled: bool,
+    cpu_high_percent: i64,
+    cpu_low_percent: i64,
+    out_after_secs: i64,
+    in_after_secs: i64,
+    cooldown_secs: i64,
+}
+
+#[derive(Serialize)]
+struct PolicyView {
+    #[serde(flatten)]
+    policy: Policy,
+    bounds: Bounds,
+    last_change_at: Option<DateTime<Utc>>,
+    note: &'static str,
+}
+
+async fn policy_view(req: &Request, record: &AutoscalePolicy) -> HostrixResult<PolicyView> {
+    let bounds = state(req)
+        .stores
+        .environments()
+        .bounds(record.environment)
+        .await?;
+    Ok(PolicyView {
+        policy: Policy {
+            enabled: record.enabled,
+            cpu_high_percent: record.cpu_high_percent,
+            cpu_low_percent: record.cpu_low_percent,
+            out_after_secs: record.out_after_secs,
+            in_after_secs: record.in_after_secs,
+            cooldown_secs: record.cooldown_secs,
+        },
+        bounds: Bounds::of(&bounds),
+        last_change_at: record.last_change_at,
+        note: ONE_SERVER,
+    })
+}
+
+async fn get_autoscaling(req: Request) -> Result<Json<PolicyView>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let stores = &state(&req).stores;
+    let production = stores.environments().production(app.id).await?;
+    let record = stores.environments().autoscaling(production.id).await?;
+    Ok(Json(policy_view(&req, &record).await?))
+}
+
+async fn set_autoscaling(req: Request) -> Result<Json<PolicyView>, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let input: Policy = body(&req).await?;
+    let stores = &state(&req).stores;
+    let production = stores.environments().production(app.id).await?;
+    let mut record = stores.environments().autoscaling(production.id).await?;
+    record.enabled = input.enabled;
+    record.cpu_high_percent = input.cpu_high_percent;
+    record.cpu_low_percent = input.cpu_low_percent;
+    record.out_after_secs = input.out_after_secs;
+    record.in_after_secs = input.in_after_secs;
+    record.cooldown_secs = input.cooldown_secs;
+    let saved = stores.environments().set_autoscaling(record).await?;
+    audit(
+        &req,
+        who.user.id,
+        "app.autoscaling",
+        &app,
+        serde_json::to_value(&input).unwrap_or_default(),
+    )
+    .await;
+    Ok(Json(policy_view(&req, &saved).await?))
+}
+
 #[derive(Serialize)]
 struct PreviewView {
     number: i64,
@@ -447,6 +532,10 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", "/v1/apps/:id/environments/:env/scale"));
     app.put("/v1/apps/:id/environments/:env/bounds", set_bounds)
         .doc(operation("PUT", "/v1/apps/:id/environments/:env/bounds"));
+    app.get("/v1/apps/:id/autoscaling", get_autoscaling)
+        .doc(operation("GET", "/v1/apps/:id/autoscaling"));
+    app.put("/v1/apps/:id/autoscaling", set_autoscaling)
+        .doc(operation("PUT", "/v1/apps/:id/autoscaling"));
     app.get("/v1/apps/:id/previews", list_previews)
         .doc(operation("GET", "/v1/apps/:id/previews"));
 }

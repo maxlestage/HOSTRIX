@@ -148,6 +148,17 @@ despliegues siguientes conservan la escala. `PUT
 instancias (`min_instances`, `max_instances`, de 1 a 64): una escala fuera de
 ellos se rechaza, y un despliegue que pide más o menos funciona dentro.
 
+`PUT /v1/apps/:id/autoscaling` deja que producción escale sola, dentro de sus
+límites: una instancia más cuando cada una sigue por encima de
+`cpu_high_percent` (70 por defecto) de la CPU que puede usar durante
+`out_after_secs` (120), una menos cuando sigue por debajo de `cpu_low_percent`
+(20) durante `in_after_secs` (600), nada durante `cooldown_secs` (300) tras un
+cambio, y nunca más allá de los límites `[autoscaling]` del servidor
+(instancias juntas, memoria libre conservada). Cada cambio es un escalado como
+el de arriba, y una alerta lo dice. En un solo servidor, más instancias
+comparten su CPU y su memoria: ayudan a una aplicación que no sabe usar varios
+núcleos, nunca la hacen altamente disponible.
+
 Con `[deployments] previews`, cada pull request tiene su entorno
 `preview-<número>`, desplegado en cada push, en
 `preview-<número>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` muestra

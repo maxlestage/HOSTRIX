@@ -476,6 +476,36 @@ fn deployer(
 /// The backups of the server: snapshots (containers paused while their
 /// volumes are archived), encrypted, sent to the folder and the bucket
 /// configured.
+/// The load of the applications, as the metrics measured it.
+struct Measured(Arc<hostrix_metrics::Metrics>);
+
+impl hostrix_deploy::autoscale::LoadSource for Measured {
+    fn load(
+        &self,
+        app: AppId,
+        window: std::time::Duration,
+    ) -> Vec<hostrix_deploy::autoscale::Load> {
+        self.0
+            .app(app, window)
+            .points
+            .into_iter()
+            .map(|p| hostrix_deploy::autoscale::Load {
+                at: p.at,
+                instances: p.instances,
+                cpu_percent: p.cpu_percent,
+                memory_bytes: p.memory_bytes,
+            })
+            .collect()
+    }
+
+    fn free_memory_mib(&self) -> Option<u64> {
+        self.0
+            .host(std::time::Duration::from_secs(60))
+            .latest
+            .and_then(|h| h.available_memory_mib())
+    }
+}
+
 /// The backups of the server, made before a change of runtime.
 struct BackupFirst {
     backups: hostrix_backup::Backups,
@@ -1490,6 +1520,23 @@ async fn run(
         None => tracing::warn!("the system cannot be read: no metrics"),
     }
     api_state.metrics = metrics.clone();
+    // Automatic scaling, as the policies say, on what the metrics measure.
+    if let Some(metrics) = &metrics
+        && config.autoscaling.enabled
+    {
+        let autoscaler = hostrix_deploy::autoscale::Autoscaler::new(
+            deployer.clone(),
+            Arc::new(Measured(Arc::clone(metrics))),
+            hostrix_deploy::autoscale::Limits {
+                max_instances: usize::try_from(config.autoscaling.max_instances).unwrap_or(32),
+                memory_reserve_mib: config.autoscaling.memory_reserve_mib,
+            },
+        );
+        tokio::spawn(autoscaler.run(
+            std::time::Duration::from_secs(u64::from(config.autoscaling.every_secs)),
+            stopped.clone(),
+        ));
+    }
     // The state of the whole server, checked every minute: alerts when it
     // gets worse, and when it is fine again.
     let mut monitor = hostrix_monitor::Monitor::new(
