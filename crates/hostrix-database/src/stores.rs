@@ -900,6 +900,56 @@ impl EnvironmentStore<'_> {
         Ok(settings)
     }
 
+    /// The fewest and the most instances of `id`; 1 and
+    /// [`MAX_SCALE`] when nothing was said.
+    pub async fn bounds(&self, id: EnvironmentId) -> HostrixResult<ScaleBounds> {
+        let found = ScaleBounds::query()
+            .filter(ScaleBounds::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.unwrap_or_else(|| ScaleBounds {
+            id: 0,
+            environment: id,
+            min_instances: 1,
+            max_instances: MAX_SCALE,
+            updated_at: self.0.now(),
+        }))
+    }
+
+    /// Replaces the bounds of `bounds.environment`, once checked: from 1 to
+    /// [`MAX_SCALE`], the fewest at most the most.
+    pub async fn set_bounds(&self, mut bounds: ScaleBounds) -> HostrixResult<ScaleBounds> {
+        self.get(bounds.environment).await?;
+        if !(1..=MAX_SCALE).contains(&bounds.min_instances)
+            || !(1..=MAX_SCALE).contains(&bounds.max_instances)
+            || bounds.min_instances > bounds.max_instances
+        {
+            return Err(HostrixError::invalid(format!(
+                "min_instances ({}) and max_instances ({}): from 1 to {MAX_SCALE}, the fewest \
+                 at most the most",
+                bounds.min_instances, bounds.max_instances
+            )));
+        }
+        let existing = ScaleBounds::query()
+            .filter(ScaleBounds::ENVIRONMENT.eq(bounds.environment))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        bounds.updated_at = self.0.now();
+        match existing {
+            Some(found) => {
+                bounds.id = found.id;
+                bounds.update(self.0.db()).await.map_err(db_error)?;
+            }
+            None => {
+                bounds.id = 0;
+                bounds.insert(self.0.db()).await.map_err(db_error)?;
+            }
+        }
+        Ok(bounds)
+    }
+
     /// Deletes an environment with its domains, settings and preview; its releases
     /// and deployments are kept for the audit. `production` stays.
     pub async fn delete(&self, id: EnvironmentId) -> HostrixResult<()> {
@@ -920,6 +970,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     EnvironmentSettings::delete_many()
                         .filter(EnvironmentSettings::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    ScaleBounds::delete_many()
+                        .filter(ScaleBounds::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -1802,6 +1856,9 @@ pub fn check_secret_name(name: &str) -> HostrixResult<()> {
 
 /// Checks what an environment changes: a branch name, resources within
 /// reason, plain variables with valid names.
+/// The most instances an environment may run.
+pub const MAX_SCALE: i64 = 64;
+
 fn check_settings(settings: &EnvironmentSettings) -> HostrixResult<()> {
     if let Some(branch) = &settings.branch {
         let valid = !branch.is_empty()
@@ -1819,7 +1876,7 @@ fn check_settings(settings: &EnvironmentSettings) -> HostrixResult<()> {
     }
     let within =
         |value: Option<i64>, min: i64, max: i64| value.is_none_or(|v| (min..=max).contains(&v));
-    if !within(settings.instances, 1, 64) {
+    if !within(settings.instances, 1, MAX_SCALE) {
         return Err(HostrixError::invalid("instances: from 1 to 64"));
     }
     if !within(settings.memory_mib, 16, 1024 * 1024) {

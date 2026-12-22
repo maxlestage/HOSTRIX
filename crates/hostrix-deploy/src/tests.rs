@@ -2590,3 +2590,151 @@ async fn a_change_of_runtime_is_checked_and_backed_up_first() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn scaling_by_hand_stays_within_the_bounds_and_lasts() {
+    let world = world().await;
+    let commit = world.origin.commits.last().unwrap().clone();
+    let first = world
+        .deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(first.instances.len(), 1);
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    let frozen = |id| {
+        let stores = world.stores.clone();
+        async move { ReleaseConfig::parse(&stores.releases().get(id).await.unwrap().config).unwrap() }
+    };
+
+    // Out: three instances, the same build, nothing rebuilt.
+    let out = world
+        .deployer
+        .scale(
+            world.app,
+            production.id,
+            crate::Scale {
+                instances: Some(3),
+                ..crate::Scale::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.instances.len(), 3);
+    let scaled = frozen(out.release).await;
+    let before = frozen(first.release).await;
+    assert_eq!(scaled.instances, 3);
+    assert_eq!(scaled.artifact, before.artifact, "the same build");
+    let skipped: Vec<_> = out
+        .steps
+        .iter()
+        .filter(|s| s.status == hostrix_contracts::events::StepStatus::Skipped)
+        .collect();
+    assert!(skipped.len() >= 8, "nothing fetched nor built: {skipped:?}");
+
+    // Up: more memory each; the instances stay three.
+    let up = world
+        .deployer
+        .scale(
+            world.app,
+            production.id,
+            crate::Scale {
+                memory_mib: Some(256),
+                ..crate::Scale::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let scaled = frozen(up.release).await;
+    assert_eq!((scaled.instances, scaled.limits.memory_mib), (3, Some(256)));
+    // Nothing changes: nothing done.
+    let same = world
+        .deployer
+        .scale(
+            world.app,
+            production.id,
+            crate::Scale {
+                memory_mib: Some(256),
+                ..crate::Scale::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(same.is_none());
+
+    // Bounds: from 1 to 2; three is refused, nothing changes.
+    let mut bounds = world
+        .stores
+        .environments()
+        .bounds(production.id)
+        .await
+        .unwrap();
+    bounds.max_instances = 2;
+    world
+        .stores
+        .environments()
+        .set_bounds(bounds)
+        .await
+        .unwrap();
+    let error = world
+        .deployer
+        .scale(
+            world.app,
+            production.id,
+            crate::Scale {
+                instances: Some(3),
+                memory_mib: Some(128),
+                ..crate::Scale::default()
+            },
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("3 instances: production keeps from 1 to 2"),
+        "{error}"
+    );
+    let settings = world
+        .stores
+        .environments()
+        .settings(production.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (settings.instances, settings.memory_mib),
+        (Some(3), Some(256))
+    );
+
+    // The next deployment keeps the scale, within the bounds now.
+    let next = world
+        .deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let kept = frozen(next.release).await;
+    assert_eq!((kept.instances, kept.limits.memory_mib), (2, Some(256)));
+    assert_eq!(next.instances.len(), 2);
+
+    // Impossible bounds are refused.
+    let mut wrong = world
+        .stores
+        .environments()
+        .bounds(production.id)
+        .await
+        .unwrap();
+    wrong.min_instances = 3;
+    assert!(world.stores.environments().set_bounds(wrong).await.is_err());
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

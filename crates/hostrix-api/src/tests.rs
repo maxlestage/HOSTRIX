@@ -3363,6 +3363,62 @@ async fn environments_are_added_changed_deployed_and_deleted() {
         EventKind::DeployRequested { environment, commit: Some(_) } if environment == "staging"
     ));
 
+    // Bounds, then scaled within them.
+    let bounds = client
+        .put("/v1/apps/shop/environments/staging/bounds")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "min_instances": 2, "max_instances": 4 }))
+        .await;
+    assert_eq!(bounds.status(), 200, "{}", bounds.text());
+    let wrong = client
+        .put("/v1/apps/shop/environments/staging/bounds")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "min_instances": 5, "max_instances": 4 }))
+        .await;
+    assert_eq!(wrong.status(), 400);
+    let scale = |body: Value| {
+        client
+            .post("/v1/apps/shop/environments/staging/scale")
+            .header("authorization", &token)
+            .json(&body)
+    };
+    let asked = scale(serde_json::json!({ "instances": 3, "cpu_millis": 500 })).await;
+    assert_eq!(asked.status(), 202, "{}", asked.text());
+    let too_many = scale(serde_json::json!({ "instances": 5 })).await;
+    assert_eq!(too_many.status(), 400);
+    assert!(
+        too_many.text().contains("staging keeps from 2 to 4"),
+        "{}",
+        too_many.text()
+    );
+    assert_eq!(scale(serde_json::json!({})).await.status(), 400);
+    assert_eq!(
+        scale(serde_json::json!({ "memory_mib": 8 })).await.status(),
+        400
+    );
+    let asked = bus.history(&Filter::all().app(app_id).kind("scale_requested"));
+    assert_eq!(asked.len(), 1);
+    assert!(matches!(
+        &asked[0].kind,
+        EventKind::ScaleRequested { environment, instances: Some(3), memory_mib: None, cpu_millis: Some(500) }
+            if environment == "staging"
+    ));
+    let listed: Value = client
+        .get("/v1/apps/shop/environments")
+        .header("authorization", &token)
+        .await
+        .json();
+    let staging = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "staging")
+        .unwrap();
+    assert_eq!(
+        staging["bounds"],
+        serde_json::json!({ "min_instances": 2, "max_instances": 4 })
+    );
+
     // Deleted, but not production.
     let delete = |name: &str| {
         client

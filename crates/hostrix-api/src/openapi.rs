@@ -487,13 +487,35 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "EnvironmentDetail",
         object(
-            &["id", "name", "current_release", "created_at", "settings"],
+            &["id", "name", "current_release", "created_at", "settings", "bounds"],
             json!({
                 "id": id("env"),
                 "name": { "type": "string" },
                 "current_release": { "type": ["string", "null"] },
                 "created_at": date(),
-                "settings": schema("EnvironmentSettings")
+                "settings": schema("EnvironmentSettings"),
+                "bounds": schema("ScaleBounds")
+            }),
+        ),
+    )
+    .schema(
+        "ScaleBounds",
+        object(
+            &["min_instances", "max_instances"],
+            json!({
+                "min_instances": { "type": "integer", "minimum": 1, "maximum": 64 },
+                "max_instances": { "type": "integer", "minimum": 1, "maximum": 64 }
+            }),
+        ),
+    )
+    .schema(
+        "Scale",
+        object(
+            &[],
+            json!({
+                "instances": { "type": ["integer", "null"], "minimum": 1, "maximum": 64 },
+                "memory_mib": { "type": ["integer", "null"], "minimum": 16, "maximum": 1048576 },
+                "cpu_millis": { "type": ["integer", "null"], "minimum": 10, "maximum": 1024000 }
             }),
         ),
     )
@@ -1291,6 +1313,42 @@ fn describe(method: &str, path: &str) -> Operation {
                         "environment": { "type": "string" },
                         "commit": { "type": ["string", "null"] }
                     }))),
+            )),
+        )),
+        ("POST", "/v1/apps/:id/environments/:env/scale") => missing(invalid(
+            env_name(app_id(
+                op.summary("Scales an environment by hand")
+                    .description(
+                        "As many instances (within its bounds), as much memory or CPU each; what is \
+                         not said stays. The release running is made again with these (a new \
+                         version, the same build: nothing is rebuilt) and put in service, the one \
+                         before running until it is healthy; the next deployments keep the scale. \
+                         Answered at once (202); follow it with the `deployment_*` events. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("scaleEnvironment")
+                    .body(body(&[], json!({
+                        "instances": { "type": "integer", "minimum": 1, "maximum": 64 },
+                        "memory_mib": { "type": "integer", "minimum": 16, "maximum": 1048576 },
+                        "cpu_millis": { "type": "integer", "minimum": 10, "maximum": 1024000 }
+                    })))
+                    .response_json(202, "Asked for", schema("Scale")),
+            )),
+        )),
+        ("PUT", "/v1/apps/:id/environments/:env/bounds") => missing(invalid(
+            env_name(app_id(
+                op.summary("Sets the bounds of an environment")
+                    .description(
+                        "The fewest and the most instances it may run, from 1 to 64: scaling, by \
+                         hand or automatic, stays within, and so do its deployments. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("setEnvironmentBounds")
+                    .body(body(&["min_instances", "max_instances"], json!({
+                        "min_instances": { "type": "integer", "minimum": 1, "maximum": 64 },
+                        "max_instances": { "type": "integer", "minimum": 1, "maximum": 64 }
+                    })))
+                    .response_json(200, "Set", schema("ScaleBounds")),
             )),
         )),
         ("GET", "/v1/nodes") => ok(

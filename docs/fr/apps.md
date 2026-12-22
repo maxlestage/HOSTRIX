@@ -138,6 +138,17 @@ dessus ceux de `hostrix.toml`. Un push sur sa branche le déploie quand
 commit, ou le dernier de sa branche. `DELETE` en supprime un, sauf production :
 ses instances s'arrêtent, ses domaines et réglages partent.
 
+`POST /v1/apps/:id/environments/:env/scale` dimensionne un environnement à la
+main : `instances` (horizontal), `memory_mib` et `cpu_millis` de chacune
+(vertical) ; ce qui n'est pas dit reste. La version en service est refaite avec
+ces valeurs, une nouvelle version de la même construction : rien n'est
+reconstruit, celle d'avant tourne jusqu'à ce que la nouvelle soit en bonne
+santé, et on peut revenir en arrière. Les déploiements suivants gardent ce
+dimensionnement. `PUT /v1/apps/:id/environments/:env/bounds` fixe le minimum et
+le maximum d'instances (`min_instances`, `max_instances`, de 1 à 64) : un
+dimensionnement hors de ces bornes est refusé, et un déploiement qui en demande
+plus ou moins tourne dans ces bornes.
+
 Avec `[deployments] previews`, chaque pull request a son environnement
 `preview-<numéro>`, déployé à chaque push, à
 `preview-<numéro>-<app>.<domains.base>` ; `GET /v1/apps/:id/previews` montre

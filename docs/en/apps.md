@@ -133,6 +133,15 @@ deploys it when `auto_deploy` says so; `POST
 branch. `DELETE` removes one but production: its instances stop, its domains
 and settings go.
 
+`POST /v1/apps/:id/environments/:env/scale` scales an environment by hand:
+`instances` (horizontal), `memory_mib` and `cpu_millis` each (vertical); what
+is not said stays. The release running is made again with these, a new version
+of the same build: nothing is rebuilt, the one before runs until the new one is
+healthy, and it can be rolled back. The next deployments keep the scale. `PUT
+/v1/apps/:id/environments/:env/bounds` sets the fewest and the most instances
+(`min_instances`, `max_instances`, from 1 to 64): a scale outside is refused,
+and a deployment asking for more or fewer runs within.
+
 With `[deployments] previews`, each pull request gets its environment
 `preview-<number>`, deployed at each push to it, at
 `preview-<number>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` shows

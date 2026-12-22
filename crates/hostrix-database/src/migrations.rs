@@ -29,7 +29,7 @@ use crate::audit::AuditEntry;
 use crate::models::{
     ApiToken, App, Build, BuildFingerprint, Deployment, Domain, Environment, EnvironmentSettings,
     NeedDecision, NodeRecord, NodeSettings, Preview, ProposalRecord, RecoveryCode, Release,
-    SecretRecord, Session, User, VolumeHome, WebhookDelivery,
+    ScaleBounds, SecretRecord, Session, User, VolumeHome, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -159,6 +159,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(12, "node_settings_and_volume_homes")
             .create_table::<NodeSettings>()
             .create_table::<VolumeHome>(),
+        Change::expand(13, "scale_bounds").create_table::<ScaleBounds>(),
     ]
 }
 

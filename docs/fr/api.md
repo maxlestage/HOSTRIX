@@ -103,6 +103,8 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `PUT /v1/apps/:id/environments/:env` | manage_apps |
 | `DELETE /v1/apps/:id/environments/:env` | delete_apps |
 | `POST /v1/apps/:id/environments/:env/deploy` | deploy |
+| `POST /v1/apps/:id/environments/:env/scale` | deploy |
+| `PUT /v1/apps/:id/environments/:env/bounds` | deploy |
 | `GET /v1/apps/:id/previews` | view_apps |
 | `GET /v1/templates` | view_apps |
 | `GET /v1/templates/:name` | view_apps |
