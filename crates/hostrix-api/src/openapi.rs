@@ -733,6 +733,42 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "AppTraffic",
+        object(
+            &["latest", "window", "points"],
+            json!({
+                "latest": { "description": "The last sample; null until the proxy has had a request for the application.", "oneOf": [schema("TrafficPoint"), { "type": "null" }] },
+                "window": { "description": "The whole window as one; null when nothing was sampled in it.", "oneOf": [schema("TrafficPoint"), { "type": "null" }] },
+                "points": list_of("TrafficPoint")
+            }),
+        ),
+    )
+    .schema(
+        "TrafficPoint",
+        object(
+            &[
+                "at", "seconds", "requests", "requests_per_sec", "by_class", "errors", "unanswered",
+                "error_percent", "availability_percent", "p50_ms", "p95_ms", "p99_ms", "under_way", "upgraded",
+            ],
+            json!({
+                "at": { "type": "string", "format": "date-time", "description": "When it ends." },
+                "seconds": { "type": "number", "description": "The seconds it covers." },
+                "requests": { "type": "integer", "description": "The requests answered, or failed." },
+                "requests_per_sec": { "type": "number" },
+                "by_class": { "type": "array", "items": { "type": "integer" }, "minItems": 5, "maxItems": 5, "description": "Those answered 1xx, 2xx, 3xx, 4xx and 5xx, in that order." },
+                "errors": { "type": "integer", "description": "Those answered 5xx, or not answered." },
+                "unanswered": { "type": "integer", "description": "Among the errors, those no instance answered: none running, none reached, none in time." },
+                "error_percent": { "type": ["number", "null"], "description": "The share of errors; null without requests." },
+                "availability_percent": { "type": ["number", "null"], "description": "The share of requests that did not fail; null without requests." },
+                "p50_ms": { "type": ["integer", "null"], "description": "Half the requests had the headers of their answer within this many milliseconds: the upper bound of the bucket it falls in (5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10000), 10001 past the last; null without requests." },
+                "p95_ms": { "type": ["integer", "null"], "description": "The same for 95 requests in 100." },
+                "p99_ms": { "type": ["integer", "null"], "description": "The same for 99 requests in 100." },
+                "under_way": { "type": "integer", "description": "The requests under way at its end (the most at once, over several samples)." },
+                "upgraded": { "type": "integer", "description": "The upgraded connections (WebSockets) open at its end (the most at once, over several samples)." }
+            }),
+        ),
+    )
+    .schema(
         "LogLine",
         object(
             &["seq", "at", "instance", "line"],
@@ -2218,6 +2254,20 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The application",
             schema("AppMetrics"),
+        ))),
+        ("GET", "/v1/apps/:id/traffic") => missing(invalid(ok(
+            app_id(
+                op.summary("The requests for an application")
+                    .description(
+                        "What the proxy counted of the requests it was the application's to answer                          (those of its domains, and of the paths routed to it): how many per second,                          how long until the headers of the answer, how many failed (answered 5xx, or                          not answered by any instance), how available it was (the share that did not                          fail), and how many requests and upgraded connections were under way. The                          last sample (every 15 seconds), the whole `window` as one, and the window                          gathered into at most 120 points. Counted by the proxy of this server, since                          it started.",
+                    )
+                    .tag("apps")
+                    .operation_id("appTraffic")
+                    .query("window", "How far back: 15m, 1h, 24h", json!({ "type": "string" }))
+                    .response_json(503, "The server keeps no metrics, or does not count the requests of its proxy", schema("Problem")),
+            ),
+            "The requests for the application",
+            schema("AppTraffic"),
         ))),
         ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
             app_id(

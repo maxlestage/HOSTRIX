@@ -283,6 +283,76 @@ pub struct AppSample {
     pub net_tx_per_sec: Option<u64>,
 }
 
+/// The requests for an application over a stretch of time, as the proxy
+/// counted them.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TrafficPoint {
+    /// The requests answered, or failed.
+    pub requests: u64,
+    /// The same, per second.
+    pub requests_per_sec: f64,
+    /// Those answered 5xx, or not answered.
+    pub errors: u64,
+    /// Among them, those no instance answered.
+    pub unanswered: u64,
+    /// The share of errors, in percent; none without requests.
+    pub error_percent: Option<f64>,
+    /// The share that did not fail, in percent; none without requests.
+    pub availability_percent: Option<f64>,
+    /// Half were answered within this many milliseconds.
+    pub p50_ms: Option<u64>,
+    /// 95 in 100.
+    pub p95_ms: Option<u64>,
+    /// 99 in 100.
+    pub p99_ms: Option<u64>,
+    /// The requests under way.
+    pub under_way: u64,
+    /// The upgraded connections (WebSockets) open.
+    pub upgraded: u64,
+}
+
+/// The requests for an application over a window.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Traffic {
+    /// The last sample.
+    pub latest: Option<TrafficPoint>,
+    /// The whole window as one.
+    pub window: Option<TrafficPoint>,
+    /// The points, the oldest first.
+    pub points: Vec<TrafficPoint>,
+}
+
+/// A time to answer: `25 ms`, `1.5 s`, `> 10 s` past what is counted,
+/// `—` without requests.
+pub fn latency(ms: Option<u64>) -> String {
+    match ms {
+        None => "—".into(),
+        Some(ms) if ms > 10_000 => "> 10 s".into(),
+        Some(ms) if ms >= 1000 => {
+            let tenths = ms / 100;
+            format!("{}.{} s", tenths / 10, tenths % 10)
+        }
+        Some(ms) => format!("{ms} ms"),
+    }
+}
+
+/// The requests of a window, in a line:
+/// `1.2 req/s · 99.5 % available · 2 failed (1 unanswered)`.
+pub fn traffic_line(point: &TrafficPoint) -> String {
+    let mut line = format!("{:.1} req/s", point.requests_per_sec);
+    match point.availability_percent {
+        Some(percent) => line.push_str(&format!(" · {percent:.1} % available")),
+        None => line.push_str(" · no request"),
+    }
+    if point.errors > 0 {
+        line.push_str(&format!(" · {} failed", point.errors));
+        if point.unanswered > 0 {
+            line.push_str(&format!(" ({} unanswered)", point.unanswered));
+        }
+    }
+    line
+}
+
 /// What the DNS says of a domain.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Verification {

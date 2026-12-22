@@ -33,7 +33,12 @@
 //!   chosen by SNI among those of [`hostrix_ssl`], HTTP/2 or HTTP/1.1 by
 //!   ALPN; a domain whose route asks for it is redirected from HTTP to
 //!   HTTPS (308), except the challenges of Let's Encrypt
-//!   (`/.well-known/acme-challenge/`), which the proxy answers itself.
+//!   (`/.well-known/acme-challenge/`), which the proxy answers itself;
+//! - it **counts** what it saw: by instance (requests, failures, time to
+//!   answer; `upstream_stats`), which canaries and the monitor judge by,
+//!   and by application (`traffic`: requests by class of answer, those no
+//!   instance answered, time to answer, requests under way and upgraded
+//!   connections open), which the metrics keep.
 //!
 //! An unknown domain is answered 404, an instance that cannot be reached
 //! 502, one that does not answer in time 504, with a short page.
@@ -50,9 +55,10 @@ use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 use std::collections::HashMap;
 
-use hostrix_contracts::model::{LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
+use hostrix_contracts::model::{AppTraffic, LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::AppId;
 use hostrix_ssl::{Challenges, Resolver};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode, Uri};
@@ -66,6 +72,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 mod routes;
+mod traffic;
 
 pub use routes::{Routes, normalize_host};
 
@@ -133,6 +140,7 @@ pub struct HttpProxy {
     requests: Arc<AtomicU64>,
     challenges: Option<Challenges>,
     seen: Arc<std::sync::Mutex<HashMap<String, UpstreamStats>>>,
+    traffic: traffic::Traffic,
     certificates: Option<Resolver>,
     /// The ports it listens on itself: a route to them would go round.
     own_ports: Arc<std::sync::Mutex<std::collections::BTreeSet<u16>>>,
@@ -160,6 +168,10 @@ fn full(bytes: impl Into<Bytes>) -> Body {
         .boxed()
 }
 
+/// Marks an answer the proxy made itself, not an instance.
+#[derive(Debug, Clone, Copy)]
+struct ByProxy;
+
 fn page(status: StatusCode, text: &str) -> Response<Body> {
     let mut response = Response::new(full(format!("{text}\n")));
     *response.status_mut() = status;
@@ -170,6 +182,7 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
     response
         .headers_mut()
         .insert(header::SERVER, HeaderValue::from_static("hostrix"));
+    response.extensions_mut().insert(ByProxy);
     response
 }
 
@@ -272,6 +285,7 @@ impl HttpProxy {
             requests: Arc::default(),
             challenges: None,
             seen: Arc::default(),
+            traffic: traffic::Traffic::default(),
             certificates: None,
             own_ports: Arc::default(),
         }
@@ -433,7 +447,7 @@ impl HttpProxy {
         self.forward(request, peer).await
     }
 
-    async fn forward(&self, mut request: Request<Body>, peer: SocketAddr) -> Response<Body> {
+    async fn forward(&self, request: Request<Body>, peer: SocketAddr) -> Response<Body> {
         let limits = self.limits();
         if let Some(challenges) = &self.challenges
             && let Some(token) = request.uri().path().strip_prefix(ACME_CHALLENGE)
@@ -496,6 +510,54 @@ impl HttpProxy {
             );
         }
 
+        // From here the request is the application's to answer: counted.
+        let app = entry.app_for(
+            path_and_query
+                .split_once('?')
+                .map_or(path_and_query.as_str(), |(p, _)| p),
+        );
+        let under_way = self.traffic.begin(app);
+        let started = std::time::Instant::now();
+        let asked = Asked {
+            host,
+            path_and_query,
+            peer,
+            limits,
+            app,
+        };
+        let response = self.routed(&entry, request, asked).await;
+        let unanswered =
+            response.status().is_server_error() && response.extensions().get::<ByProxy>().is_some();
+        self.traffic.count(
+            app,
+            response.status().as_u16(),
+            started.elapsed(),
+            unanswered,
+        );
+        response.map(|body| {
+            Guarded {
+                body,
+                _guard: under_way,
+            }
+            .boxed()
+        })
+    }
+
+    /// Sends `request` to an instance of the application `entry` routes it
+    /// to, and answers what it answered.
+    async fn routed(
+        &self,
+        entry: &routes::Entry,
+        mut request: Request<Body>,
+        asked: Asked,
+    ) -> Response<Body> {
+        let Asked {
+            host,
+            path_and_query,
+            peer,
+            limits,
+            app,
+        } = asked;
         let upgrade = upgrade_of(request.headers());
         let client_upgrade = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
         let gzip = request.method() != Method::HEAD
@@ -579,7 +641,12 @@ impl HttpProxy {
                         (Some(client), Some(protocol))
                             if response.status() == StatusCode::SWITCHING_PROTOCOLS =>
                         {
-                            tunnel(response, client, protocol.clone())
+                            tunnel(
+                                response,
+                                client,
+                                protocol.clone(),
+                                self.traffic.upgraded(app),
+                            )
                         }
                         // Under way until its body is sent.
                         _ => self.answer(response, gzip).map(|body| match under_way {
@@ -923,13 +990,27 @@ fn cookie(cookies: &str, name: &str) -> Option<String> {
     })
 }
 
-/// A body that keeps its request counted as under way until it ends.
-struct Guarded {
-    body: Body,
-    _guard: routes::InFlight,
+/// What `routed` needs to know of a request, beside the request itself.
+struct Asked {
+    /// The host asked for.
+    host: String,
+    /// Its path and query.
+    path_and_query: String,
+    /// The client.
+    peer: SocketAddr,
+    /// The limits when it came.
+    limits: Limits,
+    /// The application it is for.
+    app: AppId,
 }
 
-impl hyper::body::Body for Guarded {
+/// A body that keeps its request counted as under way until it ends.
+struct Guarded<G> {
+    body: Body,
+    _guard: G,
+}
+
+impl<G: Unpin> hyper::body::Body for Guarded<G> {
     type Data = Bytes;
     type Error = BoxError;
 
@@ -962,9 +1043,12 @@ fn tunnel(
     mut response: Response<Incoming>,
     client: hyper::upgrade::OnUpgrade,
     protocol: HeaderValue,
+    open: traffic::Open,
 ) -> Response<Body> {
     let upstream = hyper::upgrade::on(&mut response);
     tokio::spawn(async move {
+        // Open until the two connections are done with each other.
+        let _open = open;
         match tokio::try_join!(client, upstream) {
             Ok((client, upstream)) => {
                 let mut client = TokioIo::new(client);
@@ -1036,6 +1120,18 @@ impl Proxy for HttpProxy {
                 .map(|u| seen.get(u).cloned().unwrap_or_default())
                 .collect(),
         ))
+    }
+
+    async fn traffic(&self) -> HostrixResult<Option<HashMap<AppId, AppTraffic>>> {
+        // An application that has no route any more is forgotten.
+        let routed: std::collections::HashSet<AppId> = self
+            .routes
+            .all()
+            .iter()
+            .flat_map(|route| std::iter::once(route.app).chain(route.paths.iter().map(|p| p.app)))
+            .collect();
+        self.traffic.retain(|app| routed.contains(&app));
+        Ok(Some(self.traffic.all()))
     }
 }
 

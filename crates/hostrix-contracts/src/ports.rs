@@ -133,6 +133,16 @@ pub trait Proxy: Send + Sync {
         let _ = upstreams;
         Ok(None)
     }
+
+    /// What it saw of the requests for each application since it started
+    /// counting; `None` from a proxy that does not count.
+    async fn traffic(
+        &self,
+    ) -> HostrixResult<
+        Option<std::collections::HashMap<hostrix_core::id::AppId, crate::model::AppTraffic>>,
+    > {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

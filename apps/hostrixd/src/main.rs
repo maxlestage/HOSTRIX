@@ -1813,15 +1813,19 @@ async fn run(
     let audit_copy = Arc::new(audit_copy);
     tokio::spawn(Arc::clone(&audit_copy).run(AUDIT_COPY_EVERY, stopped.clone()));
     // Volumes over their quota are said; those of a deleted application go.
-    // What the server and its applications use, every 15 seconds.
+    // What the server and its applications use, and the requests the
+    // proxy counted for each application, every 15 seconds.
     let metrics = hostrix_metrics::SystemProbe::new().map(|probe| {
-        Arc::new(hostrix_metrics::Metrics::new(
-            Box::new(probe),
-            node.instances().clone(),
-            deployer.engine.clone(),
-            Some(storage.clone()),
-            config.paths.data_dir.clone(),
-        ))
+        Arc::new(
+            hostrix_metrics::Metrics::new(
+                Box::new(probe),
+                node.instances().clone(),
+                deployer.engine.clone(),
+                Some(storage.clone()),
+                config.paths.data_dir.clone(),
+            )
+            .with_proxy(Arc::new(proxy.clone())),
+        )
     });
     match &metrics {
         Some(metrics) => {

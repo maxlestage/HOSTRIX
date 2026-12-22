@@ -520,6 +520,72 @@ fn logs_are_searched_then_followed_live() {
 }
 
 #[test]
+fn what_an_application_uses_and_the_requests_for_it() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    fake.ok(
+        "/v1/apps/shop/metrics?window=1h",
+        serde_json::json!({"latest": null, "points": []}),
+    );
+    let point = |requests: u64, errors: u64| {
+        serde_json::json!({
+            "at": "2026-12-20T18:00:00Z", "seconds": 15.0, "requests": requests,
+            "requests_per_sec": requests as f64 / 15.0, "by_class": [0, requests - errors, 0, 0, errors],
+            "errors": errors, "unanswered": errors.min(1),
+            "error_percent": errors as f64 * 100.0 / requests as f64,
+            "availability_percent": 100.0 - errors as f64 * 100.0 / requests as f64,
+            "p50_ms": 25, "p95_ms": 1500, "p99_ms": 10_001, "under_way": 2, "upgraded": 1
+        })
+    };
+    fake.ok(
+        "/v1/apps/shop/traffic?window=1h",
+        serde_json::json!({"latest": point(30, 0), "window": point(60, 3), "points": [point(30, 3), point(30, 0)]}),
+    );
+    d.open_tab(AppTab::Metrics);
+    // Nothing runs, and the requests are shown all the same.
+    frame(&ctx, &mut d);
+    let Load::Loaded(traffic) = &d.app_traffic else {
+        panic!("{:?}", d.app_traffic)
+    };
+    let window = traffic.window.as_ref().unwrap();
+    assert_eq!(
+        model::traffic_line(window),
+        "4.0 req/s · 95.0 % available · 3 failed (1 unanswered)"
+    );
+    assert_eq!(
+        [window.p50_ms, window.p95_ms, window.p99_ms].map(model::latency),
+        ["25 ms", "1.5 s", "> 10 s"]
+    );
+    assert_eq!(model::latency(None), "—");
+    assert_eq!(traffic.points.len(), 2);
+    let quiet: model::TrafficPoint = serde_json::from_value(serde_json::json!({
+        "at": "2026-12-20T18:00:00Z", "seconds": 15.0, "requests": 0, "requests_per_sec": 0.0,
+        "by_class": [0, 0, 0, 0, 0], "errors": 0, "unanswered": 0, "error_percent": null,
+        "availability_percent": null, "p50_ms": null, "p95_ms": null, "p99_ms": null,
+        "under_way": 0, "upgraded": 0
+    }))
+    .unwrap();
+    assert_eq!(model::traffic_line(&quiet), "0.0 req/s · no request");
+
+    // A server that does not count them: said, the rest stays.
+    fake.ok(
+        "/v1/apps/shop/metrics?window=1h",
+        serde_json::json!({"latest": null, "points": []}),
+    );
+    fake.answer(
+        "/v1/apps/shop/traffic?window=1h",
+        Err(Failure {
+            status: 503,
+            message: "this server does not count the requests of its proxy".into(),
+        }),
+    );
+    d.open_tab(AppTab::Metrics);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.app_metrics, Load::Loaded(_)));
+    assert!(matches!(&d.app_traffic, Load::Failed(why) if why.contains("does not count")));
+}
+
+#[test]
 fn domains_are_added_with_what_to_do() {
     let fake = server();
     let (mut d, ctx) = on_shop(&fake);

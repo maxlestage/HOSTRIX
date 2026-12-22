@@ -3263,6 +3263,7 @@ dependencies = [
  "hostrix-network",
  "hostrix-nodes",
  "hostrix-permissions",
+ "hostrix-proxy",
  "hostrix-release",
  "hostrix-rollback",
  "hostrix-runtime",
@@ -3719,6 +3720,7 @@ dependencies = [
 name = "hostrix-metrics"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "hostrix-container",
  "hostrix-contracts",

@@ -3,7 +3,10 @@
 //! - `GET /v1/metrics?window=`: the server (CPU, load, memory, disk,
 //!   network), its last sample and its history (viewers and above);
 //! - `GET /v1/apps/:id/metrics?window=`: an application (its live
-//!   instances, CPU, memory, volumes, network of its containers).
+//!   instances, CPU, memory, volumes, network of its containers);
+//! - `GET /v1/apps/:id/traffic?window=`: the requests for an application
+//!   as the proxy counted them (per second, time to answer, errors,
+//!   availability, requests and upgraded connections under way).
 //!
 //! `window` is how far back, like `15m`, `1h` (by default) or `24h` (at
 //! most); the history comes averaged into at most 120 points.
@@ -12,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_contracts::prelude::*;
-use hostrix_metrics::{AppSample, History, HostSample, Metrics};
+use hostrix_metrics::{AppSample, History, HostSample, Metrics, TrafficHistory};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 
@@ -58,10 +61,24 @@ async fn app_metrics(req: Request) -> Result<Json<History<AppSample>>, ApiError>
     Ok(Json(metrics(&req)?.app(app.id, window)))
 }
 
+async fn app_traffic(req: Request) -> Result<Json<TrafficHistory>, ApiError> {
+    let (_, app) = on_app(&req, Permission::ViewMetrics).await?;
+    let window = window(&req)?;
+    metrics(&req)?
+        .traffic(app.id, window)
+        .map(Json)
+        .ok_or_else(|| {
+            HostrixError::Unavailable("this server does not count the requests of its proxy".into())
+                .into()
+        })
+}
+
 /// Adds the routes of the metrics.
 pub fn routes(app: &mut App) {
     app.get("/v1/metrics", host)
         .doc(crate::openapi::operation("GET", "/v1/metrics"));
     app.get("/v1/apps/:id/metrics", app_metrics)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/metrics"));
+    app.get("/v1/apps/:id/traffic", app_traffic)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/traffic"));
 }

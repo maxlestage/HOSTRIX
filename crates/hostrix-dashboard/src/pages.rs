@@ -36,6 +36,13 @@ impl Dashboard {
                     format!("/v1/apps/{name}/metrics?window=1h"),
                     None,
                 );
+                self.app_traffic = Load::Loading;
+                self.ask(
+                    Key::AppTraffic(name.clone()),
+                    "GET",
+                    format!("/v1/apps/{name}/traffic?window=1h"),
+                    None,
+                );
             }
             AppTab::Domains => {
                 self.domains = Load::Loading;
@@ -208,6 +215,7 @@ impl Dashboard {
                 }
             }
             Key::AppMetrics(name) if here(&name, self) => self.app_metrics = parse(&answer),
+            Key::AppTraffic(name) if here(&name, self) => self.app_traffic = parse(&answer),
             Key::HostMetrics => self.host_metrics = parse(&answer),
             Key::Domains(name) if here(&name, self) => self.domains = parse(&answer),
             Key::DomainChanged(name) => {

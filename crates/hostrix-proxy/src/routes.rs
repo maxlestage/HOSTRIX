@@ -98,6 +98,21 @@ impl Entry {
         }
     }
 
+    /// The path rule a request to `path` goes by: the longest matching.
+    fn rule_for(&self, path: &str) -> Option<&hostrix_contracts::model::PathRoute> {
+        self.route
+            .paths
+            .iter()
+            .filter(|p| under(path, &p.prefix))
+            .max_by_key(|p| p.prefix.trim_end_matches('/').len())
+    }
+
+    /// The application a request to `path` is for: that of its path rule,
+    /// else that of the domain.
+    pub(crate) fn app_for(&self, path: &str) -> hostrix_core::id::AppId {
+        self.rule_for(path).map_or(self.route.app, |rule| rule.app)
+    }
+
     /// The upstreams for a request to `path`, in the order to try them:
     /// those of the longest matching path, else those of the domain, the
     /// one of the client's `affinity` first when the route keeps clients,
@@ -112,13 +127,7 @@ impl Entry {
                 .map(|i| list[(first + i) % list.len()].clone())
                 .collect()
         };
-        if let Some(rule) = self
-            .route
-            .paths
-            .iter()
-            .filter(|p| under(path, &p.prefix))
-            .max_by_key(|p| p.prefix.trim_end_matches('/').len())
-        {
+        if let Some(rule) = self.rule_for(path) {
             return rotate(&rule.upstreams);
         }
         let route = &self.route;

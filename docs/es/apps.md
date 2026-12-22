@@ -388,7 +388,37 @@ entorno) y las que no tienen etiqueta se eliminan tras cada despliegue.
 - `GET /v1/apps/:id/logs` con `q` (búsqueda), `instance`, `since`, `until`,
   `after`, `limit`; `GET /v1/apps/:id/logs/follow` los sigue en directo.
 - `GET /v1/apps/:id/metrics`: procesador y memoria, por instancia.
+- `GET /v1/apps/:id/traffic`: las peticiones para la aplicación, tal como el
+  proxy las contó (ver abajo).
 - En el panel, lo mismo, también en el teléfono.
+
+### Las peticiones, vistas desde el proxy
+
+El proxy cuenta cada petición que le toca responder a la aplicación: las de
+sus dominios, y las de las rutas dirigidas a ella. No se añade nada a la
+aplicación. Cada 15 segundos HOSTRIX guarda lo contado, durante un día;
+`GET /v1/apps/:id/traffic?window=1h` (de `15m` a `24h`) responde la última
+muestra (`latest`), toda la ventana en una sola (`window`) y la ventana en 120
+puntos como máximo (`points`). Cada una dice:
+
+| Campo | Lo que dice |
+| --- | --- |
+| `requests`, `requests_per_sec` | Las peticiones respondidas o fallidas, y por segundo |
+| `by_class` | Las respondidas 1xx, 2xx, 3xx, 4xx, 5xx |
+| `errors`, `error_percent` | Las que fallaron del lado de la aplicación: respondidas 5xx, o sin respuesta |
+| `unanswered` | Entre ellas, las que ninguna instancia respondió: ninguna en marcha (503), ninguna alcanzada (502), ninguna a tiempo (504) |
+| `availability_percent` | La parte de las peticiones que no falló; vacío sin peticiones, nada dice entonces si la aplicación estaba |
+| `p50_ms`, `p95_ms`, `p99_ms` | La mitad, el 95 % y el 99 % de las peticiones tuvieron las cabeceras de su respuesta en este tiempo |
+| `under_way` | Las peticiones hechas cuya respuesta aún no se envió entera |
+| `upgraded` | Las conexiones pasadas a WebSocket abiertas |
+
+Los tiempos se cuentan por tramos (5, 10, 25, 50, 100, 200, 300, 500, 750 ms,
+1, 1,5, 2, 3, 5, 7,5, 10 s): un percentil es el límite superior de su tramo, y
+`10001` significa más de 10 segundos. Un 4xx es el error del cliente, no
+cuenta contra la disponibilidad. Lo contado es lo que el proxy de este
+servidor vio desde que arrancó: un reinicio de HOSTRIX vuelve a empezar el
+historial, y las peticiones que llegan a una aplicación sin pasar por el
+proxy (la red interna entre aplicaciones) no se cuentan.
 
 ## Volúmenes
 
