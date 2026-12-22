@@ -3713,12 +3713,14 @@ name = "hostrix-monitor"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hostrix-artifacts",
  "hostrix-backup",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-events",
  "hostrix-metrics",
+ "hostrix-proxy",
  "hostrix-release",
  "hostrix-runtime",
  "hostrix-supervisor",

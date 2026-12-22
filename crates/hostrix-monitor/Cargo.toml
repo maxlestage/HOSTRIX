@@ -6,10 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX monitor: the state of the applications, the certificates, the backups and the disk in one report, alerts when it gets worse"
+description = "HOSTRIX monitor: every kind of trouble in one report (processes, answers, load, disk, proxy, certificates, backups, corruption, nodes), alerts when it gets worse"
 
 [dependencies]
 hostrix-contracts = { workspace = true }
+hostrix-artifacts = { workspace = true }
 hostrix-backup = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
@@ -23,6 +24,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+hostrix-proxy = { workspace = true }
 hostrix-events = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

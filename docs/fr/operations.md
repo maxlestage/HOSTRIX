@@ -71,8 +71,22 @@ est perdu. Sans instantané sain, restaurez une sauvegarde.
 
 ## Surveillance et alertes
 
-- `GET /v1/status` (et le tableau de bord) : l'état de chaque application, des
-  certificats (bientôt expirés ?), des sauvegardes (en retard ?), du disque.
+- `GET /v1/status` (et le tableau de bord) : tout ce qui peut aller mal, vérifié
+  chaque minute, avec son type (`fault`) et depuis quand :
+
+  | `fault` | Ce qui est regardé | Avertissement | Critique |
+  | --- | --- | --- | --- |
+  | `process` | Les instances de chaque version | Il en manque | Aucune ne tourne, ou plantage en boucle |
+  | `tcp` | Une instance malade n'accepte pas de connexion | Certaines | Aucune ne va bien |
+  | `http` | Une instance malade qui écoute ; la part des requêtes en échec sur 5 minutes (dès 20 requêtes) | Certaines ; 10 % | Aucune ne va bien ; 50 % |
+  | `memory` | Le serveur sur 3 minutes ; les instances face à leur limite | 90 % | 95 % (serveur) |
+  | `cpu` | Les processeurs sur 10 minutes | 95 % | jamais |
+  | `disk` | Le disque des données | 90 % | 95 % |
+  | `proxy` | Ses ports répondent ; chaque domaine mène à une instance vivante | | Sinon |
+  | `certificate` | Sa fin ; ses fichiers sont sur le serveur | 21 jours, échec, absent | 7 jours |
+  | `backup` | Son âge, son dernier essai de restauration | Aucune configurée | En retard, échouée, ne se restaure pas |
+  | `corruption` | La base, le journal d'audit, les artefacts en service, relus chaque jour | | Abîmé |
+  | `node` | Chaque nœud du cluster | De retour après un incident | Perdu |
 - `GET /v1/metrics` : le serveur, processeur, mémoire, disque, réseau.
 - Les alertes (un déploiement qui échoue, une application qui plante en boucle,
   un certificat qui expire, une sauvegarde en retard, un disque presque plein,

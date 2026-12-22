@@ -21,6 +21,14 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- One detection for every kind of trouble (`GET /v1/status`): beside the
+  processes, certificates, backups and disk, now the answers of the
+  applications, the connections, memory, processors, the proxy and its routes,
+  corruption (read again every day) and lost nodes; each check says its kind and
+  since when.
+- Fixed: an application whose instances are all unhealthy is critical, not a
+  warning; a restart of HOSTRIX no longer alerts for applications still starting
+  again.
 - Each change of the proxy is checked whole first (addresses, certificates,
   destinations that answer), applied at once, and what was there before comes
   back when what follows fails. A reload with one wrong certificate or setting

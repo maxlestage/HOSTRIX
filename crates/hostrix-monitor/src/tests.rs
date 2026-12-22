@@ -158,7 +158,13 @@ async fn applications_are_checked_against_their_release() {
         .iter()
         .find(|c| c.subject == "app shop")
         .unwrap();
-    assert_eq!(shop.message, "v1: 1 instance(s) unhealthy");
+    assert!(
+        shop.message
+            .starts_with("v1: 1 of 2 instance(s) unhealthy, no connection accepted on port 4100"),
+        "{}",
+        shop.message
+    );
+    assert_eq!(shop.fault, Fault::Tcp);
     assert_eq!(shop.app, Some(w.app));
     w.instances.stop(one, Duration::ZERO).await.unwrap();
     w.instances.stop(two, Duration::ZERO).await.unwrap();
@@ -317,4 +323,391 @@ async fn what_gets_worse_is_said_once_and_what_heals_too() {
     let said = alerts(&w);
     assert_eq!(said.len(), 2);
     assert_eq!(said[1].0, Severity::Info, "fine again");
+}
+
+fn found<'a>(report: &'a Report, subject: &str) -> &'a Check {
+    report
+        .checks
+        .iter()
+        .find(|c| c.subject == subject)
+        .unwrap_or_else(|| panic!("no check of {subject}: {report:?}"))
+}
+
+/// An instance of the release of `w` that listens for real, answering
+/// `status` to every request.
+async fn listening(w: &World, status: &'static str) -> (InstanceId, u16) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut asked = [0u8; 1024];
+                if stream.read(&mut asked).await.unwrap_or(0) > 0 {
+                    let answer = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                }
+            });
+        }
+    });
+    let spec = InstanceSpec {
+        instance: InstanceId::new(),
+        app: w.app,
+        release: w.release,
+        artifact: Artifact {
+            build: BuildId::new(),
+            location: "/a".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some("./server".into()),
+        },
+        port,
+        env: BTreeMap::new(),
+        limits: ResourceLimits::default(),
+        volumes: Vec::new(),
+        secrets: Default::default(),
+    };
+    w.instances.start(&spec, &NullLogs).await.unwrap();
+    w.instances.health(spec.instance, true).unwrap();
+    (spec.instance, port)
+}
+
+#[tokio::test]
+async fn an_unhealthy_instance_that_listens_answers_wrongly() {
+    let w = world().await;
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    let (one, _) = listening(&w, "500 Internal Server Error").await;
+    w.instances.health(one, false).unwrap();
+    let report = monitor.check().await.unwrap();
+    let shop = found(&report, "app shop");
+    assert_eq!(shop.fault, Fault::Http);
+    assert_eq!(
+        shop.level,
+        Level::Critical,
+        "none is well: the site is down"
+    );
+}
+
+#[tokio::test]
+async fn the_proxy_is_tried_and_its_routes_followed() {
+    let w = world().await;
+    let proxy = hostrix_proxy::HttpProxy::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(
+        proxy
+            .clone()
+            .serve(listener, stopped, Duration::from_millis(100)),
+    );
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    )
+    .with_proxy(Arc::new(proxy.clone()), port, None);
+    assert_eq!(
+        found(&monitor.check().await.unwrap(), "proxy").level,
+        Level::Ok
+    );
+
+    // A domain of a running application, not routed.
+    let (_, one) = listening(&w, "500 Internal Server Error").await;
+    let production = w.stores.environments().production(w.app).await.unwrap();
+    w.stores
+        .domains()
+        .add(production.id, "shop.com")
+        .await
+        .unwrap();
+    let report = monitor.check().await.unwrap();
+    assert_eq!(found(&report, "proxy").fault, Fault::Proxy);
+    assert_eq!(found(&report, "proxy").message, "shop.com is not routed");
+    // Routed to a port nobody of it listens on, then to its instance.
+    let route = |port: u16| hostrix_contracts::model::Route {
+        domain: "shop.com".into(),
+        app: w.app,
+        upstreams: vec![format!("127.0.0.1:{port}")],
+        force_https: false,
+        weights: Vec::new(),
+        paths: Vec::new(),
+        balance: Default::default(),
+        sticky: false,
+    };
+    proxy.set_route(route(1)).await.unwrap();
+    let report = monitor.check().await.unwrap();
+    assert!(found(&report, "proxy").message.contains("are gone"));
+    proxy.set_route(route(one)).await.unwrap();
+    assert_eq!(
+        found(&monitor.check().await.unwrap(), "proxy").level,
+        Level::Ok
+    );
+
+    // Its requests fail: said once there are enough.
+    monitor.watch().await.unwrap();
+    let ask = |n: usize| async move {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        for _ in 0..n {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: shop.com\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).await.unwrap();
+        }
+    };
+    ask(5).await;
+    let report = monitor.watch().await.unwrap();
+    assert!(!report.checks.iter().any(|c| c.subject == "requests shop"));
+    ask(20).await;
+    let report = monitor.watch().await.unwrap();
+    let requests = found(&report, "requests shop");
+    assert_eq!(requests.level, Level::Critical);
+    assert_eq!(requests.fault, Fault::Http);
+    assert_eq!(requests.message, "100.0 % of its last 25 requests failed");
+
+    // The proxy itself stops.
+    stop.send_replace(true);
+    serving.await.unwrap();
+    let report = monitor.check().await.unwrap();
+    assert_eq!(found(&report, "proxy").level, Level::Critical);
+    assert!(
+        found(&report, "proxy")
+            .message
+            .contains("accepts no connection")
+    );
+}
+
+#[tokio::test]
+async fn a_lost_node_is_critical_and_one_held_out_is_said() {
+    let w = world().await;
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    for name in ["new", "fine", "lost", "back", "drained"] {
+        w.stores.nodes().register(name, None).await.unwrap();
+    }
+    for (name, state) in [
+        ("fine", "online"),
+        ("lost", "lost"),
+        ("back", "online"),
+        ("drained", "online"),
+    ] {
+        let mut node = w.stores.nodes().get(name).await.unwrap();
+        node.state = state.into();
+        w.stores.nodes().save(&node).await.unwrap();
+    }
+    for (name, reason) in [("back", "back after an incident"), ("drained", "drained")] {
+        let mut settings = w.stores.nodes().settings(name).await.unwrap();
+        settings.held = true;
+        settings.reason = Some(reason.into());
+        w.stores.nodes().set_settings(settings).await.unwrap();
+    }
+    let report = monitor.check().await.unwrap();
+    assert!(!report.checks.iter().any(|c| c.subject == "node new"));
+    assert_eq!(level_of(&report, "node fine"), Level::Ok);
+    assert_eq!(level_of(&report, "node lost"), Level::Critical);
+    assert_eq!(found(&report, "node lost").fault, Fault::Node);
+    assert_eq!(level_of(&report, "node back"), Level::Warning);
+    assert_eq!(level_of(&report, "node drained"), Level::Ok);
+}
+
+#[tokio::test]
+async fn what_is_kept_is_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let database = Arc::new(Database::open(o).unwrap());
+    migrations::migrate(&database).await.unwrap();
+    let clock = Arc::new(ManualClock::default());
+    let stores = Stores::new(Arc::clone(&database), clock.clone());
+    let app = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let build = stores.builds().create(app, &"1".repeat(40)).await.unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let made = dir.path().join("made");
+    std::fs::create_dir_all(&made).unwrap();
+    std::fs::write(made.join("server"), "one").unwrap();
+    let artifacts = hostrix_artifacts::ArtifactStore::new(dir.path().join("kept"), clock.clone());
+    let kept = artifacts
+        .adopt(
+            app,
+            build.id,
+            &made,
+            ExecutionMode::Native,
+            Some("./server".into()),
+        )
+        .await
+        .unwrap();
+    let files = artifacts.files(&kept);
+    let stored = Artifact {
+        build: build.id,
+        location: files.display().to_string(),
+        sha256: kept.sha256.clone(),
+        mode: ExecutionMode::Native,
+        start_command: kept.start_command.clone(),
+    };
+    stores.builds().finish(build.id, Ok(&stored)).await.unwrap();
+    let production = stores.environments().production(app).await.unwrap();
+    let config = serde_json::json!({
+        "schema": 1, "artifact": stored, "mode": "native", "mode_decided_by": "server",
+        "mode_reasons": [], "stack": "go", "framework": null, "port": null, "instances": 1,
+        "health": null, "limits": {"cpu_millis": null, "memory_mib": null, "timeout_secs": null},
+        "env": {}, "secrets": [], "volumes": [], "commit": "1".repeat(40), "branch": "main"
+    });
+    let release = stores
+        .releases()
+        .create(production.id, build.id, &config)
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(production.id, release.id)
+        .await
+        .unwrap();
+    let bus = EventBus::new(64, 100);
+    let instances = Instances::new(MemoryRuntime::new(), bus.clone(), clock.clone());
+    let monitor = Monitor::new(stores.clone(), instances, bus, clock).with_integrity(Integrity {
+        database,
+        stores,
+        artifacts: artifacts.clone(),
+    });
+    let report = monitor.check().await.unwrap();
+    assert!(
+        !report.checks.iter().any(|c| c.subject == "integrity"),
+        "not read yet"
+    );
+    monitor.read_again().await;
+    let report = monitor.check().await.unwrap();
+    assert_eq!(
+        level_of(&report, "integrity"),
+        Level::Ok,
+        "{:?}",
+        found(&report, "integrity")
+    );
+
+    // A file of the release running changes.
+    let server = files.join("server");
+    std::fs::remove_file(&server).unwrap();
+    std::fs::write(&server, "two").unwrap();
+    monitor.read_again().await;
+    let report = monitor.check().await.unwrap();
+    let integrity = found(&report, "integrity");
+    assert_eq!(integrity.level, Level::Critical);
+    assert_eq!(integrity.fault, Fault::Corruption);
+    assert!(
+        integrity.message.contains("v1 of shop (production)"),
+        "{}",
+        integrity.message
+    );
+}
+
+/// A server short of everything, sampled every 15 seconds, as a real one, for a quarter
+/// of an hour.
+struct Loaded(i64);
+
+impl hostrix_metrics::Probe for Loaded {
+    fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
+        self.0 += 1;
+        hostrix_metrics::HostSample {
+            at: Utc::now() - chrono::Duration::seconds(15 * (60 - self.0)),
+            cpu_percent: 99.0,
+            load: [0.0; 3],
+            memory_used: 96,
+            memory_total: 100,
+            swap_used: 0,
+            swap_total: 0,
+            disk_used: 92,
+            disk_total: 100,
+            net_rx_per_sec: 0,
+            net_tx_per_sec: 0,
+        }
+    }
+
+    fn processes(
+        &mut self,
+        _pids: &[u32],
+    ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
+        Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_load_is_said_only_once_it_lasts_and_the_disk_at_once() {
+    let w = world().await;
+    let metrics = Arc::new(hostrix_metrics::Metrics::new(
+        Box::new(Loaded(0)),
+        w.instances.clone(),
+        None,
+        None,
+        "/",
+    ));
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    )
+    .with_metrics(Arc::clone(&metrics));
+    metrics.sample().await;
+    metrics.sample().await;
+    let report = monitor.check().await.unwrap();
+    assert_eq!(level_of(&report, "disk"), Level::Warning);
+    assert!(
+        !report
+            .checks
+            .iter()
+            .any(|c| ["memory", "processors"].contains(&c.subject.as_str())),
+        "two samples say nothing of what lasts"
+    );
+    for _ in 2..60 {
+        metrics.sample().await;
+    }
+    let report = monitor.check().await.unwrap();
+    assert_eq!(level_of(&report, "memory"), Level::Critical);
+    assert_eq!(found(&report, "memory").fault, Fault::Memory);
+    assert_eq!(
+        level_of(&report, "processors"),
+        Level::Warning,
+        "busy, not broken"
+    );
+}
+
+#[tokio::test]
+async fn a_check_says_since_when() {
+    let w = world().await;
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    let began = w.clock.now();
+    monitor.watch().await.unwrap();
+    w.clock.advance(Duration::from_secs(120));
+    let report = monitor.watch().await.unwrap();
+    assert_eq!(found(&report, "app shop").since, began, "still down");
+    start(&w).await;
+    start(&w).await;
+    let report = monitor.watch().await.unwrap();
+    assert_eq!(
+        found(&report, "app shop").since,
+        w.clock.now(),
+        "fine again"
+    );
 }

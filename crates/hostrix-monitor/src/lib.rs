@@ -1,34 +1,53 @@
 //! # Hostrix hostrix-monitor
 //!
-//! The state of the whole server in one report, checked every minute:
+//! What is wrong on the server, in one report, checked every minute. Each
+//! check says what kind of trouble it looks for ([`Fault`]) and since when it
+//! is as it is:
 //!
 //! - **each application** with a release: its instances running against
-//!   those its release asks for (none: critical; fewer, or unhealthy:
-//!   warning), a crash loop (critical);
+//!   those its release asks for (none that is well: critical; fewer:
+//!   warning), a crash loop (critical), and for those unhealthy, whether
+//!   they accept a connection (**HTTP**) or not (**TCP**);
+//! - **its answers**: the share of its requests that fail at the proxy over
+//!   5 minutes (10 %: warning, half: critical);
+//! - **the memory** of the server over 3 minutes (90 %: warning, 95 %:
+//!   critical), and of the instances against their limit;
+//! - **the processors** at 95 % for 10 minutes (warning);
+//! - **the disk** of the data: past 90 % (warning), 95 % (critical);
+//! - **the proxy**: its ports answer, each domain of a running application is
+//!   routed, to instances that are alive (critical);
 //! - **each certificate**: past its end or within 7 days (critical), within
-//!   21 days (warning: the renewal should have happened), failed (warning);
+//!   21 days (warning: the renewal should have happened), failed or its files
+//!   missing (warning);
 //! - **the backups**: none configured (warning), the last one older than
 //!   twice their interval, failed, or not restorable (critical);
-//! - **the disk** of the data: past 90 % (warning), 95 % (critical).
+//! - **corruption**: the database, the audit log and the artifacts running,
+//!   read again every day (critical);
+//! - **each node**: lost (critical), held out after an incident (warning).
 //!
 //! [`Monitor::check`] answers the [`Report`]; [`Monitor::run`] publishes an
 //! alert when a subject gets worse (once, not at every check) and says
 //! when it is fine again.
 
-use std::collections::HashMap;
+mod faults;
+
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::model::InstanceState;
+use hostrix_contracts::ports::Proxy;
 use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::Clock;
 use hostrix_core::id::AppId;
 use hostrix_database::models::TlsStatus;
 use hostrix_database::stores::Stores;
-use hostrix_runtime::Instances;
+use hostrix_runtime::{Instance, Instances, is_alive};
 use serde::{Deserialize, Serialize};
+
+pub use faults::{Fault, Integrity};
 
 /// How a subject is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -47,12 +66,16 @@ pub enum Level {
 pub struct Check {
     /// What (`app shop`, `certificate shop.com`, `backups`, `disk`).
     pub subject: String,
+    /// What kind of trouble it looks for, or found.
+    pub fault: Fault,
     /// The application it is about, if any.
     pub app: Option<AppId>,
     /// How it is.
     pub level: Level,
     /// What is seen.
     pub message: String,
+    /// Since when it is at this level, as far as this monitor saw.
+    pub since: DateTime<Utc>,
 }
 
 /// The state of the server.
@@ -94,8 +117,27 @@ pub struct Monitor {
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
     started: DateTime<Utc>,
-    levels: Mutex<HashMap<String, Level>>,
+    levels: Mutex<HashMap<String, (Level, DateTime<Utc>)>>,
+    proxy: Option<Proxied>,
+    traffic: Mutex<HashMap<AppId, faults::Traffic>>,
+    integrity: Option<Integrity>,
+    /// When it was last read again, and what was damaged.
+    damages: Mutex<Option<(DateTime<Utc>, Vec<String>)>>,
 }
+
+/// The proxy, and where it is meant to listen.
+struct Proxied {
+    proxy: Arc<dyn Proxy>,
+    http: u16,
+    https: Option<u16>,
+}
+
+/// How often what is kept is read again.
+const READ_AGAIN: Duration = Duration::from_secs(24 * 3600);
+
+/// How long before what looks wrong at the proxy is looked at again: a
+/// deployment may be changing it right now.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 impl std::fmt::Debug for Monitor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -103,13 +145,28 @@ impl std::fmt::Debug for Monitor {
     }
 }
 
-fn check(subject: String, app: Option<AppId>, level: Level, message: String) -> Check {
+fn check(
+    fault: Fault,
+    subject: String,
+    app: Option<AppId>,
+    level: Level,
+    message: String,
+) -> Check {
     Check {
         subject,
+        fault,
         app,
         level,
         message,
+        // Known once the whole report is made.
+        since: DateTime::<Utc>::MIN_UTC,
     }
+}
+
+/// `part` of `whole`, in percent.
+#[allow(clippy::cast_precision_loss)]
+fn percent(part: u64, whole: u64) -> f64 {
+    part as f64 / whole.max(1) as f64 * 100.0
 }
 
 impl Monitor {
@@ -130,6 +187,10 @@ impl Monitor {
             events,
             clock,
             levels: Mutex::default(),
+            proxy: None,
+            traffic: Mutex::default(),
+            integrity: None,
+            damages: Mutex::default(),
         }
     }
 
@@ -145,7 +206,20 @@ impl Monitor {
         self
     }
 
-    /// The same, knowing the disk from `metrics`.
+    /// The same, trying `proxy` on its ports, and knowing where it sends
+    /// the requests and how they are answered.
+    pub fn with_proxy(mut self, proxy: Arc<dyn Proxy>, http: u16, https: Option<u16>) -> Self {
+        self.proxy = Some(Proxied { proxy, http, https });
+        self
+    }
+
+    /// The same, reading again every day what is kept.
+    pub fn with_integrity(mut self, integrity: Integrity) -> Self {
+        self.integrity = Some(integrity);
+        self
+    }
+
+    /// The same, knowing the load and the disk from `metrics`.
     pub fn with_metrics(mut self, metrics: Arc<hostrix_metrics::Metrics>) -> Self {
         self.metrics = Some(metrics);
         self
@@ -157,15 +231,26 @@ impl Monitor {
         let mut checks = Vec::new();
         for app in self.stores.apps().list().await? {
             checks.extend(self.check_app(&app).await?);
+            checks.extend(self.check_traffic(&app));
             for domain in self.stores.domains().of_app(app.id).await? {
-                if let Some(found) = self.check_certificate(&domain, now) {
+                if let Some(found) = self.check_certificate(&domain, now).await {
                     checks.push(found);
                 }
             }
         }
+        checks.extend(self.check_proxy().await?);
+        checks.extend(self.check_nodes().await?);
         checks.push(self.check_backups(now));
-        if let Some(disk) = self.check_disk() {
-            checks.push(disk);
+        checks.extend(self.check_host());
+        checks.extend(self.check_damages());
+        {
+            let levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
+            for c in &mut checks {
+                c.since = levels
+                    .get(&c.subject)
+                    .filter(|(level, _)| *level == c.level)
+                    .map_or(now, |(_, since)| *since);
+            }
         }
         checks.sort_by(|a, b| {
             b.level
@@ -179,13 +264,15 @@ impl Monitor {
         })
     }
 
-    async fn check_app(&self, app: &hostrix_database::models::App) -> HostrixResult<Option<Check>> {
+    async fn check_app(&self, app: &hostrix_database::models::App) -> HostrixResult<Vec<Check>> {
         let environment = self.stores.environments().production(app.id).await?;
         let Some(current) = environment.current_release else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let release = self.stores.releases().get(current).await?;
-        let wanted = hostrix_release::ReleaseConfig::parse(&release.config)
+        let config = hostrix_release::ReleaseConfig::parse(&release.config).ok();
+        let wanted = config
+            .as_ref()
             .map_or(1, |c| usize::from(c.instances.max(1)));
         let subject = format!("app {}", app.name);
         let instances: Vec<_> = self
@@ -204,47 +291,315 @@ impl Monitor {
             .iter()
             .filter(|i| i.status.state == InstanceState::Running)
             .count();
-        let unhealthy = instances
+        let unhealthy: Vec<&Instance> = instances
             .iter()
             .filter(|i| i.status.state == InstanceState::Unhealthy)
-            .count();
-        let (level, message) = if looping {
+            .collect();
+        let version = release.version;
+        let (fault, level, message) = if looping {
             (
+                Fault::Process,
                 Level::Critical,
-                format!("v{} crashes in a loop", release.version),
+                format!("v{version} crashes in a loop"),
             )
-        } else if running == 0 && unhealthy == 0 {
+        } else if running == 0 && unhealthy.is_empty() {
             (
+                Fault::Process,
                 Level::Critical,
-                format!("v{}: no instance runs ({wanted} wanted)", release.version),
+                format!("v{version}: no instance runs ({wanted} wanted)"),
             )
-        } else if unhealthy > 0 {
-            (
-                Level::Warning,
-                format!("v{}: {unhealthy} instance(s) unhealthy", release.version),
-            )
+        } else if !unhealthy.is_empty() {
+            // It runs, but is not well: does it still accept a connection?
+            let mut deaf = Vec::new();
+            for instance in &unhealthy {
+                if !faults::accepts(instance.port).await {
+                    deaf.push(instance.port.to_string());
+                }
+            }
+            let of = format!("v{version}: {} of {wanted} instance(s)", unhealthy.len());
+            let level = if running == 0 {
+                Level::Critical
+            } else {
+                Level::Warning
+            };
+            if deaf.is_empty() {
+                (
+                    Fault::Http,
+                    level,
+                    format!("{of} answer wrongly to the health check"),
+                )
+            } else {
+                (
+                    Fault::Tcp,
+                    level,
+                    format!(
+                        "{of} unhealthy, no connection accepted on port {}",
+                        deaf.join(", ")
+                    ),
+                )
+            }
         } else if running < wanted {
             (
+                Fault::Process,
                 Level::Warning,
-                format!("v{}: {running} of {wanted} instances run", release.version),
+                format!("v{version}: {running} of {wanted} instances run"),
             )
         } else {
             (
+                Fault::Process,
                 Level::Ok,
-                format!("v{}: {running} instance(s) running", release.version),
+                format!("v{version}: {running} instance(s) running"),
             )
         };
-        Ok(Some(check(subject, Some(app.id), level, message)))
+        let mut checks = vec![check(fault, subject, Some(app.id), level, message)];
+        checks.extend(
+            config
+                .and_then(|c| c.limits.memory_mib)
+                .and_then(|limit| self.check_limit(app, limit)),
+        );
+        Ok(checks)
     }
 
-    fn check_certificate(
+    /// The memory of the instances of `app` against the `limit` of each, in
+    /// MiB: past it, they are killed.
+    fn check_limit(&self, app: &hostrix_database::models::App, limit: u32) -> Option<Check> {
+        let points: Vec<_> = self
+            .metrics
+            .as_ref()?
+            .app(app.id, faults::MEMORY_OVER * 2)
+            .points
+            .iter()
+            .filter(|p| p.instances > 0)
+            .map(|p| {
+                let allowed = (u64::from(limit) << 20) * p.instances as u64;
+                (p.at, percent(p.memory_bytes, allowed))
+            })
+            .collect();
+        let used = faults::lasting(&points, faults::MEMORY_OVER)?;
+        (used >= 90.0).then(|| {
+            check(
+                Fault::Memory,
+                format!("memory {}", app.name),
+                Some(app.id),
+                Level::Warning,
+                format!("each instance uses {used:.0} % of its {limit} MiB: past it, it is killed"),
+            )
+        })
+    }
+
+    /// The answers of `app`, as the proxy counted them at the last looks.
+    fn check_traffic(&self, app: &hostrix_database::models::App) -> Option<Check> {
+        let seen = self
+            .traffic
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&app.id)?
+            .recent();
+        let level = faults::traffic_level(&seen)?;
+        Some(check(
+            Fault::Http,
+            format!("requests {}", app.name),
+            Some(app.id),
+            level,
+            format!(
+                "{:.1} % of its last {} requests failed",
+                seen.error_percent(),
+                seen.requests
+            ),
+        ))
+    }
+
+    /// Notes what the proxy counted of each application, for
+    /// [`Monitor::check_traffic`].
+    async fn look_at_traffic(&self) -> HostrixResult<()> {
+        let Some(proxied) = &self.proxy else {
+            return Ok(());
+        };
+        let now = self.clock.now();
+        let mut looked = Vec::new();
+        for app in self.stores.apps().list().await? {
+            let upstreams: Vec<String> = self
+                .instances
+                .of_app(app.id)
+                .into_iter()
+                .filter(|i| is_alive(i.status.state))
+                .map(|i| format!("127.0.0.1:{}", i.port))
+                .collect();
+            let Some(counted) = proxied.proxy.upstream_stats(&upstreams).await? else {
+                return Ok(());
+            };
+            let counted: BTreeMap<_, _> = upstreams.into_iter().zip(counted).collect();
+            looked.push((app.id, counted));
+        }
+        let mut traffic = self.traffic.lock().unwrap_or_else(PoisonError::into_inner);
+        traffic.retain(|app, _| looked.iter().any(|(id, _)| id == app));
+        for (app, counted) in looked {
+            traffic.entry(app).or_default().note(now, counted);
+        }
+        Ok(())
+    }
+
+    async fn check_proxy(&self) -> HostrixResult<Option<Check>> {
+        let Some(proxied) = &self.proxy else {
+            return Ok(None);
+        };
+        let mut wrong = self.proxy_wrong(proxied).await?;
+        if !wrong.is_empty() {
+            tokio::time::sleep(LOOK_AGAIN).await;
+            wrong = self.proxy_wrong(proxied).await?;
+        }
+        let (level, message) = if wrong.is_empty() {
+            (Level::Ok, "answers, every domain routed".to_owned())
+        } else {
+            (Level::Critical, wrong.join("; "))
+        };
+        Ok(Some(check(
+            Fault::Proxy,
+            "proxy".into(),
+            None,
+            level,
+            message,
+        )))
+    }
+
+    /// What is wrong with the proxy, now.
+    async fn proxy_wrong(&self, proxied: &Proxied) -> HostrixResult<Vec<String>> {
+        let mut wrong = Vec::new();
+        if let Err(why) = faults::speaks_http(proxied.http).await {
+            wrong.push(format!("port {} {why}", proxied.http));
+        }
+        if let Some(https) = proxied.https
+            && !faults::accepts(https).await
+        {
+            wrong.push(format!("port {https} accepts no connection"));
+        }
+        let routes = proxied.proxy.routes().await?;
+        for app in self.stores.apps().list().await? {
+            let production = self.stores.environments().production(app.id).await?;
+            let instances = self.instances.of_app(app.id);
+            // Nothing runs: said for the application itself.
+            if !instances.iter().any(|i| {
+                i.status.state == InstanceState::Running
+                    && Some(i.release) == production.current_release
+            }) {
+                continue;
+            }
+            let alive: Vec<String> = instances
+                .iter()
+                .filter(|i| is_alive(i.status.state))
+                .map(|i| format!("127.0.0.1:{}", i.port))
+                .collect();
+            for domain in self.stores.domains().of_app(app.id).await? {
+                if domain.environment != production.id {
+                    continue;
+                }
+                match routes.iter().find(|r| r.domain == domain.hostname) {
+                    None => wrong.push(format!("{} is not routed", domain.hostname)),
+                    Some(r) if !r.upstreams.iter().any(|u| alive.contains(u)) => wrong.push(
+                        format!("{} is routed to instances that are gone", domain.hostname),
+                    ),
+                    Some(_) => {}
+                }
+            }
+        }
+        Ok(wrong)
+    }
+
+    async fn check_nodes(&self) -> HostrixResult<Vec<Check>> {
+        let mut checks = Vec::new();
+        for node in self.stores.nodes().list().await? {
+            let held = self.stores.nodes().settings(&node.name).await?;
+            let (level, message) = match node.state.as_str() {
+                "lost" => (
+                    Level::Critical,
+                    format!(
+                        "not heard from since {}, with {} instance(s)",
+                        node.last_seen_at.map_or("ever".into(), |at| at
+                            .format("%Y-%m-%d %H:%M UTC")
+                            .to_string()),
+                        node.instances
+                    ),
+                ),
+                "online" if held.held => {
+                    let reason = held.reason.unwrap_or_default();
+                    // Drained by a person: as they want it.
+                    if reason == "drained" {
+                        (Level::Ok, "online, drained".to_owned())
+                    } else {
+                        (
+                            Level::Warning,
+                            format!("online, takes no instance until reintegrated: {reason}"),
+                        )
+                    }
+                }
+                "online" => (Level::Ok, format!("online, {} instance(s)", node.instances)),
+                // Never seen yet, or revoked: nothing is expected of it.
+                _ => continue,
+            };
+            checks.push(check(
+                Fault::Node,
+                format!("node {}", node.name),
+                None,
+                level,
+                message,
+            ));
+        }
+        Ok(checks)
+    }
+
+    fn check_damages(&self) -> Option<Check> {
+        let damages = self.damages.lock().unwrap_or_else(PoisonError::into_inner);
+        let (at, damages) = damages.as_ref()?;
+        let (level, message) = if damages.is_empty() {
+            (
+                Level::Ok,
+                format!("sound, read on {}", at.format("%Y-%m-%d %H:%M UTC")),
+            )
+        } else {
+            (Level::Critical, format!("damaged: {}", damages.join("; ")))
+        };
+        Some(check(
+            Fault::Corruption,
+            "integrity".into(),
+            None,
+            level,
+            message,
+        ))
+    }
+
+    /// Reads what is kept again, now.
+    pub async fn read_again(&self) {
+        if let Some(integrity) = &self.integrity {
+            let found = integrity.damages().await;
+            *self.damages.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((self.clock.now(), found));
+        }
+    }
+
+    async fn check_certificate(
         &self,
         domain: &hostrix_database::models::Domain,
         now: DateTime<Utc>,
     ) -> Option<Check> {
         let subject = format!("certificate {}", domain.hostname);
-        let found =
-            |level, message: String| Some(check(subject.clone(), Some(domain.app), level, message));
+        let found = |level, message: String| {
+            Some(check(
+                Fault::Certificate,
+                subject.clone(),
+                Some(domain.app),
+                level,
+                message,
+            ))
+        };
+        if domain.tls == TlsStatus::Active
+            && let Some(proxied) = &self.proxy
+            && !proxied.proxy.serves_https(&domain.hostname).await
+        {
+            return found(
+                Level::Warning,
+                "issued, but not on this server: the domain is served over HTTP".into(),
+            );
+        }
         match (domain.tls, domain.tls_expires_at) {
             (TlsStatus::Failed, _) => found(Level::Warning, "could not be issued".into()),
             (TlsStatus::Active, Some(until)) => {
@@ -273,6 +628,7 @@ impl Monitor {
         let subject = "backups".to_owned();
         let Some(backups) = &self.backups else {
             return check(
+                Fault::Backup,
                 subject,
                 None,
                 Level::Warning,
@@ -283,6 +639,7 @@ impl Monitor {
         let late = chrono::Duration::from_std(backups.every() * 2).unwrap_or_default();
         if let Some(Err(why)) = &state.last_drill {
             return check(
+                Fault::Backup,
                 subject,
                 None,
                 Level::Critical,
@@ -291,6 +648,7 @@ impl Monitor {
         }
         if let Some(error) = &state.last_error {
             return check(
+                Fault::Backup,
                 subject,
                 None,
                 Level::Critical,
@@ -299,6 +657,7 @@ impl Monitor {
         }
         match state.last_success_at {
             Some(at) if now - at > late => check(
+                Fault::Backup,
                 subject,
                 None,
                 Level::Critical,
@@ -308,6 +667,7 @@ impl Monitor {
                 ),
             ),
             Some(at) => check(
+                Fault::Backup,
                 subject,
                 None,
                 Level::Ok,
@@ -322,10 +682,15 @@ impl Monitor {
                 ),
             ),
             // None yet since this start: late only once its time is past.
-            None if now - self.started > late => {
-                check(subject, None, Level::Critical, "no backup was made".into())
-            }
+            None if now - self.started > late => check(
+                Fault::Backup,
+                subject,
+                None,
+                Level::Critical,
+                "no backup was made".into(),
+            ),
             None => check(
+                Fault::Backup,
                 subject,
                 None,
                 Level::Ok,
@@ -334,44 +699,83 @@ impl Monitor {
         }
     }
 
-    fn check_disk(&self) -> Option<Check> {
-        let host = self
-            .metrics
-            .as_ref()?
-            .host(Duration::from_secs(60))
-            .latest?;
-        if host.disk_total == 0 {
-            return None;
-        }
-        #[allow(clippy::cast_precision_loss)]
-        let used = host.disk_used as f64 / host.disk_total as f64 * 100.0;
-        let level = if used >= 95.0 {
-            Level::Critical
-        } else if used >= 90.0 {
-            Level::Warning
-        } else {
-            Level::Ok
+    /// The disk, the memory and the processors of the server.
+    fn check_host(&self) -> Vec<Check> {
+        let Some(metrics) = &self.metrics else {
+            return Vec::new();
         };
-        Some(check(
-            "disk".into(),
-            None,
-            level,
-            format!(
-                "{used:.0} % used ({} of {} GiB)",
-                host.disk_used >> 30,
-                host.disk_total >> 30
-            ),
-        ))
+        let history = metrics.host(faults::CPU_OVER * 3 / 2);
+        let mut checks = Vec::new();
+        if let Some(host) = history.latest.filter(|h| h.disk_total > 0) {
+            let used = percent(host.disk_used, host.disk_total);
+            let level = if used >= 95.0 {
+                Level::Critical
+            } else if used >= 90.0 {
+                Level::Warning
+            } else {
+                Level::Ok
+            };
+            checks.push(check(
+                Fault::Disk,
+                "disk".into(),
+                None,
+                level,
+                format!(
+                    "{used:.0} % used ({} of {} GiB)",
+                    host.disk_used >> 30,
+                    host.disk_total >> 30
+                ),
+            ));
+        }
+        let memory: Vec<_> = history
+            .points
+            .iter()
+            .filter(|p| p.memory_total > 0)
+            .map(|p| (p.at, percent(p.memory_used, p.memory_total)))
+            .collect();
+        if let Some(used) = faults::lasting(&memory, faults::MEMORY_OVER) {
+            checks.push(check(
+                Fault::Memory,
+                "memory".into(),
+                None,
+                faults::memory_level(used),
+                format!("{used:.0} % used over the last 3 minutes"),
+            ));
+        }
+        let cpu: Vec<_> = history
+            .points
+            .iter()
+            .map(|p| (p.at, p.cpu_percent))
+            .collect();
+        if let Some(used) = faults::lasting(&cpu, faults::CPU_OVER) {
+            // Busy is not broken: never critical.
+            let level = if used >= 95.0 {
+                Level::Warning
+            } else {
+                Level::Ok
+            };
+            checks.push(check(
+                Fault::Cpu,
+                "processors".into(),
+                None,
+                level,
+                format!("{used:.0} % used at least over the last 10 minutes"),
+            ));
+        }
+        checks
     }
 
     /// Checks, then alerts on what got worse, and says what is fine again.
     pub async fn watch(&self) -> HostrixResult<Report> {
+        if let Err(error) = self.look_at_traffic().await {
+            tracing::warn!(%error, "the requests were not looked at");
+        }
         let report = self.check().await?;
         let mut levels = self.levels.lock().unwrap_or_else(PoisonError::into_inner);
         for c in &report.checks {
             let before = levels
-                .insert(c.subject.clone(), c.level)
-                .unwrap_or(Level::Ok);
+                .insert(c.subject.clone(), (c.level, c.since))
+                .map_or(Level::Ok, |(level, _)| level);
             let severity = match c.level {
                 Level::Critical if before < Level::Critical => Some(Severity::Critical),
                 Level::Warning if before < Level::Warning => Some(Severity::Warning),
@@ -394,13 +798,15 @@ impl Monitor {
         Ok(report)
     }
 
-    /// Watches every `every` until `stop` turns true.
+    /// Watches every `every` until `stop` turns true. The first time once
+    /// `every` has passed: at start, what ran before is still coming back.
     pub async fn run(
         self: Arc<Self>,
         every: Duration,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
-        let mut tick = tokio::time::interval(every);
+        let reading = tokio::spawn(Arc::clone(&self).keep_reading(every, stop.clone()));
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let stopping = tokio::select! {
@@ -413,6 +819,26 @@ impl Monitor {
             if let Err(error) = self.watch().await {
                 tracing::warn!(%error, "the server was not checked");
             }
+        }
+        let _ = reading.await;
+    }
+
+    /// Reads what is kept again every day, apart: it takes a while.
+    async fn keep_reading(
+        self: Arc<Self>,
+        first: Duration,
+        mut stop: tokio::sync::watch::Receiver<bool>,
+    ) {
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + first, READ_AGAIN);
+        loop {
+            let stopping = tokio::select! {
+                _ = tick.tick() => false,
+                _ = stop.wait_for(|s| *s) => true,
+            };
+            if stopping {
+                break;
+            }
+            self.read_again().await;
         }
     }
 }
