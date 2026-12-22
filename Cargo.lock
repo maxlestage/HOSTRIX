@@ -4202,6 +4202,7 @@ dependencies = [
  "hostrix-traces",
  "hostrix-webhooks",
  "listenfd",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

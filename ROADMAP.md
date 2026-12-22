@@ -269,7 +269,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 29.3 Resource Intelligence : surallocation détectée, configuration proposée, économie estimée, appliquée seulement après validation
 - [x] 29.4 Traçage distribué : identifiants de trace transmis par le proxy, corrélés aux journaux, export OpenTelemetry
 - [x] 29.5 Alertes sur une durée (processeur à 90 % pendant 5 minutes…), nœud indisponible ; rapports exportables
-- [ ] 29.6 `hostrix doctor` : configuration, permissions, ports, systemd, Docker, stockage, base, certificats, sauvegardes, agents, versions ; rapport sans secret
+- [x] 29.6 `hostrix doctor` : configuration, permissions, ports, systemd, Docker, stockage, base, certificats, sauvegardes, agents, versions ; rapport sans secret
 
 ### Phase 30 · Mobile, CLI et SDK
 - [ ] 30.1 `hostrix-sdk` : client Rust de l'API (authentification, applications, déploiements, journaux, monitoring, domaines, sauvegardes, nœuds)

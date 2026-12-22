@@ -624,3 +624,101 @@ fn a_damaged_database_comes_back_from_its_snapshot_once_allowed() {
     assert_eq!(contents(&database), before, "untouched");
     assert_eq!(moved_aside(dir.path()), 1);
 }
+
+#[test]
+fn the_doctor_examines_the_server_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hostrix.toml");
+    let data = dir.path().join("data");
+    // Ports nobody listens on, so that what it says does not depend on
+    // what else runs here.
+    let free = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    std::fs::write(
+        &file,
+        format!(
+            "[paths]\ndata_dir = {:?}\n[api]\nlisten = \"127.0.0.1:{}\"\n[proxy]\nhttp_port = {}\nhttps_port = {}\n\
+             [backups]\npassphrase = \"nobody should read this\"\ndir = {:?}\n",
+            data.display().to_string(),
+            free(),
+            free(),
+            free(),
+            dir.path().join("backups").display().to_string(),
+        ),
+    )
+    .unwrap();
+    let out = hostrixd()
+        .args(["--doctor", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let report: serde_json::Value = serde_json::from_str(&said)
+        .unwrap_or_else(|e| panic!("{e}: {said}{}", String::from_utf8_lossy(&out.stderr)));
+    let findings = report["findings"].as_array().unwrap();
+    let of = |area: &str, what: &str| {
+        findings
+            .iter()
+            .rfind(|f| f["area"] == area && f["what"] == what)
+            .unwrap_or_else(|| panic!("nothing about {area} / {what}: {said}"))
+    };
+    for area in [
+        "configuration",
+        "permissions",
+        "ports",
+        "docker",
+        "storage",
+        "database",
+        "backups",
+        "agents",
+        "versions",
+    ] {
+        assert!(findings.iter().any(|f| f["area"] == area), "{area}: {said}");
+    }
+    assert_eq!(of("database", "file")["verdict"], "ok", "none yet");
+    assert_eq!(
+        of("permissions", "data")["verdict"],
+        "warning",
+        "not made yet"
+    );
+    // The folder of the backups is not there: a problem, and the exit code says so.
+    assert_eq!(of("backups", "folder")["verdict"], "problem");
+    assert!(of("backups", "folder")["advice"].is_string());
+    assert_eq!(report["verdict"], "problem");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        of("versions", "hostrixd")["message"],
+        env!("CARGO_PKG_VERSION")
+    );
+    // No secret, and nothing was made: no data, no key, no database.
+    assert!(!said.contains("nobody should read this"), "{said}");
+    assert!(!data.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    // To read: the same, in words.
+    let out = hostrixd()
+        .args(["--doctor", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.starts_with("HOSTRIX doctor · hostrixd "), "{said}");
+    assert!(said.contains("\nbackups\n  problem  folder: "), "{said}");
+    assert!(said.contains(" problem(s), "), "{said}");
+    assert_eq!(out.status.code(), Some(1));
+
+    // A configuration that is wrong is said first, as everywhere.
+    std::fs::write(&file, "[builds]\nmax_parallel = 0\n").unwrap();
+    let out = hostrixd()
+        .args(["--doctor", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("max_parallel"));
+    // --json goes with --doctor only.
+    let out = hostrixd().arg("--json").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

@@ -495,9 +495,40 @@ pour mettre à jour depuis un dossier à vous, `[updates] url = "file:///srv/hos
 
 ## Dépannage
 
+Commencez par le docteur. Il examine le serveur et dit ce qui ne va pas, avec
+ce qu'il faut faire :
+
+```sh
+hostrixd --doctor            # ajoutez --json pour un programme ; sort avec 1 s'il y a un problème
+```
+
+| Il regarde | Et dit |
+| --- | --- |
+| `configuration` | Le fichier est valide ; il contient des secrets et tout le monde peut le lire ; pas d'adresse publique ; pas de canal d'alerte ; la clé de la GitHub App |
+| `permissions` | À qui appartient le dossier des données, qui peut y écrire ; si d'autres utilisateurs atteignent les clés |
+| `systemd` | Sa version ; si `hostrixd` et `hostrix-agent` tournent et démarrent avec le serveur |
+| `ports` | L'API, HTTP, HTTPS et le cluster : ils répondent quand hostrixd tourne, sont libres quand il est arrêté, ou pris par un autre programme |
+| `docker` | Si le moteur répond sur son socket, et si une application en a besoin |
+| `storage` | Le disque des données (avertissement à partir de 90 % utilisés, problème à partir de 95 %) ; si on peut y écrire |
+| `database` | Elle s'ouvre avec sa clé et ses pages sont saines |
+| `certificates` | Ceux qui finissent dans les 21 jours, sont finis, ont échoué ou manquent |
+| `backups` | Une destination est configurée ; l'âge de la dernière dans le dossier ; si les clés sont gardées à côté |
+| `agents` | `hostrix-agent` répond ; chaque nœud du cluster et quand il a donné des nouvelles |
+| `versions` | hostrixd, le noyau, nftables, git |
+
+Il fonctionne hostrixd arrêté, c'est-à-dire quand on en a le plus besoin, et
+il ne change rien : aucun dossier, aucune clé, aucune base n'est créé. Tant
+que hostrixd tourne, sa base lui est laissée (elle n'est pas ouverte une
+seconde fois) : les certificats et les nœuds se lisent alors dans
+`GET /v1/status`. Le rapport ne contient **aucun secret** : il dit où sont
+les choses et comment elles vont, jamais ce qu'elles contiennent, et chaque
+clé, mot de passe, phrase secrète et adresse de canal de la configuration en
+est rayé (`***`), même quand une erreur en répète un. On peut le coller dans
+une demande d'aide.
+
 | Symptôme | Où regarder |
 | --- | --- |
-| hostrixd ne démarre pas | `journalctl -u hostrixd -e` ; `hostrixd --check-config` |
+| hostrixd ne démarre pas | `hostrixd --doctor` ; `journalctl -u hostrixd -e` ; `hostrixd --check-config` |
 | « the database is damaged » | `hostrixd --restore-snapshot`, comme il le dit ; voir [Données endommagées](#données-endommagées) |
 | « AUDIT LOG BROKEN » au démarrage | Des entrées ont été modifiées ou supprimées : restaurez une sauvegarde, cherchez qui avait accès |
 | Un déploiement échoue | Ses étapes et journaux dans le tableau de bord ; la construction dans `hostrix.toml` |

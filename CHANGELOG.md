@@ -12,6 +12,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- `hostrixd --doctor` examines the server and says what is wrong with what
+  to do about it: configuration, permissions, ports, systemd, Docker, disk,
+  database, certificates, backups, the agent and the nodes, versions. It
+  works with hostrixd stopped, changes nothing, holds no secret (`--json`
+  for a program; exits 1 on a problem).
 - Alerts of your own over a duration (`[[alerts.thresholds]]`): a measure of
   the server (`cpu_percent`, `memory_percent`, `disk_percent`) or of an
   application (`cpu_percent`, `memory_mib`, `error_percent`, `p95_ms`) that

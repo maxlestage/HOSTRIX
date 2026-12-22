@@ -467,9 +467,39 @@ to update from a folder of your own, `[updates] url = "file:///srv/hostrix-relea
 
 ## Troubleshooting
 
+Start with the doctor. It examines the server and says what is wrong, with
+what to do about it:
+
+```sh
+hostrixd --doctor            # add --json for a program; exits 1 when there is a problem
+```
+
+| It looks at | And says |
+| --- | --- |
+| `configuration` | The file is valid; it holds secrets and everyone may read it; no public address; no alert channel; the key of the GitHub App |
+| `permissions` | Who the data folder belongs to, who may write in it; whether other users reach the keys |
+| `systemd` | Its version; whether `hostrixd` and `hostrix-agent` run and start with the server |
+| `ports` | The API, HTTP, HTTPS and the cluster: answering while hostrixd runs, free while it is stopped, or taken by another program |
+| `docker` | Whether the engine answers on its socket, and whether an application needs it |
+| `storage` | The disk of the data (a warning from 90 % used, a problem from 95 %); whether it can be written |
+| `database` | It opens with its key and its pages are sound |
+| `certificates` | Those that end within 21 days, ended, failed, or are missing |
+| `backups` | A destination is configured; the age of the last one in the folder; whether the keys are kept beside them |
+| `agents` | `hostrix-agent` answers; each node of the cluster and when it was last heard from |
+| `versions` | hostrixd, the kernel, nftables, git |
+
+It works with hostrixd stopped, which is when it is needed most, and it
+changes nothing: no folder, key or database is made. While hostrixd runs, its
+database is left to it (not opened a second time), so the certificates and
+the nodes are then read in `GET /v1/status` instead. The report holds **no
+secret**: it says where things are and how they are, never what they
+contain, and every key, password, passphrase and channel address of the
+configuration is struck out of it (`***`) even when an error repeats one. It
+can be pasted in a request for help.
+
 | Symptom | Look at |
 | --- | --- |
-| hostrixd does not start | `journalctl -u hostrixd -e`; `hostrixd --check-config` |
+| hostrixd does not start | `hostrixd --doctor`; `journalctl -u hostrixd -e`; `hostrixd --check-config` |
 | "the database is damaged" | `hostrixd --restore-snapshot`, as it says; see [Damaged data](#damaged-data) |
 | "AUDIT LOG BROKEN" at startup | Entries were changed or removed: restore a backup, find out who had access |
 | A deployment fails | Its steps and logs in the dashboard; the build in `hostrix.toml` |
