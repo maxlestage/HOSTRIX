@@ -17,6 +17,7 @@ pare-feu et les mises à jour.
 | [Applications](apps.md) | Déployer, le `hostrix.toml` d'un dépôt, domaines, secrets, journaux |
 | [Exploitation](operations.md) | Sauvegardes, surveillance, alertes, sécurité, pare-feu, mises à jour, dépannage |
 | [API](api.md) | Authentification, chaque route, événements en direct |
+| [Ligne de commande](cli.md) | `hostrix` : connexion, plusieurs serveurs, chaque commande, scripts |
 
 ## En cinq minutes
 

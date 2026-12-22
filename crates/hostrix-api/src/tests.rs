@@ -1231,6 +1231,305 @@ mod live {
             other => panic!("expected a close, got {other:?}"),
         }
     }
+
+    /// A real server that keeps logs and measures, with an application
+    /// `shop`: its address, the owner's token, a guest's.
+    struct Watched {
+        _dir: tempfile::TempDir,
+        addr: SocketAddr,
+        owner: String,
+        guest: String,
+        app: AppId,
+        logs: hostrix_logs::LogStore,
+        metrics: Arc<hostrix_metrics::Metrics>,
+    }
+
+    async fn watched(recheck: Duration) -> Watched {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let clock = ManualClock::default();
+        let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+        let mut state = ApiState::new(stores.clone());
+        state.public_url = Some("https://hostrix.example.com".into());
+        state.rate_limit = (10_000, 10_000);
+        state.recheck_every = recheck;
+        state
+            .auth
+            .bootstrap_owner("max@example.com", "Max", PASSWORD)
+            .await
+            .unwrap();
+        let session = state
+            .auth
+            .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+            .await
+            .unwrap();
+        let (_, guest) = signed_as(&state, "guest@example.com", Role::Guest).await;
+        let logs = hostrix_logs::LogStore::new(dir.path().join("logs"));
+        state.logs = Some(logs.clone());
+        let instances = hostrix_runtime::Instances::new(
+            hostrix_runtime::MemoryRuntime::new(),
+            hostrix_events::EventBus::new(16, 16),
+            Arc::new(clock),
+        );
+        let metrics = Arc::new(hostrix_metrics::Metrics::new(
+            Box::new(Quiet),
+            instances,
+            None,
+            None,
+            dir.path(),
+        ));
+        state.metrics = Some(Arc::clone(&metrics));
+        let server = bind(app(state), "127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let addr = server.local_addr();
+        tokio::spawn(server.with_graceful_shutdown(std::future::pending::<()>()));
+        let owner = format!("Bearer {}", session.token.expose());
+        let (status, made) = http(addr, "POST", "/v1/apps", &owner, r#"{"name":"shop"}"#).await;
+        assert_eq!(status, 201);
+        Watched {
+            _dir: dir,
+            addr,
+            owner,
+            guest,
+            app: made["id"].as_str().unwrap().parse().unwrap(),
+            logs,
+            metrics,
+        }
+    }
+
+    /// Nothing more comes on `socket` for a moment.
+    async fn silent(socket: &mut Socket) {
+        let more = tokio::time::timeout(Duration::from_millis(300), socket.next()).await;
+        assert!(more.is_err(), "something more came: {more:?}");
+    }
+
+    async fn closed_with(socket: &mut Socket, code: u16) {
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+                .await
+                .expect("a close in time");
+            match message {
+                Some(Ok(WsMessage::Close(Some(frame)))) => {
+                    assert_eq!(u16::from(frame.code), code);
+                    return;
+                }
+                Some(Ok(WsMessage::Close(None))) | None => panic!("closed without a code"),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => panic!("{e}"),
+            }
+        }
+    }
+
+    fn lines(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|t| (*t).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn the_logs_of_an_application_come_as_it_writes_them() {
+        let w = watched(Duration::from_secs(60)).await;
+        let signed = [("authorization", w.owner.as_str())];
+        let url = format!("ws://{}/v1/apps/shop/logs/live", w.addr);
+        w.logs
+            .append(w.app, None, &lines(&["starting", "listening on 8080"]))
+            .unwrap();
+
+        // Only what is written from now on, unless the last lines are asked for.
+        let mut live = open(url.clone(), &signed).await.unwrap();
+        let mut tailing = open(format!("{url}?tail=1"), &signed).await.unwrap();
+        let last = next_json(&mut tailing).await;
+        assert_eq!(last["line"], "listening on 8080");
+        assert_eq!(last["seq"], 2);
+        silent(&mut live).await;
+        w.logs
+            .append(w.app, None, &lines(&["GET / 200", "GET /cart 500"]))
+            .unwrap();
+        for socket in [&mut live, &mut tailing] {
+            let line = next_json(socket).await;
+            assert_eq!(
+                (&line["seq"], &line["line"]),
+                (&serde_json::json!(3), &serde_json::json!("GET / 200"))
+            );
+            assert!(
+                line["at"].is_string() && line["instance"].is_null(),
+                "{line}"
+            );
+            assert_eq!(next_json(socket).await["line"], "GET /cart 500");
+            silent(socket).await;
+        }
+
+        // Going on from a line already read: nothing lost, nothing twice.
+        let mut resumed = open(format!("{url}?after=1"), &signed).await.unwrap();
+        for seq in 2..=4 {
+            assert_eq!(next_json(&mut resumed).await["seq"], seq);
+        }
+        silent(&mut resumed).await;
+
+        // Only the lines containing a text, case ignored; the last of them first.
+        let mut errors = open(format!("{url}?q=CART&tail=10"), &signed)
+            .await
+            .unwrap();
+        assert_eq!(next_json(&mut errors).await["seq"], 4);
+        w.logs
+            .append(w.app, None, &lines(&["GET / 200", "POST /cart 201"]))
+            .unwrap();
+        assert_eq!(next_json(&mut errors).await["line"], "POST /cart 201");
+        silent(&mut errors).await;
+        // By its id too.
+        assert!(
+            open(
+                format!("ws://{}/v1/apps/{}/logs/live", w.addr, w.app),
+                &signed
+            )
+            .await
+            .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_measures_come_as_they_are_taken() {
+        let w = watched(Duration::from_secs(60)).await;
+        let signed = [("authorization", w.owner.as_str())];
+        let url = format!("ws://{}/v1/metrics/live", w.addr);
+        // Nothing measured yet: nothing said.
+        let mut early = open(url.clone(), &signed).await.unwrap();
+        silent(&mut early).await;
+        w.metrics.sample().await;
+        let first = next_json(&mut early).await;
+        assert_eq!(first["type"], "host");
+        assert!(first["sample"]["at"].is_string(), "{first}");
+        assert!(first["sample"]["cpu_percent"].is_number(), "{first}");
+        // The same one is not sent twice (it is looked for every second).
+        let more = tokio::time::timeout(Duration::from_millis(1300), early.next()).await;
+        assert!(more.is_err(), "{more:?}");
+
+        // Opened later: the last one at once, then each new one.
+        let mut late = open(url, &signed).await.unwrap();
+        assert_eq!(next_json(&mut late).await["sample"], first["sample"]);
+        w.metrics.sample().await;
+        for socket in [&mut early, &mut late] {
+            let second = next_json(socket).await;
+            assert_eq!(second["type"], "host");
+            assert_ne!(second["sample"]["at"], first["sample"]["at"]);
+        }
+
+        // An application: nothing runs, so nothing is measured, and it stays open.
+        let mut shop = open(
+            format!("ws://{}/v1/apps/shop/metrics/live", w.addr),
+            &signed,
+        )
+        .await
+        .unwrap();
+        silent(&mut shop).await;
+    }
+
+    #[tokio::test]
+    async fn the_live_routes_check_who_opens_them() {
+        let w = watched(Duration::from_secs(60)).await;
+        let addr = w.addr;
+        let routes = [
+            "/v1/apps/shop/logs/live",
+            "/v1/metrics/live",
+            "/v1/apps/shop/metrics/live",
+        ];
+        for route in routes {
+            let url = format!("ws://{addr}{route}");
+            assert_eq!(open(url.clone(), &[]).await.err(), Some(401), "{route}");
+            // A guest sees neither the logs nor the measures.
+            assert_eq!(
+                open(url.clone(), &[("authorization", &w.guest)])
+                    .await
+                    .err(),
+                Some(403),
+                "{route}"
+            );
+            // A page of another site is refused.
+            let evil = [
+                ("authorization", w.owner.as_str()),
+                ("origin", "https://evil.example"),
+            ];
+            assert_eq!(open(url.clone(), &evil).await.err(), Some(403), "{route}");
+            // A browser uses a ticket, once.
+            let (status, ticket) = http(addr, "POST", "/v1/events/ticket", &w.owner, "").await;
+            assert_eq!(status, 201);
+            let with_ticket = format!("{url}?ticket={}", ticket["ticket"].as_str().unwrap());
+            let origin = [("origin", "https://hostrix.example.com")];
+            let first = open(with_ticket.clone(), &origin).await;
+            assert!(first.is_ok(), "{route}: {:?}", first.err());
+            assert_eq!(open(with_ticket, &origin).await.err(), Some(401), "{route}");
+            // A plain request is told to upgrade.
+            let (status, _) = http(addr, "GET", route, &w.owner, "").await;
+            assert_eq!(status, 426, "{route}");
+        }
+        // An application that does not exist; one a guest may not know of.
+        for route in [
+            "/v1/apps/nothing/logs/live",
+            "/v1/apps/nothing/metrics/live",
+        ] {
+            let url = format!("ws://{addr}{route}");
+            assert_eq!(
+                open(url.clone(), &[("authorization", &w.owner)])
+                    .await
+                    .err(),
+                Some(404),
+                "{route}"
+            );
+            assert_eq!(
+                open(url, &[("authorization", &w.guest)]).await.err(),
+                Some(403),
+                "{route}"
+            );
+        }
+        // What is asked for is checked before the socket opens.
+        let signed = [("authorization", w.owner.as_str())];
+        for query in ["tail=1001", "tail=many", "after=-1", "instance=odd"] {
+            assert_eq!(
+                open(
+                    format!("ws://{addr}/v1/apps/shop/logs/live?{query}"),
+                    &signed
+                )
+                .await
+                .err(),
+                Some(400),
+                "{query}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_live_socket_closes_when_its_access_ends() {
+        let w = watched(Duration::from_millis(200)).await;
+        let signed = [("authorization", w.owner.as_str())];
+        let open_all = || async {
+            let mut sockets = Vec::new();
+            for route in [
+                "/v1/apps/shop/logs/live",
+                "/v1/apps/shop/metrics/live",
+                "/v1/metrics/live",
+            ] {
+                sockets.push(
+                    open(format!("ws://{}{route}", w.addr), &signed)
+                        .await
+                        .unwrap(),
+                );
+            }
+            sockets
+        };
+        // The application is deleted: its sockets close, the server's stays.
+        let mut sockets = open_all().await;
+        let (status, _) = http(w.addr, "DELETE", "/v1/apps/shop?confirm=shop", &w.owner, "").await;
+        assert_eq!(status, 204);
+        closed_with(&mut sockets[0], 4401).await;
+        closed_with(&mut sockets[1], 4401).await;
+        silent(&mut sockets[2]).await;
+        // The session ends: the last one closes too.
+        let (status, _) = http(w.addr, "POST", "/v1/auth/sign-out", &w.owner, "").await;
+        assert_eq!(status, 204);
+        closed_with(&mut sockets[2], 4401).await;
+    }
 }
 
 mod documented {

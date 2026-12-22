@@ -1,0 +1,594 @@
+//! `hostrix` as a program, against a real API listening on this machine.
+
+#![allow(clippy::unwrap_used)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
+
+use hostrix_api::ApiState;
+use hostrix_contracts::prelude::*;
+use hostrix_database::stores::Stores;
+use hostrix_database::{Database, DatabaseOptions, migrations};
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_hostrix");
+const PASSWORD: &str = "a long enough password, 1!";
+
+struct Served {
+    address: String,
+    stores: Stores,
+    logs: hostrix_logs::LogStore,
+    dir: tempfile::TempDir,
+}
+
+async fn served() -> Served {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    options.sync = false;
+    let db = Database::open(options).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
+    let stores = Stores::new(Arc::new(db), clock.clone());
+    let mut state = ApiState::new(stores.clone());
+    state.rate_limit = (10_000, 10_000);
+    state
+        .auth
+        .bootstrap_owner("owner@example.com", "Owner", PASSWORD)
+        .await
+        .unwrap();
+    let logs = hostrix_logs::LogStore::new(dir.path().join("logs"));
+    state.logs = Some(logs.clone());
+    let dns = hostrix_domains::MemoryResolver::new();
+    dns.set("shop.example.com", &["203.0.113.7"]);
+    state.domains = Some(
+        hostrix_domains::Domains::new(
+            stores.clone(),
+            dns,
+            vec!["203.0.113.7".parse().unwrap()],
+            None,
+        )
+        .unwrap(),
+    );
+    let bus = hostrix_events::EventBus::new(16, 16);
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        bus.clone(),
+        clock.clone(),
+    );
+    state.monitor = Some(Arc::new(hostrix_monitor::Monitor::new(
+        stores.clone(),
+        instances,
+        bus,
+        clock,
+    )));
+    let server = hostrix_api::bind(hostrix_api::app(state), "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let address = format!("http://{}", server.local_addr());
+    tokio::spawn(server.with_graceful_shutdown(std::future::pending::<()>()));
+    Served {
+        address,
+        stores,
+        logs,
+        dir,
+    }
+}
+
+/// `hostrix` with the servers kept in `file`, and nothing of this shell.
+fn hostrix(file: &Path) -> Command {
+    let mut command = Command::new(BIN);
+    for (key, _) in std::env::vars().filter(|(k, _)| k.starts_with("HOSTRIX_")) {
+        command.env_remove(key);
+    }
+    command.arg("--config").arg(file).stdin(Stdio::null());
+    command
+}
+
+/// What a command wrote, and how it ended.
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+async fn ran(mut command: Command, input: Option<&str>) -> Ran {
+    let input = input.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let output: Output = match input {
+            Some(input) => {
+                let mut child = command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .unwrap();
+                child.wait_with_output().unwrap()
+            }
+            None => command.output().unwrap(),
+        };
+        Ran {
+            code: output.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&output.stdout).into_owned(),
+            err: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_works_on_a_server_from_a_terminal() {
+    let served = served().await;
+    let file: PathBuf = served.dir.path().join("home/hostrix/config.toml");
+    let run = |args: &[&str]| {
+        let mut command = hostrix(&file);
+        command.args(args);
+        ran(command, None)
+    };
+    let mut said = String::new();
+    macro_rules! ok {
+        ($($arg:expr),+) => {{
+            let ran = run(&[$($arg),+]).await;
+            assert_eq!(ran.code, 0, "{:?}: {}{}", [$($arg),+], ran.out, ran.err);
+            said.push_str(&ran.out);
+            said.push_str(&ran.err);
+            ran
+        }};
+    }
+
+    // Before signing in.
+    let nobody = run(&["apps"]).await;
+    assert_eq!(nobody.code, 3);
+    assert!(
+        nobody.err.contains("not signed in to any server"),
+        "{}",
+        nobody.err
+    );
+    assert!(
+        nobody.out.is_empty(),
+        "the output holds only what was asked for"
+    );
+
+    // Signing in: the password is not on the command line.
+    let mut login = hostrix(&file);
+    login
+        .args([
+            "login",
+            &served.address,
+            "--name",
+            "lab",
+            "--email",
+            "owner@example.com",
+        ])
+        .env("HOSTRIX_PASSWORD", "not the password");
+    let wrong = ran(login, None).await;
+    assert_eq!(wrong.code, 3, "{}", wrong.err);
+    assert!(!file.exists(), "nothing is kept of a sign-in that failed");
+    let mut login = hostrix(&file);
+    login
+        .args([
+            "login",
+            &served.address,
+            "--name",
+            "lab",
+            "--email",
+            "owner@example.com",
+        ])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    let signed = ran(login, None).await;
+    assert_eq!(signed.code, 0, "{}", signed.err);
+    assert!(
+        signed
+            .err
+            .contains("as owner@example.com (owner); kept as `lab`"),
+        "{}",
+        signed.err
+    );
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let kept: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+    let token = kept["servers"]["lab"]["token"].as_str().unwrap().to_owned();
+    assert_eq!(kept["current"].as_str(), Some("lab"));
+    assert!(kept["servers"]["lab"]["token_id"].is_str());
+    said.push_str(&signed.out);
+    said.push_str(&signed.err);
+
+    assert_eq!(
+        ok!("whoami").out,
+        "Owner <owner@example.com>, owner (by token)\n"
+    );
+    // Applications.
+    assert!(ok!("apps").out.starts_with("No application yet"));
+    assert!(
+        ok!("create", "shop", "--branch", "main")
+            .out
+            .starts_with("shop is made (app_")
+    );
+    let listed = ok!("apps").out;
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines[0], "NAME  REPOSITORY  BRANCH  MODE  STACK");
+    assert_eq!(lines[1], "shop  -           main    -     -");
+    let json: Value = serde_json::from_str(&ok!("apps", "--json").out).unwrap();
+    assert_eq!(json[0]["name"], "shop");
+    assert!(json[0]["id"].as_str().unwrap().starts_with("app_"));
+    let twice = run(&["create", "shop"]).await;
+    assert_eq!(twice.code, 5, "a conflict: {}", twice.err);
+    assert!(twice.err.starts_with("hostrix: ") && twice.out.is_empty());
+    assert_eq!(run(&["app", "nothing"]).await.code, 4);
+    assert_eq!(
+        ok!(
+            "set",
+            "shop",
+            "--branch",
+            "release",
+            "--auto-deploy",
+            "false"
+        )
+        .out,
+        "shop is changed\n"
+    );
+    let shown = ok!("app", "shop").out;
+    assert!(shown.contains("  branch      release\n"), "{shown}");
+    assert!(
+        shown.contains("  production  nothing deployed\n"),
+        "{shown}"
+    );
+    assert_eq!(run(&["set", "shop"]).await.code, 2, "nothing to change");
+
+    // Deployments: nothing to build from here, and it is said.
+    assert_eq!(
+        ok!("deployments", "shop", "--limit", "5")
+            .out
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(ok!("releases", "shop").out.lines().count(), 1);
+    let undeployable = run(&["deploy", "shop", "--wait", "--timeout", "5"]).await;
+    assert_ne!(undeployable.code, 0);
+    assert!(!undeployable.err.is_empty());
+    assert_eq!(
+        run(&["rollback", "shop"]).await.code,
+        5,
+        "nothing to go back to"
+    );
+    assert_eq!(run(&["scale", "shop"]).await.code, 2);
+
+    // Logs, read and followed.
+    let app: AppId = json[0]["id"].as_str().unwrap().parse().unwrap();
+    served
+        .logs
+        .append(
+            app,
+            None,
+            &["listening on 8080".to_owned(), "GET / 200".to_owned()],
+        )
+        .unwrap();
+    let read = ok!("logs", "shop").out;
+    assert_eq!(read.lines().count(), 2);
+    assert!(
+        read.lines().next().unwrap().ends_with(" listening on 8080"),
+        "{read}"
+    );
+    let found: Value =
+        serde_json::from_str(&ok!("logs", "shop", "--grep", "get", "--json").out).unwrap();
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["line"], "GET / 200");
+    let mut following = hostrix(&file);
+    following
+        .args(["logs", "shop", "--follow"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = following.spawn().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let logs = served.logs.clone();
+    let seen = tokio::task::spawn_blocking(move || {
+        let mut seen = Vec::new();
+        for n in 0..3 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            seen.push(line);
+            // Once what was there is read, something new is written.
+            if n == 1 {
+                logs.append(app, None, &["a new line".to_owned()]).unwrap();
+            }
+        }
+        seen
+    })
+    .await
+    .unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(seen[2].ends_with(" a new line\n"), "{seen:?}");
+
+    // Domains.
+    assert!(ok!("domains", "shop").out.starts_with("No domain"));
+    assert_eq!(
+        ok!("domains", "shop", "add", "shop.example.com").out,
+        "shop.example.com leads to shop\n"
+    );
+    let pending = ok!(
+        "domains",
+        "shop",
+        "add",
+        "blog.example.com",
+        "--env",
+        "production"
+    )
+    .out;
+    assert!(
+        pending.starts_with("blog.example.com is added, not verified yet: "),
+        "{pending}"
+    );
+    let domains = ok!("domains", "shop").out;
+    assert!(
+        domains
+            .lines()
+            .any(|l| l.starts_with("shop.example.com  verified")),
+        "{domains}"
+    );
+    assert!(
+        ok!("domains", "shop", "verify", "blog.example.com")
+            .out
+            .contains("not verified yet")
+    );
+    ok!("domains", "shop", "remove", "blog.example.com");
+    assert_eq!(
+        run(&["domains", "shop", "remove", "blog.example.com"])
+            .await
+            .code,
+        4
+    );
+
+    // The server.
+    let status = ok!("status").out;
+    assert!(
+        status.starts_with("warning\nLEVEL"),
+        "no backup is configured: {status}"
+    );
+    assert!(status.lines().any(|l| l.contains("backups")), "{status}");
+    let status: Value = serde_json::from_str(&ok!("status", "--json").out).unwrap();
+    assert_eq!(status["level"], "warning");
+    assert_eq!(ok!("incidents", "--open").out, "No incident.\n");
+    let nodes = run(&["nodes"]).await;
+    assert_eq!(nodes.code, 6, "a server without a cluster cannot answer");
+    assert!(
+        nodes.err.contains("this server has no cluster"),
+        "{}",
+        nodes.err
+    );
+    assert!(
+        ok!("report", "--days", "7")
+            .out
+            .starts_with("# HOSTRIX report")
+    );
+    assert!(
+        ok!("report", "--format", "csv", "--section", "apps")
+            .out
+            .starts_with("app,hours,")
+    );
+    let report: Value = serde_json::from_str(&ok!("report", "--json").out).unwrap();
+    assert_eq!(report["apps"][0]["app"], "shop");
+    let doctor = ok!("doctor").out;
+    for expected in [
+        "ok       file: ",
+        "warning  address: http://127.0.0.1",
+        "ok       server: answers",
+        "ok       versions: hostrix and hostrixd ",
+        "ok       signed in: as owner@example.com (owner), by token",
+        "ok       token: ends in 89 day(s)",
+        "warning  status: backups (warning)",
+        "hostrixd --doctor",
+    ] {
+        assert!(doctor.contains(expected), "{expected}\n{doctor}");
+    }
+    let doctor: Value = serde_json::from_str(&ok!("doctor", "--json").out).unwrap();
+    assert!(
+        doctor
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["verdict"] != "problem")
+    );
+
+    // Any route.
+    let me: Value = serde_json::from_str(&ok!("api", "get", "/v1/me").out).unwrap();
+    assert_eq!(me["user"]["email"], "owner@example.com");
+    let none: Value =
+        serde_json::from_str(&ok!("api", "GET", "/v1/apps/shop/deployments", "-q", "limit=1").out)
+            .unwrap();
+    assert_eq!(none, serde_json::json!([]));
+    let made: Value = serde_json::from_str(
+        &ok!(
+            "api",
+            "POST",
+            "/v1/tokens",
+            "--data",
+            r#"{"name":"by hand"}"#
+        )
+        .out,
+    )
+    .unwrap();
+    let by_hand = made["token"].as_str().unwrap().to_owned();
+    assert_eq!(
+        run(&["api", "POST", "/v1/tokens", "--data", "{not json"])
+            .await
+            .code,
+        2
+    );
+    assert_eq!(run(&["api", "GET", "/v1/me", "-q", "odd"]).await.code, 2);
+
+    // A second server, signed in to with a token read on the input.
+    let mut login = hostrix(&file);
+    login.args(["login", &served.address, "--name", "other", "--token-stdin"]);
+    let second = ran(login, Some(&format!("{by_hand}\n"))).await;
+    assert_eq!(second.code, 0, "{}", second.err);
+    let servers = ok!("servers").out;
+    let lines: Vec<&str> = servers.lines().collect();
+    assert!(
+        lines[1].starts_with("   lab  ") && lines[2].starts_with("*  other"),
+        "{servers}"
+    );
+    let listed = ok!("servers", "--json").out;
+    assert!(
+        !listed.contains(&token) && !listed.contains(&by_hand),
+        "never the tokens"
+    );
+    assert!(ok!("use", "lab").err.contains("go to `lab`"));
+    assert!(
+        ok!("servers")
+            .out
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("*  lab")
+    );
+    assert!(
+        ok!("--server", "other", "whoami")
+            .out
+            .contains("owner@example.com")
+    );
+    let unknown = run(&["--server", "nowhere", "apps"]).await;
+    assert_eq!(unknown.code, 3);
+    assert!(unknown.err.contains("known: lab, other"), "{}", unknown.err);
+    assert_eq!(run(&["use", "nowhere"]).await.code, 2);
+
+    // Without a file: the server of the environment, as in CI.
+    let empty = served.dir.path().join("none.toml");
+    let mut ci = hostrix(&empty);
+    ci.arg("apps")
+        .env("HOSTRIX_API_URL", &served.address)
+        .env("HOSTRIX_API_TOKEN", &by_hand);
+    let ci = ran(ci, None).await;
+    assert_eq!(ci.code, 0, "{}", ci.err);
+    assert!(ci.out.contains("shop"));
+    assert!(!empty.exists());
+
+    // Deleting asks for the name again.
+    assert_eq!(run(&["delete", "shop", "--confirm", "shap"]).await.code, 5);
+    assert_eq!(
+        ok!("delete", "shop", "--confirm", "shop").out,
+        "shop is deleted\n"
+    );
+
+    // Signing out revokes the token made at sign-in, and forgets the server.
+    assert!(ok!("logout").err.contains("`lab` is forgotten"));
+    let user = served
+        .stores
+        .users()
+        .by_email("owner@example.com")
+        .await
+        .unwrap();
+    let left = served.stores.tokens().of_user(user.id).await.unwrap();
+    assert_eq!(left.len(), 1, "only the one made by hand is left");
+    assert_eq!(left[0].name, "by hand");
+    assert!(ok!("servers").out.lines().nth(1).unwrap().contains("other"));
+    ok!("logout", "--server", "other");
+    assert_eq!(run(&["whoami"]).await.code, 3);
+
+    // A token is never written where a person or a journal reads.
+    assert!(
+        !said.contains(&token),
+        "the token of the sign-in was written"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_cannot_be_done_is_said_with_its_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    let run = |args: Vec<String>| {
+        let mut command = hostrix(&file);
+        command.args(args);
+        ran(command, None)
+    };
+    let args = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+    // A command that does not exist, and help that does.
+    assert_eq!(run(args(&["fly"])).await.code, 2);
+    let help = run(args(&["--help"])).await;
+    assert_eq!(help.code, 0);
+    for command in [
+        "login",
+        "deploy",
+        "rollback",
+        "logs",
+        "status",
+        "doctor",
+        "completions",
+    ] {
+        assert!(help.out.contains(command), "{command}: {}", help.out);
+    }
+    assert!(run(args(&["--version"])).await.out.starts_with("hostrix "));
+    // Completion, for the shells.
+    for shell in ["bash", "zsh", "fish"] {
+        let script = run(args(&["completions", shell])).await;
+        assert_eq!(script.code, 0, "{shell}");
+        assert!(
+            script.out.contains("hostrix") && script.out.contains("rollback"),
+            "{shell}"
+        );
+    }
+    assert_eq!(run(args(&["completions", "cmd.exe"])).await.code, 2);
+
+    // A server reached without TLS is refused unless asked.
+    let mut plain = hostrix(&file);
+    plain
+        .args([
+            "login",
+            "http://hostrix.example.com",
+            "--email",
+            "a@example.com",
+        ])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    let plain = ran(plain, None).await;
+    assert_eq!(plain.code, 2);
+    assert!(plain.err.contains("without TLS"), "{}", plain.err);
+    // Nobody listens there.
+    let free = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let mut down = hostrix(&file);
+    down.args([
+        "login",
+        &format!("http://127.0.0.1:{free}"),
+        "--email",
+        "a@example.com",
+    ])
+    .env("HOSTRIX_PASSWORD", PASSWORD);
+    let down = ran(down, None).await;
+    assert_eq!(down.code, 6, "{}", down.err);
+    assert!(down.err.contains("was not reached"), "{}", down.err);
+    // No password given, and none to read.
+    let mut silent = hostrix(&file);
+    silent.args([
+        "login",
+        &format!("http://127.0.0.1:{free}"),
+        "--email",
+        "a@example.com",
+    ]);
+    let silent = ran(silent, None).await;
+    assert_eq!(silent.code, 2);
+    assert!(
+        silent.err.contains("Password: nothing was given"),
+        "{}",
+        silent.err
+    );
+    assert!(!file.exists());
+    // A file that is not one.
+    std::fs::write(&file, "servers = 3").unwrap();
+    let broken = run(args(&["apps"])).await;
+    assert_eq!(broken.code, 2);
+    assert!(broken.err.contains("config.toml"), "{}", broken.err);
+}

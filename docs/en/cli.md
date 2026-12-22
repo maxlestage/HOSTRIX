@@ -1,0 +1,105 @@
+# The command line
+
+`hostrix` is HOSTRIX from a terminal or a script. It speaks to the
+[API](api.md) as any other client, with the permissions of the account that
+signed in.
+
+[Français](../fr/cli.md) · [Español](../es/cli.md)
+
+```sh
+hostrix login https://hostrix.example.com   # asks the e-mail address and the password
+hostrix apps
+hostrix create shop --repository you/shop --branch main
+hostrix deploy shop --wait                  # exits with 1 when the deployment fails
+hostrix logs shop -f --grep error
+hostrix rollback shop
+hostrix status                              # exits with 1 when something is critical
+hostrix doctor
+```
+
+## Getting it
+
+The release archive holds `hostrix` for Linux x86_64, beside `hostrixd`: copy
+it where your shell finds it (`/usr/local/bin`). On another system, build it
+from the repository: `cargo install --path apps/hostrix-cli`.
+
+## Signing in
+
+`hostrix login <address>` asks the e-mail address and the password (and the
+code of the authenticator app, with two-factor authentication), makes an API
+token for this computer, valid 90 days (`--valid-days`), and keeps only that
+token: the password is not kept, and never goes on the command line. In a
+script, the password is read from `HOSTRIX_PASSWORD`, or a token made
+beforehand is read on the input: `hostrix login <address> --token-stdin`.
+
+`hostrix logout` revokes that token on the server and forgets the server.
+
+The servers are kept in `~/.config/hostrix/config.toml` (or under
+`$XDG_CONFIG_HOME`; `--config <file>` for another), readable by you alone.
+An address in `http://` is refused, since the token would cross the network
+in the clear; `--insecure` accepts it, for a private network.
+
+## Several servers
+
+Each `login` is kept under a name: the host of the address, or `--name`.
+
+| Command | What it does |
+| --- | --- |
+| `hostrix servers` | The servers known, the current one marked `*` (never their tokens) |
+| `hostrix use <name>` | The next commands go to that server |
+| `hostrix --server <name> …` | This command goes to that server |
+
+Without a file, as in CI, `HOSTRIX_API_URL` and `HOSTRIX_API_TOKEN` name the
+server; `--server` wins over them.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `whoami` | The account the server takes you for |
+| `apps`, `app <app>` | The applications; one with its environments and domains |
+| `create <name>`, `set <app>`, `delete <app> --confirm <name>` | Makes, changes, deletes an application |
+| `deploy <app> [--env] [--commit] [--wait]` | Deploys; `--wait` follows it to its end |
+| `deployments <app>`, `releases <app>` | What was deployed, and the versions kept |
+| `rollback <app> [--version] [--force]` | Goes back to the release before, or to a version |
+| `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Starts again; changes the size |
+| `logs <app> [-f] [--grep] [--instance] [--limit]` | The lines written; `-f` goes on with the new ones |
+| `domains <app> [add\|verify\|remove <hostname>]` | The domains of an application |
+| `status`, `incidents [--app] [--open]`, `nodes` | How the server is, what went wrong, the cluster |
+| `report [--days] [--format markdown\|csv]` | The report of the period |
+| `doctor` | Whether this computer can speak to the server: the file of the tokens, TLS, the versions of both, the account, how long the token still holds, the status |
+| `api <METHOD> <path> [--data JSON] [-q name=value]` | Any route of the [API](api.md) |
+| `completions <shell>` | The completion script: bash, zsh, fish, elvish, powershell |
+
+`hostrix <command> --help` lists every option. `hostrix doctor` looks from
+your computer; what is wrong on the machine of the server is examined there
+by [`hostrixd --doctor`](operations.md#troubleshooting).
+
+## For scripts
+
+`--json` writes what the API answered instead of a table. The output holds
+only what was asked for; messages go to the error output. With `logs -f
+--json`, each line is one JSON object.
+
+| Exit code | What happened |
+| --- | --- |
+| 0 | Done |
+| 1 | Something is wrong on the server: a critical status, a deployment that failed, a problem `doctor` found |
+| 2 | The command is not understood, or its file cannot be used |
+| 3 | Not signed in, or not allowed |
+| 4 | Not found |
+| 5 | Refused: invalid, a conflict |
+| 6 | The server was not reached, or failed |
+
+```sh
+hostrix apps --json | jq -r '.[].name'
+hostrix deploy shop --commit "$GITHUB_SHA" --wait || exit 1
+```
+
+## Completion
+
+```sh
+hostrix completions bash > ~/.local/share/bash-completion/completions/hostrix
+hostrix completions zsh > ~/.zfunc/_hostrix
+hostrix completions fish > ~/.config/fish/completions/hostrix.fish
+```

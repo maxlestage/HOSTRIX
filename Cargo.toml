@@ -148,6 +148,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 
 # CLI
 clap = { version = "4.6.10", features = ["derive", "env"] }
+clap_complete = "4.6.12"
 
 # Tests
 tempfile = "3.27.0"

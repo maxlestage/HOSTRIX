@@ -26,7 +26,14 @@ pub const ENV_PREFIX: &str = "HOSTRIX_";
 
 /// The variables of `hostrixd` that are not settings: the file to read
 /// (`HOSTRIX_CONFIG`), the password given to `--create-owner`.
-pub const NOT_SETTINGS: [&str; 2] = ["HOSTRIX_CONFIG", "HOSTRIX_OWNER_PASSWORD"];
+pub const NOT_SETTINGS: [&str; 5] = [
+    "HOSTRIX_CONFIG",
+    "HOSTRIX_OWNER_PASSWORD",
+    // Those of the command line `hostrix`, which may share a shell with it.
+    "HOSTRIX_API_URL",
+    "HOSTRIX_API_TOKEN",
+    "HOSTRIX_PASSWORD",
+];
 
 /// The settings among `vars`: `HOSTRIX_*`, but [`NOT_SETTINGS`].
 pub fn settings_vars(vars: impl IntoIterator<Item = (String, String)>) -> BTreeMap<String, String> {
@@ -1758,6 +1765,13 @@ mod tests {
                 "/etc/hostrix/hostrix.toml".to_owned(),
             ),
             ("HOSTRIX_OWNER_PASSWORD".to_owned(), "secret".to_owned()),
+            // Those of the command line, in the same shell.
+            (
+                "HOSTRIX_API_URL".to_owned(),
+                "https://hostrix.example.com".to_owned(),
+            ),
+            ("HOSTRIX_API_TOKEN".to_owned(), "a token".to_owned()),
+            ("HOSTRIX_PASSWORD".to_owned(), "secret".to_owned()),
             (
                 "HOSTRIX_API__LISTEN".to_owned(),
                 "127.0.0.1:9000".to_owned(),

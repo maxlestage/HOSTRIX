@@ -50,6 +50,26 @@ filtrado con `app=`, `kinds=`, y `replay=` para los más recientes. Se firma con
 en un WebSocket, con `?ticket=` obtenido de `POST /v1/events/ticket` (de corta
 duración, de un solo uso).
 
+Los registros y las medidas llegan en directo del mismo modo, cada uno por su
+WebSocket, firmado como los eventos (cabecera o ticket) y comprobado de nuevo
+cada minuto:
+
+| Qué | Dónde | Cada mensaje |
+| --- | --- | --- |
+| Builds, despliegues, instancias, alertas, incidentes, nodos de un clúster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`…) | Un evento |
+| Los registros de una aplicación | `GET /v1/apps/:id/logs/live` | Una línea: `{"seq", "at", "instance", "line"}` |
+| Las medidas del servidor | `GET /v1/metrics/live` | `{"type": "host", "sample": {…}}` |
+| Las medidas de una aplicación | `GET /v1/apps/:id/metrics/live` | `{"type": "app", "sample": {…}}`, y `"traffic"` para sus peticiones |
+
+- Registros: `tail=` envía primero las últimas líneas (1000 como máximo),
+  `q=` conserva las líneas que contienen un texto, `instance=` las de una
+  instancia. Tras una desconexión, ábralo de nuevo con `after=` y el `seq` de
+  la última línea leída: nada se pierde y nada llega dos veces.
+- Medidas: un mensaje por cada medida tomada (cada 15 segundos), la última
+  en cuanto se abre el socket.
+- Un socket se cierra con el código `4401` cuando su credencial ya no da
+  acceso, o cuando la aplicación se elimina.
+
 ## Un cliente Rust
 
 La crate `hostrix-sdk` (en `crates/hostrix-sdk`) es esta API en forma de
@@ -178,9 +198,11 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/logs/live` | view_logs |
 | `GET /v1/apps/:id/traces` | view_logs |
 | `GET /v1/apps/:id/traces/:trace` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
+| `GET /v1/apps/:id/metrics/live` | view_metrics |
 | `GET /v1/apps/:id/traffic` | view_metrics |
 | `GET /v1/apps/:id/usage` | view_metrics |
 | `GET /v1/report` | view_metrics |
@@ -216,6 +238,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_metrics |
+| `GET /v1/metrics/live` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |

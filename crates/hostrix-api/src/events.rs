@@ -23,7 +23,7 @@ use paquets::vitesse::ws::{Message, Upgrade, WebSocket};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{access_of, principal, require_somewhere};
+use crate::auth::{Caller, access_of, principal, require_somewhere};
 use crate::{ApiError, ApiState, state};
 
 /// How long a ticket works.
@@ -166,28 +166,10 @@ async fn events(req: Request) -> Result<Response, ApiError> {
             e.message()
         )))
     })?;
-    let token = match &query.ticket {
-        Some(ticket) => state
-            .tickets
-            .redeem(ticket, state.stores.now())
-            .ok_or_else(|| {
-                ApiError(HostrixError::Unauthenticated(
-                    "this ticket is unknown, used or expired".into(),
-                ))
-            })?,
-        None => crate::auth::bearer(&req)?.to_string(),
-    };
-    let who = match &query.ticket {
-        Some(_) => state.auth.authenticate(&token).await?,
-        None => principal(&req).await?,
-    };
-    let access = access_of(state, &who.user).await?;
+    let (token, caller) = opener(&req, query.ticket.as_deref()).await?;
+    let access = caller.access;
     access.check_somewhere(Permission::ViewApps)?;
-    if !origin_allowed(&req, state.public_url.as_deref()) {
-        return Err(ApiError(HostrixError::Permission(
-            "this page may not open the events of HOSTRIX".into(),
-        )));
-    }
+    from_our_pages(&req)?;
     let filter = filter(state, &query, &access).await?;
     let upgrade = match Upgrade::new(&req) {
         Ok(upgrade) => upgrade.max_message_size(64 * 1024),
@@ -199,7 +181,50 @@ async fn events(req: Request) -> Result<Response, ApiError> {
     }))
 }
 
-async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool {
+/// Who opens a socket, and the credential they hold: the one of
+/// `Authorization: Bearer`, or the one `ticket` stands for.
+pub(crate) async fn opener(
+    req: &Request,
+    ticket: Option<&str>,
+) -> Result<(String, Caller), ApiError> {
+    let state = state(req);
+    let (token, who) = match ticket {
+        Some(ticket) => {
+            let token = state
+                .tickets
+                .redeem(ticket, state.stores.now())
+                .ok_or_else(|| {
+                    ApiError(HostrixError::Unauthenticated(
+                        "this ticket is unknown, used or expired".into(),
+                    ))
+                })?;
+            let who = state.auth.authenticate(&token).await?;
+            (token, who)
+        }
+        None => (crate::auth::bearer(req)?.to_string(), principal(req).await?),
+    };
+    let access = access_of(state, &who.user).await?;
+    Ok((token, Caller { who, access }))
+}
+
+/// Refuses a socket opened by a page that is not the dashboard's.
+pub(crate) fn from_our_pages(req: &Request) -> Result<(), ApiError> {
+    if origin_allowed(req, state(req).public_url.as_deref()) {
+        return Ok(());
+    }
+    Err(ApiError(HostrixError::Permission(
+        "this page may not open the events of HOSTRIX".into(),
+    )))
+}
+
+/// What the credential `token` allows now; `None` once it gives nothing
+/// (a session that ended, an account disabled).
+pub(crate) async fn still(state: &ApiState, token: &str) -> Option<Access> {
+    let who = state.auth.authenticate(token).await.ok()?;
+    access_of(state, &who.user).await.ok()
+}
+
+pub(crate) async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool {
     match serde_json::to_string(value) {
         Ok(text) => socket.send(text).await.is_ok(),
         Err(_) => true,
@@ -258,11 +283,7 @@ async fn stream(
             _ = recheck.tick() => {
                 // What they may see is read again too: a role taken back
                 // stops showing its application.
-                let still = match state.auth.authenticate(&token).await {
-                    Ok(who) => access_of(state, &who.user).await.ok(),
-                    Err(_) => None,
-                };
-                match still.filter(|a| a.somewhere(Permission::ViewApps)) {
+                match still(state, &token).await.filter(|a| a.somewhere(Permission::ViewApps)) {
                     Some(now) => access = now,
                     None => {
                         let _ = socket.close(4401, "the credential no longer gives access").await;

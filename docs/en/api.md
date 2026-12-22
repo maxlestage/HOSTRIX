@@ -48,6 +48,25 @@ signed with `Authorization: Bearer`, or, from a browser, which cannot send that
 header on a WebSocket, with `?ticket=` from `POST /v1/events/ticket` (short
 lived, used once).
 
+Logs and measures come live the same way, each on a WebSocket of its own,
+signed like the events (header or ticket) and checked again every minute:
+
+| What | Where | Each message |
+| --- | --- | --- |
+| Builds, deployments, instances, alerts, incidents, the nodes of a cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`…) | An event |
+| The logs of an application | `GET /v1/apps/:id/logs/live` | A line: `{"seq", "at", "instance", "line"}` |
+| The measures of the server | `GET /v1/metrics/live` | `{"type": "host", "sample": {…}}` |
+| The measures of an application | `GET /v1/apps/:id/metrics/live` | `{"type": "app", "sample": {…}}`, and `"traffic"` for its requests |
+
+- Logs: `tail=` sends the last lines first (1000 at most), `q=` keeps the
+  lines containing a text, `instance=` those of one instance. After a
+  disconnection, open it again with `after=` and the `seq` of the last line
+  read: nothing is lost and nothing comes twice.
+- Measures: one message for each sample taken (every 15 seconds), the last
+  one as soon as the socket opens.
+- A socket closes with the code `4401` when its credential no longer gives
+  access, or when the application is deleted.
+
 ## A Rust client
 
 The crate `hostrix-sdk` (in `crates/hostrix-sdk`) is this API as Rust
@@ -175,9 +194,11 @@ exists or not.
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/logs/live` | view_logs |
 | `GET /v1/apps/:id/traces` | view_logs |
 | `GET /v1/apps/:id/traces/:trace` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
+| `GET /v1/apps/:id/metrics/live` | view_metrics |
 | `GET /v1/apps/:id/traffic` | view_metrics |
 | `GET /v1/apps/:id/usage` | view_metrics |
 | `GET /v1/report` | view_metrics |
@@ -213,6 +234,7 @@ exists or not.
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_metrics |
+| `GET /v1/metrics/live` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |

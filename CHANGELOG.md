@@ -12,6 +12,21 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Live over WebSocket, beside the events (builds, deployments, alerts, the
+  nodes of a cluster): the logs of an application as it writes them
+  (`GET /v1/apps/:id/logs/live`, with `tail`, `q`, `instance`, and `after` to
+  go on after a disconnection without losing a line), the measures of the
+  server (`GET /v1/metrics/live`) and of an application
+  (`GET /v1/apps/:id/metrics/live`). Signed with the header or a ticket,
+  checked again every minute, closed when the access ends.
+- `hostrix`, the command line (`apps/hostrix-cli`, in the release archive):
+  `login` and `logout` (a token of its own per computer, the password never
+  kept), several servers (`servers`, `use`, `--server`), applications,
+  `deploy --wait`, `rollback`, `logs -f`, domains, `status`, `incidents`,
+  `nodes`, `report`, `doctor`, `api` for any route; `--json`, an exit code
+  per kind of failure, completion for bash, zsh, fish, elvish and powershell.
+  `hostrixd` no longer takes `HOSTRIX_API_URL`, `HOSTRIX_API_TOKEN` and
+  `HOSTRIX_PASSWORD` for settings.
 - `hostrix-sdk`, the Rust client of the API: sign-in and tokens,
   applications, deployments, releases and rollbacks, logs, status, incidents
   and reports, domains, nodes. Typed answers checked against `openapi.json`,

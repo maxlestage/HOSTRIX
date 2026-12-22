@@ -149,20 +149,31 @@ pub(crate) async fn caller_and_app(
     permission: Permission,
 ) -> Result<(Caller, AppModel), ApiError> {
     let caller = caller(req).await?;
+    let app = app_within(req, &caller, permission).await?;
+    Ok((caller, app))
+}
+
+/// The application of the path, for a `caller` already known (one who
+/// signed with a ticket, say) and something that takes `permission`.
+pub(crate) async fn app_within(
+    req: &Request,
+    caller: &Caller,
+    permission: Permission,
+) -> Result<AppModel, ApiError> {
     match find(req).await {
         Ok(app) => {
             let place = Place::app(app.id);
             if !caller.access.within(permission, &place) {
                 caller.access.check(permission, &place)?;
             }
-            Ok((caller, app))
+            Ok(app)
         }
         Err(ApiError(missing))
             if missing.kind() == ErrorKind::NotFound
                 && !caller.access.allows(permission, &Place::INSTALLATION) =>
         {
             Err(refused(
-                &caller,
+                caller,
                 permission,
                 &Place::app(AppId::new()),
                 missing,

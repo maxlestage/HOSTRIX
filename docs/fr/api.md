@@ -50,6 +50,26 @@ est signé avec `Authorization: Bearer`, ou, depuis un navigateur, qui ne peut
 pas envoyer cet en-tête sur un WebSocket, avec `?ticket=` obtenu par
 `POST /v1/events/ticket` (de courte durée, à usage unique).
 
+Les journaux et les mesures arrivent en direct de la même façon, chacun sur
+son WebSocket, signé comme les événements (en-tête ou ticket) et revérifié
+chaque minute :
+
+| Quoi | Où | Chaque message |
+| --- | --- | --- |
+| Builds, déploiements, instances, alertes, incidents, nœuds d'un cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`…) | Un événement |
+| Les journaux d'une application | `GET /v1/apps/:id/logs/live` | Une ligne : `{"seq", "at", "instance", "line"}` |
+| Les mesures du serveur | `GET /v1/metrics/live` | `{"type": "host", "sample": {…}}` |
+| Les mesures d'une application | `GET /v1/apps/:id/metrics/live` | `{"type": "app", "sample": {…}}`, et `"traffic"` pour ses requêtes |
+
+- Journaux : `tail=` envoie d'abord les dernières lignes (1000 au plus),
+  `q=` garde les lignes contenant un texte, `instance=` celles d'une
+  instance. Après une déconnexion, rouvrez-le avec `after=` et le `seq` de la
+  dernière ligne lue : rien n'est perdu et rien n'arrive deux fois.
+- Mesures : un message par mesure prise (toutes les 15 secondes), la dernière
+  dès l'ouverture du socket.
+- Un socket se ferme avec le code `4401` quand son identifiant ne donne plus
+  accès, ou quand l'application est supprimée.
+
 ## Un client Rust
 
 La crate `hostrix-sdk` (dans `crates/hostrix-sdk`) est cette API sous forme
@@ -179,9 +199,11 @@ existe ou non.
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
 | `GET /v1/apps/:id/logs` | view_logs |
 | `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/logs/live` | view_logs |
 | `GET /v1/apps/:id/traces` | view_logs |
 | `GET /v1/apps/:id/traces/:trace` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
+| `GET /v1/apps/:id/metrics/live` | view_metrics |
 | `GET /v1/apps/:id/traffic` | view_metrics |
 | `GET /v1/apps/:id/usage` | view_metrics |
 | `GET /v1/report` | view_metrics |
@@ -217,6 +239,7 @@ existe ou non.
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_metrics |
+| `GET /v1/metrics/live` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |

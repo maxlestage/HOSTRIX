@@ -1,0 +1,1471 @@
+//! `hostrix`: HOSTRIX from a terminal or a script.
+//!
+//! ```sh
+//! hostrix login https://hostrix.example.com     # asks the e-mail and the password
+//! hostrix apps
+//! hostrix deploy shop --wait
+//! hostrix logs shop -f
+//! hostrix status
+//! ```
+//!
+//! - It speaks to the API through `hostrix-sdk`, as any other client.
+//! - **Several servers**: each `login` is kept under a name; `--server`
+//!   picks one for a command, `hostrix use` for the next ones. Without a
+//!   file, `HOSTRIX_API_URL` and `HOSTRIX_API_TOKEN` name the server (for CI).
+//! - **`--json`** writes what the API answered, for a program; without it,
+//!   the same is written for a person.
+//! - **The exit code says what happened**: 0 done, 1 something is wrong on
+//!   the server (a critical status, a deployment that failed), 2 the
+//!   command is not understood, 3 not signed in or not allowed, 4 not
+//!   found, 5 refused (invalid, conflict), 6 the server was not reached or
+//!   failed.
+//! - What it writes on the error output is for a person; the output holds
+//!   only what was asked for.
+
+mod config;
+
+use std::io::{BufRead, IsTerminal, Write as _};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{CommandFactory, Parser, Subcommand};
+use hostrix_sdk::models::{AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Scale};
+use hostrix_sdk::{Client, Error};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+/// Something is wrong on the server.
+const WRONG: u8 = 1;
+/// The command is not understood, or its file cannot be used.
+const USAGE: u8 = 2;
+/// Not signed in, or not allowed.
+const REFUSED_WHO: u8 = 3;
+/// Not found.
+const NOT_FOUND: u8 = 4;
+/// Refused: invalid, a conflict.
+const REFUSED: u8 = 5;
+/// The server was not reached, or failed.
+const UNREACHED: u8 = 6;
+
+/// How a command failed: what to say, and the exit code.
+#[derive(Debug)]
+struct Failure {
+    code: u8,
+    message: String,
+}
+
+impl Failure {
+    fn usage(message: impl Into<String>) -> Self {
+        Failure {
+            code: USAGE,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        let code = match &error {
+            Error::Address(_) => USAGE,
+            Error::Transport(_) | Error::Decode(_) => UNREACHED,
+            Error::Api(problem) => match problem.status {
+                401 | 403 => REFUSED_WHO,
+                404 => NOT_FOUND,
+                status if status >= 500 => UNREACHED,
+                _ => REFUSED,
+            },
+        };
+        let mut message = error.to_string();
+        if let Some(problem) = error.problem() {
+            if problem.status == 401 {
+                message.push_str(" (sign in with `hostrix login <address>`)");
+            }
+            if let Some(id) = problem
+                .request_id
+                .as_ref()
+                .filter(|_| problem.status >= 500)
+            {
+                message.push_str(&format!(" (request {id})"));
+            }
+        }
+        Failure { code, message }
+    }
+}
+
+type Done = Result<(), Failure>;
+
+/// HOSTRIX from a terminal or a script.
+#[derive(Debug, Parser)]
+#[command(name = "hostrix", version, about, long_about = None)]
+struct Cli {
+    /// The server to speak to, among those signed in to (see `hostrix servers`).
+    #[arg(long, global = true, value_name = "NAME")]
+    server: Option<String>,
+    /// Write what the API answered, as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    /// The file the servers are kept in (~/.config/hostrix/config.toml).
+    #[arg(long, global = true, value_name = "FILE")]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Signs in to a server and keeps it under a name.
+    ///
+    /// Asks the e-mail address and the password (or reads the password from
+    /// HOSTRIX_PASSWORD), makes an API token for this computer, and keeps
+    /// only that token.
+    Login {
+        /// The address of the server, as `https://hostrix.example.com`.
+        url: String,
+        /// The name to keep it under (its host name when not said).
+        #[arg(long)]
+        name: Option<String>,
+        /// The e-mail address to sign in with (asked when not said).
+        #[arg(long)]
+        email: Option<String>,
+        /// The code of the authenticator app, with two-factor authentication.
+        #[arg(long)]
+        code: Option<String>,
+        /// Reads an API token on the input instead of signing in.
+        #[arg(long, conflicts_with_all = ["email", "code"])]
+        token_stdin: bool,
+        /// How many days the token made is valid.
+        #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..=3650))]
+        valid_days: u32,
+        /// Accepts a server reached without TLS, on a private network.
+        #[arg(long)]
+        insecure: bool,
+    },
+    /// Forgets a server, and revokes the token made for it.
+    Logout,
+    /// The servers signed in to.
+    Servers,
+    /// Chooses the server the next commands go to.
+    Use {
+        /// Its name, as `hostrix servers` shows it.
+        name: String,
+    },
+    /// Who the server takes you for.
+    Whoami,
+    /// The applications.
+    Apps,
+    /// One application: its environments, its domains.
+    App {
+        /// Its name or its id.
+        app: String,
+    },
+    /// Makes an application.
+    Create {
+        /// Its name: lower-case letters, digits and `-`.
+        name: String,
+        /// The repository it is built from: owner/name.
+        #[arg(long)]
+        repository: Option<String>,
+        /// The branch it follows.
+        #[arg(long)]
+        branch: Option<String>,
+        /// A push does not deploy it.
+        #[arg(long)]
+        no_auto_deploy: bool,
+    },
+    /// Changes an application.
+    Set {
+        /// Its name or its id.
+        app: String,
+        /// Another branch.
+        #[arg(long)]
+        branch: Option<String>,
+        /// Whether a push deploys it.
+        #[arg(long, value_name = "true|false")]
+        auto_deploy: Option<bool>,
+        /// How it runs: native or container.
+        #[arg(long)]
+        mode: Option<String>,
+        /// A new name.
+        #[arg(long)]
+        rename: Option<String>,
+    },
+    /// Deletes an application and everything it has.
+    Delete {
+        /// Its name.
+        app: String,
+        /// Its name again: nothing is deleted without it.
+        #[arg(long, value_name = "NAME")]
+        confirm: String,
+    },
+    /// Deploys an environment.
+    Deploy {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// The commit (40 hexadecimal characters); the head of the branch
+        /// when not said.
+        #[arg(long)]
+        commit: Option<String>,
+        /// Waits for the deployment to end; exits with 1 when it fails.
+        #[arg(long)]
+        wait: bool,
+        /// With --wait: for how long, in seconds.
+        #[arg(long, default_value_t = 1800, requires = "wait")]
+        timeout: u64,
+    },
+    /// The last deployments of an application.
+    Deployments {
+        /// The application.
+        app: String,
+        /// How many.
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// The releases of an application.
+    Releases {
+        /// The application.
+        app: String,
+        /// How many.
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Goes back to the release before, or to a version.
+    Rollback {
+        /// The application.
+        app: String,
+        /// The version to go back to.
+        #[arg(long)]
+        version: Option<u32>,
+        /// Even over what would hold it back.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Starts the instances of an application again.
+    Restart {
+        /// The application.
+        app: String,
+    },
+    /// Gives an environment more or fewer instances, memory or CPU.
+    Scale {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// How many instances.
+        #[arg(long)]
+        instances: Option<u32>,
+        /// The memory of each, in MiB.
+        #[arg(long)]
+        memory_mib: Option<u64>,
+        /// The CPU of each, in thousandths of one.
+        #[arg(long)]
+        cpu_millis: Option<u64>,
+    },
+    /// The lines an application wrote.
+    Logs {
+        /// The application.
+        app: String,
+        /// Goes on with the lines written from now, until stopped.
+        #[arg(short, long)]
+        follow: bool,
+        /// Only the lines containing this, case ignored.
+        #[arg(long, value_name = "TEXT")]
+        grep: Option<String>,
+        /// Only the lines of this instance.
+        #[arg(long)]
+        instance: Option<String>,
+        /// How many lines.
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// The domains of an application, or `add`, `verify`, `remove`.
+    Domains {
+        /// The application.
+        app: String,
+        #[command(subcommand)]
+        action: Option<DomainAction>,
+    },
+    /// How the server and everything on it are; exits with 1 when critical.
+    Status,
+    /// What went wrong lately.
+    Incidents {
+        /// Those of this application.
+        #[arg(long)]
+        app: Option<String>,
+        /// Only those going on.
+        #[arg(long)]
+        open: bool,
+        /// How many.
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// The nodes of the cluster.
+    Nodes,
+    /// The report of the last days: usage and incidents.
+    Report {
+        /// How many days back.
+        #[arg(long)]
+        days: Option<u32>,
+        /// markdown or csv, instead of what --json or a summary writes.
+        #[arg(long, value_parser = ["markdown", "csv"])]
+        format: Option<String>,
+        /// With --format csv: apps or incidents.
+        #[arg(long, value_parser = ["apps", "incidents"])]
+        section: Option<String>,
+    },
+    /// Checks that this computer can speak to the server, and how it is.
+    Doctor,
+    /// Calls any route of the API: `hostrix api GET /v1/apps/shop/secrets`.
+    Api {
+        /// GET, POST, PUT, PATCH or DELETE.
+        method: String,
+        /// The path, as the reference writes it.
+        path: String,
+        /// The body, as JSON.
+        #[arg(long, value_name = "JSON")]
+        data: Option<String>,
+        /// A query pair, name=value; may be repeated.
+        #[arg(short, long = "query", value_name = "NAME=VALUE")]
+        query: Vec<String>,
+    },
+    /// Writes the completion script of a shell.
+    ///
+    /// bash: `hostrix completions bash > ~/.local/share/bash-completion/completions/hostrix`
+    Completions {
+        /// bash, zsh, fish, elvish or powershell.
+        shell: clap_complete::Shell,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DomainAction {
+    /// Gives it a domain.
+    Add {
+        /// The domain.
+        hostname: String,
+        /// The environment it leads to (production when not said).
+        #[arg(long)]
+        env: Option<String>,
+    },
+    /// Checks the DNS of a domain again.
+    Verify {
+        /// The domain.
+        hostname: String,
+    },
+    /// Takes a domain away.
+    Remove {
+        /// The domain.
+        hostname: String,
+    },
+}
+
+/// Where what was asked for is written.
+struct Out {
+    json: bool,
+}
+
+impl Out {
+    /// `value` as JSON, or what `said` makes of it for a person.
+    fn show<T: Serialize>(&self, value: &T, said: impl FnOnce(&T) -> String) -> Done {
+        let text = if self.json {
+            let mut text =
+                serde_json::to_string_pretty(value).map_err(|e| Failure::usage(e.to_string()))?;
+            text.push('\n');
+            text
+        } else {
+            said(value)
+        };
+        write(&text)
+    }
+}
+
+/// Writes on the output; a reader gone (`| head`) is no failure.
+fn write(text: &str) -> Done {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(Failure {
+            code: UNREACHED,
+            message: format!("writing the output: {e}"),
+        }),
+    }
+}
+
+/// Rows under their headers, each column as wide as its widest cell.
+fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let line = |cells: Vec<&str>| {
+        let mut out = String::new();
+        for (index, (cell, width)) in cells.iter().zip(&widths).enumerate() {
+            if index > 0 {
+                out.push_str("  ");
+            }
+            out.push_str(cell);
+            if index + 1 < cells.len() {
+                out.extend(std::iter::repeat_n(' ', width - cell.chars().count()));
+            }
+        }
+        out.push('\n');
+        out
+    };
+    let mut out = line(headers.iter().map(|h| &**h).collect());
+    for row in rows {
+        out.push_str(&line(row.iter().map(String::as_str).collect()));
+    }
+    out
+}
+
+fn or_dash(value: Option<&str>) -> String {
+    value.unwrap_or("-").to_owned()
+}
+
+fn day_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn log_line(line: &LogLine) -> String {
+    format!(
+        "{} {}{}\n",
+        line.at.format("%Y-%m-%d %H:%M:%S"),
+        line.instance
+            .as_deref()
+            .map(|i| format!("[{i}] "))
+            .unwrap_or_default(),
+        line.line
+    )
+}
+
+/// Asks something on the terminal; `hidden` is not shown while typed.
+fn ask(question: &str, hidden: bool) -> Result<String, Failure> {
+    let stdin = std::io::stdin();
+    let typed = stdin.is_terminal();
+    if typed {
+        eprint!("{question}: ");
+    }
+    // `stty` is asked to stop showing what is typed, and to show it again.
+    let echo = |on: bool| {
+        if typed && hidden {
+            let _ = std::process::Command::new("stty")
+                .arg(if on { "echo" } else { "-echo" })
+                .status();
+        }
+    };
+    echo(false);
+    let mut line = String::new();
+    let read = stdin.lock().read_line(&mut line);
+    echo(true);
+    if typed && hidden {
+        eprintln!();
+    }
+    read.map_err(|e| Failure::usage(format!("reading the input: {e}")))?;
+    let answer = line.trim_end_matches(['\n', '\r']).to_owned();
+    if answer.is_empty() {
+        return Err(Failure::usage(format!("{question}: nothing was given")));
+    }
+    Ok(answer)
+}
+
+/// What is known when a command starts.
+struct Session {
+    out: Out,
+    /// The file of the servers; `None`: this user has no home.
+    file: Option<PathBuf>,
+    servers: config::Config,
+    /// The server named with `--server`.
+    asked: Option<String>,
+}
+
+impl Session {
+    /// The name of the server the command goes to.
+    fn chosen(&self) -> Result<&str, Failure> {
+        let name = self
+            .asked
+            .as_deref()
+            .or(self.servers.current.as_deref())
+            .or_else(|| {
+                // The only one there is needs no choosing.
+                (self.servers.servers.len() == 1)
+                    .then(|| self.servers.servers.keys().next().map(String::as_str))
+                    .flatten()
+            })
+            .ok_or_else(|| Failure {
+                code: REFUSED_WHO,
+                message: if self.servers.servers.is_empty() {
+                    "not signed in to any server: hostrix login <address>".into()
+                } else {
+                    "several servers are known: choose one with --server, or `hostrix use <name>`"
+                        .into()
+                },
+            })?;
+        if !self.servers.servers.contains_key(name) {
+            return Err(Failure {
+                code: REFUSED_WHO,
+                message: format!(
+                    "no server is kept under `{name}` (known: {})",
+                    self.servers
+                        .servers
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+        }
+        Ok(name)
+    }
+
+    /// The client of the server the command goes to: the one of the
+    /// environment (`HOSTRIX_API_URL`, `HOSTRIX_API_TOKEN`) unless one is named.
+    fn client(&self) -> Result<Client, Failure> {
+        let from_env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        if self.asked.is_none()
+            && let (Some(url), Some(token)) =
+                (from_env("HOSTRIX_API_URL"), from_env("HOSTRIX_API_TOKEN"))
+        {
+            return Ok(Client::new(&url)?.with_token(token));
+        }
+        let server = &self.servers.servers[self.chosen()?];
+        let client = if server.insecure {
+            Client::insecure(&server.url)?
+        } else {
+            Client::new(&server.url)?
+        };
+        Ok(client.with_token(&server.token))
+    }
+
+    fn save(&self) -> Done {
+        let file = self.file.as_ref().ok_or_else(|| {
+            Failure::usage("no home folder to keep the servers in: give --config <file>")
+        })?;
+        config::save(file, &self.servers).map_err(Failure::usage)
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrix: {e}");
+            return ExitCode::from(UNREACHED);
+        }
+    };
+    match runtime.block_on(run(cli)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            eprintln!("hostrix: {}", failure.message);
+            ExitCode::from(failure.code)
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Done {
+    if let Command::Completions { shell } = cli.command {
+        let mut script = Vec::new();
+        clap_complete::generate(shell, &mut Cli::command(), "hostrix", &mut script);
+        return write(&String::from_utf8_lossy(&script));
+    }
+    let file = config::path(cli.config.as_deref());
+    let servers = match &file {
+        Some(file) => config::load(file).map_err(Failure::usage)?,
+        None => config::Config::default(),
+    };
+    let mut session = Session {
+        out: Out { json: cli.json },
+        file,
+        servers,
+        asked: cli.server,
+    };
+    match cli.command {
+        Command::Completions { .. } => Ok(()),
+        Command::Login {
+            url,
+            name,
+            email,
+            code,
+            token_stdin,
+            valid_days,
+            insecure,
+        } => {
+            login(
+                &mut session,
+                Login {
+                    url,
+                    name,
+                    email,
+                    code,
+                    token_stdin,
+                    valid_days,
+                    insecure,
+                },
+            )
+            .await
+        }
+        Command::Logout => logout(&mut session).await,
+        Command::Servers => servers_known(&session),
+        Command::Use { name } => {
+            if !session.servers.servers.contains_key(&name) {
+                return Err(Failure::usage(format!("no server is kept under `{name}`")));
+            }
+            session.servers.current = Some(name.clone());
+            session.save()?;
+            eprintln!("hostrix: the next commands go to `{name}`");
+            Ok(())
+        }
+        command => served(&session, command).await,
+    }
+}
+
+struct Login {
+    url: String,
+    name: Option<String>,
+    email: Option<String>,
+    code: Option<String>,
+    token_stdin: bool,
+    valid_days: u32,
+    insecure: bool,
+}
+
+async fn login(session: &mut Session, login: Login) -> Done {
+    let mut client = if login.insecure {
+        Client::insecure(&login.url)?
+    } else {
+        Client::new(&login.url)?
+    };
+    let (token, token_id) = if login.token_stdin {
+        let token = ask("API token", true)?;
+        client = client.with_token(&token);
+        (token, None)
+    } else {
+        let email = match login.email {
+            Some(email) => email,
+            None => ask("E-mail address", false)?,
+        };
+        let password = match std::env::var("HOSTRIX_PASSWORD") {
+            Ok(password) if !password.is_empty() => password,
+            _ => ask("Password", true)?,
+        };
+        let mut code = login.code;
+        loop {
+            match client.sign_in(&email, &password, code.as_deref()).await {
+                Ok(_) => break,
+                // An account with two-factor authentication: its code.
+                Err(Error::Api(problem))
+                    if code.is_none()
+                        && problem.status == 401
+                        && problem
+                            .detail
+                            .as_deref()
+                            .is_some_and(|d| d.contains("authenticator")) =>
+                {
+                    code = Some(ask("Code of the authenticator app", false)?);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        // A token of its own for this computer; the session is not kept.
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_default();
+        let host: String = host
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+            .take(40)
+            .collect();
+        let label = if host.is_empty() {
+            "hostrix-cli".to_owned()
+        } else {
+            format!("hostrix-cli on {host}")
+        };
+        let made = client.create_token(&label, Some(login.valid_days)).await?;
+        client.sign_out().await?;
+        client = client.with_token(&made.token);
+        (made.token, Some(made.about.id))
+    };
+    // Whoever holds this token, as the server sees them.
+    let me = client.me().await?;
+    let name = match login.name {
+        Some(name) => name,
+        None => client
+            .address()
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split(['/', ':']).next())
+            // A name to type: the host, unless it is an address in brackets.
+            .filter(|host| {
+                !host.is_empty()
+                    && host
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+            })
+            .unwrap_or("server")
+            .to_owned(),
+    };
+    session.servers.servers.insert(
+        name.clone(),
+        config::Server {
+            url: client.address().to_owned(),
+            token,
+            token_id,
+            insecure: login.insecure,
+        },
+    );
+    session.servers.current = Some(name.clone());
+    session.save()?;
+    eprintln!(
+        "hostrix: signed in to {} as {} ({}); kept as `{name}`",
+        client.address(),
+        me.user.email,
+        me.user.role
+    );
+    Ok(())
+}
+
+async fn logout(session: &mut Session) -> Done {
+    let name = session.chosen()?.to_owned();
+    // Its token is revoked when the server still answers; forgotten anyway.
+    if let Some(id) = session.servers.servers[&name].token_id.clone() {
+        match session.client() {
+            Ok(client) => {
+                if let Err(error) = client.revoke_token(&id).await {
+                    eprintln!("hostrix: the token was not revoked on the server: {error}");
+                }
+            }
+            Err(failure) => eprintln!(
+                "hostrix: the token was not revoked on the server: {}",
+                failure.message
+            ),
+        }
+    }
+    session.servers.servers.remove(&name);
+    if session.servers.current.as_deref() == Some(name.as_str()) {
+        session.servers.current = None;
+    }
+    session.save()?;
+    eprintln!("hostrix: `{name}` is forgotten");
+    Ok(())
+}
+
+fn servers_known(session: &Session) -> Done {
+    let current = session.servers.current.as_deref();
+    // Never the tokens.
+    let known: Vec<Value> = session
+        .servers
+        .servers
+        .iter()
+        .map(|(name, server)| {
+            json!({ "name": name, "url": server.url, "current": current == Some(name.as_str()) })
+        })
+        .collect();
+    session.out.show(&known, |known| {
+        if known.is_empty() {
+            return "No server yet: hostrix login <address>\n".into();
+        }
+        let rows: Vec<Vec<String>> = known
+            .iter()
+            .map(|s| {
+                vec![
+                    if s["current"] == true { "*" } else { "" }.to_owned(),
+                    s["name"].as_str().unwrap_or_default().to_owned(),
+                    s["url"].as_str().unwrap_or_default().to_owned(),
+                ]
+            })
+            .collect();
+        table(&["", "NAME", "ADDRESS"], &rows)
+    })
+}
+
+/// The commands that speak to the server.
+#[allow(clippy::too_many_lines)]
+async fn served(session: &Session, command: Command) -> Done {
+    let hostrix = session.client()?;
+    let out = &session.out;
+    match command {
+        Command::Login { .. }
+        | Command::Logout
+        | Command::Servers
+        | Command::Use { .. }
+        | Command::Completions { .. } => Ok(()),
+        Command::Whoami => out.show(&hostrix.me().await?, |me| {
+            format!(
+                "{} <{}>, {} (by {})\n",
+                me.user.name, me.user.email, me.user.role, me.via
+            )
+        }),
+        Command::Apps => out.show(&hostrix.apps().await?, |apps| {
+            if apps.is_empty() {
+                return "No application yet: hostrix create <name>\n".into();
+            }
+            let rows: Vec<Vec<String>> = apps
+                .iter()
+                .map(|a| {
+                    vec![
+                        a.name.clone(),
+                        or_dash(a.repository.as_deref()),
+                        a.branch.clone(),
+                        or_dash(a.mode.as_deref()),
+                        or_dash(a.stack.as_deref()),
+                    ]
+                })
+                .collect();
+            table(&["NAME", "REPOSITORY", "BRANCH", "MODE", "STACK"], &rows)
+        }),
+        Command::App { app } => out.show(&hostrix.app(&app).await?, |detail| {
+            let a = &detail.app;
+            let mut text = format!(
+                "{} ({})\n  repository  {}\n  branch      {}{}\n  mode        {}\n",
+                a.name,
+                a.id,
+                or_dash(a.repository.as_deref()),
+                a.branch,
+                if a.auto_deploy {
+                    ", deployed on push"
+                } else {
+                    ""
+                },
+                or_dash(a.mode.as_deref()),
+            );
+            for environment in &detail.environments {
+                text.push_str(&format!(
+                    "  {:<11} {}\n",
+                    environment.name,
+                    environment
+                        .current_release
+                        .as_deref()
+                        .unwrap_or("nothing deployed")
+                ));
+            }
+            for domain in &detail.domains {
+                text.push_str(&format!(
+                    "  domain      {}{}\n",
+                    domain.hostname,
+                    if domain.verified {
+                        ""
+                    } else {
+                        " (not verified)"
+                    }
+                ));
+            }
+            text
+        }),
+        Command::Create {
+            name,
+            repository,
+            branch,
+            no_auto_deploy,
+        } => {
+            let new = NewApp {
+                repository,
+                branch,
+                auto_deploy: no_auto_deploy.then_some(false),
+                ..NewApp::named(name)
+            };
+            out.show(&hostrix.create_app(&new).await?, |app| {
+                format!("{} is made ({})\n", app.name, app.id)
+            })
+        }
+        Command::Set {
+            app,
+            branch,
+            auto_deploy,
+            mode,
+            rename,
+        } => {
+            let change = AppChange {
+                name: rename,
+                branch,
+                auto_deploy,
+                mode,
+            };
+            if change == AppChange::default() {
+                return Err(Failure::usage(
+                    "nothing to change: --branch, --auto-deploy, --mode or --rename",
+                ));
+            }
+            out.show(&hostrix.update_app(&app, &change).await?, |app| {
+                format!("{} is changed\n", app.name)
+            })
+        }
+        Command::Delete { app, confirm } => {
+            hostrix.delete_app(&app, &confirm).await?;
+            out.show(&json!({ "deleted": app }), |_| {
+                format!("{app} is deleted\n")
+            })
+        }
+        Command::Deploy {
+            app,
+            env,
+            commit,
+            wait,
+            timeout,
+        } => {
+            deploy(
+                &hostrix,
+                out,
+                &app,
+                &env,
+                commit.as_deref(),
+                wait.then_some(timeout),
+            )
+            .await
+        }
+        Command::Deployments { app, limit } => {
+            out.show(&hostrix.deployments(&app, limit).await?, |deployments| {
+                let rows: Vec<Vec<String>> = deployments
+                    .iter()
+                    .map(|d| {
+                        vec![
+                            day_time(d.created_at),
+                            d.status.clone(),
+                            d.trigger.clone(),
+                            d.commit.chars().take(10).collect(),
+                            or_dash(d.error.as_deref()),
+                        ]
+                    })
+                    .collect();
+                table(&["WHEN (UTC)", "STATUS", "BY", "COMMIT", "ERROR"], &rows)
+            })
+        }
+        Command::Releases { app, limit } => {
+            out.show(&hostrix.releases(&app, limit).await?, |releases| {
+                let rows: Vec<Vec<String>> = releases
+                    .iter()
+                    .map(|r| {
+                        vec![
+                            format!("v{}", r.version),
+                            if r.current { "live" } else { "" }.to_owned(),
+                            day_time(r.created_at),
+                            match &r.blocked {
+                                Some(why) => format!("cannot go back: {why}"),
+                                None => String::new(),
+                            },
+                        ]
+                    })
+                    .collect();
+                table(&["VERSION", "", "MADE (UTC)", ""], &rows)
+            })
+        }
+        Command::Rollback {
+            app,
+            version,
+            force,
+        } => out.show(&hostrix.rollback(&app, version, force).await?, |back| {
+            format!("{app} goes back to v{}\n", back.to_version)
+        }),
+        Command::Restart { app } => out.show(&hostrix.restart(&app).await?, |restarting| {
+            format!("{app} starts again (v{})\n", restarting.version)
+        }),
+        Command::Scale {
+            app,
+            env,
+            instances,
+            memory_mib,
+            cpu_millis,
+        } => {
+            let scale = Scale {
+                instances,
+                memory_mib,
+                cpu_millis,
+            };
+            if scale == Scale::default() {
+                return Err(Failure::usage(
+                    "nothing to change: --instances, --memory-mib or --cpu-millis",
+                ));
+            }
+            out.show(&hostrix.scale(&app, &env, &scale).await?, |_| {
+                format!("{app} ({env}) is being scaled\n")
+            })
+        }
+        Command::Logs {
+            app,
+            follow,
+            grep,
+            instance,
+            limit,
+        } => {
+            let which = LogQuery {
+                contains: grep,
+                instance,
+                limit,
+                ..LogQuery::default()
+            };
+            logs(&hostrix, out, &app, &which, follow).await
+        }
+        Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
+        Command::Status => {
+            let status = hostrix.status().await?;
+            out.show(&status, |status| {
+                let rows: Vec<Vec<String>> = status
+                    .checks
+                    .iter()
+                    .map(|c| vec![c.level.clone(), c.subject.clone(), c.message.clone()])
+                    .collect();
+                format!(
+                    "{}\n{}",
+                    status.level,
+                    table(&["LEVEL", "WHAT", "FOUND"], &rows)
+                )
+            })?;
+            if status.level == "critical" {
+                return Err(Failure {
+                    code: WRONG,
+                    message: format!(
+                        "{} thing(s) critical",
+                        status
+                            .checks
+                            .iter()
+                            .filter(|c| c.level == "critical")
+                            .count()
+                    ),
+                });
+            }
+            Ok(())
+        }
+        Command::Incidents { app, open, limit } => {
+            let which = IncidentQuery { app, open, limit };
+            out.show(&hostrix.incidents(&which).await?, |incidents| {
+                if incidents.is_empty() {
+                    return "No incident.\n".into();
+                }
+                let rows: Vec<Vec<String>> = incidents
+                    .iter()
+                    .map(|i| {
+                        vec![
+                            day_time(i.started_at),
+                            match i.lasted_secs {
+                                Some(secs) => format!("{} min", secs / 60),
+                                None => "going on".into(),
+                            },
+                            i.level.clone(),
+                            i.subject.clone(),
+                            i.message.clone(),
+                        ]
+                    })
+                    .collect();
+                table(&["BEGAN (UTC)", "LASTED", "LEVEL", "WHAT", "FOUND"], &rows)
+            })
+        }
+        Command::Nodes => out.show(&hostrix.nodes().await?, |nodes| {
+            if nodes.is_empty() {
+                return "No node: one server.\n".into();
+            }
+            let rows: Vec<Vec<String>> = nodes
+                .iter()
+                .map(|n| {
+                    vec![
+                        n.name.clone(),
+                        n.state.clone(),
+                        n.instances.to_string(),
+                        n.last_seen_at.map_or_else(|| "never".into(), day_time),
+                        or_dash(n.held.as_deref()),
+                    ]
+                })
+                .collect();
+            table(
+                &["NAME", "STATE", "INSTANCES", "LAST SEEN (UTC)", "HELD"],
+                &rows,
+            )
+        }),
+        Command::Report {
+            days,
+            format,
+            section,
+        } => match format {
+            Some(format) => write(
+                &hostrix
+                    .report_text(days, &format, section.as_deref())
+                    .await?,
+            ),
+            None if out.json => out.show(&hostrix.report(days).await?, |_| String::new()),
+            None => write(&hostrix.report_text(days, "markdown", None).await?),
+        },
+        Command::Doctor => doctor(session, &hostrix).await,
+        Command::Api {
+            method,
+            path,
+            data,
+            query,
+        } => {
+            let body: Option<Value> = match data {
+                Some(text) => Some(
+                    serde_json::from_str(&text)
+                        .map_err(|e| Failure::usage(format!("--data is not JSON: {e}")))?,
+                ),
+                None => None,
+            };
+            let mut pairs = Vec::new();
+            for pair in &query {
+                pairs.push(
+                    pair.split_once('=').ok_or_else(|| {
+                        Failure::usage(format!("--query {pair}: write name=value"))
+                    })?,
+                );
+            }
+            let answer: Value = hostrix
+                .request(&method, &path, &pairs, body.as_ref())
+                .await?;
+            let mut text =
+                serde_json::to_string_pretty(&answer).map_err(|e| Failure::usage(e.to_string()))?;
+            text.push('\n');
+            write(&text)
+        }
+    }
+}
+
+async fn deploy(
+    hostrix: &Client,
+    out: &Out,
+    app: &str,
+    env: &str,
+    commit: Option<&str>,
+    wait: Option<u64>,
+) -> Done {
+    // What was last, to tell the new one apart.
+    let before = match wait {
+        Some(_) => hostrix.deployments(app, Some(1)).await?.into_iter().next(),
+        None => None,
+    };
+    let queued = hostrix.deploy(app, env, commit).await?;
+    let Some(timeout) = wait else {
+        return out.show(&queued, |_| {
+            format!("{app} ({env}) is queued for deployment; follow it with `hostrix deployments {app}`\n")
+        });
+    };
+    let started = std::time::Instant::now();
+    let mut step = -1;
+    loop {
+        let last = hostrix.deployments(app, Some(1)).await?.into_iter().next();
+        if let Some(deployment) = last.filter(|d| before.as_ref().is_none_or(|b| b.id != d.id)) {
+            if deployment.step != step {
+                step = deployment.step;
+                eprintln!("hostrix: {} (step {step})", deployment.status);
+            }
+            if deployment.is_over() {
+                let failed = deployment.status != "succeeded";
+                out.show(&deployment, |d| format!("{app} ({env}): {}\n", d.status))?;
+                return if failed {
+                    Err(Failure {
+                        code: WRONG,
+                        message: deployment
+                            .error
+                            .unwrap_or_else(|| format!("the deployment was {}", deployment.status)),
+                    })
+                } else {
+                    Ok(())
+                };
+            }
+        }
+        if started.elapsed().as_secs() >= timeout {
+            return Err(Failure {
+                code: WRONG,
+                message: format!("the deployment is not over after {timeout} seconds"),
+            });
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+async fn logs(hostrix: &Client, out: &Out, app: &str, which: &LogQuery, follow: bool) -> Done {
+    let lines = hostrix.logs(app, which).await?;
+    if !follow {
+        return out.show(&lines, |lines| lines.iter().map(log_line).collect());
+    }
+    // Followed: a line each, JSON or not, as they come.
+    let said = |line: &LogLine| {
+        if out.json {
+            serde_json::to_string(line).map_or_else(|_| String::new(), |text| text + "\n")
+        } else {
+            log_line(line)
+        }
+    };
+    let mut after = 0;
+    for line in &lines {
+        after = line.seq;
+        write(&said(line))?;
+    }
+    let wanted = |line: &LogLine| {
+        which
+            .instance
+            .as_ref()
+            .is_none_or(|i| line.instance.as_ref() == Some(i))
+            && which
+                .contains
+                .as_ref()
+                .is_none_or(|text| line.line.to_lowercase().contains(&text.to_lowercase()))
+    };
+    loop {
+        for line in hostrix.follow_logs(app, after, 20).await? {
+            after = line.seq;
+            if wanted(&line) {
+                write(&said(&line))?;
+            }
+        }
+    }
+}
+
+async fn domains(hostrix: &Client, out: &Out, app: &str, action: Option<DomainAction>) -> Done {
+    let checked = |checked: &hostrix_sdk::models::DomainChecked| {
+        let domain = &checked.domain;
+        if domain.verified {
+            return format!("{} leads to {app}\n", domain.hostname);
+        }
+        let hint = checked
+            .verification
+            .as_ref()
+            .and_then(|v| v.hint.clone())
+            .unwrap_or_else(|| "point its DNS to the server".into());
+        format!("{} is added, not verified yet: {hint}\n", domain.hostname)
+    };
+    match action {
+        None => out.show(&hostrix.domains(app).await?, |domains| {
+            if domains.is_empty() {
+                return format!("No domain: hostrix domains {app} add <hostname>\n");
+            }
+            let rows: Vec<Vec<String>> = domains
+                .iter()
+                .map(|d| {
+                    vec![
+                        d.hostname.clone(),
+                        if d.verified {
+                            "verified"
+                        } else {
+                            "not verified"
+                        }
+                        .to_owned(),
+                        d.tls.clone(),
+                        d.tls_expires_at.map_or_else(String::new, day_time),
+                    ]
+                })
+                .collect();
+            table(&["DOMAIN", "DNS", "CERTIFICATE", "ENDS (UTC)"], &rows)
+        }),
+        Some(DomainAction::Add { hostname, env }) => out.show(
+            &hostrix.add_domain(app, &hostname, env.as_deref()).await?,
+            checked,
+        ),
+        Some(DomainAction::Verify { hostname }) => {
+            out.show(&hostrix.verify_domain(app, &hostname).await?, checked)
+        }
+        Some(DomainAction::Remove { hostname }) => {
+            hostrix.remove_domain(app, &hostname).await?;
+            out.show(&json!({ "removed": hostname }), |_| {
+                format!("{hostname} no longer leads to {app}\n")
+            })
+        }
+    }
+}
+
+/// `hostrix doctor`: whether this computer can speak to the server, and
+/// how the server is. What is wrong on the machine of the server itself is
+/// examined there, by `hostrixd --doctor`.
+async fn doctor(session: &Session, hostrix: &Client) -> Done {
+    use std::os::unix::fs::PermissionsExt;
+    let mut findings: Vec<Value> = Vec::new();
+    let mut say = |verdict: &str, what: &str, message: String| {
+        findings.push(json!({ "what": what, "verdict": verdict, "message": message }));
+    };
+    // The file that holds the tokens.
+    if let Some(file) = session.file.as_ref().filter(|file| file.exists()) {
+        let open = std::fs::metadata(file).is_ok_and(|m| m.permissions().mode() & 0o077 != 0);
+        if open {
+            say(
+                "problem",
+                "file",
+                format!(
+                    "{} holds tokens and other users may read it: chmod 600 it",
+                    file.display()
+                ),
+            );
+        } else {
+            say("ok", "file", format!("{} is yours alone", file.display()));
+        }
+    }
+    if hostrix.address().starts_with("http://") {
+        say(
+            "warning",
+            "address",
+            format!("{} is reached without TLS", hostrix.address()),
+        );
+    } else {
+        say("ok", "address", hostrix.address().to_owned());
+    }
+    match hostrix.health().await {
+        Ok(health) if health.status == "ok" => say("ok", "server", "answers".into()),
+        Ok(health) => say(
+            "problem",
+            "server",
+            format!(
+                "answers, {}: its database is {}",
+                health.status, health.database
+            ),
+        ),
+        Err(error) => say("problem", "server", error.to_string()),
+    }
+    match hostrix.info().await {
+        Ok(info) if info.version == env!("CARGO_PKG_VERSION") => {
+            say(
+                "ok",
+                "versions",
+                format!("hostrix and hostrixd {}", info.version),
+            );
+        }
+        Ok(info) => say(
+            "warning",
+            "versions",
+            format!(
+                "hostrix is {}, hostrixd is {}: take the same",
+                env!("CARGO_PKG_VERSION"),
+                info.version
+            ),
+        ),
+        Err(error) => say("problem", "versions", error.to_string()),
+    }
+    match hostrix.me().await {
+        Ok(me) => say(
+            "ok",
+            "signed in",
+            format!("as {} ({}), by {}", me.user.email, me.user.role, me.via),
+        ),
+        Err(error) => say("problem", "signed in", Failure::from(error).message),
+    }
+    // The token `hostrix login` made: how long it still holds.
+    let known = session
+        .chosen()
+        .ok()
+        .and_then(|name| session.servers.servers[name].token_id.clone());
+    if let (Some(id), Ok(tokens)) = (known, hostrix.tokens().await)
+        && let Some(ends) = tokens
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.expires_at)
+    {
+        let days = (ends - chrono::Utc::now()).num_days();
+        if days < 7 {
+            say(
+                "warning",
+                "token",
+                format!("ends in {days} day(s): sign in again with `hostrix login`"),
+            );
+        } else {
+            say("ok", "token", format!("ends in {days} day(s)"));
+        }
+    }
+    match hostrix.status().await {
+        Ok(status) => {
+            let troubles: Vec<String> = status
+                .troubles()
+                .map(|c| format!("{} ({})", c.subject, c.level))
+                .collect();
+            let verdict = match status.level.as_str() {
+                "critical" => "problem",
+                "warning" => "warning",
+                _ => "ok",
+            };
+            say(
+                verdict,
+                "status",
+                if troubles.is_empty() {
+                    "everything is fine".into()
+                } else {
+                    format!("{}; see `hostrix status`", troubles.join(", "))
+                },
+            );
+        }
+        // Not everyone may read it: that is no trouble of the server.
+        Err(Error::Api(problem)) if problem.status == 403 => {
+            say("ok", "status", "not shown to this account".into());
+        }
+        Err(error) => say("problem", "status", error.to_string()),
+    }
+    let problems = findings
+        .iter()
+        .filter(|f| f["verdict"] == "problem")
+        .count();
+    session.out.show(&findings, |findings| {
+        let mut text = String::new();
+        for finding in findings {
+            text.push_str(&format!(
+                "{:<8} {}: {}\n",
+                finding["verdict"].as_str().unwrap_or_default(),
+                finding["what"].as_str().unwrap_or_default(),
+                finding["message"].as_str().unwrap_or_default()
+            ));
+        }
+        text.push_str("On the machine of the server itself: hostrixd --doctor\n");
+        text
+    })?;
+    if problems > 0 {
+        return Err(Failure {
+            code: WRONG,
+            message: format!("{problems} problem(s)"),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_table_is_as_wide_as_what_it_holds() {
+        let text = table(
+            &["NAME", "STATE", "NOTE"],
+            &[
+                vec!["shop".into(), "live".into(), "fine".into()],
+                vec!["a-longer-name".into(), "é".into(), String::new()],
+            ],
+        );
+        assert_eq!(
+            text,
+            "NAME           STATE  NOTE\nshop           live   fine\na-longer-name  é      \n"
+        );
+        assert_eq!(or_dash(None), "-");
+    }
+
+    #[test]
+    fn what_the_api_refused_decides_the_exit_code() {
+        let refused = |status: u16| {
+            Failure::from(Error::Api(hostrix_sdk::Problem {
+                status,
+                code: "x".into(),
+                title: "Refused".into(),
+                detail: None,
+                retryable: false,
+                request_id: Some("req-1".into()),
+            }))
+        };
+        assert_eq!(refused(401).code, REFUSED_WHO);
+        assert!(refused(401).message.contains("hostrix login"));
+        assert_eq!(refused(403).code, REFUSED_WHO);
+        assert_eq!(refused(404).code, NOT_FOUND);
+        assert_eq!(refused(400).code, REFUSED);
+        assert_eq!(refused(409).code, REFUSED);
+        assert_eq!(refused(503).code, UNREACHED);
+        assert!(refused(500).message.contains("request req-1"));
+        assert!(!refused(404).message.contains("req-1"));
+        assert_eq!(
+            Failure::from(Error::Transport("down".into())).code,
+            UNREACHED
+        );
+        assert_eq!(Failure::from(Error::Address("odd".into())).code, USAGE);
+    }
+}
