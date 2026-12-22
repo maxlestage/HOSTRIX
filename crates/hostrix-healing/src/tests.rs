@@ -680,12 +680,22 @@ async fn an_incident_keeps_what_was_seen_said_and_done() {
             .await
             .unwrap();
     }
-    // HOSTRIX repairs it.
-    let mut repair = past(Action::Restart, state::DONE, w.clock.now());
+    // HOSTRIX repairs it; it is fine before the repair is over.
+    let mut repair = past(Action::Restart, state::RUNNING, w.clock.now());
     repair.app = Some(k.app);
-    repair.outcome = Some("started again, 1 instance(s)".into());
-    stores.repairs().create(repair).await.unwrap();
+    let mut repair = stores.repairs().create(repair).await.unwrap();
     w.clock.advance(Duration::from_secs(30));
+    k.recorder.look(&w.report(vec![k.fine()])).await.unwrap();
+    assert_eq!(
+        stores.incidents().open().await.unwrap().len(),
+        1,
+        "how it ends is not known yet"
+    );
+    w.clock.advance(Duration::from_secs(10));
+    repair.state = state::DONE.into();
+    repair.ended_at = Some(w.clock.now());
+    repair.outcome = Some("started again, 1 instance(s)".into());
+    stores.repairs().save(&repair).await.unwrap();
     k.recorder.look(&w.report(vec![k.fine()])).await.unwrap();
     let over = stores.incidents().get(open[0].id).await.unwrap();
     assert_eq!(over.level, "critical", "as bad as it got");

@@ -1330,3 +1330,45 @@ async fn https_is_forced_only_with_a_certificate_to_serve() {
     assert!(!p.secure("shop.example.com"), "once");
     p.apply(change(vec![secure])).await.unwrap();
 }
+
+#[tokio::test]
+async fn an_instance_that_speaks_an_old_http_does_not_close_the_client() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let old = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut asked = [0u8; 1024];
+            if stream.read(&mut asked).await.unwrap_or(0) > 0 {
+                stream
+                    .write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nold")
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    let running = proxy(HttpProxy::new()).await;
+    running
+        .proxy
+        .set_route(route("shop.example.com", &[old]))
+        .await
+        .unwrap();
+    let stream = TcpStream::connect(running.addr).await.unwrap();
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    // Twice over the same connection.
+    for _ in 0..2 {
+        sender.ready().await.unwrap();
+        let request = Request::builder()
+            .uri("/")
+            .header(header::HOST, "shop.example.com")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        assert_eq!(response.version(), http::Version::HTTP_11);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(body, "old");
+    }
+}

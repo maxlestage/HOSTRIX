@@ -659,6 +659,9 @@ impl HttpProxy {
     /// be.
     fn answer(&self, response: Response<Incoming>, gzip: bool) -> Response<Body> {
         let (mut parts, body) = response.into_parts();
+        // Its own version, not that of the instance: one that speaks
+        // HTTP/1.0 would close the connection of the client each time.
+        parts.version = http::Version::HTTP_11;
         strip_hop_by_hop(&mut parts.headers);
         let headers = &parts.headers;
         let size = headers

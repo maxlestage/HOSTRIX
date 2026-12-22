@@ -21,6 +21,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- The whole recovery is proved on real processes behind the real proxy: a release
+  that hangs taken back alone, or once a person agrees, and a crash loop with
+  nothing behind left to a person.
+- An instance that stops at its start fails the deployment at once, instead of at
+  the end of its grace.
+- Fixed: an application that speaks HTTP/1.0 no longer closes the connection of
+  its visitors at each request.
 - The history of incidents (`GET /v1/incidents`, `GET /v1/incidents/:id`): what was
   seen, measured and logged, the diagnosis, the repairs, how each one ended and
   how long it took; even a crash loop taken back within seconds.
