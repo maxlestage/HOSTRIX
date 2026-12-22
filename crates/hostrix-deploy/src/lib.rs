@@ -52,7 +52,7 @@ use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepCo
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
-use hostrix_contracts::model::{Artifact, ExecutionMode, Route};
+use hostrix_contracts::model::{Artifact, ExecutionMode, Route, RouteChange, Routing};
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
 use hostrix_contracts::ports::{LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -203,6 +203,25 @@ impl Queues {
         });
         self.0.insert(app, last);
     }
+}
+
+/// The address of an instance of this server.
+fn local(port: u16) -> String {
+    format!("127.0.0.1:{port}")
+}
+
+/// What a switch of the traffic to new instances needs.
+struct Switch {
+    /// The routes to them.
+    routes: Vec<Route>,
+    /// Whether they are those of production.
+    production: bool,
+    /// The ports of the instances serving until then.
+    serving: Vec<u16>,
+    /// The instances to stop after.
+    stopping: Vec<InstanceId>,
+    /// Those kept ready instead (blue-green).
+    standby: Option<bluegreen::Standby>,
 }
 
 /// What is put in service.
@@ -1388,29 +1407,9 @@ impl Deployer {
 
         // 15. Route the traffic to the new instances.
         t.begin().await?;
-        // HTTPS is forced only where a certificate serves it.
-        let domains: Vec<(String, bool)> = self
-            .stores
-            .domains()
-            .of_app(app)
-            .await?
-            .into_iter()
-            .filter(|d| d.environment == environment)
-            .map(|d| {
-                (
-                    d.hostname,
-                    d.tls == hostrix_database::models::TlsStatus::Active,
-                )
-            })
-            .collect();
-        let upstreams: Vec<String> = started
-            .iter()
-            .map(|(_, port)| format!("127.0.0.1:{port}"))
-            .collect();
         // A canary: a share of the traffic first, judged, then the rest here.
         if strategy == hostrix_contracts::model::Strategy::Canary
             && kind == Placed::New
-            && !domains.is_empty()
             && let Some(proxy) = &self.proxy
             && let Err(error) = self
                 .canary_first(proxy.as_ref(), app, environment, release, frozen, &started)
@@ -1419,41 +1418,69 @@ impl Deployer {
             abandon(started).await;
             return Err(error);
         }
-        match (&self.proxy, domains.is_empty()) {
+        // All that can fail comes before the switch.
+        let switch = match self
+            .prepare_switch(
+                app,
+                environment,
+                release,
+                strategy,
+                frozen.routing,
+                &started,
+            )
+            .await
+        {
+            Ok(switch) => switch,
+            Err(error) => {
+                abandon(started).await;
+                return Err(error);
+            }
+        };
+        let mut undo = None;
+        match (&self.proxy, switch.routes.is_empty()) {
             (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
             (Some(proxy), false) => {
                 // Every domain in one change.
-                let routes = domains
-                    .iter()
-                    .map(|(domain, secure)| Route {
-                        domain: domain.clone(),
-                        app,
-                        upstreams: upstreams.clone(),
-                        force_https: *secure,
-                        weights: Vec::new(),
-                        paths: Vec::new(),
-                        balance: frozen.routing.balance,
-                        sticky: frozen.routing.sticky,
-                    })
-                    .collect();
-                if let Err(error) = proxy.set_routes(routes).await {
-                    abandon(started).await;
-                    return Err(error);
+                let change = RouteChange {
+                    set: switch.routes,
+                    remove: Vec::new(),
+                };
+                match proxy.apply(change).await {
+                    Ok(before) => undo = Some(before),
+                    Err(error) => {
+                        abandon(started).await;
+                        return Err(error);
+                    }
                 }
                 t.done();
             }
         }
 
         // The other applications reach its production on its service port.
-        if self.stores.environments().get(environment).await?.name == "production" {
+        if switch.production {
             self.expose(app, &started.iter().map(|(_, p)| *p).collect::<Vec<_>>())
                 .await;
         }
 
         // 16. Stop the previous instances, once what they were answering is
-        // answered (the drain period).
-        t.begin().await?;
+        // answered (the drain period). The release is recorded as the one
+        // running first: until then, the one before can take the traffic
+        // back.
+        let recorded = async {
+            t.begin().await?;
+            self.stores
+                .environments()
+                .set_current_release(environment, release.id)
+                .await
+        }
+        .await;
+        if let Err(error) = recorded {
+            self.switch_undone(app, undo, switch.production, &switch.serving)
+                .await;
+            abandon(started).await;
+            return Err(error);
+        }
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
         // Those that died before (a crash loop): their port and their
         // supervision go.
@@ -1465,63 +1492,35 @@ impl Deployer {
         {
             self.node.forget(dead.id);
         }
-        // Those of this environment: the others keep running.
-        let mut previous = self.alive_in(app, environment, &new).await?;
-        // Blue-green: the release before stays ready to take the traffic
-        // back; what was kept ready before it goes.
-        let mut kept_ready = None;
-        let replaced = self.blue_green.take(environment);
-        if strategy == hostrix_contracts::model::Strategy::BlueGreen
-            && let Some(before) = self
-                .stores
-                .environments()
-                .get(environment)
-                .await?
-                .current_release
-            && before != release.id
-        {
-            let (ready, rest): (Vec<_>, Vec<_>) =
-                previous.into_iter().partition(|old| old.release == before);
-            previous = rest;
-            if !ready.is_empty() {
-                let version = self.stores.releases().get(before).await?.version;
-                let standby = bluegreen::Standby {
-                    release: before,
-                    version,
-                    instances: ready.iter().map(|i| (i.id, i.port)).collect(),
-                    until: self.stores.clock().now()
-                        + chrono::Duration::from_std(self.blue_green.keep)
-                            .unwrap_or_else(|_| chrono::Duration::minutes(30)),
-                };
-                kept_ready = Some((version, ready.len()));
-                self.blue_green.keep_ready(environment, standby);
-            }
+        // Those of this environment: the others keep running. Blue-green:
+        // the release before stays ready to take the traffic back; what was
+        // kept ready before it goes.
+        self.blue_green.take(environment);
+        let previous = switch.stopping;
+        if !previous.is_empty() {
+            tokio::time::sleep(self.drain).await;
         }
-        drop(replaced);
-        if let Some((version, count)) = kept_ready {
-            if !previous.is_empty() {
-                tokio::time::sleep(self.drain).await;
-                for old in previous {
-                    self.node.retire(old.id, Duration::from_secs(10)).await;
-                }
-            }
+        let stopped = previous.len();
+        for old in previous {
+            // Stopped on purpose: not to be restarted.
+            self.node.retire(old, Duration::from_secs(10)).await;
+        }
+        if let Some(standby) = switch.standby {
             t.skip(format!(
-                "v{version} ({count} instances) kept ready {} min to switch back",
+                "v{} ({} instances) kept ready {} min to switch back",
+                standby.version,
+                standby.instances.len(),
                 self.blue_green.keep.as_secs() / 60
             ));
-        } else if previous.is_empty() && stopped_first > 0 {
+            self.blue_green.keep_ready(environment, standby);
+        } else if stopped > 0 {
+            t.done();
+        } else if stopped_first > 0 {
             t.skip(format!(
                 "{stopped_first} stopped before the new ones started (standard strategy)"
             ));
-        } else if previous.is_empty() {
-            t.skip("nothing ran before");
         } else {
-            tokio::time::sleep(self.drain).await;
-            for old in previous {
-                // Stopped on purpose: not to be restarted.
-                self.node.retire(old.id, Duration::from_secs(10)).await;
-            }
-            t.done();
+            t.skip("nothing ran before");
         }
 
         // 17. Go live, the new instances watched from now on.
@@ -1531,13 +1530,126 @@ impl Deployer {
         for spec in specs {
             self.node.keep(spec, watch.clone());
         }
-        self.stores
-            .environments()
-            .set_current_release(environment, release.id)
-            .await?;
         t.done();
 
         Ok(started)
+    }
+
+    /// What the switch to the instances `started` needs, read before it.
+    async fn prepare_switch(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        strategy: hostrix_contracts::model::Strategy,
+        routing: Routing,
+        started: &[(InstanceId, u16)],
+    ) -> HostrixResult<Switch> {
+        let place = self.stores.environments().get(environment).await?;
+        let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
+        let upstreams: Vec<String> = started.iter().map(|(_, port)| local(*port)).collect();
+        let routes = self
+            .routes_to(app, environment, &upstreams, &[], routing)
+            .await?;
+        let previous = self.alive_in(app, environment, &new).await?;
+        let before = place.current_release;
+        let serving = previous
+            .iter()
+            .filter(|old| Some(old.release) == before)
+            .map(|old| old.port)
+            .collect();
+        let mut switch = Switch {
+            routes,
+            production: place.name == "production",
+            serving,
+            stopping: previous.iter().map(|old| old.id).collect(),
+            standby: None,
+        };
+        if strategy == hostrix_contracts::model::Strategy::BlueGreen
+            && let Some(before) = before
+            && before != release.id
+        {
+            let (ready, rest): (Vec<_>, Vec<_>) =
+                previous.into_iter().partition(|old| old.release == before);
+            if !ready.is_empty() {
+                switch.stopping = rest.iter().map(|old| old.id).collect();
+                switch.standby = Some(bluegreen::Standby {
+                    release: before,
+                    version: self.stores.releases().get(before).await?.version,
+                    instances: ready.iter().map(|i| (i.id, i.port)).collect(),
+                    until: self.stores.clock().now()
+                        + chrono::Duration::from_std(self.blue_green.keep)
+                            .unwrap_or_else(|_| chrono::Duration::minutes(30)),
+                });
+            }
+        }
+        Ok(switch)
+    }
+
+    /// Something failed right after the switch: the routes, and the service
+    /// port, go back to what was `serving`, which still runs.
+    async fn switch_undone(
+        &self,
+        app: AppId,
+        undo: Option<RouteChange>,
+        production: bool,
+        serving: &[u16],
+    ) {
+        if let (Some(proxy), Some(before)) = (&self.proxy, undo)
+            && let Err(error) = proxy.restore(before).await
+        {
+            self.alert(
+                app,
+                Severity::Critical,
+                format!("the routes could not be put back: {error}"),
+            );
+        }
+        if production && !serving.is_empty() {
+            self.expose(app, serving).await;
+        }
+        tokio::time::sleep(self.drain).await;
+    }
+
+    /// The routes of the domains of `environment` to `upstreams`. HTTPS is
+    /// forced where a certificate serves it, not only where one was issued:
+    /// on a server just restored, its files may be missing.
+    async fn routes_to(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        upstreams: &[String],
+        weights: &[u32],
+        routing: Routing,
+    ) -> HostrixResult<Vec<Route>> {
+        let mut routes = Vec::new();
+        for domain in self.stores.domains().of_app(app).await? {
+            if domain.environment != environment {
+                continue;
+            }
+            let mut force_https = domain.tls == hostrix_database::models::TlsStatus::Active;
+            if force_https
+                && let Some(proxy) = &self.proxy
+                && !proxy.serves_https(&domain.hostname).await
+            {
+                tracing::warn!(
+                    %app,
+                    domain = %domain.hostname,
+                    "its certificate is not there: served over HTTP until it is issued again"
+                );
+                force_https = false;
+            }
+            routes.push(Route {
+                domain: domain.hostname,
+                app,
+                upstreams: upstreams.to_vec(),
+                force_https,
+                weights: weights.to_vec(),
+                paths: Vec::new(),
+                balance: routing.balance,
+                sticky: routing.sticky,
+            });
+        }
+        Ok(routes)
     }
 
     /// The migrations of the project at `project`, those new since the
@@ -1602,9 +1714,16 @@ impl Deployer {
             .alive_in(app, environment, &new)
             .await?
             .iter()
-            .map(|i| format!("127.0.0.1:{}", i.port))
+            .map(|i| local(i.port))
             .collect();
-        if old.is_empty() {
+        let routed = self
+            .stores
+            .domains()
+            .of_app(app)
+            .await?
+            .iter()
+            .any(|d| d.environment == environment);
+        if old.is_empty() || !routed {
             return Ok(());
         }
         let canary = canary::Canary {
@@ -1834,11 +1953,23 @@ impl Deployer {
         let Some(proxy) = &self.proxy else {
             return Ok(0);
         };
+        // The domains gone first: nothing keeps them, not even an instance
+        // that does not answer.
         let domains = self.stores.domains().of_app(app).await?;
-        for route in proxy.routes().await? {
-            if route.app == app && !domains.iter().any(|d| d.hostname == route.domain) {
-                proxy.remove_route(&route.domain).await?;
-            }
+        let remove: Vec<String> = proxy
+            .routes()
+            .await?
+            .into_iter()
+            .filter(|r| r.app == app && !domains.iter().any(|d| d.hostname == r.domain))
+            .map(|r| r.domain)
+            .collect();
+        if !remove.is_empty() {
+            proxy
+                .apply(RouteChange {
+                    set: Vec::new(),
+                    remove,
+                })
+                .await?;
         }
         let mut routed = 0;
         for environment in self.stores.environments().of_app(app).await? {
@@ -1846,17 +1977,7 @@ impl Deployer {
             if self.canaries.status(environment.id).is_some() {
                 continue;
             }
-            let own: Vec<(String, bool)> = domains
-                .iter()
-                .filter(|d| d.environment == environment.id)
-                .map(|d| {
-                    (
-                        d.hostname.clone(),
-                        d.tls == hostrix_database::models::TlsStatus::Active,
-                    )
-                })
-                .collect();
-            let upstreams: Vec<String> = self
+            let ports: Vec<u16> = self
                 .node
                 .instances_of(app)
                 .into_iter()
@@ -1864,16 +1985,12 @@ impl Deployer {
                     i.status.state == hostrix_contracts::model::InstanceState::Running
                         && Some(i.release) == environment.current_release
                 })
-                .map(|i| format!("127.0.0.1:{}", i.port))
+                .map(|i| i.port)
                 .collect();
-            if upstreams.is_empty() {
+            if ports.is_empty() {
                 continue;
             }
             if environment.name == "production" {
-                let ports: Vec<u16> = upstreams
-                    .iter()
-                    .filter_map(|u| u.rsplit_once(':').and_then(|(_, p)| p.parse().ok()))
-                    .collect();
                 self.expose(app, &ports).await;
             }
             let routing = match environment.current_release {
@@ -1886,23 +2003,22 @@ impl Deployer {
                     .and_then(|r| ReleaseConfig::parse(&r.config).ok())
                     .map(|c| c.routing)
                     .unwrap_or_default(),
-                None => Default::default(),
+                None => Routing::default(),
             };
-            for (domain, secure) in &own {
-                proxy
-                    .set_route(Route {
-                        domain: domain.clone(),
-                        app,
-                        upstreams: upstreams.clone(),
-                        force_https: *secure,
-                        weights: Vec::new(),
-                        paths: Vec::new(),
-                        balance: routing.balance,
-                        sticky: routing.sticky,
-                    })
-                    .await?;
+            let upstreams: Vec<String> = ports.iter().map(|port| local(*port)).collect();
+            let set = self
+                .routes_to(app, environment.id, &upstreams, &[], routing)
+                .await?;
+            if set.is_empty() {
+                continue;
             }
-            routed += own.len();
+            routed += set.len();
+            proxy
+                .apply(RouteChange {
+                    set,
+                    remove: Vec::new(),
+                })
+                .await?;
         }
         Ok(routed)
     }
@@ -1942,8 +2058,21 @@ impl Deployer {
             records: Vec::new(),
         };
         let result = self
-            .switch_back_steps(&mut tracker, environment, &release, standby)
+            .switch_back_steps(&mut tracker, environment, &release, standby.clone())
             .await;
+        // Not switched: it stays ready, until its time. Never the release
+        // that serves (someone else switched back to it): it would stop.
+        if result.is_err()
+            && self.blue_green.standby(environment).is_none()
+            && self
+                .stores
+                .environments()
+                .get(environment)
+                .await
+                .is_ok_and(|e| e.current_release != Some(standby.release))
+        {
+            self.blue_green.keep_ready(environment, standby);
+        }
         self.conclude(tracker, result).await
     }
 
@@ -1987,49 +2116,50 @@ impl Deployer {
             }
         }
         t.done();
-        // 15. The routes back, every domain in one change.
+        // 15. The routes back, every domain in one change. All that can fail
+        // comes before.
         t.begin().await?;
-        let upstreams: Vec<String> = standby
-            .instances
-            .iter()
-            .map(|(_, port)| format!("127.0.0.1:{port}"))
-            .collect();
+        let ids: Vec<InstanceId> = standby.instances.iter().map(|(id, _)| *id).collect();
+        let ports: Vec<u16> = standby.instances.iter().map(|(_, p)| *p).collect();
+        let upstreams: Vec<String> = ports.iter().map(|port| local(*port)).collect();
         let routing = ReleaseConfig::parse(&release.config)
             .map(|c| c.routing)
             .unwrap_or_default();
-        let routes: Vec<Route> = self
-            .stores
-            .domains()
-            .of_app(app)
-            .await?
-            .into_iter()
-            .filter(|d| d.environment == environment)
-            .map(|d| Route {
-                domain: d.hostname,
-                app,
-                upstreams: upstreams.clone(),
-                force_https: d.tls == hostrix_database::models::TlsStatus::Active,
-                weights: Vec::new(),
-                paths: Vec::new(),
-                balance: routing.balance,
-                sticky: routing.sticky,
-            })
-            .collect();
-        match (&self.proxy, routes.is_empty()) {
+        let set = self
+            .routes_to(app, environment, &upstreams, &[], routing)
+            .await?;
+        let production = self.stores.environments().get(environment).await?.name == "production";
+        let left = self.alive_in(app, environment, &ids).await?;
+        let mut undo = None;
+        match (&self.proxy, set.is_empty()) {
             (Some(proxy), false) => {
-                proxy.set_routes(routes).await?;
+                let change = RouteChange {
+                    set,
+                    remove: Vec::new(),
+                };
+                undo = Some(proxy.apply(change).await?);
                 t.done();
             }
             _ => t.skip("no route to switch"),
         }
-        let ports: Vec<u16> = standby.instances.iter().map(|(_, p)| *p).collect();
-        if self.stores.environments().get(environment).await?.name == "production" {
+        if production {
             self.expose(app, &ports).await;
         }
-        // 16. The release left stops, once drained.
-        t.begin().await?;
-        let ids: Vec<InstanceId> = standby.instances.iter().map(|(id, _)| *id).collect();
-        let left = self.alive_in(app, environment, &ids).await?;
+        // 16. The release left stops, once drained, and once the other is
+        // recorded as the one running.
+        let recorded = async {
+            t.begin().await?;
+            self.stores
+                .environments()
+                .set_current_release(environment, release.id)
+                .await
+        }
+        .await;
+        if let Err(error) = recorded {
+            let serving: Vec<u16> = left.iter().map(|i| i.port).collect();
+            self.switch_undone(app, undo, production, &serving).await;
+            return Err(error);
+        }
         tokio::time::sleep(self.drain).await;
         for old in left {
             self.node.retire(old.id, Duration::from_secs(10)).await;
@@ -2037,10 +2167,6 @@ impl Deployer {
         t.done();
         // 17. Live again.
         t.begin().await?;
-        self.stores
-            .environments()
-            .set_current_release(environment, release.id)
-            .await?;
         t.done();
         // 18.
         t.begin().await?;

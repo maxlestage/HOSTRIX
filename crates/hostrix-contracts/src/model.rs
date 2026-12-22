@@ -444,6 +444,15 @@ pub struct Routing {
     pub sticky: bool,
 }
 
+/// A change of the routes of the proxy, made at once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteChange {
+    /// The routes added or replaced, by their domain.
+    pub set: Vec<Route>,
+    /// The domains no longer routed.
+    pub remove: Vec<String>,
+}
+
 /// A path of a domain served by other upstreams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathRoute {

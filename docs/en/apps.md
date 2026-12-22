@@ -167,6 +167,25 @@ back, as a rollback does meanwhile. The next deployments of the application wait
 for the end; those of the others do not. Without a domain, or with nothing
 running before, there is no traffic to share: the release takes it all.
 
+## A change of the proxy, checked first
+
+Each change of the routes (a deployment, a rollback, a domain added) is checked
+whole before anything moves: the domains and addresses, a certificate for each
+domain that forces HTTPS, and at least one instance that accepts a connection for
+each domain. One mistake and nothing changes: the routes of before serve on, and
+the deployment says why. Then all of it applies at once, and if the release cannot
+be recorded right after, the routes of before come back while its instances still
+run.
+
+A domain whose certificate is not on the server (just restored from a backup) is
+served over HTTP until it is issued again, rather than sending visitors to a page
+that cannot open.
+
+The configuration is read again on `SIGHUP`
+(`systemctl kill --signal=HUP hostrixd`): the settings and every certificate are
+checked first, and one that is wrong leaves everything as it was, with the reason
+in the journal.
+
 ## Database migrations and going back
 
 HOSTRIX does not run the migrations of an application, it reads them: at each

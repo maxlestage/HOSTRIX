@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use hostrix_contracts::model::{Balance, Route};
+use hostrix_contracts::model::{Balance, Route, RouteChange};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 
 /// The host of a `Host` header or an authority: lower case, without port
@@ -231,6 +231,70 @@ fn check_domain(domain: &str) -> HostrixResult<String> {
     Ok(domain)
 }
 
+/// `change` with its domains normalized, once what it says is checked: every
+/// mistake is answered, not the first.
+pub(crate) fn checked(mut change: RouteChange) -> HostrixResult<RouteChange> {
+    let mut wrong = Vec::new();
+    let mut domains = std::collections::BTreeSet::new();
+    let mut check = |domain: &mut String, wrong: &mut Vec<String>| {
+        match check_domain(domain) {
+            Ok(normal) => *domain = normal,
+            Err(error) => wrong.push(error.to_string()),
+        }
+        if !domains.insert(domain.clone()) {
+            wrong.push(format!("`{domain}` is there twice"));
+        }
+    };
+    for domain in &mut change.remove {
+        check(domain, &mut wrong);
+    }
+    for route in &mut change.set {
+        check(&mut route.domain, &mut wrong);
+        let domain = &route.domain;
+        let addresses = route
+            .upstreams
+            .iter()
+            .chain(route.paths.iter().flat_map(|p| p.upstreams.iter()));
+        for upstream in addresses {
+            let usable = upstream
+                .parse::<SocketAddr>()
+                .is_ok_and(|a| a.port() != 0 && !a.ip().is_unspecified());
+            if !usable {
+                wrong.push(format!(
+                    "{domain}: `{upstream}` is not an address and a port"
+                ));
+            }
+        }
+        if !route.weights.is_empty() && route.weights.len() != route.upstreams.len() {
+            wrong.push(format!(
+                "{domain}: {} weights for {} instances",
+                route.weights.len(),
+                route.upstreams.len()
+            ));
+        }
+        let mut prefixes = std::collections::BTreeSet::new();
+        for path in &route.paths {
+            if !path.prefix.starts_with('/') || path.prefix.contains(['?', '#', ' ']) {
+                wrong.push(format!(
+                    "{domain}: `{}` is not a path prefix (it starts with /)",
+                    path.prefix
+                ));
+            }
+            if !prefixes.insert(path.prefix.trim_end_matches('/')) {
+                wrong.push(format!("{domain}: `{}` is there twice", path.prefix));
+            }
+        }
+    }
+    if wrong.is_empty() {
+        Ok(change)
+    } else {
+        Err(HostrixError::invalid(format!(
+            "the routes are refused: {}",
+            wrong.join("; ")
+        )))
+    }
+}
+
 impl Routes {
     fn snapshot(&self) -> Arc<Table> {
         Arc::clone(
@@ -241,14 +305,17 @@ impl Routes {
         )
     }
 
-    fn replace(&self, change: impl FnOnce(&mut Table)) {
+    /// Changes the table, replaced whole: a request sees what was there
+    /// before, or all of the change.
+    fn replace<T>(&self, change: impl FnOnce(&mut Table) -> T) -> T {
         let mut guard = self
             .table
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut table = Table::clone(&guard);
-        change(&mut table);
+        let answer = change(&mut table);
         *guard = Arc::new(table);
+        answer
     }
 
     /// Adds or replaces the route of its domain.
@@ -256,53 +323,62 @@ impl Routes {
         self.set_all(vec![route])
     }
 
-    /// Adds or replaces several routes in one change: a request sees all
-    /// of them or none; nothing changes when one is wrong.
+    /// Adds or replaces several routes in one change; nothing changes when
+    /// one is wrong.
     pub fn set_all(&self, routes: Vec<Route>) -> HostrixResult<()> {
-        let mut checked = Vec::with_capacity(routes.len());
-        for mut route in routes {
-            route.domain = check_domain(&route.domain)?;
-            for upstream in route
-                .upstreams
-                .iter()
-                .chain(route.paths.iter().flat_map(|p| p.upstreams.iter()))
-            {
-                upstream.parse::<SocketAddr>().map_err(|_| {
-                    HostrixError::invalid(format!("`{upstream}` is not an address and a port"))
-                })?;
-            }
-            if let Some(bad) = route
-                .paths
-                .iter()
-                .find(|p| !p.prefix.starts_with('/') || p.prefix.contains(['?', '#', ' ']))
-            {
-                return Err(HostrixError::invalid(format!(
-                    "`{}` is not a path prefix (it starts with /)",
-                    bad.prefix
-                )));
-            }
-            checked.push(route);
-        }
-        self.replace(|table| {
-            for route in checked {
-                Self::put(table, route);
-            }
-        });
+        let change = checked(RouteChange {
+            set: routes,
+            remove: Vec::new(),
+        })?;
+        self.exchange(change);
         Ok(())
     }
 
-    fn put(table: &mut Table, route: Route) {
-        let domain = route.domain.clone();
-        let entry = Entry::new(route, table.get(&domain).map(|e| &**e));
-        table.insert(domain, Arc::new(entry));
+    /// Makes `change`, already checked; what puts back what was there.
+    pub(crate) fn exchange(&self, change: RouteChange) -> RouteChange {
+        self.replace(|table| {
+            let mut before = RouteChange::default();
+            let mut keep = |domain: &str, table: &Table| match table.get(domain) {
+                Some(entry) => before.set.push(entry.route.clone()),
+                None => before.remove.push(domain.to_owned()),
+            };
+            for domain in &change.remove {
+                keep(domain, table);
+                table.remove(domain);
+            }
+            for route in change.set {
+                keep(&route.domain, table);
+                let domain = route.domain.clone();
+                let entry = Entry::new(route, table.get(&domain).map(|e| &**e));
+                table.insert(domain, Arc::new(entry));
+            }
+            before
+        })
+    }
+
+    /// The route of `domain` redirects HTTP to HTTPS from now on, whatever
+    /// else changed it meanwhile; whether there was one to change.
+    pub(crate) fn secure(&self, domain: &str) -> bool {
+        let domain = normalize_host(domain);
+        self.replace(|table| {
+            let Some(entry) = table.get(&domain) else {
+                return false;
+            };
+            if entry.route.force_https {
+                return false;
+            }
+            let mut route = entry.route.clone();
+            route.force_https = true;
+            let entry = Entry::new(route, Some(entry));
+            table.insert(domain.clone(), Arc::new(entry));
+            true
+        })
     }
 
     /// Removes the route of `domain`; whether there was one.
     pub fn remove(&self, domain: &str) -> bool {
         let domain = normalize_host(domain);
-        let mut removed = false;
-        self.replace(|table| removed = table.remove(&domain).is_some());
-        removed
+        self.replace(|table| table.remove(&domain).is_some())
     }
 
     /// Every route, by domain.

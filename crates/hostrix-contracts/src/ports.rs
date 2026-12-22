@@ -11,7 +11,9 @@ use std::path::Path;
 
 use async_trait::async_trait;
 
-use crate::model::{Detection, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route};
+use crate::model::{
+    Detection, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route, RouteChange,
+};
 use hostrix_core::error::HostrixResult;
 use hostrix_core::id::InstanceId;
 
@@ -62,14 +64,58 @@ pub trait Proxy: Send + Sync {
     /// Adds or replaces the route of a domain, without dropping open connections.
     async fn set_route(&self, route: Route) -> HostrixResult<()>;
 
-    /// Adds or replaces the routes of several domains together: all of them,
-    /// or none when one is wrong. A proxy that cannot do it at once sets
-    /// them one by one (this default).
-    async fn set_routes(&self, routes: Vec<Route>) -> HostrixResult<()> {
-        for route in routes {
+    /// Makes `change` once it is checked (its addresses, its certificates,
+    /// its destinations), at once: all of it, or nothing. What it answers,
+    /// given to [`Proxy::restore`], puts back what was there before.
+    ///
+    /// A proxy that cannot do it at once makes it route by route, and puts
+    /// back what it changed when one is refused (this default).
+    async fn apply(&self, change: RouteChange) -> HostrixResult<RouteChange> {
+        let running = self.routes().await?;
+        let mut before = RouteChange::default();
+        let domains = change.set.iter().map(|r| &r.domain).chain(&change.remove);
+        for domain in domains {
+            match running.iter().find(|r| r.domain == *domain) {
+                Some(route) => before.set.push(route.clone()),
+                None => before.remove.push(domain.clone()),
+            }
+        }
+        for domain in &change.remove {
+            if running.iter().any(|r| r.domain == *domain)
+                && let Err(error) = self.remove_route(domain).await
+            {
+                self.restore(before).await?;
+                return Err(error);
+            }
+        }
+        for route in change.set {
+            if let Err(error) = self.set_route(route).await {
+                self.restore(before).await?;
+                return Err(error);
+            }
+        }
+        Ok(before)
+    }
+
+    /// Puts back what [`Proxy::apply`] answered: it was running, it is not
+    /// checked again.
+    async fn restore(&self, before: RouteChange) -> HostrixResult<()> {
+        let running = self.routes().await?;
+        for domain in &before.remove {
+            if running.iter().any(|r| r.domain == *domain) {
+                self.remove_route(domain).await?;
+            }
+        }
+        for route in before.set {
             self.set_route(route).await?;
         }
         Ok(())
+    }
+
+    /// Whether it has a certificate to serve `domain` over HTTPS.
+    async fn serves_https(&self, domain: &str) -> bool {
+        let _ = domain;
+        true
     }
 
     /// Removes the route of a domain.

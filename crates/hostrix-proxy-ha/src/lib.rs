@@ -5,8 +5,9 @@
 //! - **its configuration reloads hot** ([`Reloader`], on `SIGHUP`): the
 //!   file is read again and checked; when valid, the new limits apply from
 //!   the next request and connection, the certificates on disk are served
-//!   again, and the connections under way are not touched; when not, the
-//!   running configuration stays, and the mistakes are said;
+//!   again, and the connections under way are not touched; when not (a
+//!   setting, or one certificate, is wrong), the running configuration
+//!   stays whole, and the mistakes are said;
 //! - **its routes change hot**: replaced whole at each release or domain
 //!   change, as [`hostrix_proxy`] does;
 //! - **its process can be replaced** with no client refused: its ports are
@@ -74,24 +75,20 @@ impl Reloader {
     /// configuration that does not hold is refused whole.
     pub fn reload(&mut self) -> HostrixResult<Reloaded> {
         let config = HostrixConfig::load(self.file.as_deref())?;
-        Ok(self.apply(&config.proxy))
+        self.apply(&config.proxy)
     }
 
-    /// Applies `settings`.
-    pub fn apply(&mut self, settings: &ProxySettings) -> Reloaded {
-        let limits = limits(settings);
-        self.proxy.reload(limits);
-        let certificates = self
+    /// Applies `settings` and the certificates on disk, once all of them
+    /// are read and checked: nothing can fail after the first change.
+    pub fn apply(&mut self, settings: &ProxySettings) -> HostrixResult<Reloaded> {
+        let ready = self
             .certificates
             .as_ref()
-            .and_then(|c| match c.load_all() {
-                Ok(count) => Some(count),
-                Err(error) => {
-                    tracing::warn!(%error, "certificates not reloaded");
-                    None
-                }
-            })
-            .unwrap_or(0);
+            .map(Certificates::prepare)
+            .transpose()?;
+        let limits = limits(settings);
+        self.proxy.reload(limits);
+        let certificates = ready.map_or(0, hostrix_ssl::Ready::serve);
         let mut needs_restart = Vec::new();
         let r = &self.running;
         for (name, changed) in [
@@ -126,11 +123,11 @@ impl Reloader {
             app_port_end: self.running.app_port_end,
             ..settings.clone()
         };
-        Reloaded {
+        Ok(Reloaded {
             limits,
             certificates,
             needs_restart,
-        }
+        })
     }
 }
 

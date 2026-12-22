@@ -135,23 +135,27 @@ async fn limits_change_while_serving() {
     let mut reloader = Reloader::new(None, ProxySettings::default(), proxy.clone(), None);
     let one_and_a_half = 1024 * 1024 + 512 * 1024;
 
-    reloader.apply(&ProxySettings {
-        max_body_mib: 1,
-        ..ProxySettings::default()
-    });
+    reloader
+        .apply(&ProxySettings {
+            max_body_mib: 1,
+            ..ProxySettings::default()
+        })
+        .unwrap();
     assert_eq!(send(addr, "/", one_and_a_half).await, 413);
     // A slow request under way while the limits change.
     let slow = tokio::spawn(send(addr, "/slow", 1000));
     tokio::time::sleep(Duration::from_millis(100)).await;
-    reloader.apply(&ProxySettings {
-        max_body_mib: 2,
-        max_connections: 1,
-        ..ProxySettings::default()
-    });
+    reloader
+        .apply(&ProxySettings {
+            max_body_mib: 2,
+            max_connections: 1,
+            ..ProxySettings::default()
+        })
+        .unwrap();
     assert_eq!(slow.await.unwrap(), 200, "not touched");
     assert_eq!(send(addr, "/", one_and_a_half).await, 200);
     assert_eq!(proxy.limits().max_connections, 1);
-    reloader.apply(&ProxySettings::default());
+    reloader.apply(&ProxySettings::default()).unwrap();
     assert_eq!(send(addr, "/", one_and_a_half).await, 200);
 
     stop.send_replace(true);
@@ -185,4 +189,49 @@ async fn the_next_process_takes_the_port_over() {
     }
     stop_new.send_replace(true);
     new_served.await.unwrap();
+}
+
+#[tokio::test]
+async fn one_wrong_certificate_and_nothing_of_the_reload_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = hostrix_ssl::CertificateStore::new(dir.path().join("certificates"));
+    let issuer = std::sync::Arc::new(hostrix_ssl::LocalIssuer::new().unwrap());
+    let certificates = Certificates::new(kept, issuer);
+    certificates.ensure("a.example.com").await.unwrap();
+    certificates.ensure("b.example.com").await.unwrap();
+    let served = certificates.resolver().find("b.example.com").unwrap();
+    let proxy = HttpProxy::new();
+    let mut reloader = Reloader::new(
+        None,
+        ProxySettings::default(),
+        proxy.clone(),
+        Some(certificates.clone()),
+    );
+    let bigger = ProxySettings {
+        max_body_mib: 7,
+        ..ProxySettings::default()
+    };
+
+    // The key of one with the certificate of the other.
+    let of = |domain: &str| dir.path().join("certificates").join(domain).join("key.pem");
+    let good = std::fs::read(of("a.example.com")).unwrap();
+    std::fs::copy(of("b.example.com"), of("a.example.com")).unwrap();
+    let error = reloader.apply(&bigger).unwrap_err().to_string();
+    assert!(error.contains("a.example.com: "), "{error}");
+    assert_eq!(proxy.limits(), limits(&ProxySettings::default()));
+    assert!(std::sync::Arc::ptr_eq(
+        &served,
+        &certificates.resolver().find("b.example.com").unwrap()
+    ));
+    // At start, the others are served all the same.
+    let fresh = Certificates::new(
+        certificates.store().clone(),
+        std::sync::Arc::new(hostrix_ssl::LocalIssuer::new().unwrap()),
+    );
+    assert_eq!(fresh.load_all().unwrap(), 1);
+    assert_eq!(fresh.resolver().domains(), ["b.example.com"]);
+
+    std::fs::write(of("a.example.com"), good).unwrap();
+    assert_eq!(reloader.apply(&bigger).unwrap().certificates, 2);
+    assert_eq!(proxy.limits(), limits(&bigger));
 }

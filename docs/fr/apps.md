@@ -177,6 +177,26 @@ suivants de l'application attendent la fin ; ceux des autres n'attendent pas.
 Sans domaine, ou si rien ne tournait avant, il n'y a pas de trafic à partager :
 la version le reçoit en entier.
 
+## Un changement du proxy, vérifié d'abord
+
+Chaque changement des routes (un déploiement, un retour arrière, un domaine
+ajouté) est vérifié en entier avant que quoi que ce soit ne bouge : les domaines et
+les adresses, un certificat pour chaque domaine qui force HTTPS, et au moins une
+instance qui accepte une connexion pour chaque domaine. À la moindre erreur, rien
+ne change : les routes d'avant continuent de servir, et le déploiement dit
+pourquoi. Ensuite tout s'applique d'un coup, et si la version ne peut pas être
+enregistrée juste après, les routes d'avant reviennent pendant que ses instances
+tournent encore.
+
+Un domaine dont le certificat n'est pas sur le serveur (tout juste restauré d'une
+sauvegarde) est servi en HTTP jusqu'à ce qu'il soit émis de nouveau, plutôt que
+d'envoyer les visiteurs vers une page qui ne peut pas s'ouvrir.
+
+La configuration est relue sur `SIGHUP`
+(`systemctl kill --signal=HUP hostrixd`) : les réglages et tous les certificats
+sont vérifiés d'abord, et une seule erreur laisse tout comme avant, avec la raison
+dans le journal.
+
 ## Migrations de base de données et retour arrière
 
 HOSTRIX n'exécute pas les migrations d'une application, il les lit : à chaque

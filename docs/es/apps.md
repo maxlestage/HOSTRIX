@@ -173,6 +173,25 @@ devuelve, como hace una vuelta atrás mientras tanto. Los despliegues siguientes
 de la aplicación esperan al final; los de las demás no. Sin dominio, o si nada
 funcionaba antes, no hay tráfico que repartir: la versión lo recibe entero.
 
+## Un cambio del proxy, comprobado primero
+
+Cada cambio de las rutas (un despliegue, una vuelta atrás, un dominio añadido) se
+comprueba entero antes de que nada se mueva: los dominios y las direcciones, un
+certificado para cada dominio que fuerza HTTPS, y al menos una instancia que
+acepte una conexión para cada dominio. Con un solo error, nada cambia: las rutas
+de antes siguen sirviendo, y el despliegue dice por qué. Después todo se aplica de
+una vez, y si la versión no puede registrarse justo después, las rutas de antes
+vuelven mientras sus instancias siguen funcionando.
+
+Un dominio cuyo certificado no está en el servidor (recién restaurado de una copia
+de seguridad) se sirve por HTTP hasta que se emita de nuevo, en vez de enviar a los
+visitantes a una página que no puede abrirse.
+
+La configuración se vuelve a leer con `SIGHUP`
+(`systemctl kill --signal=HUP hostrixd`): los ajustes y todos los certificados se
+comprueban primero, y un solo error deja todo como estaba, con la razón en el
+registro.
+
 ## Migraciones de base de datos y vuelta atrás
 
 HOSTRIX no ejecuta las migraciones de una aplicación, las lee: en cada
