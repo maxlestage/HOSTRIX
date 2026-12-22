@@ -124,6 +124,8 @@ roles of [Operations](operations.md#users-and-security)).
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_apps |
 | `GET /v1/status` | view_apps |
+| `GET /v1/repairs` | view_apps |
+| `POST /v1/repairs/:id` | deploy, manage_settings or manage_owners, as the repair costs |
 | `GET /v1/alerts` | manage_settings |
 | `POST /v1/alerts/test` | manage_settings |
 | `POST /v1/events/ticket` | view_apps |

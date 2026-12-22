@@ -342,6 +342,11 @@ async fn two_factor_authentication_through_the_api() {
 
 /// An API with one signed-in user of each role; their session headers, lowest role first.
 async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, String)>) {
+    let (dir, state, sessions) = state_with_every_role().await;
+    (dir, TestClient::new(app(state)), sessions)
+}
+
+async fn state_with_every_role() -> (tempfile::TempDir, ApiState, Vec<(Role, String)>) {
     let dir = tempfile::tempdir().unwrap();
     let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
     o.sync = false;
@@ -381,11 +386,13 @@ async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, 
             .unwrap();
         sessions.push((role, format!("Bearer {}", opened.token.expose())));
     }
-    (dir, TestClient::new(app(state)), sessions)
+    (dir, state, sessions)
 }
 
 fn concrete(path: &str) -> String {
-    if path.starts_with("/v1/nodes/") {
+    if path.starts_with("/v1/repairs/") {
+        path.replace(":id", "1")
+    } else if path.starts_with("/v1/nodes/") {
         path.replace(":name", "paris-1")
     } else if path.contains("/templates/") {
         path.replace(":name", "rust-api")
@@ -3967,4 +3974,120 @@ async fn nodes_are_drained_labelled_and_placement_is_explained() {
     for action in ["node.drain", "node.reintegrate", "node.label"] {
         assert!(log.iter().any(|e| e.action == action), "{action}");
     }
+}
+
+/// Hands that do nothing, and say so.
+struct Idle;
+
+#[async_trait::async_trait]
+impl hostrix_healing::Hands for Idle {
+    async fn perform(
+        &self,
+        _action: hostrix_healing::Action,
+        _repair: &hostrix_database::models::RepairRecord,
+    ) -> HostrixResult<String> {
+        Ok("nothing".into())
+    }
+
+    async fn deploying(&self, _app: AppId) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_repair_is_answered_by_who_may_bear_its_cost() {
+    use hostrix_monitor::{Check, Fault, Level, Report, Symptom};
+
+    let (_dir, mut state, sessions) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let settings = hostrix_config::HostrixConfig::from_toml_str(
+        "[healing.policy.process]\nmode = \"ask\"\nafter_secs = 0\n\
+         [healing.policy.disk]\nafter_secs = 0\n\
+         [healing.policy.corruption]\nafter_secs = 0\n",
+    )
+    .unwrap();
+    let healer = hostrix_healing::Healer::new(
+        stores.clone(),
+        hostrix_healing::Policies::from(&settings.healing),
+        Arc::new(Idle),
+        state.events.clone(),
+    );
+    state.healer = Some(Arc::clone(&healer));
+    let client = TestClient::new(app(state));
+    let now = stores.clock().now();
+    let wrong = |subject: &str, fault, symptom| Check {
+        subject: subject.into(),
+        fault,
+        symptom: Some(symptom),
+        app: None,
+        level: Level::Critical,
+        message: "seen".into(),
+        since: now,
+    };
+    let report = Report {
+        at: now,
+        level: Level::Critical,
+        checks: vec![
+            wrong("app shop", Fault::Process, Symptom::Stopped),
+            wrong("disk", Fault::Disk, Symptom::DiskFull),
+            wrong("integrity", Fault::Corruption, Symptom::DatabaseDamaged),
+        ],
+    };
+    healer.look(&report).await.unwrap();
+
+    let listed: Value = client
+        .get("/v1/repairs")
+        .header("authorization", &sessions[0].1)
+        .await
+        .json();
+    let id_of = |action: &str| {
+        let repair = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["action"] == action)
+            .unwrap_or_else(|| panic!("{action}: {listed}"));
+        assert_eq!(repair["state"], "asked");
+        assert_eq!(repair["evidence"], serde_json::json!(["seen"]));
+        repair["id"].as_i64().unwrap()
+    };
+    for (action, lowest) in [
+        ("restart", Role::Developer),
+        ("clean_up", Role::Admin),
+        ("restore_database", Role::Owner),
+    ] {
+        let id = id_of(action);
+        // The sessions go from the lowest role to the highest.
+        let enough = sessions.iter().position(|(r, _)| *r == lowest).unwrap();
+        for (n, (role, token)) in sessions.iter().enumerate() {
+            let res = client
+                .post(&format!("/v1/repairs/{id}"))
+                .header("authorization", token)
+                .json(&serde_json::json!({ "decision": "approve" }))
+                .await;
+            let expected = if n < enough {
+                403
+            } else if n == enough {
+                202
+            } else {
+                // Already answered.
+                409
+            };
+            assert_eq!(
+                res.status(),
+                expected,
+                "{role:?} of {action}: {}",
+                res.text()
+            );
+        }
+    }
+    let answer = |id: &str, decision: &str| {
+        client
+            .post(&format!("/v1/repairs/{id}"))
+            .header("authorization", &sessions[3].1)
+            .json(&serde_json::json!({ "decision": decision }))
+    };
+    assert_eq!(answer("999", "approve").await.status(), 404);
+    assert_eq!(answer("one", "approve").await.status(), 400);
+    assert_eq!(answer("1", "perhaps").await.status(), 400);
 }

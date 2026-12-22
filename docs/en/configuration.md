@@ -204,6 +204,37 @@ several cores by itself, they never make it highly available.
 | `max_instances` | `32` | The most instances of all the applications together |
 | `memory_reserve_mib` | `512` | Never scale out when less memory would stay free |
 
+## `[healing]`
+
+What HOSTRIX may repair by itself, for each kind of fault of
+`GET /v1/status`. **What may lose data is always asked to a person, whatever is
+written here.** *This version decides, asks and records; the repairs themselves
+come with the next one.*
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Repair, or ask; otherwise, only alert |
+| `max_per_hour` | `10` | The most repairs started without a person in an hour, for the whole server: past it, something larger is wrong |
+| `answer_hours` | `24` | How long a question waits; no answer is a no |
+
+`[healing.policy.<fault>]` changes, for one kind, only what it says:
+
+| Key | Meaning |
+| --- | --- |
+| `mode` | `off` (alert only), `ask` (a person each time), `auto` |
+| `min_confidence` | Below this confidence in the diagnosis (percent), a person is asked |
+| `after_secs` | How long the fault must last first |
+| `attempts`, `within_secs` | How many times each repair is tried, within how long |
+| `wait_secs` | Between two tries, doubled each time |
+
+| Fault | Default |
+| --- | --- |
+| `process`, `proxy` | `auto` after 1 min, 3 tries in an hour |
+| `tcp`, `http` | `auto` after 2 and 3 min, 2 tries in an hour |
+| `certificate`, `backup` | `auto` after 1 h, 3 tries in a day |
+| `disk`, `memory`, `corruption` | `ask` |
+| `cpu`, `node` | `off` |
+
 ## `[log]`
 
 | Key | Default | Meaning |

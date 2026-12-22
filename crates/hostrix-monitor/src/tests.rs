@@ -391,6 +391,7 @@ async fn an_unhealthy_instance_that_listens_answers_wrongly() {
     let report = monitor.check().await.unwrap();
     let shop = found(&report, "app shop");
     assert_eq!(shop.fault, Fault::Http);
+    assert_eq!(shop.symptom, Some(Symptom::WrongAnswer));
     assert_eq!(
         shop.level,
         Level::Critical,
@@ -433,6 +434,7 @@ async fn the_proxy_is_tried_and_its_routes_followed() {
     let report = monitor.check().await.unwrap();
     assert_eq!(found(&report, "proxy").fault, Fault::Proxy);
     assert_eq!(found(&report, "proxy").message, "shop.com is not routed");
+    assert_eq!(found(&report, "proxy").symptom, Some(Symptom::NotRouted));
     // Routed to a port nobody of it listens on, then to its instance.
     let route = |port: u16| hostrix_contracts::model::Route {
         domain: "shop.com".into(),
@@ -607,13 +609,16 @@ async fn what_is_kept_is_read_again() {
     std::fs::write(&server, "two").unwrap();
     monitor.read_again().await;
     let report = monitor.check().await.unwrap();
-    let integrity = found(&report, "integrity");
-    assert_eq!(integrity.level, Level::Critical);
-    assert_eq!(integrity.fault, Fault::Corruption);
+    assert_eq!(level_of(&report, "integrity"), Level::Ok, "the server is");
+    let artifact = found(&report, "artifact shop");
+    assert_eq!(artifact.level, Level::Critical);
+    assert_eq!(artifact.fault, Fault::Corruption);
+    assert_eq!(artifact.symptom, Some(Symptom::ArtifactDamaged));
+    assert_eq!(artifact.app, Some(app));
     assert!(
-        integrity.message.contains("v1 of shop (production)"),
+        artifact.message.contains("v1 (production)"),
         "{}",
-        integrity.message
+        artifact.message
     );
 }
 

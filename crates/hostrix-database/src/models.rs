@@ -500,6 +500,46 @@ pub struct StrategyChoice {
     pub updated_at: DateTime<Utc>,
 }
 
+/// A repair HOSTRIX made, or asked to make.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "repairs")]
+pub struct RepairRecord {
+    /// The repair.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What was wrong (`app shop`).
+    #[memoire(index)]
+    pub subject: String,
+    /// The application, if any.
+    pub app: Option<AppId>,
+    /// The kind of fault (`process`).
+    pub fault: String,
+    /// What was seen (`crash_loop`).
+    pub symptom: String,
+    /// Since when it was wrong.
+    pub since: DateTime<Utc>,
+    /// How sure the diagnosis was, in percent.
+    pub confidence: i64,
+    /// What made HOSTRIX think so, a JSON list.
+    pub evidence: String,
+    /// What repairs it (`roll_back`).
+    pub action: String,
+    /// `asked`, `running`, `done`, `failed`, `refused`, `expired` or
+    /// `obsolete`.
+    #[memoire(index)]
+    pub state: String,
+    /// When it was decided, or asked.
+    pub created_at: DateTime<Utc>,
+    /// Who allowed or refused it; `None`: HOSTRIX by itself, or nobody yet.
+    pub decided_by: Option<UserId>,
+    /// When it started.
+    pub started_at: Option<DateTime<Utc>>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+    /// What it did, or why it could not.
+    pub outcome: Option<String>,
+}
+
 /// The node that keeps a volume of an application: its instances go there.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "volume_homes", unique(app, volume))]

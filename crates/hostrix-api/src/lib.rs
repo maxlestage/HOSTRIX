@@ -75,6 +75,7 @@ pub mod metrics;
 pub mod needs;
 pub mod nodes;
 pub mod openapi;
+pub mod repairs;
 pub mod secrets;
 pub mod status;
 pub mod templates;
@@ -195,6 +196,8 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route("GET", "/v1/metrics", Access::Needs(Permission::ViewApps)),
     route("GET", "/v1/status", Access::Needs(Permission::ViewApps)),
+    route("GET", "/v1/repairs", Access::Needs(Permission::ViewApps)),
+    route("POST", "/v1/repairs/:id", Access::Needs(Permission::Deploy)),
     route(
         "GET",
         "/v1/alerts",
@@ -452,6 +455,8 @@ pub struct ApiState {
     pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
     /// The state of the whole server.
     pub monitor: Option<std::sync::Arc<hostrix_monitor::Monitor>>,
+    /// What repairs what goes wrong.
+    pub healer: Option<std::sync::Arc<hostrix_healing::Healer>>,
     /// Who is told what happens.
     pub alerts: Option<std::sync::Arc<hostrix_alerts::Alerter>>,
     /// The folder of the dashboard, served at `/` when set.
@@ -482,6 +487,7 @@ impl ApiState {
             metrics: None,
             canaries: Default::default(),
             monitor: None,
+            healer: None,
             alerts: None,
             dashboard_dir: None,
         }
@@ -743,6 +749,7 @@ pub fn app(state: ApiState) -> App {
     nodes::routes(&mut app);
     logs::routes(&mut app);
     metrics::routes(&mut app);
+    repairs::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);
     events::routes(&mut app);

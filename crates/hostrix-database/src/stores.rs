@@ -125,6 +125,11 @@ impl Stores {
         NeedStore(self)
     }
 
+    /// The repairs, made or asked.
+    pub fn repairs(&self) -> RepairStore<'_> {
+        RepairStore(self)
+    }
+
     /// The nodes of the cluster.
     pub fn nodes(&self) -> NodeStore<'_> {
         NodeStore(self)
@@ -501,6 +506,84 @@ impl AppStore<'_> {
 
 /// The states of a node.
 pub const NODE_STATES: [&str; 4] = ["registered", "online", "lost", "revoked"];
+
+/// The repairs, made or asked.
+#[derive(Debug, Clone, Copy)]
+pub struct RepairStore<'a>(&'a Stores);
+
+impl RepairStore<'_> {
+    /// Keeps a new repair.
+    pub async fn create(&self, mut repair: RepairRecord) -> HostrixResult<RepairRecord> {
+        repair.id = 0;
+        repair.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(repair)
+    }
+
+    /// The repair `id`.
+    pub async fn get(&self, id: i64) -> HostrixResult<RepairRecord> {
+        RepairRecord::query()
+            .filter(RepairRecord::ID.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| HostrixError::not_found("repair", id))
+    }
+
+    /// Records what became of a repair.
+    pub async fn save(&self, repair: &RepairRecord) -> HostrixResult<()> {
+        repair.update(self.0.db()).await.map_err(db_error)?;
+        Ok(())
+    }
+
+    /// The last repairs, the newest first.
+    pub async fn recent(&self, limit: u64) -> HostrixResult<Vec<RepairRecord>> {
+        RepairRecord::query()
+            .order_by(RepairRecord::ID.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Those something is still expected of: asked, or being made.
+    pub async fn open(&self) -> HostrixResult<Vec<RepairRecord>> {
+        RepairRecord::query()
+            .filter(RepairRecord::STATE.is_in(["asked".to_owned(), "running".to_owned()]))
+            .order_by(RepairRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Those of `subject` since `since`.
+    pub async fn of_subject(
+        &self,
+        subject: &str,
+        since: DateTime<Utc>,
+    ) -> HostrixResult<Vec<RepairRecord>> {
+        RepairRecord::query()
+            .filter(RepairRecord::SUBJECT.eq(subject))
+            .filter(RepairRecord::CREATED_AT.ge(since))
+            .order_by(RepairRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// How many HOSTRIX started by itself since `since`.
+    pub async fn started_alone_since(&self, since: DateTime<Utc>) -> HostrixResult<u32> {
+        let found = RepairRecord::query()
+            .filter(RepairRecord::CREATED_AT.ge(since))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let alone = found
+            .iter()
+            .filter(|r| r.started_at.is_some() && r.decided_by.is_none())
+            .count();
+        Ok(u32::try_from(alone).unwrap_or(u32::MAX))
+    }
+}
 
 /// The nodes of the cluster.
 #[derive(Debug, Clone, Copy)]

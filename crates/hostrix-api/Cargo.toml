@@ -17,6 +17,7 @@ hostrix-permissions = { workspace = true }
 hostrix-release = { workspace = true }
 hostrix-rollback = { workspace = true }
 hostrix-domains = { workspace = true }
+hostrix-healing = { workspace = true }
 hostrix-logs = { workspace = true }
 hostrix-manifest = { workspace = true }
 hostrix-metrics = { workspace = true }
@@ -38,6 +39,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }
+hostrix-config = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-github = { workspace = true, features = ["testing"] }
 futures-util = { workspace = true }

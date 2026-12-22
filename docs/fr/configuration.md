@@ -205,6 +205,37 @@ jamais hautement disponible.
 | `max_instances` | `32` | Le plus d'instances de toutes les applications ensemble |
 | `memory_reserve_mib` | `512` | Jamais d'instance en plus s'il resterait moins de mémoire libre |
 
+## `[healing]`
+
+Ce que HOSTRIX peut réparer seul, pour chaque type de panne de
+`GET /v1/status`. **Ce qui peut perdre des données est toujours demandé à une
+personne, quoi qu'il soit écrit ici.** *Cette version décide, demande et
+enregistre ; les réparations elles-mêmes arrivent avec la suivante.*
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `enabled` | `true` | Réparer, ou demander ; sinon, seulement alerter |
+| `max_per_hour` | `10` | Le plus de réparations lancées sans personne en une heure, pour tout le serveur : au-delà, quelque chose de plus grave se passe |
+| `answer_hours` | `24` | Combien de temps une question attend ; sans réponse, c'est non |
+
+`[healing.policy.<type>]` ne change, pour un type, que ce qu'il dit :
+
+| Clé | Sens |
+| --- | --- |
+| `mode` | `off` (alerter seulement), `ask` (une personne à chaque fois), `auto` |
+| `min_confidence` | En dessous de cette confiance dans le diagnostic (en pour cent), une personne est consultée |
+| `after_secs` | Combien de temps la panne doit d'abord durer |
+| `attempts`, `within_secs` | Combien de fois chaque réparation est essayée, en combien de temps |
+| `wait_secs` | Entre deux essais, doublé à chaque fois |
+
+| Panne | Défaut |
+| --- | --- |
+| `process`, `proxy` | `auto` après 1 min, 3 essais en une heure |
+| `tcp`, `http` | `auto` après 2 et 3 min, 2 essais en une heure |
+| `certificate`, `backup` | `auto` après 1 h, 3 essais en un jour |
+| `disk`, `memory`, `corruption` | `ask` |
+| `cpu`, `node` | `off` |
+
 ## `[log]`
 
 | Clé | Par défaut | Sens |

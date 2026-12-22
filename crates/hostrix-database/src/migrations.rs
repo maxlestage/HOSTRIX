@@ -29,8 +29,8 @@ use crate::audit::AuditEntry;
 use crate::models::{
     ApiToken, App, AutoscalePolicy, Build, BuildFingerprint, Deployment, Domain, Environment,
     EnvironmentSettings, NeedDecision, NodeRecord, NodeSettings, Preview, ProposalRecord,
-    RecoveryCode, Release, ScaleBounds, SecretRecord, Session, StrategyChoice, User, VolumeHome,
-    WebhookDelivery,
+    RecoveryCode, Release, RepairRecord, ScaleBounds, SecretRecord, Session, StrategyChoice, User,
+    VolumeHome, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -163,6 +163,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(13, "scale_bounds").create_table::<ScaleBounds>(),
         Change::expand(14, "autoscale_policies").create_table::<AutoscalePolicy>(),
         Change::expand(15, "strategy_choices").create_table::<StrategyChoice>(),
+        Change::expand(16, "repairs").create_table::<RepairRecord>(),
     ]
 }
 
