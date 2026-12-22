@@ -17,13 +17,18 @@
 //! decided through [`Hands`]. Every repair, asked or made, is kept in the
 //! database: the tries are still counted after a restart, and who allowed
 //! what is known.
+//!
+//! The [`Recorder`] keeps the history: each incident with what was measured
+//! and said at the time, how it ended, and how long it took.
 
 mod diagnosis;
 mod healer;
+mod incidents;
 mod policy;
 
 pub use diagnosis::{Action, Diagnosis, Risk, diagnose};
 pub use healer::{Hands, Healer};
+pub use incidents::{Change, Recorder, how};
 pub use policy::{Decision, Mode, Now, Policies, Policy, decide};
 
 /// The states of a repair, as kept.

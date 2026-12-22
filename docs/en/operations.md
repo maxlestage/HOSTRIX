@@ -112,6 +112,17 @@ until someone deploys it, rolls it back, or starts it again
 put in quarantine. A rollback never goes over a destructive migration by itself,
 and is asked for when `deployments.auto_rollback` is off.
 
+## The history of incidents
+
+`GET /v1/incidents` lists what went wrong (`?app=shop`, `?open=true`), and
+`GET /v1/incidents/:id` tells one whole: the node and the application, since when,
+as bad as it got, the diagnosis and how sure it was, what was measured in the
+quarter of an hour before, the last 50 lines of the application, how it changed,
+each repair asked or made, how it ended and how long it took. How it ended is told
+apart: a repair of HOSTRIX (`repair`), a release that went live (`deployment`), or
+nothing done (`by_itself`). Back within five minutes, it is the same incident.
+Incidents are kept a year, or until their application is deleted.
+
 ## Users and security
 
 | Role | May |

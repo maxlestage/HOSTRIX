@@ -523,3 +523,286 @@ async fn what_nothing_repairs_is_told_to_a_person_once() {
     w.healer.look(&w.report(vec![down])).await.unwrap();
     assert_eq!(w.alerts().len(), 2);
 }
+
+/// The application `shop`, with a release in production, and what keeps the
+/// history of its incidents.
+struct Kept {
+    w: World,
+    app: AppId,
+    build: hostrix_core::id::BuildId,
+    production: hostrix_core::id::EnvironmentId,
+    logs: hostrix_logs::LogStore,
+    instances: hostrix_runtime::Instances,
+    recorder: Recorder,
+}
+
+fn config_of(build: hostrix_core::id::BuildId) -> serde_json::Value {
+    serde_json::json!({
+        "schema": 1,
+        "artifact": {
+            "build": build, "location": "/a", "sha256": "0".repeat(64),
+            "mode": "native", "start_command": "./server"
+        },
+        "mode": "native", "mode_decided_by": "server",
+        "mode_reasons": [], "stack": "go", "framework": null, "port": null, "instances": 1,
+        "health": null, "limits": {"cpu_millis": null, "memory_mib": null, "timeout_secs": null},
+        "env": {}, "secrets": [], "volumes": [], "commit": "1".repeat(40), "branch": "main"
+    })
+}
+
+async fn kept() -> Kept {
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
+    let w = world("").await;
+    let stores = w.stores.clone();
+    let app = stores
+        .apps()
+        .create(hostrix_database::stores::NewApp::new("shop"))
+        .await
+        .unwrap()
+        .id;
+    let build = stores
+        .builds()
+        .create(app, &"1".repeat(40))
+        .await
+        .unwrap()
+        .id;
+    stores.builds().start(build).await.unwrap();
+    let artifact = Artifact {
+        build,
+        location: "/a".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Native,
+        start_command: Some("./server".into()),
+    };
+    stores.builds().finish(build, Ok(&artifact)).await.unwrap();
+    let production = stores.environments().production(app).await.unwrap().id;
+    let logs = hostrix_logs::LogStore::new(w._dir.path().join("logs"));
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    let recorder = Recorder {
+        stores: stores.clone(),
+        instances: instances.clone(),
+        metrics: None,
+        logs: Some(logs.clone()),
+        node: "this server".into(),
+        events: w.bus.clone(),
+    };
+    Kept {
+        w,
+        app,
+        build,
+        production,
+        logs,
+        instances,
+        recorder,
+    }
+}
+
+impl Kept {
+    fn down(&self, message: &str, level: Level, since: DateTime<Utc>) -> Check {
+        Check {
+            app: Some(self.app),
+            message: message.into(),
+            level,
+            ..seen(Fault::Process, Symptom::Stopped, since)
+        }
+    }
+
+    fn fine(&self) -> Check {
+        Check {
+            symptom: None,
+            level: Level::Ok,
+            app: Some(self.app),
+            message: "1 instance(s) running".into(),
+            ..seen(Fault::Process, Symptom::Stopped, self.w.clock.now())
+        }
+    }
+
+    /// A release goes live in production, deployed by `trigger`.
+    async fn goes_live(&self, trigger: hostrix_database::models::Trigger) -> ReleaseId {
+        use hostrix_database::models::RunStatus;
+        let stores = &self.w.stores;
+        let release = stores
+            .releases()
+            .create(self.production, self.build, &config_of(self.build))
+            .await
+            .unwrap()
+            .id;
+        let deployment = stores
+            .deployments()
+            .create(self.production, &"1".repeat(40), trigger, None)
+            .await
+            .unwrap();
+        stores
+            .deployments()
+            .finish(deployment.id, RunStatus::Succeeded, Some(release), None)
+            .await
+            .unwrap();
+        stores
+            .environments()
+            .set_current_release(self.production, release)
+            .await
+            .unwrap();
+        release
+    }
+}
+
+#[tokio::test]
+async fn an_incident_keeps_what_was_seen_said_and_done() {
+    let k = kept().await;
+    let (w, stores) = (&k.w, &k.w.stores);
+    let began = w.clock.now();
+    k.logs
+        .append(k.app, None, &["cannot open the port".to_owned()])
+        .unwrap();
+    w.clock.advance(Duration::from_secs(60));
+    k.recorder
+        .look(&w.report(vec![k.down("1 of 2 run", Level::Warning, began)]))
+        .await
+        .unwrap();
+    let open = stores.incidents().open().await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].started_at, began, "since it was wrong, not seen");
+    assert_eq!(open[0].node, "this server");
+    assert!(
+        open[0].logs.contains("cannot open the port"),
+        "{}",
+        open[0].logs
+    );
+    assert!(open[0].suggested.contains("restart"));
+    // Worse, then the same: one change.
+    for _ in 0..2 {
+        k.recorder
+            .look(&w.report(vec![k.down("none runs", Level::Critical, began)]))
+            .await
+            .unwrap();
+    }
+    // HOSTRIX repairs it.
+    let mut repair = past(Action::Restart, state::DONE, w.clock.now());
+    repair.app = Some(k.app);
+    repair.outcome = Some("started again, 1 instance(s)".into());
+    stores.repairs().create(repair).await.unwrap();
+    w.clock.advance(Duration::from_secs(30));
+    k.recorder.look(&w.report(vec![k.fine()])).await.unwrap();
+    let over = stores.incidents().get(open[0].id).await.unwrap();
+    assert_eq!(over.level, "critical", "as bad as it got");
+    assert_eq!((over.ended_at.unwrap() - over.started_at).num_seconds(), 90);
+    assert_eq!(over.how.as_deref(), Some(how::REPAIR));
+    assert_eq!(
+        over.outcome.as_deref(),
+        Some("started again, 1 instance(s)")
+    );
+    let timeline: Vec<Change> = serde_json::from_str(&over.timeline).unwrap();
+    let levels: Vec<Level> = timeline.iter().map(|c| c.level).collect();
+    assert_eq!(levels, [Level::Warning, Level::Critical, Level::Ok]);
+
+    // Back two minutes later: it was not over.
+    w.clock.advance(Duration::from_secs(120));
+    k.recorder
+        .look(&w.report(vec![k.down("none runs", Level::Critical, w.clock.now())]))
+        .await
+        .unwrap();
+    let again = stores.incidents().open().await.unwrap();
+    assert_eq!((again.len(), again[0].id, again[0].times), (1, over.id, 2));
+    assert_eq!(again[0].how, None);
+    // Fine again, for long: the next one is another.
+    k.recorder.look(&w.report(vec![k.fine()])).await.unwrap();
+    w.clock.advance(Duration::from_secs(3600));
+    k.recorder
+        .look(&w.report(vec![k.down("none runs", Level::Critical, w.clock.now())]))
+        .await
+        .unwrap();
+    assert_ne!(stores.incidents().open().await.unwrap()[0].id, over.id);
+}
+
+#[tokio::test]
+async fn how_an_incident_ended_is_told_apart() {
+    use hostrix_database::models::Trigger;
+    let k = kept().await;
+    let (w, stores) = (&k.w, &k.w.stores);
+    k.goes_live(Trigger::Push).await;
+    w.clock.advance(Duration::from_secs(600));
+    let ended = |deploys: bool| {
+        let k = &k;
+        async move {
+            let began = w.clock.now();
+            k.recorder
+                .look(&w.report(vec![k.down("none runs", Level::Critical, began)]))
+                .await
+                .unwrap();
+            w.clock.advance(Duration::from_secs(10));
+            if deploys {
+                k.goes_live(Trigger::Rollback).await;
+            }
+            k.recorder.look(&w.report(vec![k.fine()])).await.unwrap();
+            w.clock.advance(Duration::from_secs(3600));
+            stores
+                .incidents()
+                .recent(None, false, 1)
+                .await
+                .unwrap()
+                .remove(0)
+        }
+    };
+    let alone = ended(false).await;
+    assert_eq!(alone.how.as_deref(), Some(how::BY_ITSELF));
+    let deployed = ended(true).await;
+    assert_eq!(deployed.how.as_deref(), Some(how::DEPLOYMENT));
+    assert_eq!(deployed.outcome.as_deref(), Some("v2 went live (rollback)"));
+
+    // What nobody set up is not something that broke.
+    let mut none = seen(Fault::Backup, Symptom::BackupNone, w.clock.now());
+    none.subject = "backups".into();
+    k.recorder.look(&w.report(vec![none])).await.unwrap();
+    assert!(stores.incidents().open().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_crash_loop_ended_between_two_reports_is_kept() {
+    use hostrix_contracts::model::{Artifact, ExecutionMode, InstanceSpec};
+    use hostrix_database::models::Trigger;
+    let k = kept().await;
+    let (w, stores) = (&k.w, &k.w.stores);
+    let release = k.goes_live(Trigger::Push).await;
+    let spec = InstanceSpec {
+        instance: InstanceId::new(),
+        app: k.app,
+        release,
+        artifact: Artifact {
+            build: k.build,
+            location: "/a".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Native,
+            start_command: Some("./server".into()),
+        },
+        port: 41000,
+        env: Default::default(),
+        limits: Default::default(),
+        volumes: Vec::new(),
+        secrets: Default::default(),
+    };
+    k.instances
+        .start(&spec, &hostrix_contracts::ports::NullLogs)
+        .await
+        .unwrap();
+    w.clock.advance(Duration::from_secs(300));
+    k.recorder.crash_loop(k.app, spec.instance).await.unwrap();
+    let open = stores.incidents().open().await.unwrap();
+    assert_eq!((open.len(), open[0].symptom.as_str()), (1, "crash_loop"));
+    // Taken back at once; the next report finds nothing wrong.
+    w.clock.advance(Duration::from_secs(4));
+    k.goes_live(Trigger::Rollback).await;
+    k.recorder.look(&w.report(vec![k.fine()])).await.unwrap();
+    let over = stores.incidents().get(open[0].id).await.unwrap();
+    assert_eq!(over.how.as_deref(), Some(how::DEPLOYMENT));
+    assert!(over.outcome.unwrap().contains("(rollback)"));
+    // An instance nobody knows any more says nothing.
+    k.recorder
+        .crash_loop(k.app, InstanceId::new())
+        .await
+        .unwrap();
+    assert!(stores.incidents().open().await.unwrap().is_empty());
+}

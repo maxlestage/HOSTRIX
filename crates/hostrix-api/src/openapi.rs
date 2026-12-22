@@ -315,6 +315,46 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Incident",
+        object(
+            &["id", "subject", "app", "node", "fault", "symptom", "level", "message", "confidence", "times", "started_at", "ended_at", "lasted_secs", "how", "outcome"],
+            json!({
+                "id": { "type": "integer" },
+                "subject": { "type": "string", "description": "What was wrong, as in the status (app <name>…)." },
+                "app": { "type": ["string", "null"] },
+                "node": { "type": "string" },
+                "fault": { "type": "string" },
+                "symptom": { "type": "string", "description": "What was seen first." },
+                "level": { "type": "string", "enum": ["warning", "critical"], "description": "As bad as it got." },
+                "message": { "type": "string" },
+                "confidence": { "type": "integer", "description": "How sure the diagnosis was, in percent." },
+                "times": { "type": "integer", "description": "How many times it came back before it was over." },
+                "started_at": { "type": "string", "format": "date-time" },
+                "ended_at": { "type": ["string", "null"], "format": "date-time" },
+                "lasted_secs": { "type": ["integer", "null"], "description": "How long it took to end." },
+                "how": { "type": ["string", "null"], "enum": ["repair", "deployment", "by_itself", "gone", null], "description": "How it ended." },
+                "outcome": { "type": ["string", "null"], "description": "What ended it, in words." }
+            }),
+        ),
+    )
+    .schema(
+        "IncidentDetail",
+        json!({ "allOf": [
+            schema("Incident"),
+            object(&["suggested", "timeline", "metrics", "logs", "repairs"], json!({
+                "suggested": { "type": "array", "items": { "type": "string" }, "description": "The repairs the diagnosis suggested." },
+                "timeline": { "type": "array", "items": object(&["at", "level", "message"], json!({
+                    "at": { "type": "string", "format": "date-time" },
+                    "level": { "type": "string" },
+                    "message": { "type": "string" }
+                })) },
+                "metrics": { "type": ["object", "null"], "description": "The server when it began, and the application over the quarter of an hour before." },
+                "logs": { "type": "array", "items": { "type": "string" }, "description": "The last lines of the application when it began." },
+                "repairs": list_of("Repair")
+            }))
+        ]}),
+    )
+    .schema(
         "Repair",
         object(
             &["id", "subject", "app", "fault", "symptom", "since", "confidence", "evidence", "action", "risk", "needs", "state", "created_at", "decided_by", "started_at", "ended_at", "outcome"],
@@ -1236,6 +1276,31 @@ fn describe(method: &str, path: &str) -> Operation {
             "The report",
             schema("Status"),
         ),
+        ("GET", "/v1/incidents") => ok(
+            op.summary("What went wrong on the server")
+                .description(
+                    "The newest first: what was wrong, since when, as bad as it got, how it ended \
+                     and how long it took. Kept a year.",
+                )
+                .tag("system")
+                .operation_id("listIncidents")
+                .query("app", "Only those of this application (its id or its name)", json!({ "type": "string" }))
+                .query("open", "`true`: only those not over", json!({ "type": "boolean" }))
+                .query("limit", "How many (1 to 500, 50 by default)", json!({ "type": "integer" })),
+            "The incidents",
+            list_of("Incident"),
+        ),
+        ("GET", "/v1/incidents/:id") => missing(invalid(
+            op.summary("One incident, whole")
+                .description(
+                    "With how it changed, what was measured in the quarter of an hour before, the last \
+                     lines of the application when it began, and every repair asked or made.",
+                )
+                .tag("system")
+                .operation_id("getIncident")
+                .path_param("id", "The incident", json!({ "type": "integer" }))
+                .response_json(200, "The incident", schema("IncidentDetail")),
+        )),
         ("GET", "/v1/repairs") => ok(
             op.summary("What HOSTRIX repaired, or asks to repair")
                 .description(

@@ -500,6 +500,51 @@ pub struct StrategyChoice {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Something that went wrong, from when it was seen to when it ended.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "incidents")]
+pub struct IncidentRecord {
+    /// The incident.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What was wrong (`app shop`).
+    #[memoire(index)]
+    pub subject: String,
+    /// The application, if any.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// The node it was seen on.
+    pub node: String,
+    /// The kind of fault (`process`).
+    pub fault: String,
+    /// What was seen first (`crash_loop`).
+    pub symptom: String,
+    /// As bad as it got: `warning`, `critical`.
+    pub level: String,
+    /// What was seen first, in words.
+    pub message: String,
+    /// How sure the diagnosis was, in percent.
+    pub confidence: i64,
+    /// What could repair it, a JSON list of actions.
+    pub suggested: String,
+    /// How it changed, a JSON list.
+    pub timeline: String,
+    /// What was measured before, in JSON.
+    pub metrics: String,
+    /// The last lines of the application, a JSON list.
+    pub logs: String,
+    /// How many times it came back before it was over.
+    pub times: i64,
+    /// Since when it was wrong.
+    pub started_at: DateTime<Utc>,
+    /// When it was fine again.
+    pub ended_at: Option<DateTime<Utc>>,
+    /// How it ended: `repair`, `deployment`, `by_itself`, `gone`.
+    pub how: Option<String>,
+    /// What ended it, in words.
+    pub outcome: Option<String>,
+}
+
 /// An application left stopped, not started again until a person looks at
 /// it.
 #[derive(Model, Debug, Clone, PartialEq)]

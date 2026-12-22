@@ -390,7 +390,7 @@ async fn state_with_every_role() -> (tempfile::TempDir, ApiState, Vec<(Role, Str
 }
 
 fn concrete(path: &str) -> String {
-    if path.starts_with("/v1/repairs/") {
+    if path.contains("/repairs/") || path.contains("/incidents/") {
         path.replace(":id", "1")
     } else if path.starts_with("/v1/nodes/") {
         path.replace(":name", "paris-1")
@@ -4105,4 +4105,103 @@ async fn a_repair_is_answered_by_who_may_bear_its_cost() {
     assert_eq!(answer("999", "approve").await.status(), 404);
     assert_eq!(answer("one", "approve").await.status(), 400);
     assert_eq!(answer("1", "perhaps").await.status(), 400);
+}
+
+#[tokio::test]
+async fn an_incident_is_read_whole_with_its_repairs() {
+    use hostrix_database::models::{IncidentRecord, RepairRecord};
+    use hostrix_database::stores::NewApp;
+
+    let (_dir, state, sessions) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let client = TestClient::new(app(state));
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let began = stores.clock().now();
+    let incident = |subject: &str, app, ended: Option<i64>| IncidentRecord {
+        id: 0,
+        subject: subject.into(),
+        app,
+        node: "this server".into(),
+        fault: "process".into(),
+        symptom: "stopped".into(),
+        level: "critical".into(),
+        message: "no instance runs".into(),
+        confidence: 90,
+        suggested: "[\"restart\"]".into(),
+        timeline: "[]".into(),
+        metrics: "null".into(),
+        logs: "[\"the last words\"]".into(),
+        times: 1,
+        started_at: began,
+        ended_at: ended.map(|s| began + chrono::Duration::seconds(s)),
+        how: ended.map(|_| "repair".into()),
+        outcome: ended.map(|_| "started again".into()),
+    };
+    let over = stores
+        .incidents()
+        .create(incident("app shop", Some(shop), Some(90)))
+        .await
+        .unwrap();
+    let open = stores
+        .incidents()
+        .create(incident("disk", None, None))
+        .await
+        .unwrap();
+    // A repair during it, and one long after, about something else.
+    for at in [30, 9000] {
+        stores
+            .repairs()
+            .create(RepairRecord {
+                id: 0,
+                subject: "app shop".into(),
+                app: Some(shop),
+                fault: "process".into(),
+                symptom: "stopped".into(),
+                since: began,
+                confidence: 90,
+                evidence: "[]".into(),
+                action: "restart".into(),
+                state: "done".into(),
+                created_at: began + chrono::Duration::seconds(at),
+                decided_by: None,
+                started_at: None,
+                ended_at: None,
+                outcome: None,
+            })
+            .await
+            .unwrap();
+    }
+    let get = |path: String| client.get(&path).header("authorization", &sessions[0].1);
+    let ids = |listed: Value| -> Vec<i64> {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        ids(get("/v1/incidents".into()).await.json()),
+        [open.id, over.id]
+    );
+    assert_eq!(
+        ids(get("/v1/incidents?app=shop".into()).await.json()),
+        [over.id]
+    );
+    assert_eq!(
+        ids(get("/v1/incidents?open=true".into()).await.json()),
+        [open.id]
+    );
+    assert_eq!(get("/v1/incidents?app=none".into()).await.status(), 404);
+    let whole: Value = get(format!("/v1/incidents/{}", over.id)).await.json();
+    assert_eq!(whole["lasted_secs"], 90);
+    assert_eq!(whole["logs"][0], "the last words");
+    assert_eq!(whole["suggested"][0], "restart");
+    assert_eq!(whole["repairs"].as_array().unwrap().len(), 1, "its own");
+    assert_eq!(get("/v1/incidents/99".into()).await.status(), 404);
+
+    // What it said goes with the application.
+    stores.apps().delete(shop).await.unwrap();
+    assert!(stores.incidents().get(over.id).await.is_err());
+    assert!(stores.incidents().get(open.id).await.is_ok());
 }

@@ -322,6 +322,9 @@ impl Deployments for DbDeployments {
     }
 }
 
+/// How long the incidents over, and their repairs, are kept.
+const INCIDENTS_KEPT_DAYS: i64 = 365;
+
 /// Every day at 04:17 UTC.
 const CLEANUP_SCHEDULE: &str = "17 4 * * *";
 /// How long a webhook delivery is remembered against replays.
@@ -362,10 +365,16 @@ impl hostrix_scheduler::Job for Cleanup {
             .sessions()
             .purge(now - chrono::Duration::days(1))
             .await?;
+        let incidents = self
+            .stores
+            .incidents()
+            .purge(now - chrono::Duration::days(INCIDENTS_KEPT_DAYS))
+            .await?;
         let repositories = self.repositories.cleanup(self.policy).await?;
         tracing::info!(
             deliveries,
             sessions,
+            incidents,
             repositories = repositories.removed.len(),
             "cleanup done"
         );
@@ -1642,6 +1651,16 @@ async fn run(
     }
     api_state.healer = Some(Arc::clone(&healer));
     tokio::spawn(healer.follow(monitor.reports(), stopped.clone()));
+    // And what went wrong is kept, with what was measured and said then.
+    let recorder = hostrix_healing::Recorder {
+        stores: stores.clone(),
+        instances: node.instances().clone(),
+        metrics: metrics.clone(),
+        logs: Some(logs.clone()),
+        node: deployer.node.node().name,
+        events: events.clone(),
+    };
+    tokio::spawn(recorder.follow(monitor.reports(), Arc::clone(&events), stopped.clone()));
     tokio::spawn(monitor.run(std::time::Duration::from_secs(60), stopped.clone()));
     tokio::spawn(
         hostrix_logs::Collector::new(

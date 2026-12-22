@@ -178,6 +178,17 @@ pub enum EventKind {
         /// `expired`, `obsolete`).
         state: String,
     },
+    /// An incident began, changed, or ended.
+    IncidentChanged {
+        /// The incident.
+        incident: i64,
+        /// What is wrong (`app shop`).
+        subject: String,
+        /// As bad as it got (`warning`, `critical`).
+        level: String,
+        /// Whether it is over.
+        ended: bool,
+    },
     /// A person asked to deploy an environment other than production.
     DeployRequested {
         /// The environment (`staging`).
@@ -307,7 +318,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 27] = [
+    pub const NAMES: [&'static str; 28] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -321,6 +332,7 @@ impl EventKind {
         "scale_requested",
         "canary_step",
         "repair_changed",
+        "incident_changed",
         "deploy_requested",
         "environment_deleted",
         "node_changed",
@@ -353,6 +365,7 @@ impl EventKind {
             EventKind::ScaleRequested { .. } => "scale_requested",
             EventKind::CanaryStep { .. } => "canary_step",
             EventKind::RepairChanged { .. } => "repair_changed",
+            EventKind::IncidentChanged { .. } => "incident_changed",
             EventKind::DeployRequested { .. } => "deploy_requested",
             EventKind::EnvironmentDeleted { .. } => "environment_deleted",
             EventKind::NodeChanged { .. } => "node_changed",
@@ -473,6 +486,12 @@ mod tests {
                 subject: "app shop".into(),
                 action: "restart".into(),
                 state: "done".into(),
+            },
+            EventKind::IncidentChanged {
+                incident: 3,
+                subject: "app shop".into(),
+                level: "critical".into(),
+                ended: false,
             },
             EventKind::DeployRequested {
                 environment: "staging".into(),
