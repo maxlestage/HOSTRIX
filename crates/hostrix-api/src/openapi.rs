@@ -302,14 +302,40 @@ fn schemas(spec: OpenApi) -> OpenApi {
             json!({
                 "at": { "type": "string", "format": "date-time" },
                 "level": { "type": "string", "enum": ["ok", "warning", "critical"], "description": "The worst of the checks." },
-                "checks": { "type": "array", "items": object(&["subject", "fault", "app", "level", "message", "since"], json!({
-                    "subject": { "type": "string", "description": "app <name>, requests <name>, memory <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity" },
+                "checks": { "type": "array", "items": object(&["subject", "fault", "symptom", "app", "level", "message", "since"], json!({
+                    "subject": { "type": "string", "description": "app <name>, requests <name>, memory <name>, artifact <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity" },
                     "fault": { "type": "string", "enum": ["process", "http", "tcp", "memory", "cpu", "disk", "proxy", "certificate", "backup", "corruption", "node"], "description": "What kind of trouble it looks for, or found." },
+                    "symptom": { "type": ["string", "null"], "description": "What exactly is seen (crash_loop, stopped, no_connection, not_routed…); null when it is fine." },
                     "since": { "type": "string", "format": "date-time", "description": "Since when it is at this level, as far as the server saw." },
                     "app": { "type": ["string", "null"] },
                     "level": { "type": "string", "enum": ["ok", "warning", "critical"] },
                     "message": { "type": "string" }
                 })) }
+            }),
+        ),
+    )
+    .schema(
+        "Repair",
+        object(
+            &["id", "subject", "app", "fault", "symptom", "since", "confidence", "evidence", "action", "risk", "needs", "state", "created_at", "decided_by", "started_at", "ended_at", "outcome"],
+            json!({
+                "id": { "type": "integer" },
+                "subject": { "type": "string", "description": "What was wrong, as in the status (app <name>…)." },
+                "app": { "type": ["string", "null"] },
+                "fault": { "type": "string" },
+                "symptom": { "type": "string" },
+                "since": { "type": "string", "format": "date-time" },
+                "confidence": { "type": "integer", "description": "How sure the diagnosis was, in percent." },
+                "evidence": { "type": "array", "items": { "type": "string" } },
+                "action": { "type": "string", "enum": ["restore_routes", "renew", "back_up", "restart", "roll_back", "rebuild", "quarantine", "clean_up", "restore_database"] },
+                "risk": { "type": ["string", "null"], "enum": ["safe", "interrupts", "discards", "destroys", null], "description": "What it may cost; destroys: data, never without a person." },
+                "needs": { "type": ["string", "null"], "description": "The permission to answer it." },
+                "state": { "type": "string", "enum": ["asked", "running", "done", "failed", "refused", "expired", "obsolete"] },
+                "created_at": { "type": "string", "format": "date-time" },
+                "decided_by": { "type": ["string", "null"], "description": "Who answered; null: HOSTRIX by itself, or nobody yet." },
+                "started_at": { "type": ["string", "null"], "format": "date-time" },
+                "ended_at": { "type": ["string", "null"], "format": "date-time" },
+                "outcome": { "type": ["string", "null"], "description": "What it did, or why it could not." }
             }),
         ),
     )
@@ -1195,6 +1221,37 @@ fn describe(method: &str, path: &str) -> Operation {
             "The report",
             schema("Status"),
         ),
+        ("GET", "/v1/repairs") => ok(
+            op.summary("What HOSTRIX repaired, or asks to repair")
+                .description(
+                    "The newest first (`limit`, 50 by default, 500 at most): what was wrong, what \
+                     makes HOSTRIX think so and how sure it is, what repairs it and what that may \
+                     cost, who allowed it, and what it did.",
+                )
+                .tag("system")
+                .operation_id("listRepairs")
+                .query("limit", "How many (1 to 500, 50 by default)", json!({ "type": "integer" })),
+            "The repairs",
+            list_of("Repair"),
+        ),
+        ("POST", "/v1/repairs/:id") => missing(invalid(
+            op.summary("Answers a repair HOSTRIX asks to make")
+                .description(
+                    "`approve` makes it now, unless the fault is gone meanwhile; `refuse` leaves it, \
+                     and it is not asked again for a while. Needs `deploy` for an interruption, \
+                     `manage_settings` for what deletes, `manage_owners` for what may lose data. \
+                     Audited.",
+                )
+                .tag("system")
+                .operation_id("answerRepair")
+                .path_param("id", "The repair", json!({ "type": "integer" }))
+                .body(body(&["decision"], json!({
+                    "decision": { "type": "string", "enum": ["approve", "refuse"] }
+                })))
+                .response_json(202, "The repair, as it is now", schema("Repair"))
+                .response_json(409, "Nothing is asked any more", schema("Problem"))
+                .response_json(503, "This server repairs nothing by itself", schema("Problem")),
+        )),
         ("GET", "/v1/metrics") => invalid(ok(
             op.summary("What the server uses")
                 .description(

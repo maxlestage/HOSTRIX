@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Policies for repairs (`[healing]`): for each kind of fault, whether HOSTRIX
+  repairs by itself, asks a person (`GET /v1/repairs`, `POST /v1/repairs/:id`) or
+  only alerts, with how sure, how long, how many times. What may lose data is
+  always asked. The repairs themselves are not connected yet.
 - One detection for every kind of trouble (`GET /v1/status`): beside the
   processes, certificates, backups and disk, now the answers of the
   applications, the connections, memory, processors, the proxy and its routes,

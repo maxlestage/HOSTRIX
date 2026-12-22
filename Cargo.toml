@@ -42,6 +42,7 @@ hostrix-events = { path = "crates/hostrix-events" }
 hostrix-firewall = { path = "crates/hostrix-firewall" }
 hostrix-git = { path = "crates/hostrix-git" }
 hostrix-github = { path = "crates/hostrix-github" }
+hostrix-healing = { path = "crates/hostrix-healing" }
 hostrix-health = { path = "crates/hostrix-health" }
 hostrix-logs = { path = "crates/hostrix-logs" }
 hostrix-manifest = { path = "crates/hostrix-manifest" }

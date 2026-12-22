@@ -164,6 +164,18 @@ pub enum EventKind {
         /// What follows (`next`, `promoted`, `back`).
         outcome: String,
     },
+    /// A repair was asked, started, or ended.
+    RepairChanged {
+        /// The repair.
+        repair: i64,
+        /// What is wrong (`app shop`).
+        subject: String,
+        /// What repairs it (`restart`).
+        action: String,
+        /// How it is (`asked`, `running`, `done`, `failed`, `refused`,
+        /// `expired`, `obsolete`).
+        state: String,
+    },
     /// A person asked to deploy an environment other than production.
     DeployRequested {
         /// The environment (`staging`).
@@ -293,7 +305,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 25] = [
+    pub const NAMES: [&'static str; 26] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -305,6 +317,7 @@ impl EventKind {
         "rollback_requested",
         "scale_requested",
         "canary_step",
+        "repair_changed",
         "deploy_requested",
         "environment_deleted",
         "node_changed",
@@ -335,6 +348,7 @@ impl EventKind {
             EventKind::RollbackRequested { .. } => "rollback_requested",
             EventKind::ScaleRequested { .. } => "scale_requested",
             EventKind::CanaryStep { .. } => "canary_step",
+            EventKind::RepairChanged { .. } => "repair_changed",
             EventKind::DeployRequested { .. } => "deploy_requested",
             EventKind::EnvironmentDeleted { .. } => "environment_deleted",
             EventKind::NodeChanged { .. } => "node_changed",
@@ -448,6 +462,12 @@ mod tests {
                 errors: 1,
                 p95_ms: Some(50),
                 outcome: "next".into(),
+            },
+            EventKind::RepairChanged {
+                repair: 7,
+                subject: "app shop".into(),
+                action: "restart".into(),
+                state: "done".into(),
             },
             EventKind::DeployRequested {
                 environment: "staging".into(),

@@ -855,6 +855,7 @@
               "rollback_requested",
               "scale_requested",
               "canary_step",
+              "repair_changed",
               "deploy_requested",
               "environment_deleted",
               "node_changed",
@@ -1501,6 +1502,142 @@
         ],
         "type": "object"
       },
+      "Repair": {
+        "properties": {
+          "action": {
+            "enum": [
+              "restore_routes",
+              "renew",
+              "back_up",
+              "restart",
+              "roll_back",
+              "rebuild",
+              "quarantine",
+              "clean_up",
+              "restore_database"
+            ],
+            "type": "string"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "description": "How sure the diagnosis was, in percent.",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_by": {
+            "description": "Who answered; null: HOSTRIX by itself, or nobody yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fault": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "needs": {
+            "description": "The permission to answer it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "What it did, or why it could not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "risk": {
+            "description": "What it may cost; destroys: data, never without a person.",
+            "enum": [
+              "safe",
+              "interrupts",
+              "discards",
+              "destroys",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "asked",
+              "running",
+              "done",
+              "failed",
+              "refused",
+              "expired",
+              "obsolete"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "description": "What was wrong, as in the status (app <name>…).",
+            "type": "string"
+          },
+          "symptom": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "app",
+          "fault",
+          "symptom",
+          "since",
+          "confidence",
+          "evidence",
+          "action",
+          "risk",
+          "needs",
+          "state",
+          "created_at",
+          "decided_by",
+          "started_at",
+          "ended_at",
+          "outcome"
+        ],
+        "type": "object"
+      },
       "Repository": {
         "properties": {
           "apps": {
@@ -1736,13 +1873,21 @@
                   "type": "string"
                 },
                 "subject": {
-                  "description": "app <name>, requests <name>, memory <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity",
+                  "description": "app <name>, requests <name>, memory <name>, artifact <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity",
                   "type": "string"
+                },
+                "symptom": {
+                  "description": "What exactly is seen (crash_loop, stopped, no_connection, not_routed…); null when it is fine.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "subject",
                 "fault",
+                "symptom",
                 "app",
                 "level",
                 "message",
@@ -8557,6 +8702,222 @@
         ],
         "x-hostrix-minimum-role": "admin",
         "x-hostrix-permission": "manage_settings"
+      }
+    },
+    "/v1/repairs": {
+      "get": {
+        "description": "The newest first (`limit`, 50 by default, 500 at most): what was wrong, what makes HOSTRIX think so and how sure it is, what repairs it and what that may cost, who allowed it, and what it did.",
+        "operationId": "listRepairs",
+        "parameters": [
+          {
+            "description": "How many (1 to 500, 50 by default)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Repair"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The repairs"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What HOSTRIX repaired, or asks to repair",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/repairs/{id}": {
+      "post": {
+        "description": "`approve` makes it now, unless the fault is gone meanwhile; `refuse` leaves it, and it is not asked again for a while. Needs `deploy` for an interruption, `manage_settings` for what deletes, `manage_owners` for what may lose data. Audited.",
+        "operationId": "answerRepair",
+        "parameters": [
+          {
+            "description": "The repair",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "approve",
+                      "refuse"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repair"
+                }
+              }
+            },
+            "description": "The repair, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Nothing is asked any more"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server repairs nothing by itself"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Answers a repair HOSTRIX asks to make",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "deploy"
       }
     },
     "/v1/status": {

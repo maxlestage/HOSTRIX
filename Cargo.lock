@@ -3248,12 +3248,14 @@ dependencies = [
  "futures-util",
  "hostrix-alerts",
  "hostrix-auth",
+ "hostrix-config",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "hostrix-domains",
  "hostrix-events",
  "hostrix-github",
+ "hostrix-healing",
  "hostrix-logs",
  "hostrix-manifest",
  "hostrix-metrics",
@@ -3642,6 +3644,25 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "hostrix-healing"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hostrix-config",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-events",
+ "hostrix-monitor",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]

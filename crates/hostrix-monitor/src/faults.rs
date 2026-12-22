@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use hostrix_artifacts::ArtifactStore;
 use hostrix_contracts::model::{ExecutionMode, UpstreamStats};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_core::id::AppId;
 use hostrix_database::Database;
 use hostrix_database::stores::Stores;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,61 @@ pub enum Fault {
     Corruption,
     /// A node is no longer heard from.
     Node,
+}
+
+/// What exactly is seen: two symptoms of one [`Fault`] may call for
+/// different repairs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Symptom {
+    /// The instances crash in a loop: no longer started again.
+    CrashLoop,
+    /// No instance runs.
+    Stopped,
+    /// Fewer instances run than asked.
+    Missing,
+    /// Unhealthy instances accept no connection.
+    NoConnection,
+    /// Unhealthy instances answer their health check wrongly.
+    WrongAnswer,
+    /// The requests of an application fail.
+    RequestsFail,
+    /// The server runs out of memory.
+    MemoryShort,
+    /// The instances of an application near the limit of their memory.
+    NearLimit,
+    /// The processors are saturated.
+    Busy,
+    /// The disk fills up.
+    DiskFull,
+    /// The proxy does not answer on its ports.
+    ProxyDown,
+    /// Domains lead nowhere.
+    NotRouted,
+    /// A certificate ends soon, or has ended.
+    CertificateEnds,
+    /// A certificate could not be issued.
+    CertificateFailed,
+    /// A certificate issued is not on the server.
+    CertificateMissing,
+    /// No backup is configured.
+    BackupNone,
+    /// The last backup is too old.
+    BackupLate,
+    /// The last backup failed.
+    BackupFailed,
+    /// The last backup does not restore.
+    BackupBroken,
+    /// The database is damaged.
+    DatabaseDamaged,
+    /// The audit log was changed.
+    AuditBroken,
+    /// The artifact of a release running was changed.
+    ArtifactDamaged,
+    /// A node is no longer heard from.
+    NodeLost,
+    /// A node back after an incident waits for a person.
+    NodeHeld,
 }
 
 /// How long a connection, then an answer, may take.
@@ -172,18 +228,27 @@ pub struct Integrity {
 }
 
 impl Integrity {
-    /// What is damaged, in words; empty when all is sound.
-    pub(crate) async fn damages(&self) -> Vec<String> {
+    /// What is damaged.
+    pub(crate) async fn damages(&self) -> Vec<Damage> {
         let mut damages = Vec::new();
+        let mut damaged = |symptom, app, what| damages.push(Damage { symptom, app, what });
         let database = Arc::clone(&self.database);
         match tokio::task::spawn_blocking(move || database.check_integrity()).await {
             Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(why))) => damages.push(format!("the database: {why}")),
+            Ok(Ok(Err(why))) => damaged(
+                Symptom::DatabaseDamaged,
+                None,
+                format!("the database: {why}"),
+            ),
             Ok(Err(error)) => tracing::warn!(%error, "the database was not checked"),
             Err(error) => tracing::warn!(%error, "the database was not checked"),
         }
         if let Err(error) = self.stores.audit().verify().await {
-            damages.push(format!("the audit log: {error}"));
+            damaged(
+                Symptom::AuditBroken,
+                None,
+                format!("the audit log: {error}"),
+            );
         }
         match self.artifacts_damaged().await {
             Ok(found) => damages.extend(found),
@@ -192,7 +257,7 @@ impl Integrity {
         damages
     }
 
-    async fn artifacts_damaged(&self) -> HostrixResult<Vec<String>> {
+    async fn artifacts_damaged(&self) -> HostrixResult<Vec<Damage>> {
         let mut damages = Vec::new();
         for app in self.stores.apps().list().await? {
             for environment in self.stores.environments().of_app(app.id).await? {
@@ -218,15 +283,26 @@ impl Integrity {
                     Err(error) => Err(error),
                 };
                 if let Err(error) = read {
-                    damages.push(format!(
-                        "v{} of {} ({}): {error}",
-                        release.version, app.name, environment.name
-                    ));
+                    damages.push(Damage {
+                        symptom: Symptom::ArtifactDamaged,
+                        app: Some((app.id, app.name.clone())),
+                        what: format!("v{} ({}): {error}", release.version, environment.name),
+                    });
                 }
             }
         }
         Ok(damages)
     }
+}
+
+/// Something kept that is no longer what was written.
+#[derive(Debug, Clone)]
+pub(crate) struct Damage {
+    pub(crate) symptom: Symptom,
+    /// The application it belongs to, and its name.
+    pub(crate) app: Option<(AppId, String)>,
+    /// What, in words.
+    pub(crate) what: String,
 }
 
 #[cfg(test)]

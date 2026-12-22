@@ -47,7 +47,7 @@ use hostrix_database::stores::Stores;
 use hostrix_runtime::{Instance, Instances, is_alive};
 use serde::{Deserialize, Serialize};
 
-pub use faults::{Fault, Integrity};
+pub use faults::{Fault, Integrity, Symptom};
 
 /// How a subject is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -68,6 +68,8 @@ pub struct Check {
     pub subject: String,
     /// What kind of trouble it looks for, or found.
     pub fault: Fault,
+    /// What exactly is seen; `None` when it is fine.
+    pub symptom: Option<Symptom>,
     /// The application it is about, if any.
     pub app: Option<AppId>,
     /// How it is.
@@ -122,7 +124,7 @@ pub struct Monitor {
     traffic: Mutex<HashMap<AppId, faults::Traffic>>,
     integrity: Option<Integrity>,
     /// When it was last read again, and what was damaged.
-    damages: Mutex<Option<(DateTime<Utc>, Vec<String>)>>,
+    damages: Mutex<Option<(DateTime<Utc>, Vec<faults::Damage>)>>,
 }
 
 /// The proxy, and where it is meant to listen.
@@ -155,11 +157,20 @@ fn check(
     Check {
         subject,
         fault,
+        symptom: None,
         app,
         level,
         message,
         // Known once the whole report is made.
         since: DateTime::<Utc>::MIN_UTC,
+    }
+}
+
+impl Check {
+    /// The same, showing `symptom` when it is not fine.
+    fn showing(mut self, symptom: Symptom) -> Self {
+        self.symptom = (self.level > Level::Ok).then_some(symptom);
+        self
     }
 }
 
@@ -296,15 +307,17 @@ impl Monitor {
             .filter(|i| i.status.state == InstanceState::Unhealthy)
             .collect();
         let version = release.version;
-        let (fault, level, message) = if looping {
+        let (fault, symptom, level, message) = if looping {
             (
                 Fault::Process,
+                Symptom::CrashLoop,
                 Level::Critical,
                 format!("v{version} crashes in a loop"),
             )
         } else if running == 0 && unhealthy.is_empty() {
             (
                 Fault::Process,
+                Symptom::Stopped,
                 Level::Critical,
                 format!("v{version}: no instance runs ({wanted} wanted)"),
             )
@@ -325,12 +338,14 @@ impl Monitor {
             if deaf.is_empty() {
                 (
                     Fault::Http,
+                    Symptom::WrongAnswer,
                     level,
                     format!("{of} answer wrongly to the health check"),
                 )
             } else {
                 (
                     Fault::Tcp,
+                    Symptom::NoConnection,
                     level,
                     format!(
                         "{of} unhealthy, no connection accepted on port {}",
@@ -341,17 +356,19 @@ impl Monitor {
         } else if running < wanted {
             (
                 Fault::Process,
+                Symptom::Missing,
                 Level::Warning,
                 format!("v{version}: {running} of {wanted} instances run"),
             )
         } else {
             (
                 Fault::Process,
+                Symptom::Missing,
                 Level::Ok,
                 format!("v{version}: {running} instance(s) running"),
             )
         };
-        let mut checks = vec![check(fault, subject, Some(app.id), level, message)];
+        let mut checks = vec![check(fault, subject, Some(app.id), level, message).showing(symptom)];
         checks.extend(
             config
                 .and_then(|c| c.limits.memory_mib)
@@ -384,6 +401,7 @@ impl Monitor {
                 Level::Warning,
                 format!("each instance uses {used:.0} % of its {limit} MiB: past it, it is killed"),
             )
+            .showing(Symptom::NearLimit)
         })
     }
 
@@ -396,17 +414,20 @@ impl Monitor {
             .get(&app.id)?
             .recent();
         let level = faults::traffic_level(&seen)?;
-        Some(check(
-            Fault::Http,
-            format!("requests {}", app.name),
-            Some(app.id),
-            level,
-            format!(
-                "{:.1} % of its last {} requests failed",
-                seen.error_percent(),
-                seen.requests
-            ),
-        ))
+        Some(
+            check(
+                Fault::Http,
+                format!("requests {}", app.name),
+                Some(app.id),
+                level,
+                format!(
+                    "{:.1} % of its last {} requests failed",
+                    seen.error_percent(),
+                    seen.requests
+                ),
+            )
+            .showing(Symptom::RequestsFail),
+        )
     }
 
     /// Notes what the proxy counted of each application, for
@@ -451,27 +472,33 @@ impl Monitor {
         let (level, message) = if wrong.is_empty() {
             (Level::Ok, "answers, every domain routed".to_owned())
         } else {
-            (Level::Critical, wrong.join("; "))
+            let said: Vec<&str> = wrong.iter().map(|(_, why)| why.as_str()).collect();
+            (Level::Critical, said.join("; "))
         };
-        Ok(Some(check(
-            Fault::Proxy,
-            "proxy".into(),
-            None,
-            level,
-            message,
-        )))
+        // Its ports first: without them, the routes matter little.
+        let symptom = wrong
+            .iter()
+            .map(|(symptom, _)| *symptom)
+            .min()
+            .unwrap_or(Symptom::ProxyDown);
+        Ok(Some(
+            check(Fault::Proxy, "proxy".into(), None, level, message).showing(symptom),
+        ))
     }
 
     /// What is wrong with the proxy, now.
-    async fn proxy_wrong(&self, proxied: &Proxied) -> HostrixResult<Vec<String>> {
+    async fn proxy_wrong(&self, proxied: &Proxied) -> HostrixResult<Vec<(Symptom, String)>> {
         let mut wrong = Vec::new();
         if let Err(why) = faults::speaks_http(proxied.http).await {
-            wrong.push(format!("port {} {why}", proxied.http));
+            wrong.push((Symptom::ProxyDown, format!("port {} {why}", proxied.http)));
         }
         if let Some(https) = proxied.https
             && !faults::accepts(https).await
         {
-            wrong.push(format!("port {https} accepts no connection"));
+            wrong.push((
+                Symptom::ProxyDown,
+                format!("port {https} accepts no connection"),
+            ));
         }
         let routes = proxied.proxy.routes().await?;
         for app in self.stores.apps().list().await? {
@@ -494,10 +521,14 @@ impl Monitor {
                     continue;
                 }
                 match routes.iter().find(|r| r.domain == domain.hostname) {
-                    None => wrong.push(format!("{} is not routed", domain.hostname)),
-                    Some(r) if !r.upstreams.iter().any(|u| alive.contains(u)) => wrong.push(
+                    None => wrong.push((
+                        Symptom::NotRouted,
+                        format!("{} is not routed", domain.hostname),
+                    )),
+                    Some(r) if !r.upstreams.iter().any(|u| alive.contains(u)) => wrong.push((
+                        Symptom::NotRouted,
                         format!("{} is routed to instances that are gone", domain.hostname),
-                    ),
+                    )),
                     Some(_) => {}
                 }
             }
@@ -536,35 +567,71 @@ impl Monitor {
                 // Never seen yet, or revoked: nothing is expected of it.
                 _ => continue,
             };
-            checks.push(check(
-                Fault::Node,
-                format!("node {}", node.name),
-                None,
-                level,
-                message,
-            ));
+            checks.push(
+                check(
+                    Fault::Node,
+                    format!("node {}", node.name),
+                    None,
+                    level,
+                    message,
+                )
+                .showing(if node.state == "lost" {
+                    Symptom::NodeLost
+                } else {
+                    Symptom::NodeHeld
+                }),
+            );
         }
         Ok(checks)
     }
 
-    fn check_damages(&self) -> Option<Check> {
+    /// What was damaged when it was last read: the server as a whole, and
+    /// each application whose release is.
+    fn check_damages(&self) -> Vec<Check> {
         let damages = self.damages.lock().unwrap_or_else(PoisonError::into_inner);
-        let (at, damages) = damages.as_ref()?;
-        let (level, message) = if damages.is_empty() {
+        let Some((at, damages)) = damages.as_ref() else {
+            return Vec::new();
+        };
+        let of_server: Vec<_> = damages.iter().filter(|d| d.app.is_none()).collect();
+        let (level, message) = if of_server.is_empty() {
             (
                 Level::Ok,
                 format!("sound, read on {}", at.format("%Y-%m-%d %H:%M UTC")),
             )
         } else {
-            (Level::Critical, format!("damaged: {}", damages.join("; ")))
+            let said: Vec<&str> = of_server.iter().map(|d| d.what.as_str()).collect();
+            (Level::Critical, format!("damaged: {}", said.join("; ")))
         };
-        Some(check(
-            Fault::Corruption,
-            "integrity".into(),
-            None,
-            level,
-            message,
-        ))
+        let symptom = of_server
+            .iter()
+            .map(|d| d.symptom)
+            .min()
+            .unwrap_or(Symptom::DatabaseDamaged);
+        let mut checks = vec![
+            check(Fault::Corruption, "integrity".into(), None, level, message).showing(symptom),
+        ];
+        let mut apps: BTreeMap<&str, (AppId, Vec<&str>)> = BTreeMap::new();
+        for damage in damages {
+            if let Some((app, name)) = &damage.app {
+                apps.entry(name)
+                    .or_insert_with(|| (*app, Vec::new()))
+                    .1
+                    .push(&damage.what);
+            }
+        }
+        for (name, (app, what)) in apps {
+            checks.push(
+                check(
+                    Fault::Corruption,
+                    format!("artifact {name}"),
+                    Some(app),
+                    Level::Critical,
+                    format!("damaged: {}", what.join("; ")),
+                )
+                .showing(Symptom::ArtifactDamaged),
+            );
+        }
+        checks
     }
 
     /// Reads what is kept again, now.
@@ -582,42 +649,60 @@ impl Monitor {
         now: DateTime<Utc>,
     ) -> Option<Check> {
         let subject = format!("certificate {}", domain.hostname);
-        let found = |level, message: String| {
-            Some(check(
-                Fault::Certificate,
-                subject.clone(),
-                Some(domain.app),
-                level,
-                message,
-            ))
+        let found = |symptom, level, message: String| {
+            Some(
+                check(
+                    Fault::Certificate,
+                    subject.clone(),
+                    Some(domain.app),
+                    level,
+                    message,
+                )
+                .showing(symptom),
+            )
         };
         if domain.tls == TlsStatus::Active
             && let Some(proxied) = &self.proxy
             && !proxied.proxy.serves_https(&domain.hostname).await
         {
             return found(
+                Symptom::CertificateMissing,
                 Level::Warning,
                 "issued, but not on this server: the domain is served over HTTP".into(),
             );
         }
         match (domain.tls, domain.tls_expires_at) {
-            (TlsStatus::Failed, _) => found(Level::Warning, "could not be issued".into()),
+            (TlsStatus::Failed, _) => found(
+                Symptom::CertificateFailed,
+                Level::Warning,
+                "could not be issued".into(),
+            ),
             (TlsStatus::Active, Some(until)) => {
                 let days = (until - now).num_days();
                 if until <= now {
                     found(
+                        Symptom::CertificateEnds,
                         Level::Critical,
                         format!("expired on {}", until.format("%Y-%m-%d")),
                     )
                 } else if days < 7 {
-                    found(Level::Critical, format!("expires in {days} day(s)"))
+                    found(
+                        Symptom::CertificateEnds,
+                        Level::Critical,
+                        format!("expires in {days} day(s)"),
+                    )
                 } else if days < 21 {
                     found(
+                        Symptom::CertificateEnds,
                         Level::Warning,
                         format!("expires in {days} days: not renewed yet"),
                     )
                 } else {
-                    found(Level::Ok, format!("valid {days} more days"))
+                    found(
+                        Symptom::CertificateEnds,
+                        Level::Ok,
+                        format!("valid {days} more days"),
+                    )
                 }
             }
             _ => None,
@@ -633,7 +718,8 @@ impl Monitor {
                 None,
                 Level::Warning,
                 "no backup destination is configured".into(),
-            );
+            )
+            .showing(Symptom::BackupNone);
         };
         let state = backups.state();
         let late = chrono::Duration::from_std(backups.every() * 2).unwrap_or_default();
@@ -644,7 +730,8 @@ impl Monitor {
                 None,
                 Level::Critical,
                 format!("the last backup does not restore: {why}"),
-            );
+            )
+            .showing(Symptom::BackupBroken);
         }
         if let Some(error) = &state.last_error {
             return check(
@@ -653,7 +740,8 @@ impl Monitor {
                 None,
                 Level::Critical,
                 format!("the last backup failed: {error}"),
-            );
+            )
+            .showing(Symptom::BackupFailed);
         }
         match state.last_success_at {
             Some(at) if now - at > late => check(
@@ -665,7 +753,8 @@ impl Monitor {
                     "the last backup is from {}",
                     at.format("%Y-%m-%d %H:%M UTC")
                 ),
-            ),
+            )
+            .showing(Symptom::BackupLate),
             Some(at) => check(
                 Fault::Backup,
                 subject,
@@ -688,7 +777,8 @@ impl Monitor {
                 None,
                 Level::Critical,
                 "no backup was made".into(),
-            ),
+            )
+            .showing(Symptom::BackupLate),
             None => check(
                 Fault::Backup,
                 subject,
@@ -715,17 +805,20 @@ impl Monitor {
             } else {
                 Level::Ok
             };
-            checks.push(check(
-                Fault::Disk,
-                "disk".into(),
-                None,
-                level,
-                format!(
-                    "{used:.0} % used ({} of {} GiB)",
-                    host.disk_used >> 30,
-                    host.disk_total >> 30
-                ),
-            ));
+            checks.push(
+                check(
+                    Fault::Disk,
+                    "disk".into(),
+                    None,
+                    level,
+                    format!(
+                        "{used:.0} % used ({} of {} GiB)",
+                        host.disk_used >> 30,
+                        host.disk_total >> 30
+                    ),
+                )
+                .showing(Symptom::DiskFull),
+            );
         }
         let memory: Vec<_> = history
             .points
@@ -734,13 +827,16 @@ impl Monitor {
             .map(|p| (p.at, percent(p.memory_used, p.memory_total)))
             .collect();
         if let Some(used) = faults::lasting(&memory, faults::MEMORY_OVER) {
-            checks.push(check(
-                Fault::Memory,
-                "memory".into(),
-                None,
-                faults::memory_level(used),
-                format!("{used:.0} % used over the last 3 minutes"),
-            ));
+            checks.push(
+                check(
+                    Fault::Memory,
+                    "memory".into(),
+                    None,
+                    faults::memory_level(used),
+                    format!("{used:.0} % used over the last 3 minutes"),
+                )
+                .showing(Symptom::MemoryShort),
+            );
         }
         let cpu: Vec<_> = history
             .points
@@ -754,13 +850,16 @@ impl Monitor {
             } else {
                 Level::Ok
             };
-            checks.push(check(
-                Fault::Cpu,
-                "processors".into(),
-                None,
-                level,
-                format!("{used:.0} % used at least over the last 10 minutes"),
-            ));
+            checks.push(
+                check(
+                    Fault::Cpu,
+                    "processors".into(),
+                    None,
+                    level,
+                    format!("{used:.0} % used at least over the last 10 minutes"),
+                )
+                .showing(Symptom::Busy),
+            );
         }
         checks
     }

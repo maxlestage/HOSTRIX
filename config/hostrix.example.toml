@@ -211,6 +211,24 @@ max_instances = 32
 # for an application that uses several cores, never high availability.
 memory_reserve_mib = 512
 
+[healing]
+# What HOSTRIX repairs by itself, asks a person, or only alerts for. What may
+# lose data is always asked, whatever is written here.
+enabled = true
+# The most repairs started without a person in an hour, for the whole server.
+max_per_hour = 10
+# How long a question waits for an answer.
+answer_hours = 24
+# For each kind of fault (process, http, tcp, memory, cpu, disk, proxy,
+# certificate, backup, corruption, node), what changes:
+# [healing.policy.disk]
+# mode = "auto"          # off, ask or auto
+# min_confidence = 80    # below, a person is asked
+# after_secs = 60        # how long it must last first
+# attempts = 2           # how many times each repair is tried…
+# within_secs = 86400    # …within this time
+# wait_secs = 3600       # between two tries, doubled each time
+
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".
 level = "info"

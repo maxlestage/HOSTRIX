@@ -72,6 +72,8 @@ pub struct HostrixConfig {
     /// Automatic scaling, as each environment's policy says, within these
     /// limits for the whole server.
     pub autoscaling: AutoscalingSettings,
+    /// What HOSTRIX repairs by itself, asks a person, or only alerts for.
+    pub healing: HealingSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -714,6 +716,78 @@ impl Default for AutoscalingSettings {
     }
 }
 
+/// What HOSTRIX does about what goes wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HealingSettings {
+    /// Whether anything is repaired, or asked; otherwise, only alerts.
+    pub enabled: bool,
+    /// The most repairs started without a person in an hour, for the whole
+    /// server.
+    pub max_per_hour: u32,
+    /// How long a question waits for an answer, in hours.
+    pub answer_hours: u32,
+    /// What changes for a kind of fault ([`HEALING_FAULTS`]).
+    pub policy: BTreeMap<String, HealingPolicy>,
+}
+
+impl Default for HealingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_per_hour: 10,
+            answer_hours: 24,
+            policy: BTreeMap::new(),
+        }
+    }
+}
+
+/// The kinds of fault a policy can be about.
+pub const HEALING_FAULTS: [&str; 11] = [
+    "process",
+    "http",
+    "tcp",
+    "memory",
+    "cpu",
+    "disk",
+    "proxy",
+    "certificate",
+    "backup",
+    "corruption",
+    "node",
+];
+
+/// What changes for a kind of fault; what is not said stays as it is by
+/// default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HealingPolicy {
+    /// Who decides.
+    pub mode: Option<HealingMode>,
+    /// Below this confidence, in percent, a person is asked.
+    pub min_confidence: Option<u8>,
+    /// How long the fault must last first, in seconds.
+    pub after_secs: Option<u32>,
+    /// How many times each action is tried…
+    pub attempts: Option<u32>,
+    /// …within this many seconds.
+    pub within_secs: Option<u32>,
+    /// How long between two tries, in seconds; doubled each time.
+    pub wait_secs: Option<u32>,
+}
+
+/// Who decides of a repair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealingMode {
+    /// Nobody: HOSTRIX only alerts.
+    Off,
+    /// A person, each time.
+    Ask,
+    /// HOSTRIX by itself; what may lose data is asked all the same.
+    Auto,
+}
+
 /// The cache of fetched repositories (`paths.data_dir/repos`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1154,6 +1228,27 @@ impl HostrixConfig {
                 "deployments.native_isolation ({:?}) is process or systemd",
                 self.deployments.native_isolation
             ));
+        }
+        if self.healing.answer_hours == 0 {
+            out.push("healing.answer_hours must be at least 1".into());
+        }
+        for (fault, policy) in &self.healing.policy {
+            if !HEALING_FAULTS.contains(&fault.as_str()) {
+                out.push(format!(
+                    "healing.policy.{fault}: not a kind of fault ({})",
+                    HEALING_FAULTS.join(", ")
+                ));
+            }
+            if policy.min_confidence.is_some_and(|c| c > 100) {
+                out.push(format!(
+                    "healing.policy.{fault}.min_confidence: at most 100"
+                ));
+            }
+            if policy.attempts == Some(0) {
+                out.push(format!(
+                    "healing.policy.{fault}.attempts must be at least 1 (mode = \"off\" for none)"
+                ));
+            }
         }
         if self.autoscaling.every_secs < 5 {
             out.push("autoscaling.every_secs must be at least 5".into());

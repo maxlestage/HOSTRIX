@@ -206,6 +206,37 @@ usar varios núcleos, nunca la hacen altamente disponible.
 | `max_instances` | `32` | El máximo de instancias de todas las aplicaciones juntas |
 | `memory_reserve_mib` | `512` | Nunca una instancia más si quedaría menos memoria libre |
 
+## `[healing]`
+
+Lo que HOSTRIX puede reparar solo, para cada tipo de fallo de
+`GET /v1/status`. **Lo que puede perder datos se pregunta siempre a una persona,
+se escriba lo que se escriba aquí.** *Esta versión decide, pregunta y registra;
+las reparaciones llegan con la siguiente.*
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enabled` | `true` | Reparar, o preguntar; si no, solo alertar |
+| `max_per_hour` | `10` | El máximo de reparaciones iniciadas sin nadie en una hora, para todo el servidor: más allá, pasa algo mayor |
+| `answer_hours` | `24` | Cuánto espera una pregunta; sin respuesta, es un no |
+
+`[healing.policy.<tipo>]` cambia, para un tipo, solo lo que dice:
+
+| Clave | Significado |
+| --- | --- |
+| `mode` | `off` (solo alertar), `ask` (una persona cada vez), `auto` |
+| `min_confidence` | Por debajo de esta confianza en el diagnóstico (en por ciento), se pregunta a una persona |
+| `after_secs` | Cuánto debe durar primero el fallo |
+| `attempts`, `within_secs` | Cuántas veces se intenta cada reparación, en cuánto tiempo |
+| `wait_secs` | Entre dos intentos, doblado cada vez |
+
+| Fallo | Por defecto |
+| --- | --- |
+| `process`, `proxy` | `auto` tras 1 min, 3 intentos en una hora |
+| `tcp`, `http` | `auto` tras 2 y 3 min, 2 intentos en una hora |
+| `certificate`, `backup` | `auto` tras 1 h, 3 intentos en un día |
+| `disk`, `memory`, `corruption` | `ask` |
+| `cpu`, `node` | `off` |
+
 ## `[log]`
 
 | Clave | Por defecto | Significado |
