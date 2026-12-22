@@ -15,6 +15,13 @@
 //! - **Two-factor authentication** (TOTP, RFC 6238) is turned on by
 //!   scanning a QR code and typing the first code; ten recovery codes, each
 //!   usable once, stand in for a lost phone. A code is not accepted twice.
+//! - **Devices**: the browser keeps a token (`hxd_…`) that signs nobody in,
+//!   but says that a sign-in comes from a device already known. Sessions and
+//!   devices are listed, and ended one by one or all together.
+//! - **What protects the account** (its password, its second factor, its
+//!   recovery codes) changes only with the password, and a code when
+//!   two-factor authentication is on, however open the session: the tries
+//!   count as failed sign-ins.
 //!
 //! Only the SHA-256 of a session or a token is stored: a copy of the database
 //! signs nobody in. Sign-ins, sign-outs, password changes and tokens are
@@ -51,10 +58,11 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
-use hostrix_database::models::{ApiToken, Role, Session, User};
+use hostrix_database::models::{ApiToken, Device, Role, Session, User};
 use hostrix_database::stores::Stores;
 use sha2::{Digest, Sha256};
 
+pub mod device;
 pub mod throttle;
 pub mod totp;
 
@@ -63,6 +71,8 @@ pub use throttle::{Locked, ThrottleSettings};
 
 /// The start of a session token.
 pub const SESSION_PREFIX: &str = "hxs_";
+/// The start of the token of a device.
+pub const DEVICE_PREFIX: &str = "hxd_";
 /// The start of an API token.
 pub const TOKEN_PREFIX: &str = "hxt_";
 
@@ -128,6 +138,45 @@ pub struct NewSession {
     pub token: Secret<String>,
     /// The session.
     pub session: Session,
+    /// The token of the device, for it to keep, when it was not known.
+    pub device: Option<Secret<String>>,
+    /// Whether it is another device than those the user already had: worth
+    /// telling them.
+    pub new_device: Option<Device>,
+}
+
+/// An open session, as its user sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenSession {
+    /// The session.
+    pub session: Session,
+    /// The device it began on.
+    pub device: Option<DeviceId>,
+}
+
+/// What proves that whoever holds an open session is still its user.
+#[derive(Debug, Clone)]
+pub struct Proof {
+    /// The password.
+    pub password: Secret<String>,
+    /// A two-factor or recovery code, when two-factor authentication is on.
+    pub code: Option<Secret<String>>,
+}
+
+impl Proof {
+    /// With the password alone.
+    pub fn new(password: impl Into<String>) -> Self {
+        Proof {
+            password: Secret::new(password.into()),
+            code: None,
+        }
+    }
+
+    /// And a code.
+    pub fn code(mut self, code: impl Into<String>) -> Self {
+        self.code = Some(Secret::new(code.into()));
+        self
+    }
 }
 
 /// A new API token: the token is shown to its owner, once.
@@ -152,6 +201,8 @@ pub struct SignIn {
     pub user_agent: Option<String>,
     /// The two-factor code (6 digits) or a recovery code, when the account has two-factor authentication.
     pub code: Option<Secret<String>>,
+    /// The token the device was given, if it kept one.
+    pub device: Option<Secret<String>>,
 }
 
 impl SignIn {
@@ -163,6 +214,7 @@ impl SignIn {
             ip: None,
             user_agent: None,
             code: None,
+            device: None,
         }
     }
 
@@ -172,6 +224,9 @@ impl SignIn {
         self
     }
 }
+
+/// The longest description of a browser kept.
+const MAX_USER_AGENT: usize = 300;
 
 /// The start of two-factor authentication: the secret to put in the
 /// authenticator app, as text and as an `otpauth://` link (QR code).
@@ -434,7 +489,10 @@ impl Auth {
     }
 
     /// Checks an e-mail address and a password, and opens a session.
-    pub async fn sign_in(&self, attempt: SignIn) -> HostrixResult<NewSession> {
+    pub async fn sign_in(&self, mut attempt: SignIn) -> HostrixResult<NewSession> {
+        attempt.user_agent = attempt
+            .user_agent
+            .map(|agent| agent.chars().take(MAX_USER_AGENT).collect());
         if let Some(lock) = self.locked(&attempt.email, attempt.ip.as_deref()) {
             let whom = match lock {
                 Locked::Account(_) => "this account",
@@ -504,8 +562,11 @@ impl Auth {
             revoked_at: None,
         };
         self.stores.sessions().create(&session).await?;
-        let mut entry =
-            NewEntry::new(Actor::User(user.id), "user.sign_in").target(session.id.to_string());
+        let (device, given, new_device) = self.device_of(&user, &attempt).await?;
+        self.stores.devices().link(session.id, device.id).await?;
+        let mut entry = NewEntry::new(Actor::User(user.id), "user.sign_in")
+            .target(session.id.to_string())
+            .details(serde_json::json!({ "device": device.name, "new_device": new_device }));
         if let Some(ip) = attempt.ip {
             entry = entry.ip(ip);
         }
@@ -513,7 +574,176 @@ impl Auth {
         Ok(NewSession {
             token: Secret::new(token),
             session,
+            device: given,
+            new_device: new_device.then_some(device),
         })
+    }
+
+    /// The device `attempt` comes from: the one of the token it kept, when
+    /// it is of `user` and not revoked; else a new one, with the token to
+    /// give it, and whether the user had others before.
+    async fn device_of(
+        &self,
+        user: &User,
+        attempt: &SignIn,
+    ) -> HostrixResult<(Device, Option<Secret<String>>, bool)> {
+        let now = self.now();
+        let known = match &attempt.device {
+            Some(token) if looks_like(token.expose(), DEVICE_PREFIX) => {
+                self.stores
+                    .devices()
+                    .by_hash(&token_hash(token.expose()))
+                    .await?
+            }
+            _ => None,
+        };
+        if let Some(mut device) = known.filter(|d| d.user == user.id && d.revoked_at.is_none()) {
+            device.last_seen_at = now;
+            device.last_ip = attempt.ip.clone();
+            // Its browser was updated, or replaced.
+            device.name = device::name(attempt.user_agent.as_deref());
+            self.stores.devices().save(&device).await?;
+            return Ok((device, None, false));
+        }
+        // The very first device of an account surprises nobody.
+        let had_others = !self.stores.devices().of_user(user.id).await?.is_empty();
+        let token = new_token(DEVICE_PREFIX)?;
+        let device = Device {
+            id: DeviceId::new(),
+            user: user.id,
+            token_hash: token_hash(&token),
+            name: device::name(attempt.user_agent.as_deref()),
+            created_at: now,
+            last_seen_at: now,
+            last_ip: attempt.ip.clone(),
+            revoked_at: None,
+        };
+        self.stores.devices().create(&device).await?;
+        Ok((device, Some(Secret::new(token)), had_others))
+    }
+
+    /// Checks that whoever asks is `user`, beyond their session: their
+    /// password, and a code when two-factor authentication is on. A failure
+    /// counts as a failed sign-in.
+    async fn prove(&self, user: &User, proof: &Proof) -> HostrixResult<()> {
+        if let Some(lock) = self.locked(&user.email, None) {
+            return Err(HostrixError::LimitExceeded(format!(
+                "too many failed tries for this account: try again in {} s",
+                lock.retry_after().as_secs()
+            )));
+        }
+        let wrong = if !verify_password(proof.password.expose(), &user.password_hash).await {
+            Some("the current password is wrong")
+        } else if let Some(secret) = &user.totp_secret {
+            match &proof.code {
+                None => return Err(unauthenticated(TOTP_REQUIRED)),
+                Some(code) if !self.second_factor(user, secret, code.expose()).await? => {
+                    Some(WRONG_CODE)
+                }
+                Some(_) => None,
+            }
+        } else {
+            None
+        };
+        if let Some(why) = wrong {
+            self.audit(
+                NewEntry::new(Actor::User(user.id), "user.proof_failed").target(user.email.clone()),
+            )
+            .await;
+            self.sign_in_failed(&SignIn::new(user.email.clone(), ""))
+                .await;
+            return Err(unauthenticated(why));
+        }
+        self.throttle.succeeded(&user.email);
+        Ok(())
+    }
+
+    /// The open sessions of `user`, the newest first.
+    pub async fn sessions(&self, user: UserId) -> HostrixResult<Vec<OpenSession>> {
+        let sessions = self.stores.sessions().active(user).await?;
+        let ids: Vec<SessionId> = sessions.iter().map(|s| s.id).collect();
+        let devices = self.stores.devices().of_sessions(&ids).await?;
+        Ok(sessions
+            .into_iter()
+            .map(|session| OpenSession {
+                device: devices.get(&session.id).copied(),
+                session,
+            })
+            .collect())
+    }
+
+    /// Ends the session `id` of `user`.
+    pub async fn end_session(&self, user: UserId, id: SessionId) -> HostrixResult<()> {
+        // Another's is not said to exist.
+        let session = self
+            .stores
+            .sessions()
+            .get(id)
+            .await
+            .ok()
+            .filter(|s| s.user == user && s.revoked_at.is_none())
+            .ok_or_else(|| HostrixError::not_found("session", id))?;
+        self.stores.sessions().revoke(session.id).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "user.session_end").target(session.id.to_string()),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// The devices of `user`, the last used first.
+    pub async fn devices(&self, user: UserId) -> HostrixResult<Vec<Device>> {
+        self.stores.devices().of_user(user).await
+    }
+
+    /// Forgets the device `id` of `user`, and ends the sessions begun on it;
+    /// how many.
+    pub async fn revoke_device(&self, user: UserId, id: DeviceId) -> HostrixResult<u64> {
+        let mut device = self
+            .devices(user)
+            .await?
+            .into_iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| HostrixError::not_found("device", id))?;
+        device.revoked_at = Some(self.now());
+        self.stores.devices().save(&device).await?;
+        let mut ended = 0;
+        for open in self.sessions(user).await? {
+            if open.device == Some(id) {
+                self.stores.sessions().revoke(open.session.id).await?;
+                ended += 1;
+            }
+        }
+        self.audit(
+            NewEntry::new(Actor::User(user), "user.device_revoke")
+                .target(id.to_string())
+                .details(serde_json::json!({ "device": device.name, "sessions": ended })),
+        )
+        .await;
+        Ok(ended)
+    }
+
+    /// Turns two-factor authentication off for `user`, who lost both their
+    /// phone and their recovery codes, on behalf of `by`; ends their
+    /// sessions. The password is still asked.
+    pub async fn reset_totp(&self, user: UserId, by: Actor) -> HostrixResult<()> {
+        let mut account = self.stores.users().get(user).await?;
+        if account.totp_secret.take().is_none() {
+            return Err(HostrixError::Conflict(
+                "two-factor authentication is off".into(),
+            ));
+        }
+        let email = account.email.clone();
+        self.stores.users().update(account).await?;
+        self.stores.recovery_codes().replace(user, &[]).await?;
+        let ended = self.stores.sessions().revoke_all(user, None).await?;
+        self.audit(
+            NewEntry::new(by, "user.totp_reset")
+                .target(email)
+                .details(serde_json::json!({ "sessions_ended": ended })),
+        )
+        .await;
+        Ok(())
     }
 
     /// Checks a two-factor code (once per time step) or uses a recovery code.
@@ -569,12 +799,15 @@ impl Auth {
     }
 
     /// Turns two-factor authentication on, once a code from the app matches
-    /// the secret; returns the recovery codes, shown only now.
+    /// the secret; returns the recovery codes, shown only now. The other
+    /// sessions, opened without a second factor, end: only `keep` stays.
     pub async fn enable_totp(
         &self,
         user: UserId,
+        proof: &Proof,
         secret: &str,
         code: &str,
+        keep: Option<SessionId>,
     ) -> HostrixResult<Vec<String>> {
         let mut account = self.active_user(user).await?;
         if account.totp_secret.is_some() {
@@ -582,6 +815,8 @@ impl Auth {
                 "two-factor authentication is already on".into(),
             ));
         }
+        // Else whoever finds an open session locks its user out.
+        self.prove(&account, proof).await?;
         let key = totp::base32_decode(secret)
             .filter(|k| k.len() >= 10)
             .ok_or_else(|| HostrixError::invalid("the secret is not the one HOSTRIX gave"))?;
@@ -595,8 +830,12 @@ impl Auth {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(user, step);
         let codes = self.replace_recovery_codes(user).await?;
-        self.audit(NewEntry::new(Actor::User(user), "user.totp_enable"))
-            .await;
+        let ended = self.stores.sessions().revoke_all(user, keep).await?;
+        self.audit(
+            NewEntry::new(Actor::User(user), "user.totp_enable")
+                .details(serde_json::json!({ "sessions_ended": ended })),
+        )
+        .await;
         Ok(codes)
     }
 
@@ -609,23 +848,16 @@ impl Auth {
         Ok(codes)
     }
 
-    async fn check_current_password(&self, user: &User, password: &str) -> HostrixResult<()> {
-        if verify_password(password, &user.password_hash).await {
-            Ok(())
-        } else {
-            Err(unauthenticated("the current password is wrong"))
-        }
-    }
-
-    /// Turns two-factor authentication off, after checking the password.
-    pub async fn disable_totp(&self, user: UserId, password: &str) -> HostrixResult<()> {
+    /// Turns two-factor authentication off, once proved.
+    pub async fn disable_totp(&self, user: UserId, proof: &Proof) -> HostrixResult<()> {
         let mut account = self.active_user(user).await?;
-        self.check_current_password(&account, password).await?;
-        if account.totp_secret.take().is_none() {
+        if account.totp_secret.is_none() {
             return Err(HostrixError::Conflict(
                 "two-factor authentication is off".into(),
             ));
         }
+        self.prove(&account, proof).await?;
+        account.totp_secret = None;
         self.stores.users().update(account).await?;
         self.stores.recovery_codes().replace(user, &[]).await?;
         self.audit(NewEntry::new(Actor::User(user), "user.totp_disable"))
@@ -633,19 +865,19 @@ impl Auth {
         Ok(())
     }
 
-    /// New recovery codes (the old ones stop working), after checking the password.
+    /// New recovery codes (the old ones stop working), once proved.
     pub async fn regenerate_recovery_codes(
         &self,
         user: UserId,
-        password: &str,
+        proof: &Proof,
     ) -> HostrixResult<Vec<String>> {
         let account = self.active_user(user).await?;
-        self.check_current_password(&account, password).await?;
         if account.totp_secret.is_none() {
             return Err(HostrixError::Conflict(
                 "turn two-factor authentication on first".into(),
             ));
         }
+        self.prove(&account, proof).await?;
         let codes = self.replace_recovery_codes(user).await?;
         self.audit(NewEntry::new(
             Actor::User(user),
@@ -767,19 +999,17 @@ impl Auth {
         Ok(ended)
     }
 
-    /// Changes a password after checking the current one, and ends every
+    /// Changes a password, once proved with the current one, and ends every
     /// other session of the user.
     pub async fn change_password(
         &self,
         user: UserId,
-        current: &str,
+        proof: &Proof,
         new: &str,
         keep: Option<SessionId>,
     ) -> HostrixResult<()> {
-        let mut account = self.stores.users().get(user).await?;
-        if !verify_password(current, &account.password_hash).await {
-            return Err(unauthenticated("the current password is wrong"));
-        }
+        let mut account = self.active_user(user).await?;
+        self.prove(&account, proof).await?;
         check_password(new, &account.email)?;
         if verify_password(new, &account.password_hash).await {
             return Err(HostrixError::invalid("the new password is the current one"));

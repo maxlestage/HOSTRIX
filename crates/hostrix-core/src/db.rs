@@ -46,6 +46,7 @@ uuid_columns!(
     SnapshotId,
     SecretId,
     SessionId,
+    DeviceId,
     ApiTokenId,
 );
 

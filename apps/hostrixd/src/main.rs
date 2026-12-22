@@ -87,6 +87,11 @@ struct Cli {
     /// The name of the owner made by --create-owner.
     #[arg(long, default_value = "Owner", requires = "create_owner")]
     name: String,
+    /// Turns off the two-factor authentication of an account whose owner lost
+    /// both their phone and their recovery codes, then exits: the password
+    /// is still asked, the sessions end. hostrixd must be stopped.
+    #[arg(long, value_name = "EMAIL")]
+    reset_two_factor: Option<String>,
     /// Writes a project ready to deploy into a folder, then stops:
     /// `--template rust-api ./api` (`--template list` lists them).
     #[arg(long, value_names = ["NAME", "FOLDER"], num_args = 1..=2)]
@@ -165,6 +170,9 @@ fn main() -> ExitCode {
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
     }
+    if let Some(email) = &cli.reset_two_factor {
+        return reset_two_factor(&config, email);
+    }
     // Allowed by an owner before hostrixd stopped for it. It is not tried
     // twice: refused, hostrixd starts on the database as it is.
     if repair::RestoreRequest::taken(&restore_marker(&config)) {
@@ -240,6 +248,42 @@ fn create_owner(config: &HostrixConfig, email: &str, name: &str) -> ExitCode {
             println!(
                 "hostrixd: the owner {} is created; sign in at the dashboard or POST /v1/auth/sign-in",
                 user.email
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("hostrixd: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--reset-two-factor EMAIL`: whoever is root on the server vouches for them.
+fn reset_two_factor(config: &HostrixConfig, email: &str) -> ExitCode {
+    let done = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(HostrixError::from)
+        .and_then(|rt| {
+            rt.block_on(async {
+                let database = Arc::new(Database::open(database_options(config))?);
+                hostrix_database::migrations::migrate(&database).await?;
+                let stores = Stores::new(Arc::clone(&database), Arc::new(SystemClock));
+                let user = stores.users().by_email(email).await?;
+                hostrix_auth::Auth::new(stores)
+                    .reset_totp(
+                        user.id,
+                        hostrix_database::audit::Actor::System("hostrixd".into()),
+                    )
+                    .await?;
+                database.close()
+            })
+        });
+    match done {
+        Ok(()) => {
+            println!(
+                "hostrixd: two-factor authentication is off for {email}; sign in with the \
+                 password, then turn it on again"
             );
             ExitCode::SUCCESS
         }
@@ -329,6 +373,8 @@ const INCIDENTS_KEPT_DAYS: i64 = 365;
 
 /// Every day at 04:17 UTC.
 const CLEANUP_SCHEDULE: &str = "17 4 * * *";
+/// How long a device nobody signs in from any more is remembered.
+const DEVICES_KEPT_DAYS: i64 = 180;
 /// How long a webhook delivery is remembered against replays.
 const DELIVERIES_KEPT_DAYS: i64 = 30;
 
@@ -367,6 +413,11 @@ impl hostrix_scheduler::Job for Cleanup {
             .sessions()
             .purge(now - chrono::Duration::days(1))
             .await?;
+        let devices = self
+            .stores
+            .devices()
+            .purge(now - chrono::Duration::days(DEVICES_KEPT_DAYS))
+            .await?;
         let incidents = self
             .stores
             .incidents()
@@ -376,6 +427,7 @@ impl hostrix_scheduler::Job for Cleanup {
         tracing::info!(
             deliveries,
             sessions,
+            devices,
             incidents,
             repositories = repositories.removed.len(),
             "cleanup done"

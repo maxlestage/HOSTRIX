@@ -291,6 +291,48 @@ pub struct Session {
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
+/// A device someone signs in from: a browser that keeps the token it was
+/// given, whose SHA-256 is here. It signs nobody in: it only says that a
+/// sign-in comes from a device already known.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "devices")]
+pub struct Device {
+    /// The device.
+    #[memoire(primary_key)]
+    pub id: DeviceId,
+    /// Whose it is.
+    #[memoire(index)]
+    pub user: UserId,
+    /// The SHA-256 of its token, in hexadecimal.
+    #[memoire(unique)]
+    pub token_hash: String,
+    /// What it looks like (`Safari on iPhone`).
+    pub name: String,
+    /// When someone first signed in from it.
+    pub created_at: DateTime<Utc>,
+    /// When someone last signed in from it.
+    pub last_seen_at: DateTime<Utc>,
+    /// From where, that time.
+    pub last_ip: Option<String>,
+    /// When it was revoked.
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// The device a session began on.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "session_devices")]
+pub struct SessionDevice {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The session.
+    #[memoire(unique)]
+    pub session: SessionId,
+    /// Its device.
+    #[memoire(index)]
+    pub device: DeviceId,
+}
+
 /// A token for the API, the CLI or a CI job. Only the SHA-256 of the token is
 /// kept; it is shown once, when it is made.
 #[derive(Model, Debug, Clone, PartialEq)]

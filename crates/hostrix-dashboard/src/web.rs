@@ -10,6 +10,7 @@ use crate::{Answer, Call, Dashboard, Done, Failure, Live, OnLive, Platform};
 
 /// Where the session's token is kept for the tab (gone when it closes).
 const TOKEN_KEY: &str = "hostrix-session";
+const DEVICE_KEY: &str = "hostrix-device";
 
 /// The browser.
 struct Browser {
@@ -64,6 +65,11 @@ async fn fetch(call: Call) -> Answer {
 
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.session_storage().ok()?
+}
+
+/// What outlives the tab.
+fn lasting() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
 }
 
 impl Platform for Browser {
@@ -128,6 +134,16 @@ impl Platform for Browser {
 
     fn recall(&self) -> Option<String> {
         storage()?.get_item(TOKEN_KEY).ok()?
+    }
+
+    fn keep_device(&self, token: &str) {
+        if let Some(storage) = lasting() {
+            let _ = storage.set_item(DEVICE_KEY, token);
+        }
+    }
+
+    fn device(&self) -> Option<String> {
+        lasting()?.get_item(DEVICE_KEY).ok()?
     }
 
     fn now(&self) -> f64 {

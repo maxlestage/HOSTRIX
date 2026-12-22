@@ -5,12 +5,21 @@
 //! - `GET /v1/me` → who signs the request, and with what.
 //! - `GET /v1/tokens`, `POST /v1/tokens` `{name, valid_for_days?}`, `DELETE /v1/tokens/:id`.
 //! - Two-factor authentication, from a session: `POST /v1/me/totp/setup`,
-//!   `POST /v1/me/totp/enable` `{secret, code}`, `POST /v1/me/totp/disable`
-//!   `{password}`, `POST /v1/me/recovery-codes` `{password}`.
+//!   `POST /v1/me/totp/enable` `{password, secret, code}`,
+//!   `POST /v1/me/totp/disable` `{password, code}`,
+//!   `POST /v1/me/recovery-codes` `{password, code}`.
+//! - `POST /v1/me/password` `{password, code?, new}`, from a session.
+//! - Where one is signed in, from a session: `GET /v1/me/sessions`,
+//!   `DELETE /v1/me/sessions/:id`, `POST /v1/me/sessions/end-others`,
+//!   `GET /v1/me/devices`, `DELETE /v1/me/devices/:id`.
 //!
 //! A sign-in of an account with two-factor authentication and no `code`
 //! gets a `401` whose `code` is `totp_required`: ask for the code and send
-//! the sign-in again with it.
+//! the sign-in again with it. So does what protects the account.
+//!
+//! A sign-in from a device HOSTRIX does not know answers a `device_token`:
+//! the device keeps it and sends it (`device`) at its next sign-ins, to be
+//! recognised. It signs nobody in.
 //!
 //! Requests are signed with `Authorization: Bearer <token>` (a session or an
 //! API token).
@@ -18,10 +27,9 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use hostrix_auth::{Credential, Principal, SignIn, TOTP_REQUIRED};
+use hostrix_auth::{Credential, OpenSession, Principal, Proof, SignIn};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{ApiToken, Role, User};
-use paquets::vitesse::problem::Problem;
+use hostrix_database::models::{ApiToken, Device, Role, User};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +48,8 @@ pub struct UserView {
     pub name: String,
     /// What the user may do.
     pub role: Role,
+    /// Whether two-factor authentication is on.
+    pub two_factor: bool,
     /// Since when.
     pub created_at: DateTime<Utc>,
 }
@@ -51,6 +61,7 @@ impl From<&User> for UserView {
             email: u.email.clone(),
             name: u.name.clone(),
             role: u.role,
+            two_factor: u.totp_secret.is_some(),
             created_at: u.created_at,
         }
     }
@@ -131,6 +142,7 @@ struct SignInBody {
     email: String,
     password: String,
     code: Option<String>,
+    device: Option<String>,
 }
 
 /// The answer to a sign-in.
@@ -139,6 +151,11 @@ struct SignedIn {
     token: String,
     session: SessionView,
     user: UserView,
+    /// Whether it is another device than those the user already had.
+    new_device: bool,
+    /// For the device to keep, when it was not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_token: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -157,16 +174,10 @@ async fn sign_in(req: Request) -> Result<Response, ApiError> {
     if let Some(code) = input.code {
         attempt = attempt.code(code);
     }
+    attempt.device = input.device.map(Secret::new);
     let auth = &state(&req).auth;
     let opened = match auth.sign_in(attempt).await {
         Ok(opened) => opened,
-        Err(HostrixError::Unauthenticated(why)) if why == TOTP_REQUIRED => {
-            return Ok(Problem::new(401)
-                .detail(TOTP_REQUIRED)
-                .extension("code", "totp_required")
-                .extension("retryable", false)
-                .into_response());
-        }
         Err(e @ HostrixError::LimitExceeded(_)) => {
             let wait = auth
                 .locked(&email, ip.as_deref())
@@ -189,6 +200,8 @@ async fn sign_in(req: Request) -> Result<Response, ApiError> {
                 expires_at: opened.session.expires_at,
             },
             user: UserView::from(&user),
+            new_device: opened.new_device.is_some(),
+            device_token: opened.device.map(|token| token.expose().clone()),
         }),
     )
         .into_response())
@@ -282,12 +295,12 @@ async fn revoke_token(req: Request) -> Result<Response, ApiError> {
 }
 
 /// Who signs the request, with a session (not an API token).
-async fn session_principal(req: &Request) -> Result<Principal, ApiError> {
+pub(crate) async fn session_principal(req: &Request) -> Result<Principal, ApiError> {
     let who = principal(req).await?;
     match who.via {
         Credential::Session(_) => Ok(who),
         Credential::Token(_) => Err(ApiError(HostrixError::Permission(
-            "two-factor authentication is managed from a signed-in session, not with an API token"
+            "what protects an account is managed from a signed-in session, not with an API token"
                 .into(),
         ))),
     }
@@ -305,6 +318,7 @@ async fn totp_setup(req: Request) -> Result<Json<serde_json::Value>, ApiError> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EnableTotpBody {
+    password: String,
     secret: String,
     code: String,
 }
@@ -314,35 +328,180 @@ async fn totp_enable(req: Request) -> Result<Json<serde_json::Value>, ApiError> 
     let input: EnableTotpBody = body(&req).await?;
     let codes = state(&req)
         .auth
-        .enable_totp(who.user.id, &input.secret, &input.code)
+        .enable_totp(
+            who.user.id,
+            &Proof::new(input.password),
+            &input.secret,
+            &input.code,
+            session_of(&who),
+        )
         .await?;
     Ok(Json(serde_json::json!({ "recovery_codes": codes })))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PasswordBody {
+struct ProofBody {
     password: String,
+    code: Option<String>,
+}
+
+/// The password, and the code if there is one.
+fn proof(password: String, code: Option<String>) -> Proof {
+    let proof = Proof::new(password);
+    match code {
+        Some(code) => proof.code(code),
+        None => proof,
+    }
+}
+
+/// The session that signs the request.
+fn session_of(who: &Principal) -> Option<SessionId> {
+    match who.via {
+        Credential::Session(id) => Some(id),
+        Credential::Token(_) => None,
+    }
 }
 
 async fn totp_disable(req: Request) -> Result<Response, ApiError> {
     let who = session_principal(&req).await?;
-    let input: PasswordBody = body(&req).await?;
+    let input: ProofBody = body(&req).await?;
     state(&req)
         .auth
-        .disable_totp(who.user.id, &input.password)
+        .disable_totp(who.user.id, &proof(input.password, input.code))
         .await?;
     Ok(Response::new().status(204))
 }
 
 async fn recovery_codes(req: Request) -> Result<Json<serde_json::Value>, ApiError> {
     let who = session_principal(&req).await?;
-    let input: PasswordBody = body(&req).await?;
+    let input: ProofBody = body(&req).await?;
     let codes = state(&req)
         .auth
-        .regenerate_recovery_codes(who.user.id, &input.password)
+        .regenerate_recovery_codes(who.user.id, &proof(input.password, input.code))
         .await?;
     Ok(Json(serde_json::json!({ "recovery_codes": codes })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewPasswordBody {
+    password: String,
+    code: Option<String>,
+    new: String,
+}
+
+async fn change_password(req: Request) -> Result<Response, ApiError> {
+    let who = session_principal(&req).await?;
+    let input: NewPasswordBody = body(&req).await?;
+    state(&req)
+        .auth
+        .change_password(
+            who.user.id,
+            &proof(input.password, input.code),
+            &input.new,
+            session_of(&who),
+        )
+        .await?;
+    Ok(Response::new().status(204))
+}
+
+/// An open session as its user sees it.
+#[derive(Debug, Serialize)]
+struct OpenSessionView {
+    id: SessionId,
+    /// Whether it signs this very request.
+    current: bool,
+    device: Option<DeviceId>,
+    /// What it was opened with (`Safari on iPhone`).
+    name: String,
+    ip: Option<String>,
+    created_at: DateTime<Utc>,
+    last_seen_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+}
+
+async fn list_sessions(req: Request) -> Result<Json<Vec<OpenSessionView>>, ApiError> {
+    let who = session_principal(&req).await?;
+    let here = session_of(&who);
+    let open = state(&req).auth.sessions(who.user.id).await?;
+    Ok(Json(
+        open.into_iter()
+            .map(|OpenSession { session, device }| OpenSessionView {
+                id: session.id,
+                current: Some(session.id) == here,
+                device,
+                name: hostrix_auth::device::name(session.user_agent.as_deref()),
+                ip: session.ip,
+                created_at: session.created_at,
+                last_seen_at: session.last_seen_at,
+                expires_at: session.expires_at,
+            })
+            .collect(),
+    ))
+}
+
+async fn end_session(req: Request) -> Result<Response, ApiError> {
+    let who = session_principal(&req).await?;
+    let given = req.param("id").unwrap_or_default();
+    let id: SessionId = given
+        .parse()
+        .map_err(|_| ApiError(HostrixError::not_found("session", given)))?;
+    state(&req).auth.end_session(who.user.id, id).await?;
+    Ok(Response::new().status(204))
+}
+
+/// How many sessions ended.
+#[derive(Debug, Serialize)]
+struct Ended {
+    sessions: u64,
+}
+
+async fn end_other_sessions(req: Request) -> Result<Json<Ended>, ApiError> {
+    let who = session_principal(&req).await?;
+    let sessions = state(&req)
+        .auth
+        .sign_out_everywhere(who.user.id, session_of(&who))
+        .await?;
+    Ok(Json(Ended { sessions }))
+}
+
+/// A device as its user sees it (never its token).
+#[derive(Debug, Serialize)]
+struct DeviceView {
+    id: DeviceId,
+    name: String,
+    created_at: DateTime<Utc>,
+    last_seen_at: DateTime<Utc>,
+    last_ip: Option<String>,
+}
+
+impl From<Device> for DeviceView {
+    fn from(d: Device) -> Self {
+        Self {
+            id: d.id,
+            name: d.name,
+            created_at: d.created_at,
+            last_seen_at: d.last_seen_at,
+            last_ip: d.last_ip,
+        }
+    }
+}
+
+async fn list_devices(req: Request) -> Result<Json<Vec<DeviceView>>, ApiError> {
+    let who = session_principal(&req).await?;
+    let devices = state(&req).auth.devices(who.user.id).await?;
+    Ok(Json(devices.into_iter().map(DeviceView::from).collect()))
+}
+
+async fn revoke_device(req: Request) -> Result<Json<Ended>, ApiError> {
+    let who = session_principal(&req).await?;
+    let given = req.param("id").unwrap_or_default();
+    let id: DeviceId = given
+        .parse()
+        .map_err(|_| ApiError(HostrixError::not_found("device", given)))?;
+    let sessions = state(&req).auth.revoke_device(who.user.id, id).await?;
+    Ok(Json(Ended { sessions }))
 }
 
 /// Adds the routes.
@@ -367,4 +526,19 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/me/totp/disable"));
     app.post("/v1/me/recovery-codes", recovery_codes)
         .doc(crate::openapi::operation("POST", "/v1/me/recovery-codes"));
+    app.post("/v1/me/password", change_password)
+        .doc(crate::openapi::operation("POST", "/v1/me/password"));
+    app.get("/v1/me/sessions", list_sessions)
+        .doc(crate::openapi::operation("GET", "/v1/me/sessions"));
+    app.post("/v1/me/sessions/end-others", end_other_sessions)
+        .doc(crate::openapi::operation(
+            "POST",
+            "/v1/me/sessions/end-others",
+        ));
+    app.delete("/v1/me/sessions/:id", end_session)
+        .doc(crate::openapi::operation("DELETE", "/v1/me/sessions/:id"));
+    app.get("/v1/me/devices", list_devices)
+        .doc(crate::openapi::operation("GET", "/v1/me/devices"));
+    app.delete("/v1/me/devices/:id", revoke_device)
+        .doc(crate::openapi::operation("DELETE", "/v1/me/devices/:id"));
 }

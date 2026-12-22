@@ -65,12 +65,19 @@ roles of [Operations](operations.md#users-and-security)).
 | `POST /v1/me/totp/enable` | signed in |
 | `POST /v1/me/totp/disable` | signed in |
 | `POST /v1/me/recovery-codes` | signed in |
+| `POST /v1/me/password` | signed in |
+| `GET /v1/me/sessions` | signed in |
+| `POST /v1/me/sessions/end-others` | signed in |
+| `DELETE /v1/me/sessions/:id` | signed in |
+| `GET /v1/me/devices` | signed in |
+| `DELETE /v1/me/devices/:id` | signed in |
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |
 | `GET /v1/users` | view_users |
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
+| `POST /v1/users/:id/totp/reset` | manage_users |
 | `GET /v1/audit` | view_audit |
 | `GET /v1/apps` | view_apps |
 | `POST /v1/apps` | manage_apps |

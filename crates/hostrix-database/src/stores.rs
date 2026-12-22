@@ -95,6 +95,11 @@ impl Stores {
         UserStore(self)
     }
 
+    /// The devices people sign in from.
+    pub fn devices(&self) -> DeviceStore<'_> {
+        DeviceStore(self)
+    }
+
     /// The sessions.
     pub fn sessions(&self) -> SessionStore<'_> {
         SessionStore(self)
@@ -2006,7 +2011,93 @@ impl SessionStore<'_> {
             .execute(self.0.db())
             .await
             .map_err(db_error)?;
+        // What they began on is of no use without them.
+        for link in SessionDevice::query()
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?
+        {
+            if Session::find(self.0.db(), link.session)
+                .await
+                .map_err(db_error)?
+                .is_none()
+            {
+                SessionDevice::delete_by_key(self.0.db(), link.id)
+                    .await
+                    .map_err(db_error)?;
+            }
+        }
         Ok(expired + revoked)
+    }
+}
+
+/// The devices people sign in from.
+#[derive(Debug, Clone, Copy)]
+pub struct DeviceStore<'a>(&'a Stores);
+
+impl DeviceStore<'_> {
+    /// Records a new device.
+    pub async fn create(&self, device: &Device) -> HostrixResult<()> {
+        let mut device = device.clone();
+        device.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// The device of a token hash, revoked or not.
+    pub async fn by_hash(&self, token_hash: &str) -> HostrixResult<Option<Device>> {
+        Device::query()
+            .filter(Device::TOKEN_HASH.eq(token_hash))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The devices of `user` not revoked, the last used first.
+    pub async fn of_user(&self, user: UserId) -> HostrixResult<Vec<Device>> {
+        Device::query()
+            .filter(Device::USER.eq(user))
+            .filter(Device::REVOKED_AT.is_null())
+            .order_by(Device::LAST_SEEN_AT.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Records what changed of a device.
+    pub async fn save(&self, device: &Device) -> HostrixResult<()> {
+        device.update(self.0.db()).await.map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Forgets the devices nobody signed in from since `before`; how many.
+    pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        Device::delete_many()
+            .filter(Device::LAST_SEEN_AT.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// `session` began on `device`.
+    pub async fn link(&self, session: SessionId, device: DeviceId) -> HostrixResult<()> {
+        let mut link = SessionDevice {
+            id: 0,
+            session,
+            device,
+        };
+        link.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// The device each of `sessions` began on.
+    pub async fn of_sessions(
+        &self,
+        sessions: &[SessionId],
+    ) -> HostrixResult<std::collections::HashMap<SessionId, DeviceId>> {
+        let links = SessionDevice::query()
+            .filter(SessionDevice::SESSION.is_in(sessions.iter().copied()))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(links.into_iter().map(|l| (l.session, l.device)).collect())
     }
 }
 

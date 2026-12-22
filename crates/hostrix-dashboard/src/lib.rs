@@ -123,6 +123,13 @@ pub trait Platform: Send + Sync {
     fn recall(&self) -> Option<String> {
         None
     }
+    /// Keeps the token of this device, beyond the tab: it signs nobody in,
+    /// it only says that the device is known.
+    fn keep_device(&self, _token: &str) {}
+    /// The token of this device, if it was given one.
+    fn device(&self) -> Option<String> {
+        None
+    }
     /// The time, in seconds, for waiting before trying again.
     fn now(&self) -> f64 {
         0.0
@@ -438,6 +445,9 @@ impl Dashboard {
         if self.form.needs_code && !self.form.code.trim().is_empty() {
             body["code"] = serde_json::Value::String(self.form.code.trim().to_owned());
         }
+        if let Some(device) = self.platform.device() {
+            body["device"] = serde_json::Value::String(device);
+        }
         self.form.sending = true;
         self.form.error = None;
         self.send(
@@ -613,6 +623,9 @@ impl Dashboard {
             Ok(body) => match serde_json::from_str::<model::SignedIn>(&body) {
                 Ok(signed) => {
                     self.platform.remember(Some(&signed.token));
+                    if let Some(device) = &signed.device_token {
+                        self.platform.keep_device(device);
+                    }
                     self.token = Some(signed.token);
                     self.me = Load::Loaded(signed.user);
                     self.form = SignInForm {
