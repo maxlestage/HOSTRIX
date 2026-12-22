@@ -211,8 +211,9 @@ impl Channel for WebhookChannel {
             request = request.header("x-hostrix-signature", signature(secret.expose(), &body));
         }
         let response =
+            // Without its address: whoever has it can write there.
             request.body(body).send().await.map_err(|e| {
-                HostrixError::Unavailable(format!("the webhook {}: {e}", self.name))
+                HostrixError::Unavailable(format!("the webhook {}: {}", self.name, e.without_url()))
             })?;
         if !response.status().is_success() {
             return Err(HostrixError::Unavailable(format!(
@@ -532,11 +533,7 @@ impl Alerter {
             sent.insert(key, Instant::now());
             sent.retain(|_, at| at.elapsed() < self.cooldown);
         }
-        let mut deliveries = Vec::new();
-        for channel in channels {
-            deliveries.push(self.deliver(channel.as_ref(), &notification).await);
-        }
-        deliveries
+        self.deliver_all(&channels, &notification).await
     }
 
     /// Sends a test to every channel, rules and cooldown aside.
@@ -550,11 +547,22 @@ impl Alerter {
             app_name: None,
             server: self.server.clone(),
         };
-        let mut deliveries = Vec::new();
-        for channel in &self.channels {
-            deliveries.push(self.deliver(channel.as_ref(), &notification).await);
-        }
-        deliveries
+        self.deliver_all(&self.channels, &notification).await
+    }
+
+    /// Every channel at once, their answers in their order: one that does
+    /// not answer holds no other back.
+    async fn deliver_all(
+        &self,
+        channels: &[Arc<dyn Channel>],
+        notification: &Notification,
+    ) -> Vec<Delivery> {
+        futures_util::future::join_all(
+            channels
+                .iter()
+                .map(|channel| self.deliver(channel.as_ref(), notification)),
+        )
+        .await
     }
 
     /// The last deliveries, the newest first.

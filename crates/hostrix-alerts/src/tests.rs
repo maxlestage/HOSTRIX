@@ -440,3 +440,51 @@ async fn e_mails_go_through_smtp() {
         hostrix_core::ErrorKind::Unavailable
     );
 }
+
+/// Answers only once `held` is let go.
+#[derive(Debug)]
+struct Slow(Arc<tokio::sync::Semaphore>);
+
+#[async_trait]
+impl Channel for Slow {
+    fn name(&self) -> &str {
+        "slow"
+    }
+
+    async fn send(&self, _notification: &Notification) -> HostrixResult<()> {
+        let _held = self.0.acquire().await;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_slow_channel_does_not_hold_the_others() {
+    let held = Arc::new(tokio::sync::Semaphore::new(0));
+    let phone = recorder("phone");
+    let channels: Vec<Arc<dyn Channel>> = vec![Arc::new(Slow(held.clone())), phone.clone()];
+    let alerter = Alerter::new("vps-1", channels, vec![], Duration::ZERO).unwrap();
+    let (deliveries, ()) = tokio::join!(alerter.test(), async {
+        while phone.got.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        held.add_permits(1);
+    });
+    let names: Vec<_> = deliveries.iter().map(|d| d.channel.as_str()).collect();
+    assert_eq!(names, ["slow", "phone"], "in their order");
+}
+
+#[tokio::test]
+async fn the_address_of_a_webhook_is_not_in_its_error() {
+    // A port held, where nobody listens.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let url = format!("http://{}/services/T0/S3CR3T", held.local_addr().unwrap());
+    let channel = WebhookChannel::new("team", &url, WebhookFormat::Slack, None).unwrap();
+    let error = channel
+        .send(&note(Severity::Info, None, "hello"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("the webhook team"), "{error}");
+    assert!(!error.contains("S3CR3T"), "{error}");
+}

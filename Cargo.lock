@@ -3230,6 +3230,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "chrono",
+ "futures-util",
  "hmac",
  "hostrix-contracts",
  "hostrix-core",
