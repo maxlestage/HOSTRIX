@@ -44,6 +44,12 @@ pub mod image;
 pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
 /// The network every container of HOSTRIX joins.
 pub const NETWORK: &str = "hostrix";
+/// The network they join when applications are kept apart: its containers
+/// do not reach each other directly, only what the server lets them.
+pub const NETWORK_APART: &str = "hostrix-apart";
+/// What tells Docker a bridge network lets its containers reach each
+/// other.
+const BRIDGE_ICC: &str = "com.docker.network.bridge.enable_icc";
 /// The label naming the application of a container.
 pub const LABEL_APP: &str = "dev.hostrix.app";
 /// The label naming the instance of a container.
@@ -119,6 +125,9 @@ pub struct ContainerInfo {
     /// `unhealthy`), when it has one.
     #[serde(default)]
     pub health: Option<String>,
+    /// Its address on its network, while it has one.
+    #[serde(default)]
+    pub address: Option<std::net::Ipv4Addr>,
 }
 
 /// What a container uses.
@@ -143,8 +152,10 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn has_image(&self, image: &str) -> HostrixResult<bool>;
     /// Pulls the image from its registry.
     async fn pull(&self, image: &str) -> HostrixResult<()>;
-    /// The network `name`, created when missing; its identifier.
-    async fn ensure_network(&self, name: &str) -> HostrixResult<String>;
+    /// The network `name`, created when missing; its identifier. `apart`:
+    /// its containers do not reach each other (asked when it is created:
+    /// a network that exists is left as it is).
+    async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String>;
     /// Creates a container; its identifier.
     async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String>;
     /// Starts a container.
@@ -371,7 +382,7 @@ impl ContainerEngine for DockerEngine {
         Ok(())
     }
 
-    async fn ensure_network(&self, name: &str) -> HostrixResult<String> {
+    async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String> {
         let filters = HashMap::from([("name", vec![name])]);
         let found = self
             .client()
@@ -396,6 +407,8 @@ impl ContainerEngine for DockerEngine {
                     "dev.hostrix".to_owned(),
                     "true".to_owned(),
                 )])),
+                options: apart
+                    .then(|| HashMap::from([(BRIDGE_ICC.to_owned(), "false".to_owned())])),
                 ..Default::default()
             })
             .await
@@ -603,6 +616,14 @@ impl ContainerEngine for DockerEngine {
                 .then_some(state.exit_code)
                 .flatten(),
             restarts: u32::try_from(found.restart_count.unwrap_or(0)).unwrap_or(0),
+            address: found
+                .network_settings
+                .and_then(|n| n.networks)
+                .and_then(|networks| {
+                    networks
+                        .into_values()
+                        .find_map(|n| n.ip_address.and_then(|a| a.parse().ok()))
+                }),
             labels: labels_of(found.config.and_then(|c| c.labels)),
             health: state
                 .health
@@ -638,6 +659,14 @@ impl ContainerEngine for DockerEngine {
                     restarting: false,
                     exit_code: None,
                     restarts: 0,
+                    address: c
+                        .network_settings
+                        .and_then(|n| n.networks)
+                        .and_then(|networks| {
+                            networks
+                                .into_values()
+                                .find_map(|n| n.ip_address.and_then(|a| a.parse().ok()))
+                        }),
                     labels: labels_of(c.labels),
                     health: None,
                 }
@@ -697,6 +726,8 @@ struct MemoryState {
     pulls: Vec<String>,
     builds: Vec<(String, String, Vec<String>)>,
     paused: std::collections::BTreeSet<String>,
+    /// The networks whose containers do not reach each other.
+    apart: std::collections::BTreeSet<String>,
     stats: BTreeMap<String, ContainerStats>,
     dangling: u64,
 }
@@ -709,6 +740,12 @@ impl MemoryEngine {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the containers of the network `name` are kept from
+    /// reaching each other.
+    pub fn is_apart(&self, name: &str) -> bool {
+        self.lock().apart.contains(name)
     }
 
     /// Pretends `image` is on the server.
@@ -831,9 +868,12 @@ impl ContainerEngine for MemoryEngine {
         Ok(())
     }
 
-    async fn ensure_network(&self, name: &str) -> HostrixResult<String> {
+    async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String> {
         let mut state = self.lock();
         let next = state.networks.len() + 1;
+        if apart && !state.networks.contains_key(name) {
+            state.apart.insert(name.to_owned());
+        }
         Ok(state
             .networks
             .entry(name.to_owned())
@@ -862,6 +902,10 @@ impl ContainerEngine for MemoryEngine {
             restarts: 0,
             labels: spec.labels.clone(),
             health: None,
+            // One address each, as on a bridge network.
+            address: Some(std::net::Ipv4Addr::from(
+                u32::from(std::net::Ipv4Addr::new(172, 18, 0, 1)) + state.next,
+            )),
         };
         state.containers.insert(id.clone(), (spec.clone(), info));
         Ok(id)
@@ -1033,6 +1077,7 @@ pub struct ContainerRuntime {
     user: Option<String>,
     storage: Option<hostrix_storage::Storage>,
     secrets_dir: Option<std::path::PathBuf>,
+    apart: bool,
 }
 
 /// The names of its variables, never their values: some are secrets.
@@ -1072,7 +1117,22 @@ impl ContainerRuntime {
             user: Some(DEFAULT_USER.to_owned()),
             storage: None,
             secrets_dir: None,
+            apart: false,
         }
+    }
+
+    /// The same runtime, its containers on a network where they do not
+    /// reach each other directly ([`NETWORK_APART`]): what applications
+    /// reach of each other is then what the server lets them.
+    #[must_use]
+    pub fn kept_apart(mut self, apart: bool) -> Self {
+        self.apart = apart;
+        self
+    }
+
+    /// The network its containers join.
+    pub fn network(&self) -> &'static str {
+        if self.apart { NETWORK_APART } else { NETWORK }
     }
 
     /// The same runtime, giving each container its secrets as files too
@@ -1198,7 +1258,9 @@ impl Runtime for ContainerRuntime {
             logs.line(&format!("pulling {image}"));
             self.engine.pull(&image).await?;
         }
-        self.engine.ensure_network(NETWORK).await?;
+        self.engine
+            .ensure_network(self.network(), self.apart)
+            .await?;
         let name = container_name(spec.instance);
         // A container left by a crash of HOSTRIX would hold the name.
         self.engine.remove(&name).await?;
@@ -1221,7 +1283,7 @@ impl Runtime for ContainerRuntime {
                 (LABEL_INSTANCE.to_owned(), spec.instance.to_string()),
                 (LABEL_RELEASE.to_owned(), spec.release.to_string()),
             ]),
-            network: Some(NETWORK.to_owned()),
+            network: Some(self.network().to_owned()),
             restart_on_failure: true,
             user: self.user.clone(),
             memory_mib: spec.limits.memory_mib,

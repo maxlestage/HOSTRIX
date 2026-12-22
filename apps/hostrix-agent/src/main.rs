@@ -31,9 +31,11 @@ use clap::Parser;
 use hostrix_config::HostrixConfig;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::{SharedClock, SystemClock};
-use hostrix_firewall::{Cidr, Firewall, GuardPolicy, NftCommand, Policy};
+use hostrix_firewall::safe::{Confirmation, Outcome};
+use hostrix_firewall::{Cidr, Firewall, GuardPolicy, Nft, NftCommand, Policy};
 use tokio::io::BufReader;
 
+mod segments;
 mod units;
 mod update;
 
@@ -59,6 +61,10 @@ struct Cli {
     /// Lifts the ban of this address, and exits.
     #[arg(long)]
     unban: Option<IpAddr>,
+    /// Keeps the rules a reload just changed (`[firewall] confirm_secs`),
+    /// and exits.
+    #[arg(long)]
+    confirm_firewall: bool,
     /// Says whether a newer release is out, and exits.
     #[arg(long)]
     check_update: bool,
@@ -107,10 +113,107 @@ fn guard_policy(config: &HostrixConfig) -> GuardPolicy {
 }
 
 fn firewall(config: &HostrixConfig, state_dir: &Path) -> HostrixResult<Firewall> {
+    firewall_with(
+        config,
+        state_dir,
+        Arc::new(NftCommand::new(&config.firewall.nft)),
+    )
+}
+
+fn firewall_with(
+    config: &HostrixConfig,
+    state_dir: &Path,
+    nft: Arc<dyn Nft>,
+) -> HostrixResult<Firewall> {
     let clock: SharedClock = Arc::new(SystemClock);
-    let nft = Arc::new(NftCommand::new(&config.firewall.nft));
     Firewall::new(policy(config)?, guard_policy(config), nft, clock)?
         .with_state_file(&state_dir.join("bans.json"))
+}
+
+/// The file `hostrix-agent --confirm-firewall` writes, in the state of the
+/// agent.
+const CONFIRMED: &str = "firewall-confirmed";
+
+/// How a reload that changed what comes in is confirmed, when it must be.
+fn confirmation(config: &HostrixConfig, state_dir: &Path) -> Option<Confirmation> {
+    let secs = config.firewall.confirm_secs;
+    (secs > 0).then(|| Confirmation::new(state_dir.join(CONFIRMED), Duration::from_secs(secs)))
+}
+
+/// Applies the firewall of `config` without ever leaving the server worse
+/// than it was: checked by the kernel, applied in one transaction, read
+/// back, and taken back when it does not hold. When a reload changes what
+/// comes in (`in_use` is what the rules in place were written from) and
+/// `[firewall] confirm_secs` is set, the new rules wait that long to be
+/// confirmed, then the ones before come back.
+///
+/// An error means the rules before are in place.
+async fn settle(
+    config: &HostrixConfig,
+    in_use: Option<&HostrixConfig>,
+    state_dir: &Path,
+    nft: Arc<dyn Nft>,
+) -> HostrixResult<Arc<Firewall>> {
+    let firewall = Arc::new(firewall_with(config, state_dir, nft)?);
+    let changed = in_use.is_some_and(|before| {
+        before.firewall.enabled && policy(before).ok().as_ref() != Some(firewall.policy())
+    });
+    let confirmation = confirmation(config, state_dir).filter(|_| changed);
+    if let Some(confirmation) = &confirmation {
+        // One given for other rules does not count for these.
+        confirmation.open()?;
+    }
+    match firewall.apply_safely().await? {
+        Outcome::RolledBack { why } => Err(HostrixError::Unavailable(format!(
+            "the new rules did not hold and were taken back: {why}"
+        ))),
+        Outcome::Applied(undo) => {
+            if let Some(confirmation) = confirmation {
+                let secs = confirmation.within().as_secs();
+                tracing::warn!(
+                    secs,
+                    "what comes in changed: run `hostrix-agent --confirm-firewall` within {secs} s, or the rules before come back"
+                );
+                if !confirmation.wait(firewall.nft().as_ref(), &undo).await? {
+                    return Err(HostrixError::Unavailable(format!(
+                        "nobody confirmed the new rules within {secs} s: the ones before are back in place"
+                    )));
+                }
+                tracing::info!("the new rules were confirmed: kept");
+            }
+            Ok(firewall)
+        }
+    }
+}
+
+/// The firewall in place for `config`, or none when it is off. A reload
+/// whose rules do not hold, or that nobody confirms, keeps the rules and
+/// the configuration before.
+async fn firewall_of(
+    config: &mut HostrixConfig,
+    in_use: Option<&HostrixConfig>,
+    state_dir: &Path,
+) -> HostrixResult<Option<Arc<Firewall>>> {
+    if !config.firewall.enabled {
+        tracing::info!("firewall off ([firewall] enabled = false): nothing applied");
+        return Ok(None);
+    }
+    let nft = Arc::new(NftCommand::new(&config.firewall.nft));
+    match settle(config, in_use, state_dir, nft).await {
+        Ok(firewall) => Ok(Some(firewall)),
+        Err(error) => {
+            // At the first start there is nothing to fall back on.
+            let Some(before) = in_use else {
+                return Err(error);
+            };
+            tracing::error!(%error, "the firewall before stays, and the configuration before stays in use until the next reload");
+            *config = before.clone();
+            if !config.firewall.enabled {
+                return Ok(None);
+            }
+            Ok(Some(Arc::new(firewall(config, state_dir)?)))
+        }
+    }
 }
 
 fn updater(
@@ -181,29 +284,46 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
     let mut hangup = signal(SignalKind::hangup())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut config = load(path.as_deref())?;
+    // What the rules in place were written from.
+    let mut in_use: Option<HostrixConfig> = None;
     loop {
-        let watching = if config.firewall.enabled {
-            let firewall = Arc::new(firewall(&config, &state_dir)?);
-            firewall.apply().await?;
-            tracing::info!(
-                ssh = ?firewall.policy().ssh_ports,
-                tcp = ?firewall.policy().tcp_ports,
-                bans = firewall.bans().len(),
-                "firewall applied"
-            );
-            Some(tokio::spawn(watch(firewall)))
+        let watching = firewall_of(&mut config, in_use.as_ref(), &state_dir)
+            .await?
+            .map(|firewall| {
+                tracing::info!(
+                    ssh = ?firewall.policy().ssh_ports,
+                    tcp = ?firewall.policy().tcp_ports,
+                    bans = firewall.bans().len(),
+                    "firewall applied"
+                );
+                tokio::spawn(watch(firewall))
+            });
+        in_use = Some(config.clone());
+        let kept_apart = segments::wanted(&config);
+        let services = if config.deployments.native_isolation == "systemd" || kept_apart {
+            Some(
+                units::start(
+                    &config,
+                    Path::new(hostrix_native::broker::SOCKET),
+                    &state_dir,
+                )
+                .await?,
+            )
         } else {
-            tracing::info!("firewall off ([firewall] enabled = false): nothing applied");
             None
         };
-        let services = if config.deployments.native_isolation == "systemd" {
-            Some(units::start(
-                &config,
-                Path::new(hostrix_native::broker::SOCKET),
-            )?)
-        } else {
-            None
-        };
+        if !kept_apart {
+            // Open again: rules left from before would refuse what hostrixd
+            // now tells every application it may reach.
+            let nft = NftCommand::new(&config.firewall.nft);
+            match segments::Apps::remove(&nft).await {
+                Ok(true) => tracing::info!(
+                    "the applications are no longer kept apart ([network] between_apps): their rules are removed"
+                ),
+                Ok(false) => {}
+                Err(error) => tracing::debug!(%error, "no rules between applications to look for"),
+            }
+        }
         let mut updating = if config.updates.auto {
             let every = Duration::from_secs(u64::from(config.updates.check_every_hours) * 3600);
             tokio::spawn(update_every(
@@ -263,6 +383,20 @@ fn main() -> ExitCode {
             let config = load(path.as_deref())?;
             print!("{}", firewall(&config, &cli.state_dir)?.ruleset());
             return Ok(());
+        }
+        if cli.confirm_firewall {
+            let config = load(path.as_deref())?;
+            return match confirmation(&config, &cli.state_dir) {
+                Some(confirmation) => {
+                    confirmation.confirm()?;
+                    println!("confirmed: the rules in place are kept");
+                    Ok(())
+                }
+                None => Err(HostrixError::Config(
+                    "[firewall] confirm_secs is 0: the rules are kept without being confirmed"
+                        .into(),
+                )),
+            };
         }
         if let Some(address) = cli.unban {
             let config = load(path.as_deref())?;
@@ -344,6 +478,93 @@ mod tests {
 
     fn policy_ports(config: &HostrixConfig) -> Vec<u16> {
         policy(config).unwrap().tcp_ports
+    }
+
+    fn config(toml: &str) -> HostrixConfig {
+        HostrixConfig::from_toml_str(toml).unwrap()
+    }
+
+    #[tokio::test]
+    async fn rules_a_reload_changed_wait_to_be_confirmed() {
+        use hostrix_firewall::{Recorder, TABLE};
+
+        let dir = tempfile::tempdir().unwrap();
+        let kernel = Arc::new(Recorder::default());
+        let first = config("[firewall]\nenabled = true\nconfirm_secs = 1");
+        // At the start nobody is asked: a reboot must not wait for someone.
+        let started = std::time::Instant::now();
+        settle(&first, None, dir.path(), kernel.clone())
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_millis(900));
+        let before = kernel.table(TABLE).await.unwrap().unwrap();
+        assert!(
+            before.contains("tcp dport { 22, 80, 443 } accept"),
+            "{before}"
+        );
+
+        // A reload that changes nothing of what comes in: not asked either.
+        let started = std::time::Instant::now();
+        settle(&first, Some(&first), dir.path(), kernel.clone())
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_millis(900));
+
+        // SSH moved, and nobody confirms: the rules before come back.
+        let moved = config("[firewall]\nenabled = true\nconfirm_secs = 1\nssh_ports = [2222]");
+        let error = settle(&moved, Some(&first), dir.path(), kernel.clone())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("nobody confirmed"), "{error}");
+        assert_eq!(kernel.table(TABLE).await.unwrap().unwrap(), before);
+
+        // Confirmed from another terminal (still reachable, then): kept.
+        let confirming = confirmation(&moved, dir.path()).unwrap();
+        let other = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            confirming.confirm().unwrap();
+        });
+        let firewall = settle(&moved, Some(&first), dir.path(), kernel.clone())
+            .await
+            .unwrap();
+        other.await.unwrap();
+        assert_eq!(firewall.policy().ssh_ports, [2222]);
+        let kept = kernel.table(TABLE).await.unwrap().unwrap();
+        assert!(
+            kept.contains("tcp dport { 80, 443, 2222 } accept"),
+            "{kept}"
+        );
+
+        // Rules the kernel refuses change nothing, with or without waiting.
+        kernel.refuse_holding("tcp dport { 80, 443, 2200 } accept");
+        let refused = config("[firewall]\nenabled = true\nssh_ports = [2200]");
+        let error = settle(&refused, Some(&moved), dir.path(), kernel.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("refused before anything changed"),
+            "{error}"
+        );
+        assert_eq!(kernel.table(TABLE).await.unwrap().unwrap(), kept);
+
+        // Without `confirm_secs` there is nothing to confirm.
+        assert!(confirmation(&HostrixConfig::default(), dir.path()).is_none());
+        let too_long = HostrixConfig::from_toml_str("[firewall]\nconfirm_secs = 7200");
+        assert!(
+            too_long
+                .unwrap_err()
+                .to_string()
+                .contains("firewall.confirm_secs")
+        );
+        let unknown = HostrixConfig::from_toml_str("[network]\nbetween_apps = \"closed\"");
+        assert!(
+            unknown
+                .unwrap_err()
+                .to_string()
+                .contains("network.between_apps")
+        );
     }
 
     #[tokio::test]

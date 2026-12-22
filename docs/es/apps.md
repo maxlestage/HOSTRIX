@@ -246,7 +246,9 @@ los pesos.
   sus instancias (vea [Secretos](#secretos)).
 - `HOSTRIX_SERVICE_<NOMBRE>`: dónde está cada otra aplicación
   (`127.0.0.1:<puerto>`, estable entre versiones), para llamarla sin pasar por
-  el proxy.
+  el proxy. Donde las aplicaciones están separadas
+  (`[network] between_apps = "restricted"`), solo las aplicaciones que puede
+  alcanzar (`PUT /v1/apps/:id/network/reaches/:other`), y ella misma.
 
 ## Entornos
 

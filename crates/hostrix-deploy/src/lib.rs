@@ -1440,7 +1440,9 @@ impl Deployer {
                 frozen.spec(app, release.id, release.version, *instance, *port, secrets)?;
             // Where the other applications are.
             if let Some(network) = &self.network {
-                for (name, value) in network.env(frozen.mode == ExecutionMode::Container) {
+                // Where the applications it reaches are: all of them, or
+                // only what it was given when they are kept apart.
+                for (name, value) in network.env_for(app, frozen.mode == ExecutionMode::Container) {
                     spec.env.entry(name).or_insert(value);
                 }
             }
@@ -2033,6 +2035,28 @@ impl Deployer {
             .iter()
             .map(|port| std::net::SocketAddr::from(([127, 0, 0, 1], *port)))
             .collect();
+        // Where applications are kept apart, a container is known by its
+        // address: those of the containers of the application that run.
+        if network.between() == hostrix_network::Between::Restricted
+            && let Some(engine) = &self.engine
+        {
+            match engine
+                .list(hostrix_container::LABEL_APP, &app.to_string())
+                .await
+            {
+                Ok(containers) => network.set_addresses(
+                    app,
+                    containers
+                        .iter()
+                        .filter(|container| container.running)
+                        .filter_map(|container| container.address)
+                        .collect(),
+                ),
+                Err(error) => {
+                    tracing::warn!(%app, %error, "the addresses of its containers are not known: they reach nothing of the others");
+                }
+            }
+        }
         if let Err(error) = network.expose(app, &name, upstreams).await {
             tracing::warn!(%app, %error, "not exposed on the internal network");
         }

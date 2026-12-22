@@ -526,6 +526,12 @@ pub struct NetworkSettings {
     /// Where the service ports listen: the loopback, and the address of the
     /// container bridge (`172.17.0.1`) for containers to reach them.
     pub listen: Vec<String>,
+    /// What applications reach of each other: `open` (every application
+    /// learns where every other is, and may connect to it) or `restricted`
+    /// (an application learns and reaches only the applications it was
+    /// given; with `[deployments] native_isolation = "systemd"` and the
+    /// firewall, `hostrix-agent` makes the kernel refuse the rest).
+    pub between_apps: String,
 }
 
 impl Default for NetworkSettings {
@@ -534,6 +540,7 @@ impl Default for NetworkSettings {
             service_port_start: 40000,
             service_port_end: 40999,
             listen: vec!["127.0.0.1".to_owned()],
+            between_apps: "open".to_owned(),
         }
     }
 }
@@ -571,6 +578,11 @@ pub struct FirewallSettings {
     pub max_ban_secs: u64,
     /// The `nft` program.
     pub nft: String,
+    /// After `systemctl reload hostrix-agent` changed what comes in, how
+    /// many seconds the new rules wait for `hostrix-agent
+    /// --confirm-firewall` before the ones before are put back (who locked
+    /// themselves out gets the server back by waiting). 0: never waits.
+    pub confirm_secs: u64,
 }
 
 impl Default for FirewallSettings {
@@ -589,6 +601,7 @@ impl Default for FirewallSettings {
             ban_secs: 3600,
             max_ban_secs: 7 * 24 * 3600,
             nft: "nft".to_owned(),
+            confirm_secs: 0,
         }
     }
 }
@@ -1088,7 +1101,19 @@ impl HostrixConfig {
                 out.push(format!("network.listen: `{address}` is not an IP address"));
             }
         }
+        if !["open", "restricted"].contains(&n.between_apps.as_str()) {
+            out.push(format!(
+                "network.between_apps ({:?}) is open or restricted",
+                n.between_apps
+            ));
+        }
         let f = &self.firewall;
+        if f.confirm_secs > 3600 {
+            out.push(format!(
+                "firewall.confirm_secs ({}) is at most 3600: rules nobody confirms must not stay an hour",
+                f.confirm_secs
+            ));
+        }
         if f.ssh_ports.is_empty() {
             out.push("firewall.ssh_ports is empty: SSH would be closed".into());
         }

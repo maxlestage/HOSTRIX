@@ -195,6 +195,7 @@ mod systemd {
             env_dir: root.join("run"),
             stop_timeout_secs: 30,
             hidden: vec![root.join("db"), "/etc/hostrix".into()],
+            nft_table: None,
         }
     }
 
@@ -256,6 +257,26 @@ mod systemd {
                 "{expected:?} missing in:\n{unit}"
             );
         }
+        // Its user is not put in a set of the firewall unless asked.
+        assert!(!unit.contains("NFTSet="), "{unit}");
+        let kept_apart = UnitSettings {
+            nft_table: Some("hostrix_apps".into()),
+            ..settings(Path::new("/var/lib/hostrix"))
+        };
+        let with_set = crate::systemd::unit(&spec, &kept_apart).unwrap();
+        let key = key_of(spec.app);
+        assert_eq!(key.len(), 16);
+        assert!(
+            key.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert!(
+            with_set
+                .lines()
+                .any(|l| l == format!("NFTSet=user:inet:hostrix_apps:u_{key}")),
+            "{with_set}"
+        );
+        assert!(user_of("hostrix-app", spec.app).ends_with(&key));
         assert!(
             !unit.contains("postgres://"),
             "no secret in the unit, anyone can read it"
@@ -400,7 +421,19 @@ mod systemd {
 
     #[tokio::test]
     async fn hostrixd_asks_the_agent_which_writes_the_unit_itself() {
-        use crate::broker::{AgentUnits, bind, serve};
+        use crate::broker::{AgentUnits, Reach, Segmenter, bind, serve};
+
+        /// Keeps what it was asked.
+        #[derive(Debug, Default)]
+        struct Asked(std::sync::Mutex<Vec<Vec<Reach>>>);
+
+        #[async_trait::async_trait]
+        impl Segmenter for Asked {
+            async fn segment(&self, apps: &[Reach]) -> HostrixResult<()> {
+                self.0.lock().unwrap().push(apps.to_vec());
+                Ok(())
+            }
+        }
 
         let world = world();
         let root = tempfile::tempdir().unwrap();
@@ -419,7 +452,13 @@ mod systemd {
             assert_eq!(mode & 0o777, 0o660);
         }
         let me = my_uid(root.path());
-        let serving = tokio::spawn(serve(listener, host, Some(me)));
+        let segmenter = Arc::new(Asked::default());
+        let serving = tokio::spawn(serve(
+            listener,
+            host.clone(),
+            Some(segmenter.clone()),
+            Some(me),
+        ));
         let agent = AgentUnits::new(&socket);
         let spec = limited(&world, "./server");
         let name = unit_name(spec.instance);
@@ -442,6 +481,39 @@ mod systemd {
                 .unwrap()
                 .contains("ActiveState=inactive")
         );
+
+        // The user of a service is known while it runs.
+        assert_eq!(uid_of("ActiveState=active\nUID=61500\n"), Some(FAKE_UID));
+        assert_eq!(uid_of("ActiveState=inactive\nUID=[not set]\n"), None);
+        assert_eq!(uid_of("UID=4294967295\n"), None);
+        assert_eq!(uid_of("ActiveState=active\n"), None);
+
+        // Who reaches what is asked the same way: ports, never a rule.
+        let reach = Reach {
+            app: spec.app,
+            own: [41050].into(),
+            reach: [40001].into(),
+            addresses: ["172.18.0.7".parse().unwrap()].into(),
+        };
+        agent.segment(std::slice::from_ref(&reach)).await.unwrap();
+        assert_eq!(*segmenter.0.lock().unwrap(), [vec![reach.clone()]]);
+        let mut raw = tokio::net::UnixStream::connect(&socket).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(
+            &mut raw,
+            format!(
+                "{{\"op\":\"network\",\"apps\":[{{\"app\":\"{}\",\"rule\":\"accept\"}}]}}\n",
+                spec.app
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        tokio::io::AsyncWriteExt::shutdown(&mut raw).await.unwrap();
+        let mut answer = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut raw, &mut answer)
+            .await
+            .unwrap();
+        assert!(answer.contains("not a request"), "{answer}");
 
         // What the agent refuses: a unit that would break, or anything but a request.
         let mut broken = spec.clone();
@@ -472,10 +544,25 @@ mod systemd {
                 settings(root.path()),
                 systemctl,
             )),
+            Some(segmenter.clone()),
             Some(me.wrapping_add(1)),
         ));
         let error = agent.show(spec.instance).await.unwrap_err().to_string();
         assert!(error.contains("may not ask for services"), "{error}");
+        let error = agent.segment(&[]).await.unwrap_err().to_string();
+        assert!(error.contains("may not ask for services"), "{error}");
+        serving.abort();
+
+        // An agent that does not keep applications apart says so.
+        let listener = bind(&socket).unwrap();
+        let serving = tokio::spawn(serve(listener, host, None, Some(me)));
+        let error = agent.segment(&[reach]).await.unwrap_err().to_string();
+        assert!(error.contains("not kept apart on this server"), "{error}");
+        assert_eq!(
+            segmenter.0.lock().unwrap().len(),
+            1,
+            "nothing more was asked"
+        );
         serving.abort();
 
         // No agent: said so.

@@ -138,7 +138,12 @@ async fn run(cli: Cli) -> HostrixResult<String> {
         Arc::clone(&journal) as Arc<dyn hostrix_contracts::events::EventSink>,
         Arc::clone(&clock),
         None,
-        Some(cli.data_dir.join("secrets")),
+        hostrix_deploy::node::ContainerSettings {
+            secrets_dir: Some(cli.data_dir.join("secrets")),
+            // Applications are kept apart on the server of hostrixd, where
+            // the internal network is.
+            apart: false,
+        },
     )?;
     let node: Arc<dyn DataPlane> = Arc::new(machine.node);
     let probe = hostrix_metrics::SystemProbe::new()

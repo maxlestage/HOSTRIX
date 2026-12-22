@@ -92,6 +92,10 @@ existe ou non.
 | `GET /v1/apps/:id/access` | manage_access |
 | `PUT /v1/apps/:id/access/:user` | manage_access |
 | `DELETE /v1/apps/:id/access/:user` | manage_access |
+| `GET /v1/apps/:id/network` | view_apps |
+| `PUT /v1/apps/:id/network/reaches/:other` | manage_apps |
+| `DELETE /v1/apps/:id/network/reaches/:other` | manage_apps |
+| `DELETE /v1/apps/:id/network/reached-by/:other` | manage_apps |
 | `GET /v1/organizations` | view_apps |
 | `POST /v1/organizations` | manage_organizations |
 | `GET /v1/organizations/:org` | view_apps |

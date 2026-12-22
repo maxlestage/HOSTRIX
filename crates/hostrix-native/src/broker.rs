@@ -9,15 +9,21 @@
 //!   path or a directive;
 //! - only the services of instances (`hostrix-<instance>.service`) are
 //!   started, stopped or read;
+//! - what applications may reach of each other is asked the same way
+//!   ([`Segmenter`]): which ports each application listens on and may
+//!   reach, never a rule; the agent writes the rules itself, for the ports
+//!   it keeps and no other;
 //! - one request a connection, a line of JSON, at most [`MAX_REQUEST`].
 
+use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_core::id::InstanceId;
+use hostrix_core::id::{AppId, InstanceId};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -39,6 +45,33 @@ enum Request {
     Start { spec: Box<InstanceSpec> },
     Stop { instance: InstanceId },
     Show { instance: InstanceId },
+    Network { apps: Vec<Reach> },
+}
+
+/// What one application listens on and may reach, on the server itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reach {
+    /// The application.
+    pub app: AppId,
+    /// The ports of its instances.
+    #[serde(default)]
+    pub own: BTreeSet<u16>,
+    /// The service ports of the applications it may reach.
+    #[serde(default)]
+    pub reach: BTreeSet<u16>,
+    /// The addresses of its containers.
+    #[serde(default)]
+    pub addresses: BTreeSet<Ipv4Addr>,
+}
+
+/// Keeps applications apart on the internal network: each reaches its own
+/// instances and what it was given, nothing else.
+#[async_trait]
+pub trait Segmenter: Send + Sync + std::fmt::Debug {
+    /// From now on, `apps` says who reaches what: all of it replaces what
+    /// was said before.
+    async fn segment(&self, apps: &[Reach]) -> HostrixResult<()>;
 }
 
 /// What the agent answers.
@@ -112,6 +145,17 @@ impl UnitHost for AgentUnits {
     }
 }
 
+#[async_trait]
+impl Segmenter for AgentUnits {
+    async fn segment(&self, apps: &[Reach]) -> HostrixResult<()> {
+        self.ask(&Request::Network {
+            apps: apps.to_vec(),
+        })
+        .await
+        .map(|_| ())
+    }
+}
+
 /// Opens `path` for the broker: the old socket replaced, readable and
 /// writable by its owner and group only.
 pub fn bind(path: &Path) -> HostrixResult<tokio::net::UnixListener> {
@@ -129,17 +173,20 @@ pub fn bind(path: &Path) -> HostrixResult<tokio::net::UnixListener> {
 }
 
 /// Serves `host` to the clients of `listener` whose uid is `allowed`
-/// (anyone when `None`: tests), until the listener fails.
+/// (anyone when `None`: tests), until the listener fails. `segmenter`
+/// keeps the applications apart; without one, asking for it is refused.
 pub async fn serve(
     listener: tokio::net::UnixListener,
     host: Arc<dyn UnitHost>,
+    segmenter: Option<Arc<dyn Segmenter>>,
     allowed: Option<u32>,
 ) -> HostrixResult<()> {
     loop {
         let (stream, _) = listener.accept().await?;
         let host = Arc::clone(&host);
+        let segmenter = segmenter.clone();
         tokio::spawn(async move {
-            if let Err(error) = answer(stream, host.as_ref(), allowed).await {
+            if let Err(error) = answer(stream, host.as_ref(), segmenter.as_deref(), allowed).await {
                 tracing::warn!(%error, "a request for a service failed");
             }
         });
@@ -149,6 +196,7 @@ pub async fn serve(
 async fn answer(
     stream: tokio::net::UnixStream,
     host: &dyn UnitHost,
+    segmenter: Option<&dyn Segmenter>,
     allowed: Option<u32>,
 ) -> HostrixResult<()> {
     let uid = stream.peer_cred()?.uid();
@@ -175,6 +223,14 @@ async fn answer(
                     Request::Start { spec } => host.start(&spec).await.map(|()| None),
                     Request::Stop { instance } => host.stop(instance).await.map(|()| None),
                     Request::Show { instance } => host.show(instance).await.map(Some),
+                    Request::Network { apps } => match segmenter {
+                        Some(segmenter) => segmenter.segment(&apps).await.map(|()| None),
+                        None => Err(HostrixError::Unavailable(
+                            "the applications are not kept apart on this server ([network] \
+                             between_apps and [firewall] enabled)"
+                                .into(),
+                        )),
+                    },
                 };
                 match outcome {
                     Ok(show) => Answer { show, error: None },

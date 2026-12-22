@@ -93,6 +93,7 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `service_port_start`, `service_port_end` | `40000`, `40999` | Un puerto estable por aplicación, para las demás: `HOSTRIX_SERVICE_<NOMBRE>` |
 | `listen` | `["127.0.0.1"]` | Dónde escuchan los puertos de servicio; añada `172.17.0.1` para los contenedores |
+| `between_apps` | `open` | Lo que las aplicaciones alcanzan unas de otras: `open` (todas) o `restricted` (solo lo que se dio a cada una). Vea [Operación](operations.md#aplicaciones-separadas) |
 
 ## `[firewall]`
 
@@ -110,6 +111,7 @@ Aplicado por hostrix-agent. Vea [Operaciones](operations.md#cortafuegos).
 | `ban_after_failures`, `failure_window_secs` | `5`, `600` | Inicios de sesión fallidos que bloquean una dirección, y en cuánto tiempo |
 | `ban_secs`, `max_ban_secs` | `3600`, `604800` | Primer bloqueo; cada siguiente dura el doble, hasta el máximo |
 | `nft` | `nft` | El programa nftables |
+| `confirm_secs` | `0` | Tras una recarga que cambia lo que entra, los segundos que las reglas nuevas esperan `hostrix-agent --confirm-firewall` antes de que vuelvan las anteriores (0: no espera nunca; 3600 como máximo) |
 
 ## `[updates]`
 

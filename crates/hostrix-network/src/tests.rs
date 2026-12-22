@@ -162,3 +162,188 @@ async fn a_taken_port_is_said() {
     assert_eq!(error.kind(), hostrix_core::ErrorKind::Unavailable);
     drop(taken);
 }
+
+/// Keeps what it was told; refuses when asked to.
+#[derive(Debug, Default)]
+struct Told {
+    plans: Mutex<Vec<Vec<Reach>>>,
+    refuse: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Segmenter for Told {
+    async fn segment(&self, apps: &[Reach]) -> HostrixResult<()> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err(HostrixError::Unavailable(
+                "hostrix-agent does not answer".into(),
+            ));
+        }
+        self.plans.lock().unwrap().push(apps.to_vec());
+        Ok(())
+    }
+}
+
+/// Waits for what was asked without waiting ([`Network::enforce_soon`]).
+async fn settled(told: &Told, plans: usize) {
+    for _ in 0..200 {
+        if told.plans.lock().unwrap().len() >= plans {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the agent was told {} times, not {plans}",
+        told.plans.lock().unwrap().len()
+    );
+}
+
+#[tokio::test]
+async fn kept_apart_an_application_learns_and_reaches_only_what_it_was_given() {
+    let told = Arc::new(Told::default());
+    let ports = ServicePorts::in_memory(23600..=23609);
+    let open = Network::new(
+        ServicePorts::in_memory(23610..=23619),
+        vec!["127.0.0.1".parse().unwrap()],
+    );
+    let network =
+        Network::new(ports, vec!["127.0.0.1".parse().unwrap()]).restricted(Some(told.clone()));
+    assert_eq!(network.between(), Between::Restricted);
+    // Not said to hold before the agent took it once.
+    assert!(!network.enforced() && !open.enforced());
+    let (shop, api, blog) = (AppId::new(), AppId::new(), AppId::new());
+    let shop_instance = server("shp").await;
+    let api_instance = server("api").await;
+    let shop_port = network
+        .expose(shop, "shop", vec![shop_instance])
+        .await
+        .unwrap();
+    let api_port = network
+        .expose(api, "api", vec![api_instance])
+        .await
+        .unwrap();
+    let blog_port = network
+        .expose(blog, "blog", vec![refused().await])
+        .await
+        .unwrap();
+    // Told without being asked, and the latest only (three changes may
+    // be told at once).
+    settled(&told, 1).await;
+    network.enforce().await.unwrap();
+
+    // Nothing was given: each learns where itself is, nothing else.
+    assert_eq!(
+        network.env_for(shop, false),
+        BTreeMap::from([(
+            "HOSTRIX_SERVICE_SHOP".to_owned(),
+            format!("127.0.0.1:{shop_port}")
+        )])
+    );
+    assert!(!network.reaches(shop, api));
+    assert!(network.reaches(shop, shop));
+    let plan = network.plan();
+    let of = |plan: &[Reach], app: AppId| plan.iter().find(|r| r.app == app).cloned().unwrap();
+    assert_eq!(of(&plan, shop).own, [shop_instance.port()].into());
+    assert_eq!(of(&plan, shop).reach, [shop_port].into());
+
+    // The shop is given the API: one way.
+    assert!(network.allow(shop, api));
+    assert!(!network.allow(shop, api), "already");
+    network.enforce().await.unwrap();
+    assert!(network.reaches(shop, api) && !network.reaches(api, shop));
+    let env = network.env_for(shop, true);
+    assert_eq!(env.len(), 2);
+    assert_eq!(
+        env["HOSTRIX_SERVICE_API"],
+        format!("host.docker.internal:{api_port}")
+    );
+    assert!(
+        !network
+            .env_for(api, false)
+            .contains_key("HOSTRIX_SERVICE_SHOP")
+    );
+    assert!(
+        !network
+            .env_for(blog, false)
+            .contains_key("HOSTRIX_SERVICE_API")
+    );
+    let last = told.plans.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(of(&last, shop).reach, [shop_port, api_port].into());
+    assert_eq!(of(&last, api).reach, [api_port].into());
+    assert_eq!(of(&last, blog).reach, [blog_port].into());
+
+    // Told only when something changed.
+    let times = told.plans.lock().unwrap().len();
+    network.enforce().await.unwrap();
+    assert_eq!(told.plans.lock().unwrap().len(), times);
+
+    // An agent that does not answer: said, and told again the next time.
+    told.refuse.store(true, Ordering::SeqCst);
+    assert!(network.deny(shop, api));
+    assert!(!network.deny(shop, api), "already");
+    let error = network.enforce().await.unwrap_err();
+    assert!(error.to_string().contains("does not answer"), "{error}");
+    assert!(!network.enforced(), "the rules do not follow");
+    told.refuse.store(false, Ordering::SeqCst);
+    network.enforce().await.unwrap();
+    assert!(network.enforced());
+    let last = told.plans.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(of(&last, shop).reach, [shop_port].into());
+    assert!(
+        !network
+            .env_for(shop, false)
+            .contains_key("HOSTRIX_SERVICE_API")
+    );
+
+    // The containers of an application are known by their addresses.
+    let container: Ipv4Addr = "172.18.0.7".parse().unwrap();
+    network.set_addresses(shop, BTreeSet::from([container]));
+    network.enforce().await.unwrap();
+    let last = told.plans.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(of(&last, shop).addresses, [container].into());
+    assert!(of(&last, blog).addresses.is_empty());
+    network.set_addresses(shop, BTreeSet::new());
+    assert!(of(&network.plan(), shop).addresses.is_empty());
+
+    // An application given something before its first release is in the
+    // plan: its rules are there when its first instance starts.
+    let soon = AppId::new();
+    network.allow(soon, api);
+    let plan = network.plan();
+    assert_eq!(of(&plan, soon).reach, [api_port].into());
+    assert!(of(&plan, soon).own.is_empty());
+
+    // An application deleted takes what it was given, and what was given
+    // it, with it.
+    network.allow(shop, api);
+    network.enforce().await.unwrap();
+    network.forget(api).unwrap();
+    network.enforce().await.unwrap();
+    assert!(!network.reaches(shop, api));
+    let last = told.plans.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        last.iter().all(|r| r.app != api && r.app != soon),
+        "{last:?}"
+    );
+    assert_eq!(of(&last, shop).reach, [shop_port].into());
+
+    // Read from the database at the start.
+    network.set_links(BTreeMap::from([(blog, BTreeSet::from([shop]))]));
+    assert!(network.reaches(blog, shop) && !network.reaches(shop, blog));
+
+    // Open: everything is learnt, as before, and nobody is told.
+    let a = open
+        .expose(shop, "shop", vec![shop_instance])
+        .await
+        .unwrap();
+    let b = open.expose(api, "api", vec![api_instance]).await.unwrap();
+    assert_eq!(open.between(), Between::Open);
+    assert!(open.reaches(shop, api));
+    assert_eq!(open.env_for(shop, false), open.env(false));
+    assert_eq!(open.env(false).len(), 2);
+    assert_ne!(a, b);
+    open.enforce().await.unwrap();
+
+    assert_eq!(Between::parse("restricted").unwrap(), Between::Restricted);
+    assert_eq!(Between::parse("open").unwrap().as_str(), "open");
+    assert!(Between::parse("closed").is_err());
+}

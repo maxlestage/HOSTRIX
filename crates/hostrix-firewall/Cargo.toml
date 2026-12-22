@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX firewall: nftables rules (SSH, 80, 443), SSH rate limits and bans of the addresses failing to come in"
+description = "HOSTRIX firewall: nftables rules (SSH, 80, 443), SSH rate limits and bans, rules between applications, changes checked and rolled back"
 
 [dependencies]
 hostrix-contracts = { workspace = true }

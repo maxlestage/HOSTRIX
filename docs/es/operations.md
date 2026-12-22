@@ -330,6 +330,82 @@ nft list table inet hostrix             # las reglas vigentes
 Ponga su propia dirección en `trusted` antes de activarlo, y compruebe que
 `ssh_ports` contiene el puerto en el que escucha su servidor SSH.
 
+Un cambio de reglas nunca deja el servidor peor de lo que estaba. El núcleo
+comprueba las reglas nuevas antes de que nada cambie; se aplican en una sola
+transacción (todas, o ninguna); la tabla se vuelve a leer; y si no contiene lo
+que debe, se reponen las reglas anteriores. Con `[firewall] confirm_secs = 120`,
+una recarga que cambia lo que entra espera además ese tiempo a ser confirmada:
+
+```sh
+systemctl reload hostrix-agent          # las reglas nuevas están puestas, y esperan
+hostrix-agent --confirm-firewall        # desde una conexión SSH NUEVA: se conservan
+```
+
+Nadie confirma (se ha quedado fuera): las reglas anteriores vuelven solas, y el
+agente sigue con la configuración anterior hasta la próxima recarga. El
+arranque del servidor no espera nunca.
+
+### Aplicaciones separadas
+
+Por defecto cada aplicación sabe dónde están todas las demás, y puede
+conectarse a ellas. Con `[network] between_apps = "restricted"` una aplicación
+alcanza sus propias instancias y las aplicaciones que se le **dieron**, nada
+más:
+
+```toml
+[network]
+between_apps = "restricted"
+[firewall]
+enabled = true                 # el agente escribe las reglas
+[deployments]
+native_isolation = "systemd"   # cada aplicación con su propio usuario Linux
+```
+
+y después `systemctl reload hostrix-agent` y `systemctl restart hostrixd`.
+
+```sh
+# shop puede alcanzar api (en un solo sentido). Hay que gestionar las dos aplicaciones.
+curl -X PUT -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network/reaches/api
+curl -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network
+# retirado, desde cualquiera de los dos lados
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://…/v1/apps/shop/network/reaches/api
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://…/v1/apps/api/network/reached-by/shop
+nft list table inet hostrix_apps        # las reglas vigentes
+```
+
+- **Lo que una aplicación sabe**: `HOSTRIX_SERVICE_<NOMBRE>` solo para ella
+  misma y lo que se le dio, desde el próximo arranque de sus instancias.
+- **Lo que el núcleo rechaza**: el agente mantiene una segunda tabla,
+  `inet hostrix_apps`, para los puertos de las instancias y los puertos de
+  servicio (`proxy.app_port_*`, `network.service_port_*`) y ningún otro.
+  hostrixd y root los alcanzan todos; una aplicación, reconocida por el usuario
+  Linux de sus instancias, alcanza sus propias instancias y los puertos de
+  servicio que se le dieron; un contenedor, reconocido por su dirección, los
+  puertos de servicio dados a su aplicación; todo lo demás se rechaza al
+  instante. Un enlace dado o retirado se aplica en el segundo, sin reiniciar
+  ninguna instancia ni cortar ninguna conexión.
+- **Los contenedores** se unen a la red `hostrix-apart`, donde no se alcanzan
+  directamente. Los que ya funcionan siguen en `hostrix` hasta su próxima
+  versión.
+- **Los cambios son seguros**: comprobados, una transacción, releídos, lo que
+  respondía antes debe seguir respondiendo, y si no se reponen las reglas
+  anteriores. El agente guarda lo último que se pidió y lo aplica de nuevo al
+  arrancar el servidor, antes que las aplicaciones.
+- Cada cambio queda en el registro de auditoría (`app.network.allow`,
+  `app.network.deny`). `enforced: false` en `GET /v1/apps/:id/network` dice que
+  el agente no hace que el núcleo rechace el resto (cortafuegos apagado, agente
+  parado): entonces solo cambia lo que cada aplicación sabe, y `pending` dice
+  por qué.
+
+Lo que no hace: con `native_isolation = "process"` las aplicaciones nativas
+funcionan como el propio hostrixd y nada las distingue; las aplicaciones de
+otros nodos de un clúster no se separan; un contenedor reiniciado por su motor
+puede cambiar de dirección, y entonces no alcanza nada de las demás hasta su
+próxima versión. `NFTSet=` (systemd 255 y posteriores) pone el usuario de una
+instancia en su conjunto antes de que arranque; en un systemd más antiguo el
+agente lo hace justo después, y una conexión abierta en el primer instante
+puede rechazarse una vez.
+
 ## Actualizaciones
 
 ```sh

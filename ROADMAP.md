@@ -260,7 +260,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 28.3 Organisations : membres, invitations, projets, quotas
 - [x] 28.4 Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes
 - [x] 28.5 Journal d'audit chaîné par empreintes et sauvegardé à part, pour chaque action sensible
-- [ ] 28.6 Réseau : communications entre applications restreintes, règles nftables appliquées atomiquement avec retour arrière
+- [x] 28.6 Réseau : communications entre applications restreintes, règles nftables appliquées atomiquement avec retour arrière
 - [ ] 28.7 ⏸ OAuth2 / OIDC en option
 
 ### Phase 29 · Observability 2.0
