@@ -1882,7 +1882,7 @@ async fn switching_the_mode_asks_for_a_redeployment() {
     let body: Value = res.json();
     assert_eq!(
         body,
-        serde_json::json!({ "override": "container", "redeploying": false })
+        serde_json::json!({ "override": "container", "redeploying": false, "warnings": [] })
     );
 
     // With a release running, the switch is published for the deployer.
@@ -1956,6 +1956,48 @@ async fn switching_the_mode_asks_for_a_redeployment() {
         Value::Null,
         "back to the choice of HOSTRIX"
     );
+
+    // A container keeping a volume: never native, nothing changed.
+    let config = serde_json::json!({
+        "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+        "mode_reasons": [], "stack": "go", "framework": null, "port": null, "instances": 1,
+        "health": null, "limits": {"cpu_millis": null, "memory_mib": null, "timeout_secs": null},
+        "env": {}, "secrets": [], "volumes": [{"name": "data", "path": "/var/lib/data"}],
+        "commit": "b".repeat(40), "branch": "main"
+    });
+    let with_data = stores
+        .releases()
+        .create(environment.id, build.id, &config)
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(environment.id, with_data.id)
+        .await
+        .unwrap();
+    let refused = client
+        .post("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": "native" }))
+        .await;
+    assert_eq!(refused.status(), 409);
+    let text = refused.text();
+    assert!(
+        text.contains("its volumes (data)") && text.contains("nothing is migrated"),
+        "{text}"
+    );
+    assert_eq!(
+        stores.apps().get(app_id).await.unwrap().mode,
+        None,
+        "unchanged"
+    );
+    // To a container (it is one already): fine.
+    let res = client
+        .post("/v1/apps/shop/mode")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "mode": "container" }))
+        .await;
+    assert_eq!(res.status(), 202, "{}", res.text());
 }
 
 #[tokio::test]

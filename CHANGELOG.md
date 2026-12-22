@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- A change of runtime checked first (refused with every reason: no engine,
+  a Dockerfile going native, volumes going native, data without backups),
+  the server backed up before, nothing migrated, the mode back if anything
+  fails.
 - Containers: secrets given as read-only files too (`/run/secrets/NAME`,
   never in an image, deleted with the container); base images pulled again
   at each build; the `HEALTHCHECK` of an image makes its instance unhealthy;

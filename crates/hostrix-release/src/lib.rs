@@ -281,5 +281,7 @@ pub async fn history(
         .collect())
 }
 
+pub mod switch;
+
 #[cfg(test)]
 mod tests;

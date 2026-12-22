@@ -47,6 +47,14 @@ limits) or in a Docker container (`HOSTRIX_DOCKER=1` at installation). The
 detection chooses; `[app] mode` in the manifest or `POST /v1/apps/:id/mode`
 decides.
 
+A change of runtime is checked first and refused, with every reason, when the
+application could not run (no container engine; a Dockerfile of its own going
+native) or its data would be at risk: volumes never go native, nothing is
+migrated, and an application keeping data needs `[backups]`. The server is
+backed up, then the running commit is deployed again in the new mode; the
+release before runs until the new one is healthy, and the mode comes back if
+anything fails.
+
 ## Runtimes
 
 A native application runs with the runtime versions it asks for
