@@ -149,6 +149,18 @@ le maximum d'instances (`min_instances`, `max_instances`, de 1 à 64) : un
 dimensionnement hors de ces bornes est refusé, et un déploiement qui en demande
 plus ou moins tourne dans ces bornes.
 
+`PUT /v1/apps/:id/autoscaling` laisse la production se dimensionner seule, dans
+ses bornes : une instance de plus quand chacune reste au-dessus de
+`cpu_high_percent` (70 par défaut) du CPU qu'elle peut utiliser pendant
+`out_after_secs` (120), une de moins quand elle reste en dessous de
+`cpu_low_percent` (20) pendant `in_after_secs` (600), rien pendant
+`cooldown_secs` (300) après un changement, et jamais au-delà des limites
+`[autoscaling]` du serveur (instances ensemble, mémoire libre gardée). Chaque
+changement est un dimensionnement comme ci-dessus, et une alerte le dit. Sur un
+seul serveur, plus d'instances se partagent son CPU et sa mémoire : elles aident
+une application qui ne sait pas utiliser plusieurs cœurs, elles ne la rendent
+jamais hautement disponible.
+
 Avec `[deployments] previews`, chaque pull request a son environnement
 `preview-<numéro>`, déployé à chaque push, à
 `preview-<numéro>-<app>.<domains.base>` ; `GET /v1/apps/:id/previews` montre

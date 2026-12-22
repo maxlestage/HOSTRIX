@@ -267,6 +267,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/autoscaling",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/autoscaling",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "GET",
         "/v1/nodes",
         Access::Needs(Permission::ManageSettings),
     ),

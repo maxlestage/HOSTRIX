@@ -191,6 +191,20 @@ o todas las razones por las que no pueden.
 | `listen` | ninguna | Dónde se conectan los nodos (`0.0.0.0:7443`); ninguna: sin clúster |
 | `heartbeat_timeout_secs` | `30` | Un nodo sin noticias desde este tiempo se da por perdido |
 
+## `[autoscaling]`
+
+Los límites del escalado automático para todo el servidor; la política de cada
+entorno dice cuándo (`PUT /v1/apps/:id/autoscaling`). En un solo servidor, más
+instancias comparten su CPU y su memoria: ayudan a una aplicación que no sabe
+usar varios núcleos, nunca la hacen altamente disponible.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enabled` | `true` | Seguir las políticas |
+| `every_secs` | `30` | Cada cuánto se mira la carga |
+| `max_instances` | `32` | El máximo de instancias de todas las aplicaciones juntas |
+| `memory_reserve_mib` | `512` | Nunca una instancia más si quedaría menos memoria libre |
+
 ## `[log]`
 
 | Clave | Por defecto | Significado |

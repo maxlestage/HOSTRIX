@@ -237,7 +237,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 25.2 Docker : mise à jour des images, healthchecks, nettoyage, secrets fournis sans entrer dans l'image
 - [x] 25.3 Changement de runtime : compatibilité vérifiée et sauvegarde d'abord, jamais de migration destructive des données
 - [x] 25.4 Scaling manuel, vertical et horizontal, avec un minimum et un maximum d'instances
-- [ ] 25.5 Scaling automatique : seuils, périodes de stabilisation, limites globales ; sur un seul VPS, jamais présenté comme de la haute disponibilité
+- [x] 25.5 Scaling automatique : seuils, périodes de stabilisation, limites globales ; sur un seul VPS, jamais présenté comme de la haute disponibilité
 
 ### Phase 26 · Stratégies de déploiement
 - [ ] 26.1 Une stratégie par application : standard, sans interruption (l'actuelle), blue-green, canari

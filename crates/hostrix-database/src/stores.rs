@@ -950,6 +950,97 @@ impl EnvironmentStore<'_> {
         Ok(bounds)
     }
 
+    /// How `id` scales by itself; off, with the defaults, when nothing was
+    /// said.
+    pub async fn autoscaling(&self, id: EnvironmentId) -> HostrixResult<AutoscalePolicy> {
+        let found = AutoscalePolicy::query()
+            .filter(AutoscalePolicy::ENVIRONMENT.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.unwrap_or_else(|| AutoscalePolicy {
+            id: 0,
+            environment: id,
+            enabled: false,
+            cpu_high_percent: 70,
+            cpu_low_percent: 20,
+            out_after_secs: 120,
+            in_after_secs: 600,
+            cooldown_secs: 300,
+            last_change_at: None,
+            updated_at: self.0.now(),
+        }))
+    }
+
+    /// Replaces how `policy.environment` scales by itself, once checked.
+    pub async fn set_autoscaling(
+        &self,
+        mut policy: AutoscalePolicy,
+    ) -> HostrixResult<AutoscalePolicy> {
+        self.get(policy.environment).await?;
+        let checks = [
+            (
+                (10..=100).contains(&policy.cpu_high_percent),
+                "cpu_high_percent: from 10 to 100",
+            ),
+            (
+                (0..policy.cpu_high_percent).contains(&policy.cpu_low_percent),
+                "cpu_low_percent: from 0, below cpu_high_percent",
+            ),
+            (
+                (30..=3600).contains(&policy.out_after_secs),
+                "out_after_secs: from 30 to 3600",
+            ),
+            (
+                (60..=86_400).contains(&policy.in_after_secs),
+                "in_after_secs: from 60 to 86400",
+            ),
+            (
+                (30..=86_400).contains(&policy.cooldown_secs),
+                "cooldown_secs: from 30 to 86400",
+            ),
+        ];
+        if let Some((_, why)) = checks.iter().find(|(fine, _)| !fine) {
+            return Err(HostrixError::invalid(*why));
+        }
+        let existing = AutoscalePolicy::query()
+            .filter(AutoscalePolicy::ENVIRONMENT.eq(policy.environment))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        policy.updated_at = self.0.now();
+        match existing {
+            Some(found) => {
+                policy.id = found.id;
+                policy.update(self.0.db()).await.map_err(db_error)?;
+            }
+            None => {
+                policy.id = 0;
+                policy.insert(self.0.db()).await.map_err(db_error)?;
+            }
+        }
+        Ok(policy)
+    }
+
+    /// The policies followed.
+    pub async fn autoscaled(&self) -> HostrixResult<Vec<AutoscalePolicy>> {
+        AutoscalePolicy::query()
+            .filter(AutoscalePolicy::ENABLED.eq(true))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Notes that `id` scaled by itself now.
+    pub async fn autoscaled_now(&self, id: EnvironmentId) -> HostrixResult<()> {
+        let mut policy = self.autoscaling(id).await?;
+        policy.last_change_at = Some(self.0.now());
+        if policy.id != 0 {
+            policy.update(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(())
+    }
+
     /// Deletes an environment with its domains, settings and preview; its releases
     /// and deployments are kept for the audit. `production` stays.
     pub async fn delete(&self, id: EnvironmentId) -> HostrixResult<()> {
@@ -974,6 +1065,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     ScaleBounds::delete_many()
                         .filter(ScaleBounds::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AutoscalePolicy::delete_many()
+                        .filter(AutoscalePolicy::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()

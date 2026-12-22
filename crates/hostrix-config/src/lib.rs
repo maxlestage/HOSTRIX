@@ -69,6 +69,9 @@ pub struct HostrixConfig {
     pub repositories: RepositoryCacheSettings,
     /// The nodes of the cluster.
     pub cluster: ClusterSettings,
+    /// Automatic scaling, as each environment's policy says, within these
+    /// limits for the whole server.
+    pub autoscaling: AutoscalingSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -680,6 +683,33 @@ impl Default for ClusterSettings {
     }
 }
 
+/// Automatic scaling: what no policy may go past. On one server, more
+/// instances share its CPU and memory: more throughput when the
+/// application uses several cores, never high availability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoscalingSettings {
+    /// Whether the policies are followed at all.
+    pub enabled: bool,
+    /// How often the load is looked at, in seconds.
+    pub every_secs: u32,
+    /// The most instances of all the applications together.
+    pub max_instances: u32,
+    /// Never scale out when the server would keep less free memory, in MiB.
+    pub memory_reserve_mib: u64,
+}
+
+impl Default for AutoscalingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            every_secs: 30,
+            max_instances: 32,
+            memory_reserve_mib: 512,
+        }
+    }
+}
+
 /// The cache of fetched repositories (`paths.data_dir/repos`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1120,6 +1150,12 @@ impl HostrixConfig {
                 "deployments.native_isolation ({:?}) is process or systemd",
                 self.deployments.native_isolation
             ));
+        }
+        if self.autoscaling.every_secs < 5 {
+            out.push("autoscaling.every_secs must be at least 5".into());
+        }
+        if self.autoscaling.max_instances == 0 {
+            out.push("autoscaling.max_instances must be at least 1".into());
         }
         if self.cluster.heartbeat_timeout_secs < 5 {
             out.push("cluster.heartbeat_timeout_secs must be at least 5".into());

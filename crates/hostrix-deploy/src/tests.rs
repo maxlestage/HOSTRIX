@@ -2738,3 +2738,133 @@ async fn scaling_by_hand_stays_within_the_bounds_and_lasts() {
         .await
         .unwrap();
 }
+
+/// A load given by the test.
+struct Busy {
+    each_percent: std::sync::Mutex<f64>,
+    now: chrono::DateTime<chrono::Utc>,
+}
+
+impl crate::autoscale::LoadSource for Busy {
+    fn load(&self, _app: AppId, window: Duration) -> Vec<crate::autoscale::Load> {
+        let each = *self.each_percent.lock().unwrap();
+        let secs = i64::try_from(window.as_secs()).unwrap();
+        (0..=secs / 15)
+            .rev()
+            .map(|i| crate::autoscale::Load {
+                at: self.now - chrono::Duration::seconds(i * 15),
+                instances: 1,
+                cpu_percent: each,
+                memory_bytes: 64 * 1024 * 1024,
+            })
+            .collect()
+    }
+
+    fn free_memory_mib(&self) -> Option<u64> {
+        Some(8192)
+    }
+}
+
+#[tokio::test]
+async fn busy_instances_get_company_by_themselves_within_the_bounds() {
+    use hostrix_events::Filter;
+
+    let world = world().await;
+    let commit = world.origin.commits.last().unwrap().clone();
+    world
+        .deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    let source = Arc::new(Busy {
+        each_percent: std::sync::Mutex::new(95.0),
+        now: world.stores.clock().now(),
+    });
+    let limits = crate::autoscale::Limits {
+        max_instances: 32,
+        memory_reserve_mib: 512,
+    };
+    let autoscaler =
+        crate::autoscale::Autoscaler::new(world.deployer.clone(), source.clone(), limits);
+
+    // No policy: nothing, however busy.
+    assert!(autoscaler.tick().await.unwrap().is_empty());
+
+    let mut policy = world
+        .stores
+        .environments()
+        .autoscaling(production.id)
+        .await
+        .unwrap();
+    policy.enabled = true;
+    world
+        .stores
+        .environments()
+        .set_autoscaling(policy)
+        .await
+        .unwrap();
+    let mut bounds = world
+        .stores
+        .environments()
+        .bounds(production.id)
+        .await
+        .unwrap();
+    bounds.max_instances = 2;
+    world
+        .stores
+        .environments()
+        .set_bounds(bounds)
+        .await
+        .unwrap();
+
+    let done = autoscaler.tick().await.unwrap();
+    assert!(
+        matches!(
+            done.as_slice(),
+            [(_, crate::autoscale::Decision::Out { to: 2, .. })]
+        ),
+        "{done:?}"
+    );
+    let running = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap()
+        .current_release
+        .unwrap();
+    let frozen =
+        ReleaseConfig::parse(&world.stores.releases().get(running).await.unwrap().config).unwrap();
+    assert_eq!(frozen.instances, 2);
+    let said = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("alert"));
+    assert!(
+        said.iter()
+            .any(|e| matches!(&e.kind, EventKind::Alert { message, .. }
+            if message.contains("production scaled to 2 instances by itself"))),
+        "{said:?}"
+    );
+    // Cooling down: nothing more right away, even idle.
+    *source.each_percent.lock().unwrap() = 1.0;
+    assert!(autoscaler.tick().await.unwrap().is_empty());
+    let policy = world
+        .stores
+        .environments()
+        .autoscaling(production.id)
+        .await
+        .unwrap();
+    assert!(policy.last_change_at.is_some());
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

@@ -189,6 +189,20 @@ they could not.
 | `listen` | none | Where the nodes connect (`0.0.0.0:7443`); none: no cluster |
 | `heartbeat_timeout_secs` | `30` | A node not heard from for this long is lost |
 
+## `[autoscaling]`
+
+The limits of automatic scaling for the whole server; each environment's
+policy says when (`PUT /v1/apps/:id/autoscaling`). On one server, more
+instances share its CPU and memory: they help an application that cannot use
+several cores by itself, they never make it highly available.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Follow the policies at all |
+| `every_secs` | `30` | How often the load is looked at |
+| `max_instances` | `32` | The most instances of all the applications together |
+| `memory_reserve_mib` | `512` | Never scale out when less memory would stay free |
+
 ## `[log]`
 
 | Key | Default | Meaning |
