@@ -1963,8 +1963,11 @@ secret = "signing-secret-1"
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         assert!(machine.listens(port));
-        drop(listener);
-        assert!(!machine.listens(port));
+        // A port held without listening: one only given back could be taken
+        // by another program before it is looked at.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        assert!(!machine.listens(held.local_addr().unwrap().port()));
 
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(machine.newest(dir.path()), None);

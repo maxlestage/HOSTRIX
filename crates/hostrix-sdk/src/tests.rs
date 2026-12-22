@@ -795,7 +795,11 @@ async fn the_token_follows_no_redirect_and_a_dead_server_is_said() {
         (502, "Bad Gateway")
     );
     assert!(gateway.retryable);
-    // Nobody listens any more.
+    // Nobody listens there: a port held, so that no other test takes it.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let address = format!("http://{}", held.local_addr().unwrap());
+    let hostrix = Client::new(&address).unwrap().with_token("tok_secret");
     let down = hostrix.me().await.unwrap_err();
     assert!(matches!(down, Error::Transport(_)), "{down}");
     assert!(!down.to_string().contains("tok_secret"));

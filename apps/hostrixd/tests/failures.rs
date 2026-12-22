@@ -40,9 +40,7 @@ fn hostrixd(data: &Path, wrapper: &[&str]) -> Command {
     for (key, _) in std::env::vars().filter(|(k, _)| k.starts_with("HOSTRIX_")) {
         command.env_remove(key);
     }
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
+    let port = free_port();
     command
         .env("HOSTRIX_PATHS__DATA_DIR", data)
         .env("HOSTRIX_LOG__FORMAT", "json")
@@ -55,6 +53,19 @@ fn hostrixd(data: &Path, wrapper: &[&str]) -> Command {
         .env("HOSTRIX_NETWORK__SERVICE_PORT_START", "22000")
         .env("HOSTRIX_NETWORK__SERVICE_PORT_END", "22999");
     command
+}
+
+/// A port nobody listens on, below those the system gives to who asks for
+/// any: no connection of another test takes it before `hostrixd` does.
+fn free_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(24_500);
+    loop {
+        let port = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(port < 25_000, "no free port");
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn create_owner(data: &Path, wrapper: &[&str]) {
