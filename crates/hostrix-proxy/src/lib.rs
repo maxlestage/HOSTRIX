@@ -50,10 +50,10 @@ use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 use std::collections::HashMap;
 
-use hostrix_contracts::model::{LATENCY_BUCKETS_MS, Route, UpstreamStats};
+use hostrix_contracts::model::{LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
-use hostrix_contracts::prelude::HostrixResult;
-use hostrix_ssl::Challenges;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_ssl::{Challenges, Resolver};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::combinators::BoxBody;
@@ -62,7 +62,7 @@ use hyper::body::{Body as _, Frame, Incoming};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 mod routes;
@@ -133,6 +133,9 @@ pub struct HttpProxy {
     requests: Arc<AtomicU64>,
     challenges: Option<Challenges>,
     seen: Arc<std::sync::Mutex<HashMap<String, UpstreamStats>>>,
+    certificates: Option<Resolver>,
+    /// The ports it listens on itself: a route to them would go round.
+    own_ports: Arc<std::sync::Mutex<std::collections::BTreeSet<u16>>>,
 }
 
 impl std::fmt::Debug for HttpProxy {
@@ -269,6 +272,8 @@ impl HttpProxy {
             requests: Arc::default(),
             challenges: None,
             seen: Arc::default(),
+            certificates: None,
+            own_ports: Arc::default(),
         }
     }
 
@@ -277,6 +282,117 @@ impl HttpProxy {
     pub fn with_challenges(mut self, challenges: Challenges) -> Self {
         self.challenges = Some(challenges);
         self
+    }
+
+    /// The certificates it serves, known: a route that forces HTTPS without
+    /// one is refused, rather than sending people to a page that cannot
+    /// open.
+    pub fn with_certificates(mut self, certificates: Resolver) -> Self {
+        self.certificates = Some(certificates);
+        self
+    }
+
+    /// The route of `domain`, now that it has a certificate, redirects HTTP
+    /// to HTTPS; whether there was one to change.
+    pub fn secure(&self, domain: &str) -> bool {
+        self.has_certificate(domain) && self.routes.secure(domain)
+    }
+
+    fn has_certificate(&self, domain: &str) -> bool {
+        self.certificates
+            .as_ref()
+            .is_none_or(|c| c.find(domain).is_some())
+    }
+
+    /// What `change` says is checked: its words, its certificates.
+    fn checked(&self, change: RouteChange) -> HostrixResult<RouteChange> {
+        let change = routes::checked(change)?;
+        let without: Vec<&str> = change
+            .set
+            .iter()
+            .filter(|r| r.force_https && !self.has_certificate(&r.domain))
+            .map(|r| r.domain.as_str())
+            .collect();
+        if !without.is_empty() {
+            return Err(HostrixError::invalid(format!(
+                "the routes are refused: no certificate to serve {} over HTTPS",
+                without.join(", ")
+            )));
+        }
+        Ok(change)
+    }
+
+    /// Checks that each route, and each of its paths, has a destination
+    /// that answers, other than this proxy.
+    async fn reached(&self, routes: &[Route]) -> HostrixResult<()> {
+        let mut tried: HashMap<&str, tokio::task::JoinHandle<bool>> = HashMap::new();
+        let mut groups = Vec::new();
+        for route in routes {
+            let used: Vec<&str> = route
+                .upstreams
+                .iter()
+                .zip(route.weights.iter().chain(std::iter::repeat(&1)))
+                .filter(|(_, weight)| **weight > 0)
+                .map(|(u, _)| u.as_str())
+                .collect();
+            groups.push((route.domain.clone(), used));
+            for path in &route.paths {
+                groups.push((
+                    format!("{}{}", route.domain, path.prefix),
+                    path.upstreams.iter().map(String::as_str).collect(),
+                ));
+            }
+        }
+        for upstream in groups.iter().flat_map(|(_, used)| used) {
+            if tried.contains_key(upstream) {
+                continue;
+            }
+            let address = (*upstream).to_owned();
+            let own = address.parse::<SocketAddr>().is_ok_and(|a| {
+                a.ip().is_loopback()
+                    && self
+                        .own_ports
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .contains(&a.port())
+            });
+            tried.insert(
+                upstream,
+                tokio::spawn(async move {
+                    !own && matches!(
+                        tokio::time::timeout(REACHED_WITHIN, TcpStream::connect(address)).await,
+                        Ok(Ok(_))
+                    )
+                }),
+            );
+        }
+        let mut answers = std::collections::BTreeSet::new();
+        for (upstream, trying) in tried {
+            if trying.await.unwrap_or(false) {
+                answers.insert(upstream);
+            } else {
+                tracing::warn!(%upstream, "a destination does not answer");
+            }
+        }
+        let dead: Vec<String> = groups
+            .iter()
+            .filter(|(_, used)| !used.iter().any(|u| answers.contains(u)))
+            .map(|(name, used)| {
+                if used.is_empty() {
+                    format!("{name} has no destination")
+                } else {
+                    format!("nothing answers for {name} at {}", used.join(", "))
+                }
+            })
+            .collect();
+        if dead.is_empty() {
+            Ok(())
+        } else {
+            Err(HostrixError::Unavailable(format!(
+                "the routes are refused: {}",
+                dead.join("; ")
+            )))
+        }
     }
 
     /// Its limits, as they are now.
@@ -622,6 +738,12 @@ impl HttpProxy {
         mut stop: tokio::sync::watch::Receiver<bool>,
         grace: Duration,
     ) {
+        if let Ok(address) = listener.local_addr() {
+            self.own_ports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(address.port());
+        }
         let graceful = hyper_util::server::graceful::GracefulShutdown::new();
         let slots = Arc::clone(&self.slots.semaphore);
         loop {
@@ -716,6 +838,9 @@ impl HttpProxy {
 /// How long the connections accepted last get to send their request when
 /// the proxy stops.
 const LINGER: Duration = Duration::from_millis(750);
+
+/// How long a destination has to accept a connection before a change.
+const REACHED_WITHIN: Duration = Duration::from_secs(2);
 
 /// The connections allowed at once, resizable while serving.
 struct Slots {
@@ -860,12 +985,29 @@ fn tunnel(
 
 #[async_trait]
 impl Proxy for HttpProxy {
+    /// Its destinations are not tried: [`Proxy::apply`] does.
     async fn set_route(&self, route: Route) -> HostrixResult<()> {
-        self.routes.set(route)
+        let change = self.checked(RouteChange {
+            set: vec![route],
+            remove: Vec::new(),
+        })?;
+        self.routes.exchange(change);
+        Ok(())
     }
 
-    async fn set_routes(&self, routes: Vec<Route>) -> HostrixResult<()> {
-        self.routes.set_all(routes)
+    async fn apply(&self, change: RouteChange) -> HostrixResult<RouteChange> {
+        let change = self.checked(change)?;
+        self.reached(&change.set).await?;
+        Ok(self.routes.exchange(change))
+    }
+
+    async fn restore(&self, before: RouteChange) -> HostrixResult<()> {
+        self.routes.exchange(before);
+        Ok(())
+    }
+
+    async fn serves_https(&self, domain: &str) -> bool {
+        self.has_certificate(domain)
     }
 
     async fn remove_route(&self, domain: &str) -> HostrixResult<()> {

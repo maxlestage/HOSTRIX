@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
-use hostrix_contracts::ports::Proxy as _;
 use hostrix_contracts::prelude::HostrixResult;
 use hostrix_core::clock::Clock;
 use hostrix_core::id::AppId;
@@ -78,7 +77,8 @@ impl Certifier {
                             Some(info.not_after),
                         )
                         .await?;
-                    self.secure_route(&domain.hostname).await;
+                    // Its route, if any, now redirects HTTP to HTTPS.
+                    self.proxy.secure(&domain.hostname);
                     self.publish(
                         app,
                         EventKind::CertificateIssued {
@@ -104,22 +104,6 @@ impl Certifier {
             }
         }
         Ok(issued)
-    }
-
-    /// The route of `domain`, if any, now redirects HTTP to HTTPS.
-    async fn secure_route(&self, domain: &str) {
-        let Ok(routes) = self.proxy.routes().await else {
-            return;
-        };
-        if let Some(mut route) = routes
-            .into_iter()
-            .find(|r| r.domain == domain && !r.force_https)
-        {
-            route.force_https = true;
-            if let Err(error) = self.proxy.set_route(route).await {
-                tracing::warn!(%domain, %error, "route not switched to HTTPS");
-            }
-        }
     }
 
     /// Renews the certificates due, and records their new end.
@@ -216,6 +200,7 @@ mod tests {
     use hostrix_ssl::{CertificateStore, Issuer, LocalIssuer};
 
     use super::*;
+    use hostrix_contracts::ports::Proxy as _;
 
     async fn world(
         issuer: Arc<dyn Issuer>,

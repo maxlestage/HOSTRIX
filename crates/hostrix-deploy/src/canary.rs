@@ -15,7 +15,7 @@
 use std::time::{Duration, Instant};
 
 use hostrix_contracts::events::EventKind;
-use hostrix_contracts::model::{CanaryPolicy, Route, UpstreamStats};
+use hostrix_contracts::model::{CanaryPolicy, Route, RouteChange, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
 use hostrix_contracts::prelude::*;
 use hostrix_release::ReleaseConfig;
@@ -90,24 +90,14 @@ impl Deployer {
             all.extend(canary.new_upstreams());
             (all, weights(canary.old.len(), canary.new.len(), share))
         };
-        Ok(self
-            .stores
-            .domains()
-            .of_app(canary.app)
-            .await?
-            .into_iter()
-            .filter(|d| d.environment == canary.environment)
-            .map(|d| Route {
-                domain: d.hostname,
-                app: canary.app,
-                upstreams: upstreams.clone(),
-                force_https: d.tls == hostrix_database::models::TlsStatus::Active,
-                weights: weights.clone(),
-                paths: Vec::new(),
-                balance: canary.frozen.routing.balance,
-                sticky: canary.frozen.routing.sticky,
-            })
-            .collect())
+        self.routes_to(
+            canary.app,
+            canary.environment,
+            &upstreams,
+            &weights,
+            canary.frozen.routing,
+        )
+        .await
     }
 
     /// Takes `canary` through its shares, up to the last before 100%; an
@@ -118,9 +108,15 @@ impl Deployer {
             .canary_shares(proxy, canary, &under_way, &mut decided)
             .await;
         if outcome.is_err() {
-            // Whatever the reason: the old ones serve alone again.
-            let routes = self.canary_routes(canary, 0).await?;
-            proxy.set_routes(routes).await?;
+            // Whatever the reason: the old ones serve alone again, as they
+            // did, nothing to check.
+            let set = self.canary_routes(canary, 0).await?;
+            proxy
+                .restore(RouteChange {
+                    set,
+                    remove: Vec::new(),
+                })
+                .await?;
             tokio::time::sleep(self.drain).await;
         }
         outcome
@@ -149,7 +145,10 @@ impl Deployer {
         for share in policy.shares().into_iter().filter(|s| *s < 100) {
             let before = seen().await?;
             proxy
-                .set_routes(self.canary_routes(canary, share).await?)
+                .apply(RouteChange {
+                    set: self.canary_routes(canary, share).await?,
+                    remove: Vec::new(),
+                })
                 .await?;
             under_way.at(share, &UpstreamStats::default());
             let started = Instant::now();
@@ -208,7 +207,12 @@ impl Deployer {
                 let wanted = self.canary_routes(canary, share).await?;
                 let actual = proxy.routes().await?;
                 if wanted.iter().any(|route| !actual.contains(route)) {
-                    proxy.set_routes(wanted).await?;
+                    proxy
+                        .apply(RouteChange {
+                            set: wanted,
+                            remove: Vec::new(),
+                        })
+                        .await?;
                 }
             }
         }

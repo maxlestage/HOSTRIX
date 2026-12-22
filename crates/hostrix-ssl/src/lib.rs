@@ -289,6 +289,14 @@ impl Resolver {
         Ok(())
     }
 
+    /// Serves several at once: a handshake sees all of them or none.
+    fn set_all(&self, ready: Vec<(String, Arc<CertifiedKey>)>) {
+        self.keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(ready);
+    }
+
     /// No longer serves `domain`.
     pub fn remove(&self, domain: &str) {
         self.keys
@@ -352,6 +360,22 @@ pub struct Renewal {
     pub failed: Vec<(String, String)>,
 }
 
+/// Certificates read and checked, not served yet.
+#[derive(Debug)]
+pub struct Ready {
+    keys: Vec<(String, Arc<CertifiedKey>)>,
+    resolver: Resolver,
+}
+
+impl Ready {
+    /// Serves them all from the next handshake; how many.
+    pub fn serve(self) -> usize {
+        let count = self.keys.len();
+        self.resolver.set_all(self.keys);
+        count
+    }
+}
+
 /// The certificates of the server: issued, kept, served, renewed.
 #[derive(Clone)]
 pub struct Certificates {
@@ -406,20 +430,52 @@ impl Certificates {
         &self.challenges
     }
 
-    /// Serves every certificate kept (at start); answers how many.
-    pub fn load_all(&self) -> HostrixResult<usize> {
-        let mut count = 0;
+    /// Every certificate kept, read and checked, and those that cannot be
+    /// served, with why.
+    #[allow(clippy::type_complexity)]
+    fn read_all(&self) -> HostrixResult<(Vec<(String, Arc<CertifiedKey>)>, Vec<String>)> {
+        let (mut ready, mut wrong) = (Vec::new(), Vec::new());
         for domain in self.store.domains()? {
-            match self.store.load(&domain) {
-                Ok(Some((_, issued))) => {
-                    self.resolver.set(&domain, &issued)?;
-                    count += 1;
-                }
+            let read = self
+                .store
+                .load(&domain)
+                .and_then(|found| found.map(|(_, issued)| certified_key(&issued)).transpose());
+            match read {
+                Ok(Some(key)) => ready.push((domain, Arc::new(key))),
                 Ok(None) => {}
-                Err(error) => tracing::warn!(%domain, %error, "certificate not loaded"),
+                Err(error) => wrong.push(format!("{domain}: {error}")),
             }
         }
+        Ok((ready, wrong))
+    }
+
+    /// Serves every certificate kept (at start); answers how many. One that
+    /// is wrong does not keep the others from being served.
+    pub fn load_all(&self) -> HostrixResult<usize> {
+        let (ready, wrong) = self.read_all()?;
+        for error in wrong {
+            tracing::warn!(%error, "certificate not loaded");
+        }
+        let count = ready.len();
+        self.resolver.set_all(ready);
         Ok(count)
+    }
+
+    /// Reads every certificate kept again, to be served by [`Ready::serve`]:
+    /// refused when one of them is wrong, those served staying as they are.
+    pub fn prepare(&self) -> HostrixResult<Ready> {
+        let (ready, wrong) = self.read_all()?;
+        if wrong.is_empty() {
+            Ok(Ready {
+                keys: ready,
+                resolver: self.resolver.clone(),
+            })
+        } else {
+            Err(HostrixError::invalid(format!(
+                "the certificates are refused: {}",
+                wrong.join("; ")
+            )))
+        }
     }
 
     fn due(&self, info: &CertificateInfo, now: DateTime<Utc>) -> bool {

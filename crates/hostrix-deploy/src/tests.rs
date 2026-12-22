@@ -3513,3 +3513,103 @@ async fn blue_green_does_not_switch_back_over_a_destructive_migration() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_route_that_cannot_be_served_leaves_everything_as_it_was() {
+    let mut world = world().await;
+    let production = v1_environment(&world).await;
+    let shop = world
+        .stores
+        .domains()
+        .add(production, "shop.com")
+        .await
+        .unwrap();
+    // The database says it has a certificate, whose files are not there: a
+    // server restored from a backup.
+    world
+        .stores
+        .domains()
+        .set_status(
+            shop.id,
+            true,
+            hostrix_database::models::TlsStatus::Active,
+            None,
+        )
+        .await
+        .unwrap();
+    let proxy = hostrix_proxy::HttpProxy::new().with_certificates(Default::default());
+    let mut deployer = world.deployer.clone();
+    deployer.proxy = Some(Arc::new(proxy.clone()));
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let routes = Proxy::routes(&proxy).await.unwrap();
+    assert_eq!(routes.len(), 1, "it is served all the same");
+    assert!(
+        !routes[0].force_https,
+        "not sent to a page that cannot open"
+    );
+
+    // Everything refused by the proxy: v1 serves on, and stays the one
+    // recorded; the new instances are gone.
+    struct Refusing(hostrix_proxy::HttpProxy);
+    #[async_trait::async_trait]
+    impl Proxy for Refusing {
+        async fn set_route(&self, route: Route) -> HostrixResult<()> {
+            self.0.set_route(route).await
+        }
+        async fn remove_route(&self, domain: &str) -> HostrixResult<()> {
+            self.0.remove_route(domain).await
+        }
+        async fn routes(&self) -> HostrixResult<Vec<Route>> {
+            Proxy::routes(&self.0).await
+        }
+        async fn apply(&self, _change: RouteChange) -> HostrixResult<RouteChange> {
+            Err(HostrixError::Unavailable("refused".into()))
+        }
+    }
+    deployer.proxy = Some(Arc::new(Refusing(proxy.clone())));
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    assert!(
+        deployer
+            .deploy(world.app, &second, Trigger::Manual)
+            .await
+            .is_err()
+    );
+    assert_eq!(Proxy::routes(&proxy).await.unwrap(), routes);
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v1.instance);
+    let place = world.stores.environments().get(production).await.unwrap();
+    assert_eq!(place.current_release, Some(v1.release));
+
+    // A switch undone: the routes of before, exactly.
+    deployer.proxy = Some(Arc::new(proxy.clone()));
+    let mut elsewhere = routes[0].clone();
+    elsewhere.balance = hostrix_contracts::model::Balance::LeastConnections;
+    let undo = proxy
+        .apply(RouteChange {
+            set: vec![elsewhere],
+            remove: Vec::new(),
+        })
+        .await
+        .unwrap();
+    assert_ne!(Proxy::routes(&proxy).await.unwrap(), routes);
+    deployer
+        .switch_undone(world.app, Some(undo), true, &[running[0].port])
+        .await;
+    assert_eq!(Proxy::routes(&proxy).await.unwrap(), routes);
+
+    // A domain removed goes, even when nothing answers any more.
+    world.stores.domains().remove(shop.id).await.unwrap();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+    deployer.reroute(world.app).await.unwrap();
+    assert!(Proxy::routes(&proxy).await.unwrap().is_empty());
+}

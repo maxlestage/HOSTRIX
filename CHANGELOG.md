@@ -21,6 +21,14 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Each change of the proxy is checked whole first (addresses, certificates,
+  destinations that answer), applied at once, and what was there before comes
+  back when what follows fails. A reload with one wrong certificate or setting
+  changes nothing.
+- Fixed: a domain whose certificate is missing no longer redirects to a page
+  that cannot open; one wrong certificate no longer keeps the others from being
+  served at start; switching a route to HTTPS no longer undoes a deployment made
+  at the same moment.
 - Destructive database migrations (a table or column dropped or renamed, a type
   changed, rows deleted) are found in the files of a project at each deployment:
   the release that makes one is no longer reversible, a rollback over it is

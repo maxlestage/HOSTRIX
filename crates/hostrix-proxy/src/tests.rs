@@ -1,4 +1,4 @@
-use hostrix_contracts::model::{Balance, PathRoute};
+use hostrix_contracts::model::{Balance, PathRoute, RouteChange};
 use hostrix_core::id::AppId;
 use http_body_util::BodyExt;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -1174,4 +1174,159 @@ fn a_heavy_instance_does_not_take_long_runs_of_requests() {
         last = first;
     }
     assert!(longest <= 3, "{longest} in a row");
+}
+
+fn change(routes: Vec<Route>) -> RouteChange {
+    RouteChange {
+        set: routes,
+        remove: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_change_is_checked_whole_and_nothing_moves_when_it_is_wrong() {
+    let up = instance("up").await;
+    let down = nothing().await;
+    let running = proxy(HttpProxy::new()).await;
+    let p = &running.proxy;
+    p.apply(change(vec![route("shop.example.com", &[up])]))
+        .await
+        .unwrap();
+    let before = p.routes().await.unwrap();
+
+    // Its words: every mistake is said.
+    let mut weights = route("a.example.com", &[up]);
+    weights.weights = vec![1, 2];
+    let mut nowhere = route("b.example.com", &[up]);
+    nowhere.upstreams = vec!["127.0.0.1:0".into()];
+    let error = p
+        .apply(change(vec![
+            weights,
+            nowhere,
+            route("not a domain", &[up]),
+            route("shop.example.com", &[up]),
+            route("SHOP.example.com", &[up]),
+        ]))
+        .await
+        .unwrap_err()
+        .to_string();
+    for said in [
+        "2 weights for 1 instances",
+        "`127.0.0.1:0` is not an address",
+        "`not a domain` is not a domain name",
+        "`shop.example.com` is there twice",
+    ] {
+        assert!(error.contains(said), "{said}: {error}");
+    }
+
+    // Its destinations: one that answers is enough, none is not.
+    p.apply(change(vec![route("half.example.com", &[down, up])]))
+        .await
+        .unwrap();
+    p.apply(RouteChange {
+        set: Vec::new(),
+        remove: vec!["half.example.com".into()],
+    })
+    .await
+    .unwrap();
+    let mut heavy = route("shop.example.com", &[up, down]);
+    heavy.weights = vec![0, 1];
+    let mut path = route("shop.example.com", &[up]);
+    path.paths = vec![PathRoute {
+        prefix: "/api".into(),
+        app: AppId::new(),
+        upstreams: vec![down.to_string()],
+    }];
+    for (wrong, said) in [
+        (route("shop.example.com", &[down]), "nothing answers for"),
+        (heavy, "nothing answers for"),
+        (path, "shop.example.com/api"),
+        (route("shop.example.com", &[]), "has no destination"),
+        // Itself: a request would go round for ever.
+        (
+            route("shop.example.com", &[running.addr]),
+            "nothing answers",
+        ),
+    ] {
+        let good = route("new.example.com", &[up]);
+        let error = p
+            .apply(change(vec![good, wrong]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(said), "{said}: {error}");
+        assert_eq!(p.routes().await.unwrap(), before, "nothing moved: {said}");
+    }
+}
+
+#[tokio::test]
+async fn what_was_there_before_comes_back_whole() {
+    let one = instance("one").await;
+    let two = instance("two").await;
+    let p = HttpProxy::new();
+    p.apply(change(vec![
+        route("shop.example.com", &[one]),
+        route("old.example.com", &[one]),
+    ]))
+    .await
+    .unwrap();
+    let before = p.routes().await.unwrap();
+    let undo = p
+        .apply(RouteChange {
+            set: vec![
+                route("shop.example.com", &[two]),
+                route("new.example.com", &[two]),
+            ],
+            remove: vec!["old.example.com".into()],
+        })
+        .await
+        .unwrap();
+    let now: Vec<String> = p
+        .routes()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.domain)
+        .collect();
+    assert_eq!(now, ["new.example.com", "shop.example.com"]);
+    p.restore(undo).await.unwrap();
+    assert_eq!(p.routes().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn https_is_forced_only_with_a_certificate_to_serve() {
+    let up = instance("up").await;
+    let certificates = hostrix_ssl::Resolver::default();
+    let p = HttpProxy::new().with_certificates(certificates.clone());
+    let mut secure = route("shop.example.com", &[up]);
+    secure.force_https = true;
+    let error = p
+        .apply(change(vec![secure.clone()]))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no certificate to serve shop.example.com"),
+        "{error}"
+    );
+    assert!(p.set_route(secure.clone()).await.is_err());
+    assert!(!p.serves_https("shop.example.com").await);
+    p.apply(change(vec![route("shop.example.com", &[up])]))
+        .await
+        .unwrap();
+    assert!(!p.secure("shop.example.com"), "still none");
+
+    let issuer = hostrix_ssl::LocalIssuer::new().unwrap();
+    let issued = hostrix_ssl::Issuer::issue(
+        &issuer,
+        "shop.example.com",
+        &hostrix_ssl::Challenges::default(),
+    )
+    .await
+    .unwrap();
+    certificates.set("shop.example.com", &issued).unwrap();
+    assert!(p.secure("shop.example.com"));
+    assert!(p.routes().await.unwrap()[0].force_https);
+    assert!(!p.secure("shop.example.com"), "once");
+    p.apply(change(vec![secure])).await.unwrap();
 }

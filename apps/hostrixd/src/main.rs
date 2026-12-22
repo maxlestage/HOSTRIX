@@ -1426,6 +1426,13 @@ async fn run(
     let mut proxy = hostrix_proxy::HttpProxy::with_limits(hostrix_proxy_ha::limits(&config.proxy));
     let grace = std::time::Duration::from_secs(10);
     let mut proxying = Vec::new();
+    // Without certificates at all, none is known: no route forces HTTPS.
+    proxy = proxy.with_certificates(
+        certificates
+            .as_ref()
+            .map(|c| c.resolver().clone())
+            .unwrap_or_default(),
+    );
     if let Some(certificates) = &certificates {
         proxy = proxy.with_challenges(certificates.challenges().clone());
         match certificates.load_all() {
