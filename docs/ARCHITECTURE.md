@@ -50,7 +50,9 @@ the instances, checks their health and restarts them when they crash. The
 engine asks a node only through `hostrix_contracts::node::DataPlane`, with the
 types of the contracts, so the node can be this machine
 (`hostrix_deploy::node::LocalNode`, the single-node mode, assembled by
-`hostrixd`) or, later, a remote one behind the agent protocol (roadmap 24.x).
+`hostrixd`) or a remote one behind the agent protocol. The protocol, the
+registry of the nodes and the placement exist (`hostrix-nodes`); the engine
+does not use them yet (roadmap 24.9).
 
 Each crate, its layer, its dependencies and its dependents:
 [`architecture/crates.md`](architecture/crates.md), checked against the
@@ -64,7 +66,8 @@ New code is written in one of three languages.
   sockets, TLS, encryption and system privileges.
 * **Rythme 4** for what is around it: the presentation site (`site/`, with
   Facile) and the tools of the repository (`tools/`: the roadmap page, the
-  notes of a version, the static export of the site), tested by
+  notes of a version and what it lacks to be published, the static export of
+  the site), tested by
   `rythme test tools`.
 * **Python** (its standard library only) for a tool that needs what Rythme
   does not do: start programs, or read and write files that are not text.
@@ -79,15 +82,15 @@ with the Facile built for it, here as in the CI.
 
 | Group | Crates |
 |-------|--------|
-| Platform | `core`, `config`, `events`, `tasks`, `scheduler`, `api`, `auth`, `permissions` |
+| Platform | `core`, `contracts`, `config`, `events`, `tasks`, `scheduler`, `api`, `auth`, `permissions`, `update` |
 | Source / CI | `github`, `git`, `repository`, `webhooks` |
-| Build | `detector`, `manifest`, `dependency`, `build`, `build-isolation`, `buildpacks`, `artifacts` |
-| Runtime | `runtime`, `native`, `container`, `process`, `supervisor` |
+| Build | `detector`, `manifest`, `dependency`, `build`, `build-isolation`, `buildpacks`, `artifacts`, `templates` |
+| Runtime | `runtime`, `native`, `container`, `process`, `supervisor`, `agent-protocol`, `nodes` |
 | Delivery | `deploy`, `release`, `rollback`, `health` |
 | Network | `proxy`, `proxy-ha`, `domains`, `ssl`, `network`, `firewall` |
 | Data | `storage`, `database`, `secrets`, `snapshot`, `backup`, `recovery` |
-| Observability | `logs`, `monitor`, `metrics`, `alerts` |
-| Product | `dashboard`, `sdk`, `testkit` |
+| Observability | `logs`, `monitor`, `metrics`, `traces`, `alerts`, `healing`, `plugin-protocol`, `plugins` |
+| Product | `dashboard`, `sdk`, `mobile-core`, `testkit`, `fuzz` |
 
 ## Conventions
 

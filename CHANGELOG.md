@@ -20,6 +20,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   it never sees. A key, a plugin or a version can be revoked, and all of it is
   audited. `hostrix plugins` installs them, `hostrix plugin` helps to write one
   (`examples/plugins/ntfy`). None runs until `[plugins] enabled = true`.
+- A version is published only when it meets its conditions
+  (`tools/release_check.ry`): newer, its notes and its tasks complete, the last
+  night green, its files signed, no secret found in the repository.
 - The documentation has three more subjects, in each language: the architecture,
   several servers, and how to come from 0.1.0. It now says plainly that a
   cluster watches and updates its nodes but does not deploy on them yet.

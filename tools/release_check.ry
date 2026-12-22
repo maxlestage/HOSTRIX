@@ -1,0 +1,28 @@
+# Says whether a version may be published, and what is missing: a list in
+# Markdown, and a failure when something is (tools/lib/release.ry).
+#
+#   rythme tools/release_check.ry [VERSION]    # that of Cargo.toml
+#
+# What is not in the files comes from the environment: PUBLISHED, the version
+# published last; NIGHTLY, how the last nightly run ended; SIGNED, "yes" when
+# the files are. CHANGELOG and ROADMAP: other files than those of the repository.
+use lib/notes
+use lib/release
+
+fn said(name otherwise) = env(name) |> unwrap_or(otherwise)
+
+version = match args()
+  [given .._] -> given
+  [] -> read_file("Cargo.toml") |> and_then(notes.version_of) |> unwrap
+end
+
+told = release.conditions(version {
+  changelog: read_file(said("CHANGELOG" "CHANGELOG.md")) |> unwrap
+  roadmap: read_file(said("ROADMAP" "ROADMAP.md")) |> unwrap
+  published: said("PUBLISHED" "")
+  nightly: said("NIGHTLY" "")
+  signed: said("SIGNED" "") == "yes"
+})
+
+print(release.report(version told))
+if not release.is_ready(told) then exit(1)

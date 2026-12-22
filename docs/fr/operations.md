@@ -820,6 +820,10 @@ construit et teste les archives de chaque version (`hostrix-linux-x86_64.tar.gz`
 son `SHA256SUMS` et `VERSION`, ses notes dans `CHANGELOG.md`) et la garde comme
 artefact de son exécution. Elle ne la publie comme release du dépôt privé que
 si la variable du dépôt `PUBLISH_RELEASES` vaut `true`.
+Elle doit alors remplir les conditions de `tools/release_check.ry` : plus récente
+que la dernière, ses notes complètes, toutes les tâches de sa version faites dans
+`ROADMAP.md`, la dernière nuit au vert, ses fichiers signés. Le résumé de chaque
+exécution dit celles qui manquent.
 
 Pour installer une archive précise, donnez-la à l'installateur (`HOSTRIX_ARCHIVE=/chemin/hostrix-linux-x86_64.tar.gz`) ;
 pour mettre à jour depuis un dossier à vous, `[updates] url = "file:///srv/hostrix-releases"`.

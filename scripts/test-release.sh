@@ -7,6 +7,8 @@
 # - a new version is published once, on the commit given, with its notes and
 #   its files, the signature with them when there is one; published again, nothing changes; a file missing from a
 #   published release is added;
+# - a version that lacks a condition (its signature, a good night, a task of
+#   ROADMAP.md) is refused, and told what is missing;
 # - files that do not match (VERSION, SHA256SUMS, the VERSION in the archive)
 #   are refused, and so is a tag that exists without a release.
 #
@@ -56,6 +58,8 @@ case "$1 $2" in
         dir="$GITHUB_STATE/releases/${path#releases/tags/}"
         [ -d "$dir" ] || { echo '{"message":"Not Found"}'; exit 1; }
         ls "$dir/files" ;;
+      releases/latest) cat "$GITHUB_STATE/latest" 2>/dev/null || exit 1 ;;
+      actions/workflows/nightly.yml/runs*) cat "$GITHUB_STATE/nightly" ;;
       git/ref/tags/*) [ -e "$GITHUB_STATE/tags/${path#git/ref/tags/}" ] || exit 1 ;;
       *) exit 2 ;;
     esac ;;
@@ -84,6 +88,9 @@ EOF
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH" GITHUB_STATE="$work/github" GITHUB_REPOSITORY=owner/hostrix
 export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 CHANGELOG="$work/CHANGELOG.md"
+export ROADMAP="$work/ROADMAP.md"
+printf '## Version 1.0 — One\n\n### Phase 1 · A\n- [x] 1.1 Done\n' > "$ROADMAP"
+echo success > "$work/github/nightly"
 publish() { DIST="$work/dist" RELEASE_VERSION=1.0.0 ./scripts/publish-release.sh; }
 calls() { if [ -f "$work/github/calls" ]; then grep -c "$1" "$work/github/calls" || true; else echo 0; fi; }
 
@@ -121,6 +128,22 @@ pack 0.9.0 0.9.0
 ! DIST="$work/dist" RELEASE_VERSION=0.9.0 ./scripts/publish-release.sh 2>"$work/err" ||
   fail "a version without notes published"
 grep -q "no notes for 0.9.0" "$work/err" || fail "unexplained: $(cat "$work/err")"
+pack 1.0.0 1.0.0
+refused() { # refused WHY: said, and nothing published
+  ! publish > "$work/out" 2>&1 || fail "published although: $1"
+  grep -qF -- "$1" "$work/out" || fail "not said ($1): $(cat "$work/out")"
+}
+refused "RELEASE.sig is not there"
+echo signature > "$work/dist/RELEASE.sig"
+echo failure > "$work/github/nightly"
+refused "it ended with: failure"
+echo success > "$work/github/nightly"
+echo "- [ ] 1.2 Not yet" >> "$ROADMAP"
+refused "to do: 1.2"
+sed -i '$d' "$ROADMAP"
+echo v1.0.1 > "$work/github/latest"
+refused "v1.0.1 is published already"
+echo v0.9.0 > "$work/github/latest"
 [ "$(calls 'release create')" = 0 ] || fail "something was published"
 
 # Published once, on the commit given.

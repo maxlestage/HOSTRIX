@@ -1,9 +1,9 @@
 # Every night, on master, what a push does too briefly or cannot do:
 #
 # - fuzzing: the manifests, the webhooks, the API, the needs, the agent
-#   protocol and the plugins, ten minutes each (a push gives them one), from the seeds of
-#   crates/hostrix-fuzz; an input that breaks one is kept as an artifact for
-#   a month;
+#   protocol and the plugins, ten minutes each (a push gives them one), from
+#   the seeds of crates/hostrix-fuzz; an input that breaks one is kept as an
+#   artifact for a month;
 # - the load: a hundred applications on a real hostrixd, deployed at once, asked
 #   through the proxy, redeployed and restarted; what is past the limits of
 #   tools/lib/load.ry fails. By hand, `apps` says how many (1000…);
@@ -38,7 +38,7 @@ jobs:
   fuzz:
     name: Fuzzing, ten minutes each
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Nightly Rust (libFuzzer needs it)

@@ -1,0 +1,49 @@
+# What a version must have before it is published. Each condition is told with
+# what is missing, all at once.
+use notes
+use roadmap
+
+## The conditions of `version`: `{name missing}`, `missing` being empty when it
+## is met. `facts` holds the texts `changelog` and `roadmap`, the version
+## `published` last (empty: none), whether the files are `signed`, and how the
+## last `nightly` run ended (`success`…).
+fn conditions(version facts) = [
+  {name: "newer than what is published" missing: _newer(version facts.published)}
+  {name: "its notes in CHANGELOG.md" missing: _noted(version facts.changelog)}
+  {name: "its tasks in ROADMAP.md" missing: _done(version facts.roadmap)}
+  {name: "the last night (long fuzzing, load, advisories)" missing: _night(facts.nightly)}
+  {name: "its signature (the secret RELEASE_KEY)" missing: if facts.signed then "" else "RELEASE.sig is not there"}
+]
+
+## Whether every condition is met.
+fn is_ready(told) = all(told fn(c) = c.missing == "")
+
+## The conditions as a list in Markdown.
+fn report(version told)
+  rows = told.map(fn(c) = if c.missing == "" then "- [x] {c.name}" else "- [ ] {c.name}: **{c.missing}**")
+  join(["### HOSTRIX {version}: {if is_ready(told) then "may be published" else "not to be published yet"}" "" ..rows] "\n")
+end
+
+fn _numbers(version) = split(remove_prefix(version "v") ".").map(fn(n) = parse_int(n) |> unwrap_or(0))
+
+fn _newer(version published)
+  if published == "" or _numbers(version) > _numbers(published) then "" else "{published} is published already"
+end
+
+fn _noted(version changelog) = match notes.notes_of(changelog version)
+  Err(why) -> why
+  Ok(_) -> if is_ok(notes.notes_of(changelog "Unreleased")) then "notes are still under \"## Unreleased\"" else ""
+end
+
+# The tasks of `## Version 2.0` are those of 2.0.0 and of what follows it. One
+# set aside (⏸) is not done: it is done first, or moved to a later version.
+fn _done(version plan)
+  mine = take(_numbers(version) 2) |> join(".")
+  left = roadmap.read_roadmap(plan).filter(fn([label _ _]) = label == mine)
+    |> roadmap.all_tasks
+    |> reject(fn([_ done _ _]) = done)
+    |> map(fn([id _ _ _]) = id)
+  if is_empty(left) then "" else "to do: {join(left ", ")}"
+end
+
+fn _night(ended) = if ended == "success" then "" else "it ended with: {if ended == "" then "nothing known" else ended}"

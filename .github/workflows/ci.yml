@@ -38,7 +38,8 @@
 #   master, a version not yet published (the version of Cargo.toml) becomes
 #   the GitHub release vX.Y.Z of this repository: the archive built by the
 #   rust job of this run, its SHA256SUMS, VERSION and RELEASE, the notes of
-#   CHANGELOG.md (scripts/publish-release.sh).
+#   CHANGELOG.md (scripts/publish-release.sh). It must meet the conditions of
+#   tools/release_check.ry; the summary of each run says those it lacks.
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
 # "GitHub Actions". The site is then at https://OWNER.github.io/REPO/.
@@ -99,6 +100,9 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain (rust-toolchain.toml)
@@ -143,6 +147,17 @@ jobs:
         run: |
           rythme tools/release_notes.ry > /dev/null
           ./scripts/test-release.sh
+      - name: What this version still lacks to be published (told, never a failure)
+        if: matrix.arch == 'x86_64' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=master&status=completed&per_page=1"
+          NIGHTLY=$(gh api "$runs" --jq '.workflow_runs[0].conclusion // empty') || NIGHTLY=
+          PUBLISHED=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || PUBLISHED=
+          if [ -f dist/RELEASE.sig ]; then SIGNED=yes; else SIGNED=no; fi
+          export NIGHTLY PUBLISHED SIGNED
+          rythme tools/release_check.ry >> "$GITHUB_STEP_SUMMARY" || true
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-cyclonedx@0.5.10
@@ -324,12 +339,13 @@ jobs:
 
   release:
     name: Publish the release (a new version only)
-    needs: [rust, dependencies, fuzz, test, merge]
+    needs: [rust, dependencies, secrets, fuzz, test, merge]
     # Only when asked (PUBLISH_RELEASES): HOSTRIX is private. Then once merged
     # into master (a branch), or on master itself; never for a pull request.
     if: >-
       always() && vars.PUBLISH_RELEASES == 'true' && needs.rust.result == 'success' &&
-      needs.dependencies.result == 'success' && needs.fuzz.result == 'success' &&
+      needs.dependencies.result == 'success' && needs.secrets.result == 'success' &&
+      needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped') &&
       ((github.event_name == 'push' && github.ref_name != 'master' && needs.merge.result == 'success') ||
        (github.ref_name == 'master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))

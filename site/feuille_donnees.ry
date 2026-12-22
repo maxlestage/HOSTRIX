@@ -265,7 +265,7 @@ versions = [
       ["32.2" true false "Tests de charge progressifs : 100 puis 1 000 applications, builds et déploiements simultanés, journaux et métriques intensifs"]
       ["32.3" true false "Binaires Linux ARM64 : construits et testés sur une machine ARM64, une seule signature pour les deux architectures, un nœud d'une autre architecture refusé"]
       ["32.4" true false "Documentation 2.0 (FR, EN, ES) : architecture, multi-serveurs, CLI, SDK, plugins, migration de version"]
-      ["32.5" false false "Audit final ; les conditions de publication d'une version vérifiées par la CI"]
+      ["32.5" true false "Audit final ; les conditions de publication d'une version vérifiées par la CI"]
       ["32.6" false true "Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels"]
       ["32.7" false true "Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone"]
     ]]
