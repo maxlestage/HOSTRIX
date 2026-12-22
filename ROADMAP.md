@@ -274,7 +274,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 ### Phase 30 · Mobile, CLI et SDK
 - [x] 30.1 `hostrix-sdk` : client Rust de l'API (authentification, applications, déploiements, journaux, monitoring, domaines, sauvegardes, nœuds)
 - [x] 30.2 `hostrix-cli` : login, apps, deploy, rollback, logs, status, doctor… ; sortie JSON, codes de retour, autocomplétion, plusieurs serveurs
-- [ ] 30.3 API temps réel (WebSocket ou SSE) : builds, déploiements, journaux, métriques, alertes, cluster
+- [x] 30.3 API temps réel (WebSocket ou SSE) : builds, déploiements, journaux, métriques, alertes, cluster
 - [ ] 30.4 Dashboard : pages Nodes, Alerts, Runtimes et NUAGE, recherche globale, favoris, actions groupées, mode clair, FR/EN/ES, installable (PWA)
 - [ ] 30.5 `hostrix-mobile-core` : modèles, authentification et état partagés, en Rust
 - [ ] 30.6 ⏸ Clients iOS et iPadOS (signature et distribution Apple)

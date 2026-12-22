@@ -78,6 +78,7 @@ pub mod environments;
 pub mod events;
 pub mod github;
 pub mod incidents;
+pub mod live;
 pub mod logs;
 pub mod metrics;
 pub mod needs;
@@ -450,6 +451,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageDomains),
     ),
     route("GET", "/v1/metrics", Access::Needs(Permission::ViewMetrics)),
+    route(
+        "GET",
+        "/v1/metrics/live",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/metrics/live",
+        Access::Needs(Permission::ViewMetrics),
+    ),
     route("GET", "/v1/status", Access::Needs(Permission::ViewApps)),
     route("GET", "/v1/incidents", Access::Needs(Permission::ViewApps)),
     route(
@@ -514,6 +525,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "GET",
         "/v1/apps/:id/logs/follow",
+        Access::Needs(Permission::ViewLogs),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/logs/live",
         Access::Needs(Permission::ViewLogs),
     ),
     route(
@@ -1157,6 +1173,7 @@ pub fn app(state: ApiState) -> App {
     nodes::routes(&mut app);
     network::routes(&mut app);
     logs::routes(&mut app);
+    live::routes(&mut app);
     metrics::routes(&mut app);
     advice::routes(&mut app);
     traces::routes(&mut app);

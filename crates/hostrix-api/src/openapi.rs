@@ -985,6 +985,16 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "LiveMeasure",
+        object(
+            &["type", "sample"],
+            json!({
+                "type": { "type": "string", "enum": ["host", "app", "traffic"], "description": "What was measured: the server, an application, its requests." },
+                "sample": { "description": "The measure, by `type`.", "oneOf": [schema("HostSample"), schema("AppSample"), schema("TrafficPoint")] }
+            }),
+        ),
+    )
+    .schema(
         "Volumes",
         object(
             &["quota", "volumes"],
@@ -2649,6 +2659,60 @@ fn describe(method: &str, path: &str) -> Operation {
             "The new lines",
             list_of("LogLine"),
         ))),
+        ("GET", "/v1/apps/:id/logs/live") => missing(invalid(
+            app_id(
+                op.summary("The logs of an application as it writes them (WebSocket)")
+                    .description(
+                        "Each message is a `LogLine` in JSON. `tail` sends the last lines first; \
+                         `after` goes on from the number of a line already read, so nothing is \
+                         lost across a reconnection. Signed and checked again as `GET /v1/events`.",
+                    )
+                    .tag("apps")
+                    .operation_id("liveLogs")
+                    .query("q", "Text the lines contain, case ignored", json!({ "type": "string" }))
+                    .query("instance", "Lines of this instance only", json!({ "type": "string" }))
+                    .query("tail", "The last lines to send first (1000 at most)", json!({ "type": "integer" }))
+                    .query("after", "The number of the last line already read", json!({ "type": "integer" }))
+                    .query("ticket", "A ticket, instead of the `Authorization` header", json!({ "type": "string" }))
+                    .response(101, "Switching to the WebSocket protocol")
+                    .response_json(426, "Not a WebSocket handshake", schema("Problem"))
+                    .response_json(503, "The server keeps no logs", schema("Problem"))
+                    .extend(json!({ "x-hostrix-messages": schema("LogLine") })),
+            ),
+        )),
+        ("GET", "/v1/metrics/live") => invalid(
+            op.summary("What the server uses, as it is measured (WebSocket)")
+                .description(
+                    "A message for each sample taken (every 15 seconds), the last one at once: \
+                     `{\"type\": \"host\", \"sample\": HostSample}`. Signed and checked again as \
+                     `GET /v1/events`.",
+                )
+                .tag("system")
+                .operation_id("liveHostMetrics")
+                .query("ticket", "A ticket, instead of the `Authorization` header", json!({ "type": "string" }))
+                .response(101, "Switching to the WebSocket protocol")
+                .response_json(426, "Not a WebSocket handshake", schema("Problem"))
+                .response_json(503, "The server keeps no metrics", schema("Problem"))
+                .extend(json!({ "x-hostrix-messages": schema("LiveMeasure") })),
+        ),
+        ("GET", "/v1/apps/:id/metrics/live") => missing(invalid(
+            app_id(
+                op.summary("What an application uses, as it is measured (WebSocket)")
+                    .description(
+                        "A message for each sample taken (every 15 seconds), the last ones at once: \
+                         `{\"type\": \"app\", \"sample\": AppSample}` and, when the proxy counts its \
+                         requests, `{\"type\": \"traffic\", \"sample\": TrafficPoint}`. Signed and \
+                         checked again as `GET /v1/events`.",
+                    )
+                    .tag("apps")
+                    .operation_id("liveAppMetrics")
+                    .query("ticket", "A ticket, instead of the `Authorization` header", json!({ "type": "string" }))
+                    .response(101, "Switching to the WebSocket protocol")
+                    .response_json(426, "Not a WebSocket handshake", schema("Problem"))
+                    .response_json(503, "The server keeps no metrics", schema("Problem"))
+                    .extend(json!({ "x-hostrix-messages": schema("LiveMeasure") })),
+            ),
+        )),
         ("GET", "/v1/apps/:id/volumes") => missing(ok(
             app_id(
                 op.summary("The volumes of an application")
