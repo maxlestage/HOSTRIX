@@ -258,7 +258,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 28.1 MFA TOTP, codes de secours, révocation des sessions et des appareils
 - [x] 28.2 RBAC complet : rôles Operator, Security et Billing en plus ; permissions par organisation, projet, application, environnement, ressource et action
 - [x] 28.3 Organisations : membres, invitations, projets, quotas
-- [ ] 28.4 Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes
+- [x] 28.4 Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes
 - [ ] 28.5 Journal d'audit chaîné par empreintes et sauvegardé à part, pour chaque action sensible
 - [ ] 28.6 Réseau : communications entre applications restreintes, règles nftables appliquées atomiquement avec retour arrière
 - [ ] 28.7 ⏸ OAuth2 / OIDC en option

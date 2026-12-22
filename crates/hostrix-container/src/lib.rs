@@ -65,7 +65,7 @@ pub struct EngineInfo {
 }
 
 /// A container to create.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct ContainerSpec {
     /// Its name.
     pub name: String,
@@ -449,6 +449,14 @@ impl ContainerEngine for DockerEngine {
                     .hardened
                     .then(|| vec!["no-new-privileges:true".to_owned()]),
                 init: spec.hardened.then_some(true),
+                // No core dump: the memory of an instance holds its secrets.
+                ulimits: spec.hardened.then(|| {
+                    vec![bollard::models::ResourcesUlimits {
+                        name: Some("core".to_owned()),
+                        soft: Some(0),
+                        hard: Some(0),
+                    }]
+                }),
                 ..Default::default()
             }),
             ..Default::default()
@@ -1025,6 +1033,22 @@ pub struct ContainerRuntime {
     user: Option<String>,
     storage: Option<hostrix_storage::Storage>,
     secrets_dir: Option<std::path::PathBuf>,
+}
+
+/// The names of its variables, never their values: some are secrets.
+impl std::fmt::Debug for ContainerSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContainerSpec")
+            .field("name", &self.name)
+            .field("image", &self.image)
+            .field("command", &self.command)
+            .field("env", &self.env.keys().collect::<Vec<_>>())
+            .field("port", &self.port)
+            .field("labels", &self.labels)
+            .field("network", &self.network)
+            .field("volumes", &self.volumes)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a container finds its secrets, one file each, read-only.

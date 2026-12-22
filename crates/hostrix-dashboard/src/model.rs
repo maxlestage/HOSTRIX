@@ -310,6 +310,22 @@ pub struct SecretInfo {
     pub version: i64,
     /// How many versions are kept.
     pub versions: usize,
+    /// When it is given: `build`, `run`.
+    #[serde(default)]
+    pub at: Vec<String>,
+    /// Its newest version was revoked: given to nothing until set again.
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// `v3 · 2 kept · build, run`.
+pub fn secret_line(secret: &SecretInfo) -> String {
+    let mut line = format!("v{} · {} kept", secret.version, secret.versions);
+    if !secret.at.is_empty() {
+        line.push_str(" · ");
+        line.push_str(&secret.at.join(", "));
+    }
+    line
 }
 
 /// `1.5 GiB`, `320 MiB`, `12 KiB`, `800 B`.

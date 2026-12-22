@@ -505,8 +505,23 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ViewApps),
     ),
     route(
+        "GET",
+        "/v1/apps/:id/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
         "PUT",
         "/v1/apps/:id/secrets/:name",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/secrets/:name/revoke",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/secrets/:name/restore",
         Access::Needs(Permission::ManageSecrets),
     ),
     route(

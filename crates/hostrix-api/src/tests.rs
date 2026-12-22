@@ -2709,6 +2709,257 @@ async fn secrets_go_in_and_never_come_out() {
 }
 
 #[tokio::test]
+async fn a_secret_has_a_history_and_its_versions_are_revoked() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_secrets::{Stage, Vault};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    let keyring = hostrix_secrets::Keyring::open(&dir.path().join("secrets")).unwrap();
+    let vault = Vault::new(stores.clone(), keyring);
+    state.secrets = Some(vault.clone());
+    let (_, developer) = signed_as(&state, "dev@example.com", Role::Developer).await;
+    let (_, viewer) = signed_as(&state, "viv@example.com", Role::Viewer).await;
+    let client = TestClient::new(app(state));
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let call = |method: &'static str, path: &'static str, auth: &str, body: Value| {
+        let asked = match method {
+            "GET" => client.get(path),
+            "PUT" => client.put(path),
+            "POST" => client.post(path),
+            _ => client.delete(path),
+        }
+        .header("authorization", auth);
+        let asked = if body.is_null() {
+            asked
+        } else {
+            asked.json(&body)
+        };
+        async move {
+            let res = asked.await;
+            let text = res.text();
+            assert!(!text.contains("tok-"), "a value came out: {text}");
+            let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            (res.status().as_u16(), json)
+        }
+    };
+    let dev = developer.as_str();
+    let one = "/v1/apps/shop/secrets/API_TOKEN";
+    let (revoke, restore) = (
+        "/v1/apps/shop/secrets/API_TOKEN/revoke",
+        "/v1/apps/shop/secrets/API_TOKEN/restore",
+    );
+    let template = "/v1/apps/:id/secrets/:name";
+
+    for (n, value) in ["tok-first-0001", "tok-second-0002", "tok-third-0003"]
+        .into_iter()
+        .enumerate()
+    {
+        let (status, set) = call("PUT", one, dev, serde_json::json!({ "value": value })).await;
+        assert_eq!(status, if n == 0 { 201 } else { 200 }, "{set}");
+        documented::conforms(&doc, "PUT", template, status, &set);
+        // To the instances, unless said.
+        assert_eq!(set["at"], serde_json::json!(["run"]));
+    }
+    // When it is given changes without a new version.
+    let both = serde_json::json!({ "at": ["build", "run"] });
+    let (status, set) = call("PUT", one, dev, both).await;
+    assert_eq!((status, &set["version"]), (200, &3.into()), "{set}");
+    assert_eq!(set["at"], serde_json::json!(["build", "run"]));
+    for wrong in [
+        serde_json::json!({}),
+        serde_json::json!({ "at": [] }),
+        serde_json::json!({ "at": ["deploy"] }),
+    ] {
+        assert_eq!(call("PUT", one, dev, wrong.clone()).await.0, 400, "{wrong}");
+    }
+    let nothing = "/v1/apps/shop/secrets/NOTHING";
+    let run = serde_json::json!({ "at": ["run"] });
+    assert_eq!(call("PUT", nothing, dev, run).await.0, 404);
+    let (_, listed) = call("GET", "/v1/apps/shop/secrets", dev, Value::Null).await;
+    documented::conforms(&doc, "GET", "/v1/apps/:id/secrets", 200, &listed);
+    assert_eq!(listed[0]["at"], serde_json::json!(["build", "run"]));
+    assert_eq!(listed[0]["revoked"], false);
+
+    // An earlier value comes back as a new version, without coming out.
+    let (status, restored) = call("POST", restore, dev, serde_json::json!({ "version": 1 })).await;
+    assert_eq!(
+        (status, &restored["version"]),
+        (201, &4.into()),
+        "{restored}"
+    );
+    documented::conforms(
+        &doc,
+        "POST",
+        "/v1/apps/:id/secrets/:name/restore",
+        201,
+        &restored,
+    );
+    assert_eq!(
+        vault.get(shop, "API_TOKEN").await.unwrap().expose(),
+        "tok-first-0001"
+    );
+    assert_eq!(
+        call("POST", restore, dev, serde_json::json!({ "version": 4 }))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call("POST", restore, dev, serde_json::json!({ "version": 9 }))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call("POST", restore, dev, serde_json::json!({})).await.0,
+        400
+    );
+
+    // Production runs with the third version.
+    let mut names = vault.names(shop, "production", Stage::Run).await.unwrap();
+    names
+        .given
+        .insert("API_TOKEN".into(), ("API_TOKEN".into(), 3));
+    vault
+        .remember_given(shop, "production", &names)
+        .await
+        .unwrap();
+
+    // What to revoke is said, one way.
+    for wrong in [
+        serde_json::json!({}),
+        serde_json::json!({ "version": 2, "all": true }),
+        serde_json::json!({ "older": true, "all": true }),
+        serde_json::json!({ "version": "two" }),
+    ] {
+        assert_eq!(
+            call("POST", revoke, dev, wrong.clone()).await.0,
+            400,
+            "{wrong}"
+        );
+    }
+    let (status, revoked) = call("POST", revoke, dev, serde_json::json!({ "version": 2 })).await;
+    documented::conforms(
+        &doc,
+        "POST",
+        "/v1/apps/:id/secrets/:name/revoke",
+        status,
+        &revoked,
+    );
+    assert_eq!(revoked["versions"], serde_json::json!([2]));
+    assert_eq!(revoked["held_by"], serde_json::json!([]));
+    // What was replaced, all at once: production still holds one of them.
+    let (_, revoked) = call("POST", revoke, dev, serde_json::json!({ "older": true })).await;
+    assert_eq!(revoked["versions"], serde_json::json!([3, 1]));
+    assert_eq!(revoked["held_by"], serde_json::json!(["production"]));
+    // A value revoked is gone: not restored.
+    let (status, gone) = call("POST", restore, dev, serde_json::json!({ "version": 1 })).await;
+    assert_eq!(status, 409, "{gone}");
+    assert_eq!(
+        call("POST", revoke, dev, serde_json::json!({ "version": 9 }))
+            .await
+            .0,
+        404
+    );
+
+    // Everything known of it, but its value.
+    let (status, known) = call("GET", one, dev, Value::Null).await;
+    documented::conforms(&doc, "GET", template, status, &known);
+    let versions: Vec<_> = known["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v["version"].as_i64().unwrap(),
+                v["revoked"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(versions, [(4, false), (3, true), (2, true), (1, true)]);
+    assert_eq!(
+        known["held"],
+        serde_json::json!([{
+            "environment": "production", "version": 3, "revoked": true,
+            "since": known["held"][0]["since"]
+        }])
+    );
+    let told: Vec<_> = known["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "revoke", "revoke", "revoke", "restore", "use", "set", "set", "set"
+        ]
+    );
+    assert!(known["history"][0]["by"].is_string());
+    assert_eq!(known["history"][3]["note"], "from version 1");
+
+    // The current one too: given to nothing until it is set again.
+    let (_, revoked) = call("POST", revoke, dev, serde_json::json!({ "all": true })).await;
+    assert_eq!(revoked["versions"], serde_json::json!([4]));
+    let (_, listed) = call("GET", "/v1/apps/shop/secrets", dev, Value::Null).await;
+    assert_eq!(listed[0]["revoked"], true);
+    assert!(vault.values(shop).await.unwrap().is_empty());
+
+    // Who only looks sees the names, not the history, and revokes nothing.
+    let viv = viewer.as_str();
+    assert_eq!(
+        call("GET", "/v1/apps/shop/secrets", viv, Value::Null)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(call("GET", one, viv, Value::Null).await.0, 403);
+    assert_eq!(
+        call("POST", revoke, viv, serde_json::json!({ "all": true }))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        call("POST", restore, viv, serde_json::json!({ "version": 1 }))
+            .await
+            .0,
+        403
+    );
+
+    // Deleted, its history stays.
+    assert_eq!(call("DELETE", one, dev, Value::Null).await.0, 204);
+    let (status, known) = call("GET", one, dev, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(known["versions"], serde_json::json!([]));
+    assert_eq!(known["history"][0]["action"], "delete");
+    assert_eq!(call("GET", nothing, dev, Value::Null).await.0, 404);
+
+    // All of it is in the audit log, never a value.
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    let count = |action: &str| log.iter().filter(|e| e.action == action).count();
+    assert_eq!(
+        [
+            count("secret.set"),
+            count("secret.use"),
+            count("secret.restore"),
+            count("secret.revoke"),
+            count("secret.delete")
+        ],
+        [3, 1, 1, 3, 1]
+    );
+    assert!(log.iter().all(|e| !e.details.contains("tok-")));
+}
+
+#[tokio::test]
 async fn domains_are_added_verified_and_removed() {
     use hostrix_events::Filter;
 

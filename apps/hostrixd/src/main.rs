@@ -1468,16 +1468,24 @@ async fn run(
     }
     // The secrets, sealed by a master key kept beside the data, in its own
     // file, out of the database and its backups.
+    // What the instances are given is hidden in the lines they write.
+    let masks = hostrix_core::secret::Masks::default();
     let secrets = hostrix_secrets::Vault::new(
         stores.clone(),
         hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
-    );
+    )
+    .masking(masks.clone());
+    // Instances may run already, started before this server was.
+    match secrets.mask_what_runs().await {
+        Ok(hidden) => tracing::debug!(hidden, "the secrets given are hidden in the logs"),
+        Err(error) => tracing::warn!(%error, "the secrets given are not hidden in the logs yet"),
+    }
     api_state.secrets = Some(secrets.clone());
     // The persistent volumes: folders of the server, given to the user of
     // the containers (10001).
     let storage = storage_of(&config);
     // The logs of the applications, collected from their instances.
-    let logs = hostrix_logs::LogStore::new(config.paths.logs().join("apps"));
+    let logs = hostrix_logs::LogStore::new(config.paths.logs().join("apps")).masking(masks);
     api_state.logs = Some(logs.clone());
     api_state.storage = Some(storage.clone());
     // The domains: verified by the DNS of the system, sub-domains under

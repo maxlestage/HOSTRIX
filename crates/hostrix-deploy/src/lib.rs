@@ -70,7 +70,7 @@ use hostrix_release::migrations::{Before, Migrations};
 use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::is_alive;
-use hostrix_secrets::Vault;
+use hostrix_secrets::{Given, Names, Stage, Vault};
 use serde::{Deserialize, Serialize};
 
 pub mod autoscale;
@@ -78,6 +78,7 @@ pub mod bluegreen;
 pub mod cache;
 pub mod canary;
 pub mod environments;
+pub mod leak;
 pub mod mode;
 pub mod node;
 pub mod previews;
@@ -688,25 +689,18 @@ impl Deployer {
         }
         t.done();
 
-        let secrets = self.secret_values_for(app, &place.name).await?;
-        let given: std::collections::BTreeSet<String> = secrets.keys().cloned().collect();
-        let missing = plan.missing_env(&given);
+        // What the secrets give, by name: nothing is decrypted before it is
+        // needed, the builds and the instances each get their own.
+        let run_names = self.secret_names(app, &place.name, Stage::Run).await?;
+        let build_names = self.secret_names(app, &place.name, Stage::Build).await?;
+        let missing = plan.missing_env(&run_names.variables());
         if !missing.is_empty() {
-            return Err(HostrixError::invalid(format!(
-                "the application expects {}: set {} in the secrets of the application, or in \
-                 [env] of hostrix.toml",
-                missing.join(", "),
-                if missing.len() == 1 { "it" } else { "them" }
+            return Err(HostrixError::invalid(leak::expected(
+                &missing,
+                &run_names,
+                &build_names,
             )));
         }
-        let log = BuildLog::new(
-            build.id,
-            Some(app),
-            Some(&self.workspaces.join(format!("{}.log", build.id))),
-            Arc::clone(&self.events),
-            Arc::clone(&self.clock),
-        )?
-        .redacting(secrets.values().cloned());
         let native = selection.mode == ExecutionMode::Native;
         // Made from the same tree with the same settings: the artifact is
         // reused rather than built again.
@@ -715,7 +709,9 @@ impl Deployer {
                 .iter()
                 .map(|r| format!("{r:?} on {:?}", capabilities.runtimes.get(&r.runtime)))
                 .collect();
-            let versions = self.secret_versions(app).await?;
+            // Those the build sees: a secret of the instances alone changes
+            // nothing to what is built.
+            let versions = build_names.versions();
             cache::fingerprint(
                 &checkout.tree,
                 &plan,
@@ -729,6 +725,22 @@ impl Deployer {
         } else {
             self.reusable(app, &fingerprint, native).await?
         };
+        // The build sees the secrets given to the builds (the token of a
+        // private registry…), decrypted only when something is built with
+        // commands; the log hides them. An image is built without any.
+        let build_secrets = if reused.is_none() && native {
+            self.secrets_given(app, &place.name, Stage::Build).await?
+        } else {
+            Given::default()
+        };
+        let log = BuildLog::new(
+            build.id,
+            Some(app),
+            Some(&self.workspaces.join(format!("{}.log", build.id))),
+            Arc::clone(&self.events),
+            Arc::clone(&self.clock),
+        )?
+        .redacting(build_secrets.values.values().cloned());
         // At most `builds.max_parallel` build at once; a reused artifact
         // needs no slot.
         let slot = if reused.is_none() {
@@ -750,9 +762,12 @@ impl Deployer {
         // 6. Install the runtimes.
         t.begin().await?;
         let mut env = build_env(&plan);
-        // The build sees the secrets (a private registry token…); the log
-        // hides them.
-        env.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
+        env.extend(
+            build_secrets
+                .values
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
         // What the server lacks and HOSTRIX can install; the rest is the
         // server's.
         let to_install: Vec<&hostrix_dependency::RuntimeRequest> = requests
@@ -924,6 +939,22 @@ impl Deployer {
         } else if native {
             let packaged =
                 packaged.ok_or_else(|| HostrixError::other("the build packaged nothing"))?;
+            // An artifact never holds a secret: what the build was given
+            // must not be found in what it made.
+            let (scanned, values) = (packaged.clone(), build_secrets.values.clone());
+            let written = tokio::task::spawn_blocking(move || leak::find(&scanned, &values))
+                .await
+                .map_err(|e| HostrixError::other(e.to_string()))??;
+            if let Some((variable, file)) = written {
+                let reason = format!(
+                    "the build wrote the secret {variable} into its artifact ({file}): an \
+                     artifact never holds a secret. Read it when the application starts \
+                     instead (give it to the instances), or keep it out of the files the \
+                     build makes"
+                );
+                self.stores.builds().finish(build.id, Err(&reason)).await?;
+                return Err(HostrixError::invalid(reason));
+            }
             let start_command = if plan.serve_static {
                 // Plain files: served by a minimal server until the proxy does,
                 // from the folder the build produced (kept by that name in
@@ -1019,7 +1050,7 @@ impl Deployer {
                 mode_decided_by: decided_by,
                 mode_reasons: selection.reasons.clone(),
             },
-            secrets.keys().cloned().collect(),
+            run_names.variables().into_iter().collect(),
         );
         if !runtime_bins.is_empty() {
             let rest = frozen
@@ -1158,19 +1189,6 @@ impl Deployer {
         Ok(keep)
     }
 
-    /// The names and versions of the secrets of `app`.
-    async fn secret_versions(&self, app: AppId) -> HostrixResult<Vec<(String, i64)>> {
-        match &self.secrets {
-            Some(vault) => Ok(vault
-                .list(app)
-                .await?
-                .into_iter()
-                .map(|s| (s.name, s.version))
-                .collect()),
-            None => Ok(Vec::new()),
-        }
-    }
-
     /// The newest build of `app` made from `fingerprint` whose artifact is
     /// still there and sound.
     async fn reusable(
@@ -1204,16 +1222,31 @@ impl Deployer {
         Ok(None)
     }
 
-    /// The secrets of `app` for its environment `environment`, none when
-    /// the server keeps none.
-    async fn secret_values_for(
+    /// What the secrets of `app` give at `stage` in `environment`, by
+    /// name (nothing is decrypted); nothing when the server keeps none.
+    async fn secret_names(
         &self,
         app: AppId,
         environment: &str,
-    ) -> HostrixResult<BTreeMap<String, String>> {
+        stage: Stage,
+    ) -> HostrixResult<Names> {
         match &self.secrets {
-            Some(vault) => vault.values_for(app, environment).await,
-            None => Ok(BTreeMap::new()),
+            Some(vault) => vault.names(app, environment, stage).await,
+            None => Ok(Names::default()),
+        }
+    }
+
+    /// The secrets of `app` given at `stage` in `environment`, decrypted:
+    /// asked for only when they are about to be used.
+    async fn secrets_given(
+        &self,
+        app: AppId,
+        environment: &str,
+        stage: Stage,
+    ) -> HostrixResult<Given> {
+        match &self.secrets {
+            Some(vault) => vault.give(app, environment, stage).await,
+            None => Ok(Given::default()),
         }
     }
 
@@ -1325,12 +1358,36 @@ impl Deployer {
         let app = t.app;
         // The values of now: a secret changed since the release was frozen
         // is given its new value (a rollback keeps the new credentials).
-        let secrets = if frozen.secrets.is_empty() {
-            BTreeMap::new()
+        // Decrypted here, right before the instances start, and nowhere
+        // earlier.
+        let place = self.stores.environments().get(environment).await?;
+        let given = if frozen.secrets.is_empty() {
+            Given::default()
         } else {
-            let place = self.stores.environments().get(environment).await?;
-            self.secret_values_for(app, &place.name).await?
+            self.secrets_given(app, &place.name, Stage::Run).await?
         };
+        if let Some(revoked) = frozen
+            .secrets
+            .iter()
+            .find(|name| given.names.revoked.contains(*name))
+        {
+            return Err(HostrixError::Conflict(format!(
+                "the secret {revoked} was revoked: set it again (release v{} asks for it)",
+                release.version
+            )));
+        }
+        // What the release does not ask for is not given.
+        let held = Names {
+            given: given
+                .names
+                .given
+                .iter()
+                .filter(|(variable, _)| frozen.secrets.contains(*variable))
+                .map(|(variable, from)| (variable.clone(), from.clone()))
+                .collect(),
+            revoked: Default::default(),
+        };
+        let secrets = &given.values;
         // The standard strategy: the old instances stop first (whatever
         // fails from here, the release before is started again).
         let strategy = self
@@ -1380,7 +1437,7 @@ impl Deployer {
         let mut specs = Vec::with_capacity(started.len());
         for (instance, port) in &started {
             let mut spec =
-                frozen.spec(app, release.id, release.version, *instance, *port, &secrets)?;
+                frozen.spec(app, release.id, release.version, *instance, *port, secrets)?;
             // Where the other applications are.
             if let Some(network) = &self.network {
                 for (name, value) in network.env(frozen.mode == ExecutionMode::Container) {
@@ -1509,6 +1566,13 @@ impl Deployer {
                 .await;
             abandon(started).await;
             return Err(error);
+        }
+        // What the instances of this environment hold from now on: said
+        // when one of these versions is revoked.
+        if let Some(vault) = &self.secrets
+            && let Err(error) = vault.remember_given(app, &place.name, &held).await
+        {
+            tracing::warn!(%app, %error, "what the instances hold was not recorded");
         }
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
         // Those that died before (a crash loop): their port and their

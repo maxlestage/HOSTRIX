@@ -248,7 +248,8 @@ ailleurs (le préfixe le plus long gagne, `/api` couvre `/api/…` mais pas
 ## Ce que reçoit une instance
 
 - `PORT` : le port d'écoute (sur `127.0.0.1`) ; le proxy amène le trafic.
-- Les variables de `[env]`, puis les secrets de l'application.
+- Les variables de `[env]`, puis les secrets de l'application donnés à ses
+  instances (voir [Secrets](#secrets)).
 - `HOSTRIX_SERVICE_<NOM>` : où se trouve chaque autre application
   (`127.0.0.1:<port>`, stable d'une version à l'autre), pour l'appeler sans
   passer par le proxy.
@@ -331,10 +332,57 @@ reçoit jamais de valeur ici.
 ## Secrets
 
 `PUT /v1/apps/:id/secrets/:name` avec `{"value": "…"}`, ou le tableau de bord.
-Ils sont chiffrés (XChaCha20-Poly1305, sous une clé maîtresse du serveur),
-donnés aux constructions et aux instances, masqués dans les journaux, et jamais
-réaffichés : la liste ne donne que leurs noms. Un changement s'applique au
-déploiement suivant.
+Ils sont chiffrés (XChaCha20-Poly1305, chaque valeur sous sa propre clé, sous
+une clé maîtresse du serveur) et jamais réaffichés : la liste ne donne que
+leurs noms. Un changement s'applique au déploiement suivant.
+
+```sh
+curl -X PUT …/v1/apps/shop/secrets/API_TOKEN -d '{"value": "…"}'
+curl -X PUT …/v1/apps/shop/secrets/NPM_TOKEN -d '{"value": "…", "at": ["build"]}'
+curl …/v1/apps/shop/secrets/API_TOKEN
+curl -X POST …/v1/apps/shop/secrets/API_TOKEN/revoke -d '{"older": true}'
+curl -X POST …/v1/apps/shop/secrets/API_TOKEN/restore -d '{"version": 2}'
+```
+
+- **Donnés seulement là où il faut.** Un secret va aux instances, et n'est
+  déchiffré qu'à leur démarrage, pas avant. Les commandes d'une construction
+  n'en reçoivent aucun sauf si vous le dites : `"at": ["build"]` (le jeton d'un
+  registre privé), ou `["build", "run"]` pour les deux. Un secret des seules
+  instances ne change rien à ce qui est construit : l'artefact est réutilisé.
+  `NOM@staging` remplace `NOM` dans cet environnement.
+- **Jamais dans ce qui est construit.** La construction d'une image ne reçoit
+  aucun secret. Un artefact qui contient la valeur d'un secret donné à sa
+  construction est refusé, en nommant le secret et le fichier. Une version
+  enregistre les noms de ses secrets, jamais leurs valeurs.
+- **Jamais dans les journaux.** Le journal de construction remplace les valeurs
+  par `***` ; les journaux de l'application aussi, pour ce que ses instances
+  ont reçu (valeurs de 4 caractères ou plus).
+- **Jamais dans `hostrix.toml`.** Une valeur de `[env]` qui est clairement un
+  identifiant (une clé privée, une adresse avec son mot de passe, un jeton
+  GitHub, GitLab, Slack, Stripe, npm, AWS, un JWT) est refusée : définissez-la
+  comme secret.
+- **Jamais dans un dump.** La base contient des textes chiffrés ; la clé
+  maîtresse est dans un fichier à part, hors de la base (une sauvegarde ne
+  l'emporte que scellée sous la phrase de passe des sauvegardes, s'il y en a
+  une) ; hostrixd et les instances n'écrivent aucun core dump ; ce que HOSTRIX
+  affiche
+  d'une instance nomme ses secrets sans leurs valeurs.
+- **Historique.** `GET /v1/apps/:id/secrets/:name` donne ses versions (les 5
+  dernières sont gardées), les environnements dont les instances le détiennent,
+  et ce qui lui est arrivé (défini, restauré, révoqué, supprimé, par qui) : il
+  reste quand les versions ont disparu. `POST …/restore` `{"version": 2}`
+  redéfinit une valeur antérieure, comme nouvelle version, sans qu'elle quitte
+  le serveur.
+- **Révocation.** `POST …/revoke` efface des versions pour de bon :
+  `{"version": 2}`, `{"older": true}` (tout ce qui a été remplacé), ou
+  `{"all": true}` (la version courante aussi). Une valeur révoquée n'est donnée
+  à rien et ne peut pas être restaurée ; un secret dont la version courante est
+  révoquée n'est donné à rien tant qu'il n'est pas redéfini, et un déploiement
+  ou un redémarrage qui en a besoin échoue en le disant. Les instances en
+  marche gardent ce qu'elles ont reçu : la réponse nomme les environnements à
+  redémarrer (`held_by`). Après une fuite : définissez la nouvelle valeur,
+  révoquez les anciennes, déployez ou redémarrez, et révoquez l'identifiant là
+  où il a été émis.
 
 Un conteneur les reçoit en variables et aussi en fichiers, `/run/secrets/NOM`
 (en lecture seule, dans aucune image, supprimés avec le conteneur). Un

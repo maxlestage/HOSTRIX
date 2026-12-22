@@ -181,8 +181,8 @@ async fn set_get_list_values_delete() {
     assert_eq!(values["API_KEY"], "key-two");
     assert_eq!(values["DATABASE_URL"], "postgres://a");
 
-    assert!(vault.delete(api, "API_KEY").await.unwrap());
-    assert!(!vault.delete(api, "API_KEY").await.unwrap());
+    assert!(vault.delete(api, "API_KEY", None).await.unwrap());
+    assert!(!vault.delete(api, "API_KEY", None).await.unwrap());
     assert_eq!(vault.values(api).await.unwrap().len(), 1);
     assert_eq!(vault.get(web, "API_KEY").await.unwrap().expose(), "web-key");
 }
@@ -353,4 +353,353 @@ async fn an_environment_has_its_own_values_over_the_shared_ones() {
             "{bad}"
         );
     }
+}
+
+fn vault(stores: &Stores) -> Vault {
+    Vault::new(
+        stores.clone(),
+        Keyring::with_key(MasterKey::generate().unwrap()),
+    )
+}
+
+#[tokio::test]
+async fn a_secret_is_given_only_where_it_is_needed() {
+    let (_dir, stores, api, _) = world().await;
+    let vault = vault(&stores);
+    for (name, value) in [
+        ("DATABASE_URL", "postgres://live"),
+        ("NPM_TOKEN", "npm-token-1"),
+        ("SENTRY_DSN", "dsn-shared"),
+        ("SENTRY_DSN@staging", "dsn-staging"),
+    ] {
+        vault.set(api, name, &secret(value), None).await.unwrap();
+    }
+    // To the instances, unless decided otherwise.
+    let build = vault.names(api, "production", Stage::Build).await.unwrap();
+    assert!(build.given.is_empty());
+    let run = vault.give(api, "production", Stage::Run).await.unwrap();
+    assert_eq!(run.values.len(), 3);
+
+    vault
+        .set_use(api, "NPM_TOKEN", Uses::of(&[Stage::Build]).unwrap(), None)
+        .await
+        .unwrap();
+    vault
+        .set_use(
+            api,
+            "SENTRY_DSN@staging",
+            Uses::of(&[Stage::Build, Stage::Run]).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    let build = vault.give(api, "production", Stage::Build).await.unwrap();
+    assert_eq!(
+        build.values,
+        BTreeMap::from([("NPM_TOKEN".to_owned(), "npm-token-1".to_owned())])
+    );
+    let run = vault.give(api, "production", Stage::Run).await.unwrap();
+    assert_eq!(
+        run.names.variables().into_iter().collect::<Vec<_>>(),
+        ["DATABASE_URL", "SENTRY_DSN"]
+    );
+    // Each environment has its own, given when its own says.
+    let build = vault.give(api, "staging", Stage::Build).await.unwrap();
+    assert_eq!(build.values["SENTRY_DSN"], "dsn-staging");
+    assert_eq!(
+        build.names.given["SENTRY_DSN"],
+        ("SENTRY_DSN@staging".to_owned(), 1)
+    );
+    assert_eq!(build.values.len(), 2);
+    // Names and versions are known without a value.
+    let names = vault.names(api, "staging", Stage::Build).await.unwrap();
+    assert_eq!(names, build.names);
+    assert_eq!(
+        names.versions(),
+        [
+            ("NPM_TOKEN".to_owned(), 1),
+            ("SENTRY_DSN@staging".to_owned(), 1)
+        ]
+    );
+    // What the instances are given is hidden in the lines they write;
+    // what the builds are given is hidden by the build log itself.
+    let masks = Masks::default();
+    let telling = vault.clone().masking(masks.clone());
+    telling.give(api, "production", Stage::Build).await.unwrap();
+    assert_eq!(masks.mask(api, "npm-token-1"), "npm-token-1");
+    telling.give(api, "production", Stage::Run).await.unwrap();
+    assert_eq!(
+        masks.mask(api, "using postgres://live and dsn-shared"),
+        "using *** and ***"
+    );
+    stores.environments().create(api, "staging").await.unwrap();
+    assert_eq!(masks.mask(api, "dsn-staging"), "dsn-staging");
+    // A server that starts hides what runs: the environments with a
+    // release (none here yet).
+    assert_eq!(telling.mask_what_runs().await.unwrap(), 0);
+
+    // What is given never shows when printed.
+    let printed = format!("{build:?}");
+    assert!(printed.contains("NPM_TOKEN") && !printed.contains("npm-token"));
+    assert!(!printed.contains("dsn-"), "{printed}");
+
+    let listed = vault.list(api).await.unwrap();
+    let at: Vec<_> = listed
+        .iter()
+        .map(|s| (s.name.as_str(), s.at.clone()))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            ("DATABASE_URL", vec![Stage::Run]),
+            ("NPM_TOKEN", vec![Stage::Build]),
+            ("SENTRY_DSN", vec![Stage::Run]),
+            ("SENTRY_DSN@staging", vec![Stage::Build, Stage::Run]),
+        ]
+    );
+    // Nowhere is not a choice; nor is a secret that does not exist.
+    assert_eq!(Uses::of(&[]).unwrap_err().kind(), ErrorKind::InvalidInput);
+    let nothing = vault.set_use(api, "NOTHING", Uses::default(), None).await;
+    assert_eq!(nothing.unwrap_err().kind(), ErrorKind::NotFound);
+    // Deleted, a secret forgets where it went: set again, to the instances.
+    vault.delete(api, "NPM_TOKEN", None).await.unwrap();
+    vault
+        .set(api, "NPM_TOKEN", &secret("npm-token-2"), None)
+        .await
+        .unwrap();
+    let build = vault.names(api, "production", Stage::Build).await.unwrap();
+    assert!(build.given.is_empty());
+}
+
+#[tokio::test]
+async fn a_revoked_version_is_erased_and_given_to_nothing() {
+    let (_dir, stores, api, _) = world().await;
+    let vault = vault(&stores);
+    for value in ["tok-first-1", "tok-second-2", "tok-third-3"] {
+        vault.set(api, "TOKEN", &secret(value), None).await.unwrap();
+    }
+    vault
+        .set(api, "OTHER", &secret("other-value"), None)
+        .await
+        .unwrap();
+    // Production started with the second version, staging with the third.
+    let mut names = vault.names(api, "production", Stage::Run).await.unwrap();
+    names.given.insert("TOKEN".into(), ("TOKEN".into(), 2));
+    vault
+        .remember_given(api, "production", &names)
+        .await
+        .unwrap();
+    stores.environments().create(api, "staging").await.unwrap();
+    let names = vault.names(api, "staging", Stage::Run).await.unwrap();
+    vault.remember_given(api, "staging", &names).await.unwrap();
+    // An environment gone holds nothing.
+    vault
+        .remember_given(api, "preview-1", &names)
+        .await
+        .unwrap();
+
+    // What was replaced is revoked: erased, the current value still given.
+    let revoked = vault
+        .revoke(api, "TOKEN", Revoke::Older, None)
+        .await
+        .unwrap();
+    assert_eq!(revoked.versions, [2, 1]);
+    assert_eq!(revoked.held_by, ["production"]);
+    for record in stores.secrets().versions(api, "TOKEN").await.unwrap() {
+        let erased = record.ciphertext.is_empty() && record.wrapped_key.is_empty();
+        assert_eq!(erased, record.version < 3, "version {}", record.version);
+    }
+    assert_eq!(vault.values(api).await.unwrap()["TOKEN"], "tok-third-3");
+    // Once more revokes nothing more.
+    let again = vault
+        .revoke(api, "TOKEN", Revoke::Older, None)
+        .await
+        .unwrap();
+    assert!(again.versions.is_empty());
+    assert_eq!(again.held_by, ["production"]);
+    // A value gone is not restored.
+    let gone = vault.restore(api, "TOKEN", 2, None).await.unwrap_err();
+    assert_eq!(gone.kind(), ErrorKind::Conflict);
+    assert!(gone.to_string().contains("its value is gone"), "{gone}");
+
+    // Started again with the current version, production holds nothing
+    // revoked.
+    let names = vault.names(api, "production", Stage::Run).await.unwrap();
+    vault
+        .remember_given(api, "production", &names)
+        .await
+        .unwrap();
+    let again = vault
+        .revoke(api, "TOKEN", Revoke::Older, None)
+        .await
+        .unwrap();
+    assert!(again.held_by.is_empty());
+
+    // The current one revoked: the secret is given to nothing, and says so.
+    let revoked = vault
+        .revoke(api, "TOKEN", Revoke::Version(3), None)
+        .await
+        .unwrap();
+    assert_eq!(revoked.versions, [3]);
+    assert_eq!(revoked.held_by, ["production", "staging"]);
+    let given = vault.give(api, "production", Stage::Run).await.unwrap();
+    assert_eq!(given.values.keys().collect::<Vec<_>>(), ["OTHER"]);
+    assert_eq!(given.names.revoked.iter().collect::<Vec<_>>(), ["TOKEN"]);
+    let refused = vault.get(api, "TOKEN").await.unwrap_err();
+    assert!(refused.to_string().contains("was revoked"), "{refused}");
+    let listed = vault.list(api).await.unwrap();
+    assert!(listed.iter().any(|s| s.name == "TOKEN" && s.revoked));
+    assert!(listed.iter().any(|s| s.name == "OTHER" && !s.revoked));
+
+    // The master key rotates over what is left.
+    assert_eq!(vault.rotate_master_key(None).await.unwrap(), 1);
+
+    // Set again, it is given again, under a number never used.
+    let version = vault.set(api, "TOKEN", &secret("tok-fourth-4"), None).await;
+    assert_eq!(version.unwrap(), 4);
+    assert_eq!(vault.values(api).await.unwrap()["TOKEN"], "tok-fourth-4");
+
+    // What does not exist is not revoked.
+    for (name, which) in [("TOKEN", Revoke::Version(9)), ("NOTHING", Revoke::All)] {
+        let missing = vault.revoke(api, name, which, None).await.unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound, "{name}");
+    }
+    let all = vault.revoke(api, "OTHER", Revoke::All, None).await.unwrap();
+    assert_eq!(all.versions, [1]);
+}
+
+#[tokio::test]
+async fn the_history_of_a_secret_outlives_its_versions() {
+    let (_dir, stores, api, web) = world().await;
+    let vault = vault(&stores);
+    let ana = stores
+        .users()
+        .create(
+            "ana@example.com",
+            "Ana",
+            hostrix_database::models::Role::Developer,
+            "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_owned(),
+        )
+        .await
+        .unwrap()
+        .id;
+    vault
+        .set(api, "TOKEN", &secret("tok-first-1"), Some(ana))
+        .await
+        .unwrap();
+    vault
+        .set(api, "TOKEN", &secret("tok-second-2"), None)
+        .await
+        .unwrap();
+    // The first value again, as a third version: it never left the vault.
+    assert_eq!(vault.restore(api, "TOKEN", 1, Some(ana)).await.unwrap(), 3);
+    assert_eq!(
+        vault.get(api, "TOKEN").await.unwrap().expose(),
+        "tok-first-1"
+    );
+    let current = vault.restore(api, "TOKEN", 3, None).await.unwrap_err();
+    assert_eq!(current.kind(), ErrorKind::Conflict);
+    let unknown = vault.restore(api, "TOKEN", 8, None).await.unwrap_err();
+    assert_eq!(unknown.kind(), ErrorKind::NotFound);
+    vault
+        .set_use(
+            api,
+            "TOKEN",
+            Uses::of(&[Stage::Build, Stage::Run]).unwrap(),
+            Some(ana),
+        )
+        .await
+        .unwrap();
+    // The same choice again is not an event.
+    vault
+        .set_use(
+            api,
+            "TOKEN",
+            Uses::of(&[Stage::Build, Stage::Run]).unwrap(),
+            Some(ana),
+        )
+        .await
+        .unwrap();
+    vault
+        .revoke(api, "TOKEN", Revoke::Version(2), Some(ana))
+        .await
+        .unwrap();
+    let names = vault.names(api, "production", Stage::Run).await.unwrap();
+    vault
+        .remember_given(api, "production", &names)
+        .await
+        .unwrap();
+
+    let known = vault.history(api, "TOKEN").await.unwrap();
+    assert_eq!(known.at, [Stage::Build, Stage::Run]);
+    let versions: Vec<_> = known
+        .versions
+        .iter()
+        .map(|v| (v.version, v.revoked))
+        .collect();
+    assert_eq!(versions, [(3, false), (2, true), (1, false)]);
+    assert_eq!(known.versions[2].set_by, Some(ana));
+    assert_eq!(known.held.len(), 1);
+    assert_eq!(
+        (
+            known.held[0].environment.as_str(),
+            known.held[0].version,
+            known.held[0].revoked
+        ),
+        ("production", 3, false)
+    );
+    let told: Vec<_> = known
+        .history
+        .iter()
+        .map(|e| {
+            (
+                e.action.as_str(),
+                e.version,
+                e.note.as_str(),
+                e.by.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("revoke", Some(2), "", true),
+            ("use", None, "build, run", true),
+            ("restore", Some(3), "from version 1", true),
+            ("set", Some(2), "", false),
+            ("set", Some(1), "", true),
+        ]
+    );
+    let shown = serde_json::to_string(&known).unwrap();
+    assert!(!shown.contains("tok-"), "{shown}");
+
+    // Deleted, its history stays, and its numbers are not used again.
+    assert!(vault.delete(api, "TOKEN", Some(ana)).await.unwrap());
+    let known = vault.history(api, "TOKEN").await.unwrap();
+    assert!(known.versions.is_empty() && known.held.is_empty());
+    assert_eq!(known.history[0].action, "delete");
+    assert_eq!(known.history.len(), 6);
+    assert_eq!(
+        vault
+            .set(api, "TOKEN", &secret("tok-new"), None)
+            .await
+            .unwrap(),
+        4
+    );
+    // Each application has its own.
+    let other = vault.history(web, "TOKEN").await.unwrap_err();
+    assert_eq!(other.kind(), ErrorKind::NotFound);
+    // With its application, everything goes.
+    stores.apps().delete(api).await.unwrap();
+    assert!(stores.secrets().all().await.unwrap().is_empty());
+    assert!(
+        stores
+            .secrets()
+            .history(api, "TOKEN")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(stores.secrets().given(api).await.unwrap().is_empty());
+    assert!(stores.secrets().uses(api).await.unwrap().is_empty());
 }

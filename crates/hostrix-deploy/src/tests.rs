@@ -1223,7 +1223,8 @@ async fn a_rollback_brings_the_earlier_release_back_in_one_action() {
 }
 
 #[tokio::test]
-async fn secrets_reach_the_build_and_the_instances_never_the_logs() {
+async fn secrets_go_where_they_are_needed_never_in_logs_nor_artifacts() {
+    use hostrix_secrets::{Revoke, Stage, Uses};
     let mut world = world().await;
     let dir = tempfile::tempdir().unwrap();
     let vault = hostrix_secrets::Vault::new(
@@ -1232,94 +1233,177 @@ async fn secrets_reach_the_build_and_the_instances_never_the_logs() {
     );
     let mut deployer = world.deployer.clone();
     deployer.secrets = Some(vault.clone());
+    let set = |name: &'static str, value: &'static str| {
+        let vault = vault.clone();
+        let app = world.app;
+        async move {
+            vault
+                .set(app, name, &Secret::new(value.into()), None)
+                .await
+                .unwrap()
+        }
+    };
+    // One for the instances (as any secret is unless said), one for the
+    // builds alone.
+    set("API_TOKEN", "tok-first-0001").await;
+    set("NPM_TOKEN", "npm-build-0001").await;
     vault
-        .set(
+        .set_use(
             world.app,
-            "API_TOKEN",
-            &Secret::new("tok-first-0001".into()),
+            "NPM_TOKEN",
+            Uses::of(&[Stage::Build]).unwrap(),
             None,
         )
         .await
         .unwrap();
 
-    // The build prints it and writes it; the instance writes what it got.
-    world.origin.commit(
-        "hostrix.toml",
-        &MANIFEST
+    // The build prints what it got; the instance writes what it got.
+    let building = |written: &str| {
+        MANIFEST
             .replace(
                 "command = \"echo \\\"built from $(cat VERSION)\\\" > built.txt\"",
-                "command = \"echo \\\"built from $(cat VERSION) with $API_TOKEN\\\" | tee built.txt\"",
+                &format!(
+                    "command = \"echo \\\"built with $NPM_TOKEN and [$API_TOKEN]\\\" && echo \
+                     \\\"built from $(cat VERSION){written}\\\" > built.txt\""
+                ),
             )
             .replace(
                 "command = \"exec python3",
                 // A copy: the artifact itself must not change.
-                "command = \"d=$(mktemp -d) && cp built.txt \\\"$d\\\" && printf %s \\\"$API_TOKEN\\\" > \\\"$d/runtime.txt\\\" && cd \\\"$d\\\" && exec python3",
-            ),
-    );
+                "command = \"d=$(mktemp -d) && cp built.txt \\\"$d\\\" && printf %s \
+                 \\\"$API_TOKEN [$NPM_TOKEN]\\\" > \\\"$d/runtime.txt\\\" && cd \\\"$d\\\" && exec \
+                 python3",
+            )
+    };
+    world.origin.commit("hostrix.toml", &building(""));
     let commit = world.origin.commits.last().unwrap().clone();
     let v1 = deployer
         .deploy(world.app, &commit, Trigger::Manual)
         .await
         .unwrap();
+    let runtime = |port: u16| async move {
+        let answer = get(port, "/runtime.txt").await;
+        answer
+            .rsplit("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
     let port = live(&world)[0].port;
-    assert!(
-        get(port, "/built.txt")
-            .await
-            .contains("with tok-first-0001")
-    );
-    assert!(get(port, "/runtime.txt").await.contains("tok-first-0001"));
+    // The instance has its secret, and not the one of the builds.
+    assert_eq!(runtime(port).await, "tok-first-0001 []");
 
-    // The release names the secret, without its value.
+    // The release names the secret of the instances, without its value.
     let release = world.stores.releases().get(v1.release).await.unwrap();
     let frozen = serde_json::to_string(&release.config).unwrap();
     assert!(frozen.contains("API_TOKEN") && !frozen.contains("tok-first"));
+    assert!(
+        frozen.contains(r#"\"secrets\":[\"API_TOKEN\"]"#),
+        "{frozen}"
+    );
+    assert!(!frozen.contains("npm-build"));
 
-    // The build log hides it.
-    let mut logs = String::new();
-    for entry in std::fs::read_dir(&deployer.workspaces).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "log") {
-            logs.push_str(&std::fs::read_to_string(path).unwrap());
+    // The build had its secret, and not the one of the instances; its log
+    // hides it.
+    let logs = |deployer: &Deployer| {
+        let mut logs = String::new();
+        for entry in std::fs::read_dir(&deployer.workspaces).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "log") {
+                logs.push_str(&std::fs::read_to_string(path).unwrap());
+            }
         }
-    }
-    assert!(logs.contains("with ***"), "{logs}");
-    assert!(!logs.contains("tok-first"));
+        logs
+    };
+    let log = logs(&deployer);
+    assert!(log.contains("built with *** and []"), "{log}");
+    assert!(!log.contains("npm-build") && !log.contains("tok-first"));
+
+    // What production holds is remembered.
+    let known = vault.history(world.app, "API_TOKEN").await.unwrap();
+    assert_eq!(known.held.len(), 1);
+    assert_eq!(
+        (known.held[0].environment.as_str(), known.held[0].version),
+        ("production", 1)
+    );
+    let unheld = vault.history(world.app, "NPM_TOKEN").await.unwrap();
+    assert!(unheld.held.is_empty(), "no instance holds a build secret");
 
     // Rotated: the next release gets the new value, and so does a rollback
-    // to the first one.
-    vault
-        .set(
-            world.app,
-            "API_TOKEN",
-            &Secret::new("tok-second-0002".into()),
-            None,
-        )
+    // to the first one. The build is not made again for a secret it does
+    // not see.
+    set("API_TOKEN", "tok-second-0002").await;
+    let again = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
         .await
         .unwrap();
-    world.origin.commit("VERSION", "2");
-    let second = world.origin.commits.last().unwrap().clone();
-    deployer
-        .deploy(world.app, &second, Trigger::Manual)
-        .await
-        .unwrap();
-    assert!(
-        get(live(&world)[0].port, "/runtime.txt")
-            .await
-            .contains("tok-second-0002")
+    let build_of = |release| {
+        let releases = world.stores.releases();
+        async move { releases.get(release).await.unwrap().build }
+    };
+    assert_eq!(
+        build_of(again.release).await,
+        build_of(v1.release).await,
+        "the artifact is reused"
     );
+    assert_eq!(runtime(live(&world)[0].port).await, "tok-second-0002 []");
     let back = deployer.rollback(world.app, Some(1)).await.unwrap();
     assert_eq!(back.release, v1.release);
+    assert_eq!(runtime(live(&world)[0].port).await, "tok-second-0002 []");
+    let known = vault.history(world.app, "API_TOKEN").await.unwrap();
+    assert_eq!(known.held[0].version, 2);
+
+    // A build that writes its secret into what it makes is refused: an
+    // artifact never holds one. What runs keeps running.
+    world
+        .origin
+        .commit("hostrix.toml", &building(" for $NPM_TOKEN"));
+    let leaking = world.origin.commits.last().unwrap().clone();
+    let error = deployer
+        .deploy(world.app, &leaking, Trigger::Manual)
+        .await
+        .unwrap_err();
+    let said = error.to_string();
     assert!(
-        get(live(&world)[0].port, "/runtime.txt")
-            .await
-            .contains("tok-second-0002")
+        said.contains("the build wrote the secret NPM_TOKEN into its artifact (built.txt)"),
+        "{said}"
     );
+    assert!(!said.contains("npm-build"), "{said}");
+    assert_eq!(live(&world).len(), 1, "the release before keeps serving");
+    assert!(!logs(&deployer).contains("npm-build"));
+
+    // The old value revoked: production does not hold it any more.
+    let revoked = vault
+        .revoke(world.app, "API_TOKEN", Revoke::Older, None)
+        .await
+        .unwrap();
+    assert_eq!(revoked.versions, [1]);
+    assert!(revoked.held_by.is_empty());
+    // The current one revoked: production holds it until started again,
+    // and a release that asks for it no longer starts.
+    let revoked = vault
+        .revoke(world.app, "API_TOKEN", Revoke::All, None)
+        .await
+        .unwrap();
+    assert_eq!(revoked.held_by, ["production"]);
+    let error = deployer.rollback(world.app, Some(2)).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("the secret API_TOKEN was revoked: set it again (release v2 asks for it)"),
+        "{error}"
+    );
+    assert_eq!(live(&world).len(), 1, "v1 keeps serving");
+    // Set again, it starts, with the new value.
+    set("API_TOKEN", "tok-third-0003").await;
+    deployer.rollback(world.app, Some(2)).await.unwrap();
+    assert_eq!(runtime(live(&world)[0].port).await, "tok-third-0003 []");
 
     // Forgotten: a release that asks for it no longer starts.
-    vault.delete(world.app, "API_TOKEN").await.unwrap();
-    let error = deployer.rollback(world.app, Some(2)).await.unwrap_err();
+    vault.delete(world.app, "API_TOKEN", None).await.unwrap();
+    let error = deployer.rollback(world.app, Some(1)).await.unwrap_err();
     assert!(error.to_string().contains("API_TOKEN"), "{error}");
-    assert_eq!(live(&world).len(), 1, "v1 keeps serving");
+    assert_eq!(live(&world).len(), 1, "v2 keeps serving");
 
     world
         .instances

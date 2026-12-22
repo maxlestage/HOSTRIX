@@ -101,7 +101,12 @@ branch = "bad..name"
 PORT = "1"
 HOSTRIX_TOKEN = "x"
 "1BAD" = "x"
+DATABASE_URL = "postgres://shop:s3cr3t-pass@db.internal/shop"
 "#,
+    );
+    assert!(
+        !text.contains("s3cr3t"),
+        "the value is never repeated: {text}"
     );
     for expected in [
         "app.root",
@@ -116,6 +121,7 @@ HOSTRIX_TOKEN = "x"
         "env.PORT is set by HOSTRIX",
         "env.HOSTRIX_TOKEN is set by HOSTRIX",
         "env.1BAD is not a valid variable name",
+        "env.DATABASE_URL holds an address with its password: a secret never goes in hostrix.toml",
     ] {
         assert!(text.contains(expected), "{expected} missing in:\n{text}");
     }

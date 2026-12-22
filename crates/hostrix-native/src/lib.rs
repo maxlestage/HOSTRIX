@@ -163,7 +163,8 @@ impl Runtime for NativeRuntime {
         let mut child = tokio::process::Command::new("sh");
         child
             .arg("-c")
-            .arg(&command)
+            // No core dump: the memory of an instance holds its secrets.
+            .arg(format!("ulimit -c 0 2>/dev/null; {command}"))
             .current_dir(&dir)
             .env_clear()
             .envs(Self::environment(spec, &dir))

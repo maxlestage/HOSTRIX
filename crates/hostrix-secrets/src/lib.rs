@@ -11,11 +11,22 @@
 //!   [`VERSIONS_KEPT`] are kept); a new master key wraps every data key
 //!   again ([`Vault::rotate_master_key`]) without the values ever leaving
 //!   their ciphertext;
-//! - **masking**: [`Vault::values`] gives the values to a deployment, which
-//!   hands them to the build log to replace by `***`; nothing else ever
-//!   returns a value (lists give names and versions).
+//! - **given when needed**: a secret is given to the instances, to the
+//!   builds, or both ([`Uses`]; to the instances alone unless decided
+//!   otherwise), and decrypted only then ([`Vault::give`]): what a stage
+//!   needs is known from names and versions alone ([`Vault::names`]);
+//! - **history**: what happened to a secret, by whom, stays when its
+//!   versions are forgotten ([`Vault::history`]); an older value is set
+//!   again without ever leaving the vault ([`Vault::restore`]);
+//! - **revocation**: [`Vault::revoke`] erases the value and the data key of
+//!   a version for good; a secret whose newest version is revoked is given
+//!   to nothing, and the answer names the environments whose instances
+//!   still hold it;
+//! - **masking**: the values go to a deployment, which hands them to the
+//!   build log to replace by `***`; nothing else ever returns a value
+//!   (lists give names and versions).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -24,7 +35,7 @@ use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, UserId};
-use hostrix_core::secret::Secret;
+use hostrix_core::secret::{Masks, Secret};
 use hostrix_database::stores::{SealedSecret, Stores};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -71,6 +82,10 @@ fn decrypt(key: &[u8; 32], text: &str, aad: &[u8]) -> HostrixResult<Vec<u8>> {
     cipher
         .decrypt(&nonce, Payload { msg: sealed, aad })
         .map_err(|_| refused())
+}
+
+fn revoked_error(name: &str) -> HostrixError {
+    HostrixError::Conflict(format!("the secret {name} was revoked: set it again"))
 }
 
 /// A master key.
@@ -294,6 +309,68 @@ impl Keyring {
     }
 }
 
+/// When a secret is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// To the commands that build the application.
+    Build,
+    /// To its instances.
+    Run,
+}
+
+/// When a secret is given: to the builds, to the instances, or both. Unless
+/// decided otherwise, to the instances only: a build has no use for the
+/// password of a database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uses {
+    /// Given to the builds.
+    pub build: bool,
+    /// Given to the instances.
+    pub run: bool,
+}
+
+impl Default for Uses {
+    fn default() -> Self {
+        Uses {
+            build: false,
+            run: true,
+        }
+    }
+}
+
+impl Uses {
+    /// Given at these stages: one at least.
+    pub fn of(stages: &[Stage]) -> HostrixResult<Self> {
+        if stages.is_empty() {
+            return Err(HostrixError::invalid(
+                "a secret is given to the builds, to the instances, or both: \
+                 `at` holds `build`, `run`, or both",
+            ));
+        }
+        Ok(Uses {
+            build: stages.contains(&Stage::Build),
+            run: stages.contains(&Stage::Run),
+        })
+    }
+
+    /// Whether it is given at `stage`.
+    pub fn at(self, stage: Stage) -> bool {
+        match stage {
+            Stage::Build => self.build,
+            Stage::Run => self.run,
+        }
+    }
+
+    /// The stages it is given at.
+    pub fn stages(self) -> Vec<Stage> {
+        [Stage::Build, Stage::Run]
+            .into_iter()
+            .filter(|stage| self.at(*stage))
+            .collect()
+    }
+}
+
 /// A secret, as listed: never its value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretInfo {
@@ -307,6 +384,131 @@ pub struct SecretInfo {
     pub updated_by: Option<UserId>,
     /// How many versions are kept.
     pub versions: usize,
+    /// When it is given.
+    pub at: Vec<Stage>,
+    /// Whether its newest version was revoked: it is given to nothing
+    /// until it is set again.
+    pub revoked: bool,
+}
+
+/// A version of a secret: never its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionInfo {
+    /// Its number.
+    pub version: i64,
+    /// When it was set.
+    pub set_at: hostrix_core::clock::Timestamp,
+    /// By whom.
+    pub set_by: Option<UserId>,
+    /// Whether it was revoked: its value is erased.
+    pub revoked: bool,
+}
+
+/// Something that happened to a secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    /// What: `set`, `restore`, `revoke`, `delete`, `use`.
+    pub action: String,
+    /// The version it happened to, when it is one.
+    pub version: Option<i64>,
+    /// What else there is to know.
+    pub note: String,
+    /// When.
+    pub at: hostrix_core::clock::Timestamp,
+    /// By whom.
+    pub by: Option<UserId>,
+}
+
+/// The instances of an environment hold a version of a secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// The environment.
+    pub environment: String,
+    /// The version its instances were last started with.
+    pub version: i64,
+    /// Since when.
+    pub since: hostrix_core::clock::Timestamp,
+    /// Whether that version was revoked since: they hold it until they are
+    /// started again.
+    pub revoked: bool,
+}
+
+/// Everything known of a secret but its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretHistory {
+    /// Its name.
+    pub name: String,
+    /// When it is given.
+    pub at: Vec<Stage>,
+    /// The versions kept, newest first.
+    pub versions: Vec<VersionInfo>,
+    /// The environments whose instances hold it.
+    pub held: Vec<Held>,
+    /// What happened to it, newest first.
+    pub history: Vec<HistoryEntry>,
+}
+
+/// Which versions to revoke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Revoke {
+    /// This one.
+    Version(i64),
+    /// Every version before the newest.
+    Older,
+    /// Every version, the newest too: the secret is given to nothing until
+    /// it is set again.
+    All,
+}
+
+/// What a revocation did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revoked {
+    /// The versions revoked now.
+    pub versions: Vec<i64>,
+    /// The environments whose instances still hold a revoked version:
+    /// start them again.
+    pub held_by: Vec<String>,
+}
+
+/// The secrets given at a stage, by variable: their names and versions,
+/// never a value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Names {
+    /// By variable: the name of the secret it comes from (`TOKEN`, or
+    /// `TOKEN@staging`) and its version.
+    pub given: BTreeMap<String, (String, i64)>,
+    /// The variables not given because their secret was revoked.
+    pub revoked: BTreeSet<String>,
+}
+
+impl Names {
+    /// The variables given.
+    pub fn variables(&self) -> BTreeSet<String> {
+        self.given.keys().cloned().collect()
+    }
+
+    /// The secrets given, with their versions.
+    pub fn versions(&self) -> Vec<(String, i64)> {
+        self.given.values().cloned().collect()
+    }
+}
+
+/// The secrets given at a stage, with their values.
+#[derive(Clone, Default)]
+pub struct Given {
+    /// The values, by variable.
+    pub values: BTreeMap<String, String>,
+    /// Where they come from.
+    pub names: Names,
+}
+
+/// Never a value.
+impl std::fmt::Debug for Given {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Given")
+            .field("names", &self.names)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The secrets of the applications, sealed in the database.
@@ -314,6 +516,7 @@ pub struct SecretInfo {
 pub struct Vault {
     stores: Stores,
     keyring: Arc<RwLock<Keyring>>,
+    masks: Masks,
 }
 
 fn sealed(record: &hostrix_database::models::SecretRecord) -> SealedSecret {
@@ -330,7 +533,34 @@ impl Vault {
         Vault {
             stores,
             keyring: Arc::new(RwLock::new(keyring)),
+            masks: Masks::default(),
         }
+    }
+
+    /// The same vault, telling `masks` every value it gives to instances:
+    /// what writes the lines of the applications hides them.
+    pub fn masking(mut self, masks: Masks) -> Self {
+        self.masks = masks;
+        self
+    }
+
+    /// Tells the masks what the instances that run were given: those of
+    /// every environment with a release. For a server that starts while
+    /// instances run; how many values.
+    pub async fn mask_what_runs(&self) -> HostrixResult<usize> {
+        let mut count = 0;
+        for app in self.stores.apps().list().await? {
+            for environment in self.stores.environments().of_app(app.id).await? {
+                if environment.current_release.is_some() {
+                    count += self
+                        .give(app.id, &environment.name, Stage::Run)
+                        .await?
+                        .values
+                        .len();
+                }
+            }
+        }
+        Ok(count)
     }
 
     fn keyring(&self) -> std::sync::RwLockReadGuard<'_, Keyring> {
@@ -339,15 +569,13 @@ impl Vault {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Sets `name` of `app` to `value`: a new version.
-    pub async fn set(
+    async fn seal_next(
         &self,
         app: AppId,
         name: &str,
-        value: &Secret<String>,
+        value: &str,
         by: Option<UserId>,
     ) -> HostrixResult<i64> {
-        let value = value.expose();
         if value.len() > MAX_VALUE {
             return Err(HostrixError::invalid(format!(
                 "a secret holds at most {} KiB",
@@ -369,6 +597,73 @@ impl Vault {
         Ok(record.version)
     }
 
+    /// Sets `name` of `app` to `value`: a new version.
+    pub async fn set(
+        &self,
+        app: AppId,
+        name: &str,
+        value: &Secret<String>,
+        by: Option<UserId>,
+    ) -> HostrixResult<i64> {
+        let version = self.seal_next(app, name, value.expose(), by).await?;
+        self.stores
+            .secrets()
+            .record(app, name, "set", Some(version), "", by)
+            .await?;
+        Ok(version)
+    }
+
+    /// Decides when `name` is given: to the builds, to the instances, or
+    /// both.
+    pub async fn set_use(
+        &self,
+        app: AppId,
+        name: &str,
+        uses: Uses,
+        by: Option<UserId>,
+    ) -> HostrixResult<()> {
+        if self.stores.secrets().latest(app, name).await?.is_none() {
+            return Err(HostrixError::not_found("secret", name));
+        }
+        if self.uses(app).await?.get(name).copied().unwrap_or_default() == uses {
+            return Ok(());
+        }
+        self.stores
+            .secrets()
+            .set_use(app, name, uses.build, uses.run, by)
+            .await?;
+        let note = match (uses.build, uses.run) {
+            (true, true) => "build, run",
+            (true, false) => "build",
+            _ => "run",
+        };
+        self.stores
+            .secrets()
+            .record(app, name, "use", None, note, by)
+            .await?;
+        Ok(())
+    }
+
+    /// When the secrets of `app` are given, for those it was decided for.
+    async fn uses(&self, app: AppId) -> HostrixResult<BTreeMap<String, Uses>> {
+        Ok(self
+            .stores
+            .secrets()
+            .uses(app)
+            .await?
+            .into_iter()
+            .map(|u| {
+                (
+                    u.name,
+                    Uses {
+                        build: u.build,
+                        run: u.run,
+                    },
+                )
+            })
+            .collect())
+    }
+
     /// The value of `name` of `app` (its newest version).
     pub async fn get(&self, app: AppId, name: &str) -> HostrixResult<Secret<String>> {
         let record = self
@@ -377,6 +672,9 @@ impl Vault {
             .latest(app, name)
             .await?
             .ok_or_else(|| HostrixError::not_found("secret", name))?;
+        if record.revoked() {
+            return Err(revoked_error(name));
+        }
         self.keyring()
             .open_secret(app, name, record.version, &sealed(&record))
     }
@@ -384,11 +682,14 @@ impl Vault {
     /// The secrets of `app`: names and versions, never values.
     pub async fn list(&self, app: AppId) -> HostrixResult<Vec<SecretInfo>> {
         let records = self.stores.secrets().of_app(app).await?;
+        let uses = self.uses(app).await?;
         let mut infos: Vec<SecretInfo> = Vec::new();
         for record in records {
             match infos.last_mut() {
                 Some(info) if info.name == record.name => info.versions += 1,
                 _ => infos.push(SecretInfo {
+                    at: uses.get(&record.name).copied().unwrap_or_default().stages(),
+                    revoked: record.revoked(),
                     name: record.name.clone(),
                     version: record.version,
                     updated_at: record.created_at,
@@ -400,42 +701,314 @@ impl Vault {
         Ok(infos)
     }
 
-    /// The newest value of every secret of `app`, for a deployment to
+    /// Everything known of `name` but its value: its versions, what holds
+    /// it, what happened to it.
+    pub async fn history(&self, app: AppId, name: &str) -> HostrixResult<SecretHistory> {
+        let secrets = self.stores.secrets();
+        let versions = secrets.versions(app, name).await?;
+        let events = secrets.history(app, name).await?;
+        if versions.is_empty() && events.is_empty() {
+            return Err(HostrixError::not_found("secret", name));
+        }
+        let at = self.uses(app).await?.get(name).copied().unwrap_or_default();
+        let held = self.held(app, name, &versions).await?;
+        Ok(SecretHistory {
+            name: name.to_owned(),
+            at: at.stages(),
+            versions: versions
+                .iter()
+                .map(|record| VersionInfo {
+                    version: record.version,
+                    set_at: record.created_at,
+                    set_by: record.created_by,
+                    revoked: record.revoked(),
+                })
+                .collect(),
+            held,
+            history: events
+                .into_iter()
+                .map(|event| HistoryEntry {
+                    action: event.action,
+                    version: event.version,
+                    note: event.note,
+                    at: event.at,
+                    by: event.by,
+                })
+                .collect(),
+        })
+    }
+
+    /// The environments whose instances hold `name`, those still there.
+    async fn held(
+        &self,
+        app: AppId,
+        name: &str,
+        versions: &[hostrix_database::models::SecretRecord],
+    ) -> HostrixResult<Vec<Held>> {
+        let environments: BTreeSet<String> = self
+            .stores
+            .environments()
+            .of_app(app)
+            .await?
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        let mut held: Vec<Held> = self
+            .stores
+            .secrets()
+            .given(app)
+            .await?
+            .into_iter()
+            .filter(|given| given.name == name && environments.contains(&given.environment))
+            .map(|given| Held {
+                // A version forgotten since is as good as revoked: nothing
+                // gives it any more.
+                revoked: versions
+                    .iter()
+                    .find(|record| record.version == given.version)
+                    .is_none_or(|record| record.revoked()),
+                environment: given.environment,
+                version: given.version,
+                since: given.at,
+            })
+            .collect();
+        held.sort_by(|a, b| a.environment.cmp(&b.environment));
+        Ok(held)
+    }
+
+    /// Sets `name` to the value its `version` had: a new version, the
+    /// value never leaving the vault.
+    pub async fn restore(
+        &self,
+        app: AppId,
+        name: &str,
+        version: i64,
+        by: Option<UserId>,
+    ) -> HostrixResult<i64> {
+        let versions = self.stores.secrets().versions(app, name).await?;
+        if versions.is_empty() {
+            return Err(HostrixError::not_found("secret", name));
+        }
+        let record = versions
+            .iter()
+            .find(|record| record.version == version)
+            .ok_or_else(|| {
+                HostrixError::not_found(
+                    "version",
+                    format!("{version} of {name} (the last {VERSIONS_KEPT} are kept)"),
+                )
+            })?;
+        if record.revoked() {
+            return Err(HostrixError::Conflict(format!(
+                "version {version} of {name} was revoked: its value is gone"
+            )));
+        }
+        if versions
+            .first()
+            .is_some_and(|newest| newest.version == version)
+        {
+            return Err(HostrixError::Conflict(format!(
+                "version {version} of {name} is the current one"
+            )));
+        }
+        let value = self
+            .keyring()
+            .open_secret(app, name, version, &sealed(record))?;
+        let restored = self.seal_next(app, name, value.expose(), by).await?;
+        self.stores
+            .secrets()
+            .record(
+                app,
+                name,
+                "restore",
+                Some(restored),
+                format!("from version {version}"),
+                by,
+            )
+            .await?;
+        Ok(restored)
+    }
+
+    /// Revokes versions of `name`: their values are erased for good, and
+    /// nothing is given them any more. A secret whose newest version is
+    /// revoked is given to nothing until it is set again. What already
+    /// runs keeps what it was given: the answer says where.
+    pub async fn revoke(
+        &self,
+        app: AppId,
+        name: &str,
+        which: Revoke,
+        by: Option<UserId>,
+    ) -> HostrixResult<Revoked> {
+        let secrets = self.stores.secrets();
+        let versions = secrets.versions(app, name).await?;
+        let Some(newest) = versions.first().map(|record| record.version) else {
+            return Err(HostrixError::not_found("secret", name));
+        };
+        if let Revoke::Version(version) = which
+            && !versions.iter().any(|record| record.version == version)
+        {
+            return Err(HostrixError::not_found(
+                "version",
+                format!("{version} of {name} (the last {VERSIONS_KEPT} are kept)"),
+            ));
+        }
+        let mut revoked = Vec::new();
+        for record in versions {
+            let version = record.version;
+            let asked = match which {
+                Revoke::Version(one) => version == one,
+                Revoke::Older => version != newest,
+                Revoke::All => true,
+            };
+            if asked && secrets.revoke(record).await? {
+                secrets
+                    .record(app, name, "revoke", Some(version), "", by)
+                    .await?;
+                revoked.push(version);
+            }
+        }
+        let versions = secrets.versions(app, name).await?;
+        let held_by = self
+            .held(app, name, &versions)
+            .await?
+            .into_iter()
+            .filter(|held| held.revoked)
+            .map(|held| held.environment)
+            .collect();
+        Ok(Revoked {
+            versions: revoked,
+            held_by,
+        })
+    }
+
+    /// The secret each variable comes from at `stage` in `environment`:
+    /// those of every environment (`NAME`), replaced by those of this one
+    /// (`NAME@environment`), but those not given at this stage. Nothing is
+    /// decrypted.
+    async fn resolve(
+        &self,
+        app: AppId,
+        environment: &str,
+        stage: Stage,
+    ) -> HostrixResult<(
+        BTreeMap<String, hostrix_database::models::SecretRecord>,
+        BTreeSet<String>,
+    )> {
+        let uses = self.uses(app).await?;
+        let mut shared = BTreeMap::new();
+        let mut own = BTreeMap::new();
+        // By name, the newest version first: the first met is the current.
+        for record in self.stores.secrets().of_app(app).await? {
+            let (variable, into) = match record.name.split_once('@') {
+                None => (record.name.clone(), &mut shared),
+                Some((variable, scope)) if scope == environment => (variable.to_owned(), &mut own),
+                Some(_) => continue,
+            };
+            into.entry(variable).or_insert(record);
+        }
+        shared.extend(own);
+        let mut revoked = BTreeSet::new();
+        shared.retain(|variable, record| {
+            if !uses
+                .get(&record.name)
+                .copied()
+                .unwrap_or_default()
+                .at(stage)
+            {
+                return false;
+            }
+            if record.revoked() {
+                revoked.insert(variable.clone());
+                return false;
+            }
+            true
+        });
+        Ok((shared, revoked))
+    }
+
+    /// The variables the secrets of `app` give at `stage` in `environment`,
+    /// with where they come from: nothing is decrypted.
+    pub async fn names(&self, app: AppId, environment: &str, stage: Stage) -> HostrixResult<Names> {
+        let (records, revoked) = self.resolve(app, environment, stage).await?;
+        Ok(Names {
+            given: records
+                .into_iter()
+                .map(|(variable, record)| (variable, (record.name, record.version)))
+                .collect(),
+            revoked,
+        })
+    }
+
+    /// The secrets of `app` given at `stage` in `environment`, decrypted:
+    /// ask for them only when they are about to be used.
+    pub async fn give(&self, app: AppId, environment: &str, stage: Stage) -> HostrixResult<Given> {
+        let (records, revoked) = self.resolve(app, environment, stage).await?;
+        let keyring = self.keyring().clone();
+        let mut given = Given {
+            names: Names {
+                revoked,
+                ..Names::default()
+            },
+            ..Given::default()
+        };
+        for (variable, record) in records {
+            let value = keyring.open_secret(app, &record.name, record.version, &sealed(&record))?;
+            given
+                .values
+                .insert(variable.clone(), value.expose().clone());
+            given
+                .names
+                .given
+                .insert(variable, (record.name, record.version));
+        }
+        // What an instance is given, it may print: hidden in its lines.
+        if stage == Stage::Run {
+            self.masks.add(app, given.values.values().cloned());
+        }
+        Ok(given)
+    }
+
+    /// The instances of `environment` were just started with `names`:
+    /// remembered, to say what holds a version when it is revoked.
+    pub async fn remember_given(
+        &self,
+        app: AppId,
+        environment: &str,
+        names: &Names,
+    ) -> HostrixResult<()> {
+        self.stores
+            .secrets()
+            .set_given(app, environment, &names.versions())
+            .await
+    }
+
+    /// The newest value of every secret of `app` given to its instances in
     /// production.
     pub async fn values(&self, app: AppId) -> HostrixResult<BTreeMap<String, String>> {
         self.values_for(app, "production").await
     }
 
-    /// The newest value of each secret of `app` for its environment
-    /// `environment`: those of every environment (`NAME`), replaced by
-    /// those of this one (`NAME@environment`), under their variable name.
+    /// The values the instances of `app` are given in `environment`.
     pub async fn values_for(
         &self,
         app: AppId,
         environment: &str,
     ) -> HostrixResult<BTreeMap<String, String>> {
-        let mut shared = BTreeMap::new();
-        let mut own = BTreeMap::new();
-        let keyring = self.keyring().clone();
-        for record in self.stores.secrets().of_app(app).await? {
-            let (variable, into) = match record.name.split_once('@') {
-                None => (record.name.as_str(), &mut shared),
-                Some((variable, scope)) if scope == environment => (variable, &mut own),
-                Some(_) => continue,
-            };
-            if into.contains_key(variable) {
-                continue;
-            }
-            let value = keyring.open_secret(app, &record.name, record.version, &sealed(&record))?;
-            into.insert(variable.to_owned(), value.expose().clone());
-        }
-        shared.extend(own);
-        Ok(shared)
+        Ok(self.give(app, environment, Stage::Run).await?.values)
     }
 
-    /// Forgets `name` of `app`; whether it was there.
-    pub async fn delete(&self, app: AppId, name: &str) -> HostrixResult<bool> {
-        Ok(self.stores.secrets().delete(app, name).await? > 0)
+    /// Forgets `name` of `app`, every version; whether it was there. Its
+    /// history stays.
+    pub async fn delete(&self, app: AppId, name: &str, by: Option<UserId>) -> HostrixResult<bool> {
+        if self.stores.secrets().delete(app, name).await? == 0 {
+            return Ok(false);
+        }
+        self.stores
+            .secrets()
+            .record(app, name, "delete", None, "", by)
+            .await?;
+        Ok(true)
     }
 
     /// Makes `key` (or a new key) the master key and wraps every data key
@@ -452,7 +1025,8 @@ impl Vault {
         };
         let mut count = 0;
         for record in self.stores.secrets().all().await? {
-            if record.key_id == keyring.active().id() {
+            // A revoked version has no data key left to wrap.
+            if record.revoked() || record.key_id == keyring.active().id() {
                 continue;
             }
             let fresh = keyring.rewrap(&sealed(&record))?;

@@ -32,6 +32,19 @@ fn spec(image: &str, port: u16) -> InstanceSpec {
 }
 
 #[test]
+fn a_container_printed_never_shows_the_values_of_its_variables() {
+    let container = ContainerSpec {
+        name: "hostrix-shop".into(),
+        image: "shop:1".into(),
+        env: BTreeMap::from([("API_TOKEN".to_owned(), "tok-0001-secret".to_owned())]),
+        ..ContainerSpec::default()
+    };
+    let printed = format!("{container:?}");
+    assert!(printed.contains("API_TOKEN") && printed.contains("hostrix-shop"));
+    assert!(!printed.contains("tok-0001"), "{printed}");
+}
+
+#[test]
 fn image_references_are_split() {
     assert_eq!(split_image("nginx:1.29"), ("nginx", "1.29"));
     assert_eq!(split_image("nginx"), ("nginx", "latest"));

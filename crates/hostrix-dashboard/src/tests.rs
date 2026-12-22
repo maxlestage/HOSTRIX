@@ -587,7 +587,7 @@ fn secrets_are_set_and_their_value_is_not_kept() {
         "/v1/apps/shop/secrets/API_TOKEN",
         serde_json::json!({"name": "API_TOKEN", "version": 1}),
     );
-    fake.ok("/v1/apps/shop/secrets", serde_json::json!([{"name": "API_TOKEN", "version": 1, "versions": 1, "updated_at": "2026-12-20T18:00:00Z", "updated_by": null}]));
+    fake.ok("/v1/apps/shop/secrets", serde_json::json!([{"name": "API_TOKEN", "version": 1, "versions": 1, "updated_at": "2026-12-20T18:00:00Z", "updated_by": null, "at": ["build", "run"], "revoked": true}]));
     d.secret_form = ("API_TOKEN".into(), "tok-123".into());
     d.set_secret();
     assert!(
@@ -602,6 +602,16 @@ fn secrets_are_set_and_their_value_is_not_kept() {
         ("PUT", Some(r#"{"value":"tok-123"}"#))
     );
     assert!(matches!(&d.secrets, Load::Loaded(l) if l[0].name == "API_TOKEN"));
+    let Load::Loaded(listed) = &d.secrets else {
+        panic!("not loaded");
+    };
+    assert!(listed[0].revoked);
+    assert_eq!(model::secret_line(&listed[0]), "v1 · 1 kept · build, run");
+    // An older server says neither: nothing is added.
+    let older: model::SecretInfo =
+        serde_json::from_value(serde_json::json!({"name": "A", "version": 2, "versions": 2}))
+            .unwrap();
+    assert_eq!(model::secret_line(&older), "v2 · 2 kept");
     // Nothing to send without a value.
     d.secret_form = ("OTHER".into(), String::new());
     let before = fake.asked.lock().unwrap().len();

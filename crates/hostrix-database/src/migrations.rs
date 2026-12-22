@@ -30,8 +30,9 @@ use crate::models::{
     ApiToken, App, AppProject, AutoscalePolicy, Build, BuildFingerprint, Deployment, Device,
     Domain, Environment, EnvironmentSettings, GrantRecord, IncidentRecord, Invitation,
     NeedDecision, NodeRecord, NodeSettings, Organization, Preview, Project, ProposalRecord,
-    Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds, SecretRecord, Session,
-    SessionDevice, StrategyChoice, User, VolumeHome, WebhookDelivery,
+    Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds, SecretEvent, SecretGiven,
+    SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice, User, VolumeHome,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -176,6 +177,10 @@ pub fn changes() -> Vec<Change> {
             .create_table::<Project>()
             .create_table::<AppProject>()
             .create_table::<Invitation>(),
+        Change::expand(22, "secret_history")
+            .create_table::<SecretEvent>()
+            .create_table::<SecretUse>()
+            .create_table::<SecretGiven>(),
     ]
 }
 

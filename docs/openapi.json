@@ -2551,11 +2551,142 @@
         ],
         "type": "object"
       },
+      "SecretHistory": {
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/SecretStages"
+          },
+          "held": {
+            "description": "The environments whose instances were last started with it.",
+            "items": {
+              "properties": {
+                "environment": {
+                  "type": "string"
+                },
+                "revoked": {
+                  "description": "That version was revoked since: the instances hold it until they are started again.",
+                  "type": "boolean"
+                },
+                "since": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "environment",
+                "version",
+                "since",
+                "revoked"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "history": {
+            "description": "What happened to it, newest first (the last 200).",
+            "items": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "set",
+                    "restore",
+                    "revoke",
+                    "delete",
+                    "use"
+                  ],
+                  "type": "string"
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "action",
+                "version",
+                "note",
+                "at",
+                "by"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "versions": {
+            "description": "The versions kept, newest first.",
+            "items": {
+              "properties": {
+                "revoked": {
+                  "description": "Its value is erased.",
+                  "type": "boolean"
+                },
+                "set_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "set_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "version",
+                "set_at",
+                "set_by",
+                "revoked"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "at",
+          "versions",
+          "held",
+          "history"
+        ],
+        "type": "object"
+      },
       "SecretInfo": {
         "properties": {
+          "at": {
+            "$ref": "#/components/schemas/SecretStages"
+          },
           "name": {
             "description": "Given to the application as an environment variable of this name.",
             "type": "string"
+          },
+          "revoked": {
+            "description": "Its newest version was revoked: it is given to nothing until it is set again.",
+            "type": "boolean"
           },
           "updated_at": {
             "format": "date-time",
@@ -2581,12 +2712,44 @@
           "version",
           "updated_at",
           "updated_by",
-          "versions"
+          "versions",
+          "at",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "SecretRevoked": {
+        "properties": {
+          "held_by": {
+            "description": "The environments whose instances still hold a revoked version: start them again.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "versions": {
+            "description": "The versions revoked now.",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "versions",
+          "held_by"
         ],
         "type": "object"
       },
       "SecretSet": {
         "properties": {
+          "at": {
+            "$ref": "#/components/schemas/SecretStages"
+          },
           "name": {
             "type": "string"
           },
@@ -2596,9 +2759,23 @@
         },
         "required": [
           "name",
-          "version"
+          "version",
+          "at"
         ],
         "type": "object"
+      },
+      "SecretStages": {
+        "description": "When the secret is given: to the commands that build the application, to its instances, or both.",
+        "items": {
+          "enum": [
+            "build",
+            "run"
+          ],
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array",
+        "uniqueItems": true
       },
       "Session": {
         "properties": {
@@ -8174,7 +8351,7 @@
     },
     "/v1/apps/{id}/secrets": {
       "get": {
-        "description": "Their names and versions, never their values: a value goes in, sealed by envelope encryption, and comes out only into the deployments (build and instances, as environment variables), hidden in the build logs. Answers 503 when the server keeps no secrets.",
+        "description": "Their names and versions, never their values: a value goes in, sealed by envelope encryption, and comes out only where it is given (`at`): into the instances when they start, into the commands of a build when something is built, hidden in the logs. Answers 503 when the server keeps no secrets.",
         "operationId": "listSecrets",
         "parameters": [
           {
@@ -8281,7 +8458,7 @@
     },
     "/v1/apps/{id}/secrets/{name}": {
       "delete": {
-        "description": "Every version. A release that asks for it can no longer start: deploy again first.",
+        "description": "Every version, and when it is given; its history stays. A release that asks for it can no longer start: deploy again first.",
         "operationId": "deleteSecret",
         "parameters": [
           {
@@ -8381,8 +8558,116 @@
           "owner"
         ]
       },
+      "get": {
+        "description": "Its versions, the environments whose instances hold it, and what happened to it (set, restored, revoked, deleted, given elsewhere), by whom: never a value. The history stays when the versions are forgotten or the secret deleted.",
+        "operationId": "getSecretHistory",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the secret",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretHistory"
+                }
+              }
+            },
+            "description": "Everything known of it but its value"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no secrets"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The history of a secret",
+        "tags": [
+          "secrets"
+        ],
+        "x-hostrix-permission": "manage_secrets",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
       "put": {
-        "description": "A new version of the secret (201 for the first one, 200 after); the 5 newest are kept. The next deployment gives it to the application; a rollback gives the newest value too. The name is that of an environment variable (letters, digits, `_`, not starting with a digit); the value is at most 64 KiB. Audited without the value.",
+        "description": "With `value`: a new version of the secret (201 for the first one, 200 after); the 5 newest are kept. The next deployment gives it to the application; a rollback gives the newest value too. With `at`: when it is given, to the commands of a build (`build`), to the instances (`run`), or both; to the instances alone unless said. One of the two at least. The name is that of an environment variable (letters, digits, `_`, not starting with a digit); the value is at most 64 KiB. Audited without the value.",
         "operationId": "setSecret",
         "parameters": [
           {
@@ -8410,15 +8695,16 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "at": {
+                    "$ref": "#/components/schemas/SecretStages"
+                  },
                   "value": {
                     "description": "Never answered by any route.",
                     "type": "string",
                     "writeOnly": true
                   }
                 },
-                "required": [
-                  "value"
-                ],
+                "required": [],
                 "type": "object"
               }
             }
@@ -8517,7 +8803,302 @@
             "description": "An error"
           }
         },
-        "summary": "Sets a secret",
+        "summary": "Sets a secret, or decides when it is given",
+        "tags": [
+          "secrets"
+        ],
+        "x-hostrix-permission": "manage_secrets",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/secrets/{name}/restore": {
+      "post": {
+        "description": "The value of a version kept becomes a new version, without ever leaving the server. Refused (409) for the current version, and for a revoked one: its value is gone.",
+        "operationId": "restoreSecret",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the secret",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretSet"
+                }
+              }
+            },
+            "description": "The new version"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The current version, or a revoked one"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no secrets"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sets a secret back to an earlier version",
+        "tags": [
+          "secrets"
+        ],
+        "x-hostrix-permission": "manage_secrets",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/secrets/{name}/revoke": {
+      "post": {
+        "description": "Erases their values and their keys for good: nothing gives them any more, and they cannot be restored. Exactly one of `version`, `older` and `all`. A secret whose current version is revoked is given to nothing until it is set again: a deployment or a restart that needs it fails, saying so. What already runs keeps what it was given: `held_by` names the environments to start again. Revoke the credential where it was issued too.",
+        "operationId": "revokeSecret",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the secret",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "all": {
+                    "description": "Every version, the current one too.",
+                    "type": "boolean"
+                  },
+                  "older": {
+                    "description": "Every version before the current one.",
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "description": "This version.",
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretRevoked"
+                }
+              }
+            },
+            "description": "What was revoked, and what still holds it"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no secrets"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Revokes versions of a secret",
         "tags": [
           "secrets"
         ],
