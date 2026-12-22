@@ -585,6 +585,44 @@ struct RollingBack {
     commit: String,
 }
 
+#[derive(Debug, Serialize)]
+struct Restarting {
+    release: ReleaseId,
+    version: i64,
+}
+
+async fn restart(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let state = state(&req);
+    let production = state.stores.environments().production(app.id).await?;
+    let current = production.current_release.ok_or_else(|| {
+        HostrixError::Conflict("nothing was deployed yet: nothing to start again".into())
+    })?;
+    let release = state.stores.releases().get(current).await?;
+    state.events.publish(Event::new(
+        state.stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::RestartRequested,
+    ));
+    audit(
+        &req,
+        who.user.id,
+        "app.restart",
+        &app,
+        serde_json::json!({ "version": release.version }),
+    )
+    .await;
+    Ok((
+        202,
+        Json(Restarting {
+            release: release.id,
+            version: release.version,
+        }),
+    )
+        .into_response())
+}
+
 async fn rollback(req: Request) -> Result<Response, ApiError> {
     let who = require(&req, Permission::Deploy).await?;
     let app = find(&req).await?;
@@ -715,6 +753,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/releases"));
     app.get("/v1/apps/:id/deployments", list_deployments)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/deployments"));
+    app.post("/v1/apps/:id/restart", restart)
+        .doc(crate::openapi::operation("POST", "/v1/apps/:id/restart"));
     app.post("/v1/apps/:id/rollback", rollback)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/rollback"));
     app.post("/v1/apps/:id/mode", switch_mode)

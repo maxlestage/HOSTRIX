@@ -500,6 +500,23 @@ pub struct StrategyChoice {
     pub updated_at: DateTime<Utc>,
 }
 
+/// An application left stopped, not started again until a person looks at
+/// it.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "quarantines")]
+pub struct Quarantine {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// Why.
+    pub reason: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
 /// A repair HOSTRIX made, or asked to make.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "repairs")]

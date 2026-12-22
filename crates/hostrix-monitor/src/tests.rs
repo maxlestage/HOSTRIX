@@ -716,3 +716,34 @@ async fn a_check_says_since_when() {
         "fine again"
     );
 }
+
+#[tokio::test]
+async fn an_application_in_quarantine_waits_for_a_person() {
+    let w = world().await;
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    let mut reports = monitor.reports();
+    w.stores
+        .apps()
+        .quarantine(w.app, "it crashes in a loop")
+        .await
+        .unwrap();
+    monitor.watch().await.unwrap();
+    let report = reports.borrow_and_update().clone().unwrap();
+    let shop = found(&report, "app shop");
+    assert_eq!(shop.symptom, Some(Symptom::Quarantined));
+    assert_eq!(shop.level, Level::Critical);
+    assert!(
+        shop.message.contains("it crashes in a loop"),
+        "{}",
+        shop.message
+    );
+    assert!(w.stores.apps().end_quarantine(w.app).await.unwrap());
+    assert!(!w.stores.apps().end_quarantine(w.app).await.unwrap());
+    let report = monitor.check().await.unwrap();
+    assert_eq!(found(&report, "app shop").symptom, Some(Symptom::Stopped));
+}

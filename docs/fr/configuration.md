@@ -209,8 +209,7 @@ jamais hautement disponible.
 
 Ce que HOSTRIX peut réparer seul, pour chaque type de panne de
 `GET /v1/status`. **Ce qui peut perdre des données est toujours demandé à une
-personne, quoi qu'il soit écrit ici.** *Cette version décide, demande et
-enregistre ; les réparations elles-mêmes arrivent avec la suivante.*
+personne, quoi qu'il soit écrit ici.**
 
 | Clé | Défaut | Sens |
 | --- | --- | --- |

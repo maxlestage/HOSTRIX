@@ -1,5 +1,7 @@
 //! hostrixd as a program: its configuration checks, and a start then a clean stop.
 
+#![allow(clippy::unwrap_used)]
+
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -472,4 +474,121 @@ fn a_lost_server_comes_back_from_its_backup() {
     assert!(!again.status.success());
     // A second restore into the database now there is refused.
     assert!(!run(&["--restore-backup", &name]).status.success());
+}
+
+/// Every file under `dir`, with what it holds.
+fn contents(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(contents(&path));
+        } else {
+            let held = std::fs::read(&path).unwrap();
+            found.insert(path, held);
+        }
+    }
+    found
+}
+
+/// Flips bytes all along every large file under `dir`: a disk that rots.
+fn rot(dir: &std::path::Path) {
+    for (path, mut held) in contents(dir) {
+        if held.len() < 4096 {
+            continue;
+        }
+        for at in (4096..held.len()).step_by(512) {
+            held[at] ^= 0xff;
+        }
+        std::fs::write(path, held).unwrap();
+    }
+}
+
+fn moved_aside(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("db.damaged-")
+        })
+        .count()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_damaged_database_comes_back_from_its_snapshot_once_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut child = hostrixd()
+            .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
+            .env("HOSTRIX_LOG__FORMAT", "json")
+            .env("HOSTRIX_API__LISTEN", "127.0.0.1:0")
+            .env("HOSTRIX_PROXY__HTTP_PORT", "24340")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let guard = KillOnDrop(child.id());
+        let mut said = Vec::new();
+        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            let line = line.unwrap();
+            let ready = line.contains("hostrixd is ready");
+            said.push(line);
+            if ready {
+                break;
+            }
+        }
+        // Its last snapshot is made when it stops.
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &child.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        child.wait().unwrap();
+        std::mem::forget(guard);
+        said
+    };
+    let said = start();
+    assert!(said.last().unwrap().contains("is ready"), "{said:?}");
+    let database = dir.path().join("db");
+    let marker = dir.path().join("restore-snapshot");
+
+    // Allowed by an owner: hostrixd left this file, then stopped.
+    rot(&database);
+    std::fs::write(&marker, "").unwrap();
+    let said = start();
+    assert!(
+        said.iter()
+            .any(|l| l.contains("the database is back as it was")),
+        "{said:?}"
+    );
+    assert!(said.last().unwrap().contains("is ready"), "{said:?}");
+    assert!(!marker.exists(), "once");
+    assert_eq!(moved_aside(dir.path()), 1, "the damaged one is kept");
+    let sound = hostrixd()
+        .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
+        .arg("--check-integrity")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&sound.stdout).contains("database: sound"),
+        "{sound:?}"
+    );
+
+    // The snapshot is no better: what was there stays, as it was.
+    rot(&dir.path().join("backups"));
+    let before = contents(&database);
+    let refused = hostrixd()
+        .env("HOSTRIX_PATHS__DATA_DIR", dir.path())
+        .arg("--restore-snapshot")
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(contents(&database), before, "untouched");
+    assert_eq!(moved_aside(dir.path()), 1);
 }

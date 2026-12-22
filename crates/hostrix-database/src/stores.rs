@@ -387,6 +387,42 @@ impl AppStore<'_> {
         }
     }
 
+    /// The quarantine of `app`, if it is in one.
+    pub async fn quarantined(&self, app: AppId) -> HostrixResult<Option<Quarantine>> {
+        Quarantine::query()
+            .filter(Quarantine::APP.eq(app))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Puts `app` in quarantine, for `reason`; already in one, it stays as
+    /// it is.
+    pub async fn quarantine(&self, app: AppId, reason: &str) -> HostrixResult<Quarantine> {
+        self.get(app).await?;
+        if let Some(already) = self.quarantined(app).await? {
+            return Ok(already);
+        }
+        let mut quarantine = Quarantine {
+            id: 0,
+            app,
+            reason: reason.to_owned(),
+            since: self.0.now(),
+        };
+        quarantine.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(quarantine)
+    }
+
+    /// Ends the quarantine of `app`; whether it was in one.
+    pub async fn end_quarantine(&self, app: AppId) -> HostrixResult<bool> {
+        let removed = Quarantine::delete_many()
+            .filter(Quarantine::APP.eq(app))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(removed > 0)
+    }
+
     /// The strategy people chose for `app`; `None`: as its `hostrix.toml`
     /// says.
     pub async fn strategy(
@@ -471,6 +507,10 @@ impl AppStore<'_> {
                     }
                     StrategyChoice::delete_many()
                         .filter(StrategyChoice::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    Quarantine::delete_many()
+                        .filter(Quarantine::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()

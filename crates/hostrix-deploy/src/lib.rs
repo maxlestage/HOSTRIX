@@ -81,6 +81,7 @@ pub mod environments;
 pub mod mode;
 pub mod node;
 pub mod previews;
+pub mod repairs;
 pub mod room;
 
 pub use mode::{Decider, Selection};
@@ -437,6 +438,26 @@ impl Deployer {
         outcome
     }
 
+    /// `release` is live: when it is in production, `app` is no longer in
+    /// quarantine.
+    async fn out_of_quarantine(&self, app: AppId, release: ReleaseId) {
+        let ended = async {
+            let live = self.stores.releases().get(release).await?;
+            let production = self.stores.environments().production(app).await?;
+            if live.environment == production.id {
+                self.stores.apps().end_quarantine(app).await
+            } else {
+                Ok(false)
+            }
+        }
+        .await;
+        match ended {
+            Ok(true) => tracing::info!(%app, "out of quarantine"),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%app, %error, "its quarantine was not ended"),
+        }
+    }
+
     /// A deployment failed: when it left `environment` with nothing running
     /// (the standard strategy stops the old instances first), its current
     /// release, the one before, is started again.
@@ -489,6 +510,7 @@ impl Deployer {
                     .finish(deployment, RunStatus::Succeeded, Some(release), None)
                     .await?;
                 tracker.done();
+                self.out_of_quarantine(app, release).await;
                 self.publish(
                     app,
                     EventKind::DeploymentSucceeded {
@@ -1056,7 +1078,9 @@ impl Deployer {
 
         // 18. Clean up.
         t.begin().await?;
-        let mut in_use = vec![artifact_build];
+        // What runs in every environment stays, not only in this one.
+        let mut in_use = self.builds_running(app).await?;
+        in_use.push(artifact_build);
         if let Some(previous) = previous_release {
             in_use.push(self.stores.releases().get(previous).await?.build);
         }
@@ -1158,7 +1182,12 @@ impl Deployer {
         for old in self.stores.builds().made_from(app, fingerprint).await? {
             let sound = if native {
                 match self.artifacts.get(app, old.id).await {
-                    Ok(stored) => self.artifacts.verify(&stored).await.is_ok(),
+                    // The same as when it was built, not only as its record
+                    // says now.
+                    Ok(stored) => {
+                        old.artifact_sha256.as_ref() == Some(&stored.sha256)
+                            && self.artifacts.verify(&stored).await.is_ok()
+                    }
                     Err(_) => false,
                 }
             } else {
@@ -2282,6 +2311,13 @@ impl Deployer {
         if !self.alive_in(app, environment.id, &[]).await?.is_empty() {
             return Ok(None);
         }
+        // Left stopped until a person looks at it.
+        if environment.name == "production"
+            && let Some(quarantine) = self.stores.apps().quarantined(app).await?
+        {
+            tracing::warn!(%app, reason = %quarantine.reason, "in quarantine: not started");
+            return Ok(None);
+        }
         let release = self.stores.releases().get(current).await?;
         let frozen = ReleaseConfig::parse(&release.config).map_err(|error| {
             HostrixError::Conflict(format!(
@@ -2502,6 +2538,7 @@ impl Deployer {
                 .kind("git_pushed")
                 .kind("mode_switch_requested")
                 .kind("rollback_requested")
+                .kind("restart_requested")
                 .kind("scale_requested")
                 .kind("crash_loop")
                 .kind("domain_changed")
@@ -2655,6 +2692,15 @@ impl Deployer {
                             Err(error) => {
                                 tracing::warn!(%app, %environment, %error, "the scale failed");
                             }
+                        }
+                    });
+                    continue;
+                }
+                if let (Some(app), EventKind::RestartRequested) = (event.app, &event.kind) {
+                    let deployer = self.clone();
+                    queues.push(app, async move {
+                        if let Err(error) = deployer.restart(app).await {
+                            tracing::warn!(%app, %error, "the restart failed");
                         }
                     });
                     continue;

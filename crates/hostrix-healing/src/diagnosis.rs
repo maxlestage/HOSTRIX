@@ -185,7 +185,8 @@ pub fn diagnose(
         Symptom::ArtifactDamaged => (90, vec![Action::Rebuild]),
         Symptom::DatabaseDamaged => (80, vec![Action::RestoreDatabase]),
         // Nothing HOSTRIX could do would repair these.
-        Symptom::MemoryShort
+        Symptom::Quarantined
+        | Symptom::MemoryShort
         | Symptom::Busy
         | Symptom::ProxyDown
         | Symptom::BackupNone

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use hostrix_config::{HealingPolicy, HealingSettings};
+use hostrix_config::{HealingPolicy, HostrixConfig};
 use hostrix_database::models::RepairRecord;
 use hostrix_monitor::{Fault, Level};
 use serde::{Deserialize, Serialize};
@@ -148,12 +148,17 @@ pub struct Policies {
     pub max_per_hour: u32,
     /// How long a question waits for an answer.
     pub answer_within: Duration,
+    /// Whether an application may be rolled back without a person
+    /// (`deployments.auto_rollback`).
+    pub roll_back_alone: bool,
     changed: BTreeMap<String, HealingPolicy>,
 }
 
-impl From<&HealingSettings> for Policies {
-    fn from(settings: &HealingSettings) -> Self {
+impl From<&HostrixConfig> for Policies {
+    fn from(config: &HostrixConfig) -> Self {
+        let settings = &config.healing;
         Policies {
+            roll_back_alone: config.deployments.auto_rollback,
             enabled: settings.enabled,
             max_per_hour: settings.max_per_hour,
             answer_within: Duration::from_secs(u64::from(settings.answer_hours) * 3600),
@@ -247,6 +252,9 @@ pub fn decide(
             refused = true;
             continue;
         }
+        if recent(*action).any(|r| r.state == state::IMPOSSIBLE) {
+            continue;
+        }
         let tried: Vec<_> = recent(*action)
             .filter(|r| r.state == state::DONE || r.state == state::FAILED)
             .collect();
@@ -266,6 +274,9 @@ pub fn decide(
         // First, whatever the settings say.
         if action.risk() == Risk::Destroys {
             return ask("it may lose data: a person decides, always");
+        }
+        if *action == Action::RollBack && !policies.roll_back_alone {
+            return ask("deployments.auto_rollback is off");
         }
         if policy.mode == Mode::Ask {
             return ask("the policy asks a person");

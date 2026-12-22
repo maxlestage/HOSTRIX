@@ -208,8 +208,7 @@ several cores by itself, they never make it highly available.
 
 What HOSTRIX may repair by itself, for each kind of fault of
 `GET /v1/status`. **What may lose data is always asked to a person, whatever is
-written here.** *This version decides, asks and records; the repairs themselves
-come with the next one.*
+written here.**
 
 | Key | Default | Meaning |
 | --- | --- | --- |

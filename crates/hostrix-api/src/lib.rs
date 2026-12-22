@@ -171,6 +171,11 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "POST",
+        "/v1/apps/:id/restart",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "POST",
         "/v1/apps/:id/rollback",
         Access::Needs(Permission::Deploy),
     ),

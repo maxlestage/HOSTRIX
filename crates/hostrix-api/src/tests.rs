@@ -2149,6 +2149,12 @@ async fn a_rollback_is_asked_for_in_one_action() {
         .await;
     assert_eq!(res.status(), 409, "nothing runs yet: {}", res.text());
 
+    let restart = || {
+        client
+            .post("/v1/apps/shop/restart")
+            .header("authorization", &token)
+    };
+    assert_eq!(restart().await.status(), 409, "nothing to start again");
     let environment = stores.environments().production(app_id).await.unwrap();
     for n in 1..=2 {
         let commit = n.to_string().repeat(40);
@@ -2273,6 +2279,15 @@ async fn a_rollback_is_asked_for_in_one_action() {
         .set_current_release(environment.id, running)
         .await
         .unwrap();
+
+    let res = restart().await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    assert_eq!(res.json::<Value>()["version"], 2);
+    assert_eq!(
+        bus.history(&Filter::all().app(app_id).kind("restart_requested"))
+            .len(),
+        1
+    );
 
     // A canary: nothing to decide when there is none.
     let decide = |decision: &str| {
@@ -4008,7 +4023,7 @@ async fn a_repair_is_answered_by_who_may_bear_its_cost() {
     .unwrap();
     let healer = hostrix_healing::Healer::new(
         stores.clone(),
-        hostrix_healing::Policies::from(&settings.healing),
+        hostrix_healing::Policies::from(&settings),
         Arc::new(Idle),
         state.events.clone(),
     );

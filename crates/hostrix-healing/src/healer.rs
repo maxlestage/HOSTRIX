@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::*;
+use hostrix_core::ErrorKind;
 use hostrix_database::models::RepairRecord;
 use hostrix_database::stores::Stores;
 use hostrix_monitor::{Level, Report};
@@ -86,6 +87,29 @@ impl Healer {
             }
         }
         Ok(cut)
+    }
+
+    /// Looks at each report of the monitor until `stop` turns true.
+    pub async fn follow(
+        self: Arc<Self>,
+        mut reports: tokio::sync::watch::Receiver<Option<Arc<Report>>>,
+        mut stop: tokio::sync::watch::Receiver<bool>,
+    ) {
+        loop {
+            let going = tokio::select! {
+                changed = reports.changed() => changed.is_ok(),
+                _ = stop.wait_for(|s| *s) => false,
+            };
+            if !going {
+                return;
+            }
+            let report = reports.borrow_and_update().clone();
+            if let Some(report) = report
+                && let Err(error) = self.look(&report).await
+            {
+                tracing::warn!(%error, "nothing could be repaired");
+            }
+        }
     }
 
     fn alert(&self, app: Option<AppId>, severity: Severity, message: String) {
@@ -349,7 +373,14 @@ impl Healer {
                     (Severity::Info, message)
                 }
                 Err(error) => {
-                    repair.state = state::FAILED.into();
+                    // What is refused for what it is will be again; what
+                    // did not answer may later.
+                    repair.state = match error.kind() {
+                        ErrorKind::Conflict | ErrorKind::NotFound | ErrorKind::InvalidInput => {
+                            state::IMPOSSIBLE.into()
+                        }
+                        _ => state::FAILED.into(),
+                    };
                     repair.outcome = Some(error.to_string());
                     (
                         Severity::Warning,
