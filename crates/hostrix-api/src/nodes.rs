@@ -193,8 +193,7 @@ struct Wanted {
 }
 
 async fn plan_placement(req: Request) -> Result<Json<Assignment>, ApiError> {
-    require(&req, Permission::Deploy).await?;
-    let app = crate::apps::find(&req).await?;
+    let (_, app) = crate::apps::on_app(&req, Permission::Deploy).await?;
     let input: Wanted = body(&req).await?;
     let known = match &state(&req).secrets {
         Some(vault) => vault

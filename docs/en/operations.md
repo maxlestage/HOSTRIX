@@ -127,10 +127,57 @@ Incidents are kept a year, or until their application is deleted.
 
 | Role | May |
 | --- | --- |
+| `guest` | Nothing by itself: only what a role given on one application or environment allows |
 | `viewer` | See the applications, their logs and metrics |
-| `developer` | And create, configure and deploy applications, their domains and secrets; make API tokens |
-| `admin` | And delete applications, manage users, read the audit log, change settings |
+| `billing` | See the applications and their metrics, not their logs |
+| `developer` | As a viewer, and create, configure and deploy applications, their domains and secrets; make API tokens |
+| `operator` | As a viewer, and deploy, restart, scale, manage domains, and run the server (nodes, alerts, clean-ups); neither the settings of the applications nor their secrets |
+| `security` | As a viewer, and manage secrets, see the users and lock them out, read the audit log |
+| `admin` | Everything but the owners: also delete applications, manage users and who has access to what |
 | `owner` | Everything, owners included |
+
+`GET /v1/roles` lists every role with its permissions, and every permission
+with the resource and the action it is about. `GET /v1/me` says what you hold.
+
+### Roles on one application or environment
+
+Beside the role on the whole installation, a role can be given on one
+application, or on one of its environments alone:
+
+```sh
+# developer on the shop
+curl -X PUT …/v1/apps/shop/access/ana@example.com -d '{"role": "developer"}'
+# operator on its staging only
+curl -X PUT …/v1/apps/shop/access/ana@example.com \
+  -d '{"role": "operator", "environment": "staging"}'
+curl …/v1/apps/shop/access                       # who has what there
+curl -X DELETE …/v1/apps/shop/access/ana@example.com?environment=staging
+```
+
+- The roles add up: what the role on the installation allows everywhere, and
+  what each given role allows where it is given. A `guest` with `developer`
+  on the shop works on the shop and sees nothing else.
+- A role given on one thing carries what is about the applications: seeing,
+  logs, metrics, settings, deployments, domains, secrets, deletion, access,
+  and the audit entries of that application (`GET /v1/audit?app=`). It never
+  carries the users, the server (nodes, alerts) nor the owners; `owner` and
+  `guest` are roles of the installation only. Making an application takes
+  the role on the installation.
+- On an environment, a role covers that environment: its settings, deploying
+  and scaling it, its bounds, its domains. Restarting, rolling back, the
+  canary and autoscaling act on production. The logs, the secrets and the
+  settings of the application take a role on the application.
+- Access is given and taken back by whoever manages it there: the admins of
+  the installation, of the application or of the environment. Nobody gives
+  more than they hold. Both are written in the audit log (`access.give`,
+  `access.take`); the roles given go away with the application or the
+  environment.
+- The lists show what you may see: applications, status, incidents, repairs,
+  live events. What is about the server itself is shown to who sees all of it.
+- `GET /v1/users/:id/access` says everything a user may do.
+- `POST /v1/users/:id/lock` locks a user out at once (disabled, sessions
+  ended): for `security` as for the admins; an owner only by an owner.
+  Letting them back in is `PATCH /v1/users/:id` `{"disabled": false}`.
 
 - Passwords are hashed with Argon2id; sign-in attempts are limited.
 - Two-factor authentication (TOTP), with ten recovery codes:

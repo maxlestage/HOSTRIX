@@ -5,20 +5,39 @@
 use std::sync::Arc;
 
 use hostrix_contracts::prelude::*;
+use hostrix_monitor::Level;
 use hostrix_monitor::Report;
-use hostrix_permissions::Permission;
+use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, Json, Request};
 
-use crate::auth::require;
+use crate::auth::require_somewhere;
 use crate::{ApiError, state};
 
 async fn status(req: Request) -> Result<Json<Report>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    let caller = require_somewhere(&req, Permission::ViewApps).await?;
     let monitor: Arc<hostrix_monitor::Monitor> = state(&req)
         .monitor
         .clone()
         .ok_or_else(|| HostrixError::Unavailable("this server has no monitor".into()))?;
-    Ok(Json(monitor.check().await?))
+    let mut report = monitor.check().await?;
+    // The server itself is shown to whoever sees all of it; the others get
+    // their applications, and the worst of those.
+    if !caller
+        .access
+        .allows(Permission::ViewApps, &Place::INSTALLATION)
+    {
+        report.checks.retain(|c| {
+            c.app
+                .is_some_and(|app| caller.access.sees(&Place::app(app)))
+        });
+        report.level = report
+            .checks
+            .iter()
+            .map(|c| c.level)
+            .max()
+            .unwrap_or(Level::Ok);
+    }
+    Ok(Json(report))
 }
 
 /// Adds the route of the status.

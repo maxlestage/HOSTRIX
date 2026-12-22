@@ -804,3 +804,60 @@ async fn environments_have_their_settings_and_can_go() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn roles_given_on_one_thing_go_with_it() {
+    let (_dir, _clock, s) = stores().await;
+    let hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_owned();
+    let ana = s
+        .users()
+        .create("ana@example.com", "Ana", Role::Guest, hash)
+        .await
+        .unwrap();
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap();
+    let blog = s.apps().create(NewApp::new("blog")).await.unwrap();
+    let staging = s.environments().create(shop.id, "staging").await.unwrap();
+
+    let g = s.grants();
+    g.give(ana.id, Role::Viewer, shop.id, None, None)
+        .await
+        .unwrap();
+    // Given again: replaced, not added.
+    let on_shop = g
+        .give(ana.id, Role::Developer, shop.id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (on_shop.scope.as_str(), on_shop.role),
+        (scope::APP, Role::Developer)
+    );
+    g.give(ana.id, Role::Admin, shop.id, Some(staging.id), None)
+        .await
+        .unwrap();
+    g.give(ana.id, Role::Viewer, blog.id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(g.of_user(ana.id).await.unwrap().len(), 3);
+    assert_eq!(g.of_app(shop.id).await.unwrap().len(), 2);
+    let nobody = g
+        .give(UserId::new(), Role::Viewer, shop.id, None, None)
+        .await;
+    assert_eq!(nobody.unwrap_err().kind(), ErrorKind::NotFound);
+
+    // The environment goes: so does what was given on it alone.
+    s.environments().delete(staging.id).await.unwrap();
+    assert_eq!(g.of_app(shop.id).await.unwrap().len(), 1);
+    assert!(
+        g.take(ana.id, shop.id, Some(staging.id))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // The application goes: so does the rest.
+    s.apps().delete(shop.id).await.unwrap();
+    let left = g.of_user(ana.id).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].app, Some(blog.id));
+    assert!(g.take(ana.id, blog.id, None).await.unwrap().is_some());
+    assert!(g.of_user(ana.id).await.unwrap().is_empty());
+}

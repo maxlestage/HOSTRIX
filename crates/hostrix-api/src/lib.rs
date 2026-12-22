@@ -62,6 +62,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1", "v2"];
 /// The header that says which version of the API answered.
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
+pub mod access;
 pub mod alerts;
 pub mod apps;
 pub mod auth;
@@ -94,7 +95,9 @@ pub enum Access {
     Public,
     /// A signed-in user, whatever the role.
     Signed,
-    /// A signed-in user whose role has this permission.
+    /// A signed-in user who holds this permission: through their role on
+    /// the installation, or, for what is about one application, through a
+    /// role given to them on it or on its environment.
     Needs(Permission),
 }
 
@@ -162,7 +165,33 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/users/:id/totp/reset",
         Access::Needs(Permission::ManageUsers),
     ),
+    route(
+        "GET",
+        "/v1/users/:id/access",
+        Access::Needs(Permission::ViewUsers),
+    ),
+    route(
+        "POST",
+        "/v1/users/:id/lock",
+        Access::Needs(Permission::LockUsers),
+    ),
     route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
+    route("GET", "/v1/roles", Access::Signed),
+    route(
+        "GET",
+        "/v1/apps/:id/access",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/access/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/access/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
     route("GET", "/v1/apps", Access::Needs(Permission::ViewApps)),
     route("POST", "/v1/apps", Access::Needs(Permission::ManageApps)),
     route("GET", "/v1/apps/:id", Access::Needs(Permission::ViewApps)),
@@ -211,7 +240,7 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/domains/:hostname",
         Access::Needs(Permission::ManageDomains),
     ),
-    route("GET", "/v1/metrics", Access::Needs(Permission::ViewApps)),
+    route("GET", "/v1/metrics", Access::Needs(Permission::ViewMetrics)),
     route("GET", "/v1/status", Access::Needs(Permission::ViewApps)),
     route("GET", "/v1/incidents", Access::Needs(Permission::ViewApps)),
     route(
@@ -234,17 +263,17 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "GET",
         "/v1/apps/:id/metrics",
-        Access::Needs(Permission::ViewApps),
+        Access::Needs(Permission::ViewMetrics),
     ),
     route(
         "GET",
         "/v1/apps/:id/logs",
-        Access::Needs(Permission::ViewApps),
+        Access::Needs(Permission::ViewLogs),
     ),
     route(
         "GET",
         "/v1/apps/:id/logs/follow",
-        Access::Needs(Permission::ViewApps),
+        Access::Needs(Permission::ViewLogs),
     ),
     route(
         "GET",
@@ -768,6 +797,7 @@ pub fn app(state: ApiState) -> App {
     app.get("/v1/info", info)
         .doc(crate::openapi::operation("GET", "/v1/info"));
     auth::routes(&mut app);
+    access::routes(&mut app);
     users::routes(&mut app);
     apps::routes(&mut app);
     secrets::routes(&mut app);

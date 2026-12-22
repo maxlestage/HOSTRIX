@@ -25,6 +25,16 @@ repository variable `PUBLISH_RELEASES` is `true`
   `/v1/me/devices`), the password changes through the API (`/v1/me/password`),
   and a lost second factor is reset by an admin or with
   `hostrixd --reset-two-factor`.
+- Three more roles, `operator`, `security` and `billing`, and `guest` for who
+  holds nothing by themselves. A role can be given on one application or on
+  one of its environments (`/v1/apps/:id/access`); every route of an
+  application checks the permission there, and the lists (applications,
+  status, incidents, repairs, live events) show what one may see.
+  `GET /v1/roles` lists the roles and the permissions, each one an action on
+  a resource; `POST /v1/users/:id/lock` locks a user out.
+- Changed: the logs ask `view_logs` and the metrics `view_metrics` (a
+  `viewer` has both); a user shows `disabled`; who may not see an application
+  is answered 403 whether it exists or not.
 - Changed: `POST /v1/me/totp/enable` asks the password, and
   `/v1/me/totp/disable` and `/v1/me/recovery-codes` ask a code too; turning
   two-factor authentication on ends the other sessions.

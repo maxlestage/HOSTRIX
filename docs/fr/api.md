@@ -54,6 +54,10 @@ pas envoyer cet en-tête sur un WebSocket, avec `?ticket=` obtenu par
 
 Ce que demande chaque route : **public**, **connecté**, ou une permission
 (détenue par les rôles décrits dans [Exploitation](operations.md#utilisateurs-et-sécurité)).
+Pour une route d'une application (`/v1/apps/:id/…`), la permission vient du rôle
+sur l'installation, ou d'un rôle donné sur cette application ou sur
+l'environnement concerné. Sans elle, la réponse est 403, que l'application
+existe ou non.
 
 | Route | Demande |
 | --- | --- |
@@ -80,7 +84,13 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
 | `POST /v1/users/:id/totp/reset` | manage_users |
+| `GET /v1/users/:id/access` | view_users |
+| `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
+| `GET /v1/roles` | connecté |
+| `GET /v1/apps/:id/access` | manage_access |
+| `PUT /v1/apps/:id/access/:user` | manage_access |
+| `DELETE /v1/apps/:id/access/:user` | manage_access |
 | `GET /v1/apps` | view_apps |
 | `POST /v1/apps` | manage_apps |
 | `GET /v1/apps/:id` | view_apps |
@@ -101,9 +111,9 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
-| `GET /v1/apps/:id/logs` | view_apps |
-| `GET /v1/apps/:id/logs/follow` | view_apps |
-| `GET /v1/apps/:id/metrics` | view_apps |
+| `GET /v1/apps/:id/logs` | view_logs |
+| `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/metrics` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
 | `GET /v1/apps/:id/environments` | view_apps |
@@ -132,7 +142,7 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
-| `GET /v1/metrics` | view_apps |
+| `GET /v1/metrics` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |

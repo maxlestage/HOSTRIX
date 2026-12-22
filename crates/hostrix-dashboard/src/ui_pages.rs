@@ -358,7 +358,15 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
             .desired_width(width),
     );
     ui.horizontal_wrapped(|ui| {
-        for role in ["viewer", "developer", "admin"] {
+        for role in [
+            "guest",
+            "viewer",
+            "billing",
+            "developer",
+            "operator",
+            "security",
+            "admin",
+        ] {
             ui.radio_value(&mut form.role, role.to_owned(), role);
         }
     });

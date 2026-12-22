@@ -75,7 +75,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `agent`, `deploy`, `hostrixd` |
 | `hostrix-network` | a stable service port per application, forwarded to its live instances, and where each one is for the others | `contracts`, `core` | `deploy`, `hostrixd` |
 | `hostrix-nodes` | registered, authenticated by mutual TLS, their capacity and heartbeats followed, the lost ones found | `agent-protocol`, `contracts`, `core`, `database` | `api`, `node`, `hostrixd` |
-| `hostrix-permissions` | what each role may do, checked on every route | `contracts`, `core`, `database` | `api` |
+| `hostrix-permissions` | what each role may do, on the installation or on one thing | `contracts`, `core`, `database` | `api` |
 | `hostrix-process` | signals to processes and groups, graceful stops, ports handed out automatically | `contracts`, `core` | `deploy`, `native`, `hostrixd` |
 | `hostrix-proxy` | HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits | `contracts`, `core`, `ssl` | `proxy-ha`, `hostrixd` |
 | `hostrix-proxy-ha` | hot reload of its configuration, process replaced on a shared port | `config`, `contracts`, `core`, `proxy`, `ssl` | `hostrixd` |
@@ -150,10 +150,10 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 
 **Small crates, kept**
 
-`hostrix-permissions` (about 230 lines), `hostrix-rollback` (about 300) and
-`hostrix-proxy-ha` (about 320) could live inside `hostrix-auth`,
-`hostrix-release` and `hostrix-proxy`. They stay apart: each has one clear
-responsibility and costs little; merging them would win nothing today.
+`hostrix-rollback` (about 300 lines) and `hostrix-proxy-ha` (about 320) could
+live inside `hostrix-release` and `hostrix-proxy`. They stay apart: each has
+one clear responsibility and costs little; merging them would win nothing
+today.
 
 **Empty**
 

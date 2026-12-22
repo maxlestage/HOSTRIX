@@ -21,8 +21,8 @@ use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{audit, find};
-use crate::auth::{body, require};
+use crate::apps::{audit, on_app};
+use crate::auth::body;
 use crate::{ApiError, state};
 
 /// A decision, as answered.
@@ -78,8 +78,7 @@ async fn latest(
 }
 
 async fn list_needs(req: Request) -> Result<Json<Needs>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let mut decisions = state(&req).stores.needs().decisions(app.id).await?;
     let (proposal, commit, at) = match latest(&req, app.id).await? {
         Some((proposal, commit, at)) => (proposal, Some(commit), Some(at)),
@@ -113,8 +112,7 @@ struct Decide {
 }
 
 async fn decide(req: Request) -> Result<Json<NeedView>, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::ManageApps).await?;
     let key = req.param("key").unwrap_or_default().to_string();
     let input: Decide = body(&req).await?;
     let decision = Decision::from_parts(&input.choice, input.value.as_deref())?;
@@ -150,8 +148,7 @@ async fn decide(req: Request) -> Result<Json<NeedView>, ApiError> {
 }
 
 async fn forget(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::ManageApps).await?;
     let key = req.param("key").unwrap_or_default().to_string();
     if !state(&req).stores.needs().forget(app.id, &key).await? {
         return Err(HostrixError::not_found("decision", key).into());

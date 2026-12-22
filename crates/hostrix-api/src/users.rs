@@ -5,16 +5,22 @@
 //! - `PATCH /v1/users/:id` `{name?, role?, disabled?}`: changes a user.
 //! - `POST /v1/users/:id/totp/reset`: turns off the two-factor authentication
 //!   of someone who lost both their phone and their recovery codes.
-//! - `GET /v1/audit?limit=&before=&app=&action=`: the audit log, newest first.
+//! - `GET /v1/users/:id/access`: what a user may do: their role, and the roles
+//!   given to them on one application or environment.
+//! - `POST /v1/users/:id/lock`: disables a user and ends their sessions, for
+//!   whoever watches over security too; turning them back on is changing
+//!   them (`PATCH`).
+//! - `GET /v1/audit?limit=&before=&app=&action=`: the audit log, newest
+//!   first; with `app`, for whoever reads the audit of that application.
 
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, AuditEntry, AuditQuery, NewEntry};
 use hostrix_database::models::Role;
-use hostrix_permissions::{Permission, check_user_change};
+use hostrix_permissions::{Permission, Place, check_lock, check_user_change, permissions_of};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{UserView, body, require, session_principal};
+use crate::auth::{GivenView, UserView, body, caller, given_views, require, session_principal};
 use crate::{ApiError, state};
 
 async fn list_users(req: Request) -> Result<Json<Vec<UserView>>, ApiError> {
@@ -127,6 +133,61 @@ async fn reset_totp(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+/// What a user may do.
+#[derive(Debug, Serialize)]
+struct UserAccess {
+    user: UserView,
+    /// What the role allows on the whole installation.
+    permissions: Vec<Permission>,
+    /// The roles given on one application or environment, beside it.
+    access: Vec<GivenView>,
+}
+
+async fn user_access(req: Request) -> Result<Json<UserAccess>, ApiError> {
+    require(&req, Permission::ViewUsers).await?;
+    let given = req.param("id").unwrap_or_default();
+    let id: UserId = given
+        .parse()
+        .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
+    let state = state(&req);
+    let user = state.stores.users().get(id).await?;
+    let records = state.stores.grants().of_user(id).await?;
+    Ok(Json(UserAccess {
+        permissions: permissions_of(user.role),
+        access: given_views(state, &records).await?,
+        user: UserView::from(&user),
+    }))
+}
+
+async fn lock_user(req: Request) -> Result<Json<UserView>, ApiError> {
+    let who = require(&req, Permission::LockUsers).await?;
+    let given = req.param("id").unwrap_or_default();
+    let id: UserId = given
+        .parse()
+        .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
+    let stores = &state(&req).stores;
+    let mut user = stores.users().get(id).await?;
+    check_lock(who.user.role, user.role)?;
+    if id == who.user.id {
+        return Err(ApiError(HostrixError::invalid(
+            "you cannot lock yourself out",
+        )));
+    }
+    let was = user.disabled;
+    user.disabled = true;
+    let user = stores.users().update(user).await?;
+    let ended = stores.sessions().revoke_all(user.id, None).await?;
+    audit(
+        &req,
+        who.user.id,
+        "user.lock",
+        &user.email,
+        serde_json::json!({ "was_disabled": was, "sessions_ended": ended }),
+    )
+    .await;
+    Ok(Json(UserView::from(&user)))
+}
+
 async fn audit(
     req: &Request,
     actor: UserId,
@@ -186,13 +247,17 @@ struct AuditParams {
 }
 
 async fn list_audit(req: Request) -> Result<Json<Vec<AuditView>>, ApiError> {
-    require(&req, Permission::ViewAudit).await?;
+    let caller = caller(&req).await?;
     let params: AuditParams = req.query_as().map_err(|e| {
         ApiError(HostrixError::invalid(format!(
             "the query is not understood: {}",
             e.message()
         )))
     })?;
+    // The whole log is of the installation; the entries of one application
+    // are also for whoever reads the audit there.
+    let place = params.app.map_or(Place::INSTALLATION, Place::app);
+    caller.access.check(Permission::ViewAudit, &place)?;
     let query = AuditQuery {
         user: params.user,
         app: params.app,
@@ -217,6 +282,10 @@ pub fn routes(app: &mut App) {
             "POST",
             "/v1/users/:id/totp/reset",
         ));
+    app.get("/v1/users/:id/access", user_access)
+        .doc(crate::openapi::operation("GET", "/v1/users/:id/access"));
+    app.post("/v1/users/:id/lock", lock_user)
+        .doc(crate::openapi::operation("POST", "/v1/users/:id/lock"));
     app.get("/v1/audit", list_audit)
         .doc(crate::openapi::operation("GET", "/v1/audit"));
 }

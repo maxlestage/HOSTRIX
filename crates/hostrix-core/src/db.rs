@@ -47,6 +47,8 @@ uuid_columns!(
     SecretId,
     SessionId,
     DeviceId,
+    OrganizationId,
+    ProjectId,
     ApiTokenId,
 );
 

@@ -16,8 +16,8 @@ use hostrix_secrets::{SecretInfo, Vault};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{audit, find};
-use crate::auth::{body, require};
+use crate::apps::{audit, on_app};
+use crate::auth::body;
 use crate::{ApiError, state};
 
 fn vault(req: &Request) -> Result<Vault, ApiError> {
@@ -27,8 +27,7 @@ fn vault(req: &Request) -> Result<Vault, ApiError> {
 }
 
 async fn list_secrets(req: Request) -> Result<Json<Vec<SecretInfo>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     Ok(Json(vault(&req)?.list(app.id).await?))
 }
 
@@ -46,8 +45,7 @@ struct SecretSet {
 }
 
 async fn set_secret(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageSecrets).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
     let name = req.param("name").unwrap_or_default().to_string();
     let input: SetSecret = body(&req).await?;
     let version = vault(&req)?
@@ -66,8 +64,7 @@ async fn set_secret(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn delete_secret(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageSecrets).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::ManageSecrets).await?;
     let name = req.param("name").unwrap_or_default().to_string();
     if !vault(&req)?.delete(app.id, &name).await? {
         return Err(HostrixError::not_found("secret", name).into());

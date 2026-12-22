@@ -29,13 +29,13 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use hostrix_auth::{Credential, OpenSession, Principal, Proof, SignIn};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{ApiToken, Device, Role, User};
+use hostrix_database::models::{ApiToken, Device, GrantRecord, Role, User, scope};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use hostrix_permissions::{Permission, check};
+use hostrix_permissions::{Access, Permission, check, permissions_of};
 
-use crate::{ApiError, state};
+use crate::{ApiError, ApiState, state};
 
 /// A user as the API shows it (never the password hash).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,6 +50,8 @@ pub struct UserView {
     pub role: Role,
     /// Whether two-factor authentication is on.
     pub two_factor: bool,
+    /// Whether the user is locked out: they sign in no more.
+    pub disabled: bool,
     /// Since when.
     pub created_at: DateTime<Utc>,
 }
@@ -62,6 +64,7 @@ impl From<&User> for UserView {
             name: u.name.clone(),
             role: u.role,
             two_factor: u.totp_secret.is_some(),
+            disabled: u.disabled,
             created_at: u.created_at,
         }
     }
@@ -125,6 +128,75 @@ pub async fn require(req: &Request, permission: Permission) -> Result<Principal,
     let who = principal(req).await?;
     check(who.user.role, permission)?;
     Ok(who)
+}
+
+/// Who signs a request, and everything they may do.
+#[derive(Debug, Clone)]
+pub(crate) struct Caller {
+    /// Who.
+    pub who: Principal,
+    /// What their role, and the roles given to them on one thing, allow.
+    pub access: Access,
+}
+
+/// Everything `user` may do, as it is now.
+pub(crate) async fn access_of(state: &ApiState, user: &User) -> HostrixResult<Access> {
+    let given = state.stores.grants().of_user(user.id).await?;
+    Ok(Access::of(user.role, &given))
+}
+
+/// Who signs the request, with everything they may do.
+pub(crate) async fn caller(req: &Request) -> Result<Caller, ApiError> {
+    let who = principal(req).await?;
+    let access = access_of(state(req), &who.user).await?;
+    Ok(Caller { who, access })
+}
+
+/// Who signs the request, if they hold `permission` on anything at all:
+/// the installation, or one thing they were given a role on.
+pub(crate) async fn require_somewhere(
+    req: &Request,
+    permission: Permission,
+) -> Result<Caller, ApiError> {
+    let caller = caller(req).await?;
+    caller.access.check_somewhere(permission)?;
+    Ok(caller)
+}
+
+/// A role given on one thing, as the API shows it.
+#[derive(Debug, Serialize)]
+pub(crate) struct GivenView {
+    role: Role,
+    app: AppId,
+    app_name: String,
+    /// The environment it is given on alone; `None`: the whole application.
+    environment: Option<String>,
+}
+
+/// What `records` give, with the names of the things.
+pub(crate) async fn given_views(
+    state: &ApiState,
+    records: &[GrantRecord],
+) -> HostrixResult<Vec<GivenView>> {
+    let mut views = Vec::new();
+    for record in records {
+        let Some(app) = record.app else { continue };
+        let environment = match record.scope.as_str() {
+            scope::APP => None,
+            scope::ENVIRONMENT => match record.target.parse() {
+                Ok(id) => Some(state.stores.environments().get(id).await?.name),
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
+        views.push(GivenView {
+            role: record.role,
+            app,
+            app_name: state.stores.apps().get(app).await?.name,
+            environment,
+        });
+    }
+    Ok(views)
 }
 
 pub(crate) async fn body<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, ApiError> {
@@ -223,11 +295,19 @@ async fn sign_out(req: Request) -> Result<Response, ApiError> {
 struct Me {
     user: UserView,
     via: &'static str,
+    /// What the role allows on the whole installation.
+    permissions: Vec<Permission>,
+    /// The roles given on one application or environment, beside it.
+    access: Vec<GivenView>,
 }
 
 async fn me(req: Request) -> Result<Json<Me>, ApiError> {
     let who = principal(&req).await?;
+    let state = state(&req);
+    let given = state.stores.grants().of_user(who.user.id).await?;
     Ok(Json(Me {
+        permissions: permissions_of(who.user.role),
+        access: given_views(state, &given).await?,
         user: UserView::from(&who.user),
         via: match who.via {
             Credential::Session(_) => "session",
@@ -237,7 +317,9 @@ async fn me(req: Request) -> Result<Json<Me>, ApiError> {
 }
 
 async fn list_tokens(req: Request) -> Result<Json<Vec<TokenView>>, ApiError> {
-    let who = require(&req, Permission::ManageOwnTokens).await?;
+    let who = require_somewhere(&req, Permission::ManageOwnTokens)
+        .await?
+        .who;
     let tokens = state(&req).auth.tokens(who.user.id).await?;
     Ok(Json(tokens.iter().map(TokenView::from).collect()))
 }
@@ -257,7 +339,9 @@ struct CreatedToken {
 }
 
 async fn create_token(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageOwnTokens).await?;
+    let who = require_somewhere(&req, Permission::ManageOwnTokens)
+        .await?
+        .who;
     let input: NewTokenBody = body(&req).await?;
     let valid_for = match input.valid_for_days {
         Some(0) => {
@@ -283,7 +367,9 @@ async fn create_token(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn revoke_token(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageOwnTokens).await?;
+    let who = require_somewhere(&req, Permission::ManageOwnTokens)
+        .await?
+        .who;
     let id: ApiTokenId = req.param("id").unwrap_or_default().parse().map_err(|_| {
         ApiError(HostrixError::not_found(
             "API token",

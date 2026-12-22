@@ -3829,10 +3829,12 @@ dependencies = [
 name = "hostrix-permissions"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
