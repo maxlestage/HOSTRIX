@@ -20,6 +20,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 mod certify;
+#[cfg(all(test, unix))]
+mod journey;
 mod repair;
 
 use clap::Parser;

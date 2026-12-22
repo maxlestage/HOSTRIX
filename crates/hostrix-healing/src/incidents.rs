@@ -24,7 +24,7 @@ use hostrix_monitor::{Check, Fault, Level, Report, Symptom};
 use hostrix_runtime::Instances;
 use serde::{Deserialize, Serialize};
 
-use crate::diagnosis::diagnose;
+use crate::diagnosis::{Action, diagnose};
 use crate::state;
 
 /// Back within this time, it is the same incident.
@@ -107,13 +107,64 @@ impl Recorder {
                 None => self.begin(check, now).await?,
             }
         }
-        for incident in open {
-            if !wrong.contains(incident.subject.as_str()) {
-                let still_there = report.checks.iter().find(|c| c.subject == incident.subject);
-                self.end(incident, still_there, now).await?;
+        for mut incident in open {
+            if wrong.contains(incident.subject.as_str()) {
+                continue;
+            }
+            let fine = report.checks.iter().find(|c| c.subject == incident.subject);
+            let ended = self.fine_since(&mut incident, fine, now).await?;
+            // What repairs it may not be over yet: how it ended is known
+            // once it is.
+            if !self.under_way(&incident).await? {
+                self.end(incident, ended).await?;
             }
         }
         Ok(())
+    }
+
+    /// Notes that `incident` is fine, the first time; since when it is.
+    async fn fine_since(
+        &self,
+        incident: &mut IncidentRecord,
+        fine: Option<&Check>,
+        now: DateTime<Utc>,
+    ) -> HostrixResult<DateTime<Utc>> {
+        let mut timeline: Vec<Change> =
+            serde_json::from_str(&incident.timeline).unwrap_or_default();
+        if let Some(last) = timeline.last().filter(|last| last.level == Level::Ok) {
+            return Ok(last.at);
+        }
+        timeline.push(Change {
+            at: now,
+            level: Level::Ok,
+            message: fine.map_or_else(|| "no longer wrong".to_owned(), |c| c.message.clone()),
+        });
+        incident.timeline = json(&timeline)?;
+        self.stores.incidents().save(incident).await?;
+        Ok(now)
+    }
+
+    /// Whether a repair of `incident`, or a deployment of its application,
+    /// is still being made.
+    async fn under_way(&self, incident: &IncidentRecord) -> HostrixResult<bool> {
+        let repairing = self
+            .stores
+            .repairs()
+            .open()
+            .await?
+            .iter()
+            .any(|r| r.subject == incident.subject && r.state == state::RUNNING);
+        let deploying = match incident.app {
+            Some(app) => self
+                .stores
+                .deployments()
+                .unfinished()
+                .await?
+                .iter()
+                .any(|d| d.app == app),
+            None => false,
+        };
+        Ok(repairing || deploying)
     }
 
     async fn begin(&self, check: &Check, now: DateTime<Utc>) -> HostrixResult<()> {
@@ -197,24 +248,9 @@ impl Recorder {
         Ok(())
     }
 
-    async fn end(
-        &self,
-        mut incident: IncidentRecord,
-        fine: Option<&Check>,
-        now: DateTime<Utc>,
-    ) -> HostrixResult<()> {
-        // Quiet reports (the requests of an application nobody calls any
-        // more) say nothing of it: it ended all the same.
+    async fn end(&self, mut incident: IncidentRecord, at: DateTime<Utc>) -> HostrixResult<()> {
         let (how, outcome) = self.ended_by(&incident).await?;
-        let mut timeline: Vec<Change> =
-            serde_json::from_str(&incident.timeline).unwrap_or_default();
-        timeline.push(Change {
-            at: now,
-            level: Level::Ok,
-            message: fine.map_or_else(|| "no longer wrong".to_owned(), |c| c.message.clone()),
-        });
-        incident.timeline = json(&timeline)?;
-        incident.ended_at = Some(now);
+        incident.ended_at = Some(at);
         incident.how = Some(how.to_owned());
         incident.outcome = Some(outcome);
         self.stores.incidents().save(&incident).await?;
@@ -229,12 +265,48 @@ impl Recorder {
         {
             return Ok((how::GONE, "the application was deleted".into()));
         }
-        let repairs = self
+        // Left stopped is not repaired: what ended it came after.
+        let repair = self
             .stores
             .repairs()
             .of_subject(&incident.subject, incident.started_at)
-            .await?;
-        if let Some(repair) = repairs.iter().rev().find(|r| r.state == state::DONE) {
+            .await?
+            .into_iter()
+            .rfind(|r| r.state == state::DONE && r.action != Action::Quarantine.name());
+        // A repair makes deployments too: only one after it did better.
+        let since = repair
+            .as_ref()
+            .and_then(|r| r.ended_at)
+            .unwrap_or(incident.started_at);
+        if let Some(app) = incident.app {
+            let production = self.stores.environments().production(app).await?.id;
+            for deployment in self.stores.deployments().recent(app, 20).await? {
+                let after = deployment.finished_at.is_some_and(|at| {
+                    if repair.is_some() {
+                        at > since
+                    } else {
+                        at >= since
+                    }
+                });
+                if after
+                    && deployment.status == RunStatus::Succeeded
+                    && let Some(release) = deployment.release
+                {
+                    let release = self.stores.releases().get(release).await?;
+                    if release.environment == production {
+                        return Ok((
+                            how::DEPLOYMENT,
+                            format!(
+                                "v{} went live ({})",
+                                release.version,
+                                word(deployment.trigger)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(repair) = repair {
             let allowed = if repair.decided_by.is_some() {
                 ", allowed by a person"
             } else {
@@ -247,30 +319,6 @@ impl Recorder {
                     repair.outcome.as_deref().unwrap_or(&repair.action)
                 ),
             ));
-        }
-        if let Some(app) = incident.app {
-            for deployment in self.stores.deployments().recent(app, 20).await? {
-                let during = deployment
-                    .finished_at
-                    .is_some_and(|at| at >= incident.started_at);
-                if during
-                    && deployment.status == RunStatus::Succeeded
-                    && let Some(release) = deployment.release
-                {
-                    let release = self.stores.releases().get(release).await?;
-                    let production = self.stores.environments().production(app).await?;
-                    if release.environment == production.id {
-                        return Ok((
-                            how::DEPLOYMENT,
-                            format!(
-                                "v{} went live ({})",
-                                release.version,
-                                word(deployment.trigger)
-                            ),
-                        ));
-                    }
-                }
-            }
         }
         Ok((how::BY_ITSELF, "nothing was done".into()))
     }

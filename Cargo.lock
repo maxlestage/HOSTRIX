@@ -4150,6 +4150,7 @@ dependencies = [
  "hostrix-deploy",
  "hostrix-domains",
  "hostrix-events",
+ "hostrix-git",
  "hostrix-github",
  "hostrix-healing",
  "hostrix-logs",

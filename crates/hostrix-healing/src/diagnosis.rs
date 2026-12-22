@@ -171,6 +171,7 @@ pub fn diagnose(
         Symptom::CrashLoop => (95, vec![Action::RollBack, Action::Quarantine]),
         Symptom::Stopped => (90, vec![Action::Restart, Action::RollBack]),
         Symptom::Missing => (85, vec![Action::Restart]),
+        Symptom::NoConnection if recent => (85, blamed),
         Symptom::NoConnection => (85, vec![Action::Restart, Action::RollBack]),
         Symptom::WrongAnswer => (if recent { 85 } else { 70 }, blamed),
         // What fails may be elsewhere: its database, a service it calls.

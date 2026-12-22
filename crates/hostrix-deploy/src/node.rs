@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInfo, NodeInstance};
 use hostrix_contracts::ports::NullLogs;
-use hostrix_core::error::HostrixResult;
+use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
 use hostrix_health::{CommandContext, Policy, wait_until_healthy};
 use hostrix_process::Ports;
@@ -122,7 +122,30 @@ impl DataPlane for LocalNode {
         watch: &HealthWatch,
     ) -> HostrixResult<()> {
         let (policy, context) = policy(watch);
-        wait_until_healthy(&policy, port, &context).await?;
+        // One that stops at its start will not become healthy: said at once,
+        // rather than at the end of its grace.
+        let stopped = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                match self.instances.refresh(instance).await {
+                    Ok(seen) if !hostrix_runtime::is_alive(seen.status.state) => return,
+                    Err(error) if error.kind() == hostrix_core::ErrorKind::NotFound => return,
+                    _ => {}
+                }
+            }
+        };
+        tokio::select! {
+            healthy = wait_until_healthy(&policy, port, &context) => {
+                healthy?;
+            }
+            () = stopped => {
+                return Err(HostrixError::Unavailable(
+                    "the instance did not become healthy: it stopped at its start (its logs say \
+                     why)"
+                        .into(),
+                ));
+            }
+        }
         self.instances.health(instance, true).map(drop)
     }
 
