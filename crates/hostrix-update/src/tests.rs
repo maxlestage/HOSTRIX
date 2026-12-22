@@ -129,3 +129,20 @@ async fn a_program_is_tried_before_it_is_used() {
             .is_err()
     );
 }
+
+#[test]
+fn what_is_signed_as_one_thing_is_not_another() {
+    let (key, _) = ReleaseKey::generate().unwrap();
+    let (other, _) = ReleaseKey::generate().unwrap();
+    let keys = Keys::parse(&[other.public(), key.public()]).unwrap();
+    let signature = key.sign_for(b"a plugin\n", b"text");
+    assert_eq!(
+        keys.signer(b"a plugin\n", b"text", &signature),
+        Some(key.public())
+    );
+    assert_eq!(keys.signer(b"a release\n", b"text", &signature), None);
+    assert_eq!(keys.signer(b"a plugin\n", b"tex", &signature), None);
+    assert_eq!(keys.signer(b"a plugin\n", b"text", b"short"), None);
+    let alone = Keys::parse(&[other.public()]).unwrap();
+    assert_eq!(alone.signer(b"a plugin\n", b"text", &signature), None);
+}

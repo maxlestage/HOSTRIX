@@ -217,12 +217,10 @@ impl Signed {
         }
         let signature =
             unhex(&self.signature).ok_or_else(|| refused("its signature is not hexadecimal"))?;
-        let message = [CONTEXT, self.manifest.as_bytes()].concat();
-        if !keys.0.iter().any(|key| {
-            UnparsedPublicKey::new(&ED25519, key)
-                .verify(&message, &signature)
-                .is_ok()
-        }) {
+        if keys
+            .signer(CONTEXT, self.manifest.as_bytes(), &signature)
+            .is_none()
+        {
             return Err(refused("its signature is of no key known here"));
         }
         self.read()
@@ -256,6 +254,20 @@ impl Keys {
     /// Whether there is none.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Which of them signed `message`, as it is written; `None`: none did.
+    /// `context` says what is signed ([`ReleaseKey::sign_for`]).
+    pub fn signer(&self, context: &[u8], message: &[u8], signature: &[u8]) -> Option<String> {
+        let message = [context, message].concat();
+        self.0
+            .iter()
+            .find(|key| {
+                UnparsedPublicKey::new(&ED25519, key)
+                    .verify(&message, signature)
+                    .is_ok()
+            })
+            .map(|key| hex(key))
     }
 
     /// As they are written.
@@ -302,11 +314,16 @@ impl ReleaseKey {
 
     /// Signs `manifest`.
     pub fn sign(&self, manifest: &str) -> Signed {
-        let message = [CONTEXT, manifest.as_bytes()].concat();
         Signed {
             manifest: manifest.to_owned(),
-            signature: hex(self.0.sign(&message).as_ref()),
+            signature: hex(&self.sign_for(CONTEXT, manifest.as_bytes())),
         }
+    }
+
+    /// Signs `message`, being a `context`: what is signed as one thing is
+    /// never taken for another. 64 bytes.
+    pub fn sign_for(&self, context: &[u8], message: &[u8]) -> Vec<u8> {
+        self.0.sign(&[context, message].concat()).as_ref().to_vec()
     }
 }
 

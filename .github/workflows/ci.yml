@@ -111,14 +111,8 @@ jobs:
           FAILURES_REQUIRED: "1"
           BWRAP_REQUIRED: "1"
           HOME_SITE_REQUIRED: "1"
-      - name: Build limits, in a cgroup delegated by systemd as in production
-        run: |
-          sudo systemd-run --wait --pipe --collect --quiet -p Delegate=yes \
-            --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
-            --setenv=PATH="$PATH" --setenv=HOME="$HOME" \
-            --setenv=CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" --setenv=RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-            --setenv=CGROUP_DELEGATED=1 \
-            "$(command -v cargo)" test --locked -p hostrix-build-isolation delegated_limits_hold_for_real -- --nocapture
+      - name: What the service of hostrixd allows (the sandbox and the limits of builds, under systemd)
+        run: ./scripts/test-unit.sh
       - run: cargo build --release --locked -p hostrixd -p hostrix-agent -p hostrix-node -p hostrix-cli
       - name: Dashboard (Egui, WebAssembly)
         run: |

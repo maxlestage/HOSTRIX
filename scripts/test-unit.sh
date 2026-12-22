@@ -1,0 +1,56 @@
+#!/bin/sh
+# Tries for real, under systemd and with what packaging/hostrixd.service says,
+# what hostrixd needs of the kernel: the sandbox of the builds, and their
+# limits in the cgroup it is delegated. Run by the CI, with sudo; tries as the
+# user who runs it, in /var/lib/hostrix/unit-test, removed at the end.
+set -eu
+cd "$(dirname "$0")/.."
+unit=packaging/hostrixd.service
+dir=/var/lib/hostrix/unit-test
+
+programs=$(cargo test --locked --no-run --message-format=json -p hostrix-build-isolation |
+  jq -r 'select(.profile.test == true and .executable != null) | .executable')
+[ -n "$programs" ] || { echo "no test was built" >&2; exit 1; }
+[ ! -e "$dir" ] || { echo "$dir is there already" >&2; exit 1; }
+
+# The lines of the unit that say what the service may do.
+set --
+while IFS= read -r line; do
+  set -- "$@" -p "$line"
+done <<LINES
+$(grep -E '^(Delegate|LimitCORE|LimitNOFILE|CapabilityBoundingSet|NoNewPrivileges|Protect[A-Za-z]+|ReadWritePaths|PrivateTmp|Restrict[A-Za-z]+|LockPersonality)=' "$unit")
+LINES
+[ $# -gt 10 ] || { echo "$unit says too little" >&2; exit 1; }
+
+trap 'sudo rm -rf "$dir"' EXIT
+sudo install -d -o "$(id -u)" -g "$(id -g)" "$dir"
+number=0
+for program in $programs; do
+  number=$((number + 1))
+  # Out of the home folder, that the service does not see.
+  install -m 0755 "$program" "$dir/tests-$number"
+done
+
+for test in delegated_limits_hold_for_real \
+  a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix; do
+  found=0
+  for program in "$dir"/tests-*; do
+    name=$("$program" --list 2>/dev/null | sed -n "s/^\(.*$test\): test\$/\1/p")
+    [ -n "$name" ] || continue
+    found=1
+    status=0
+    out=$(sudo systemd-run --wait --pipe --collect --quiet "$@" \
+      --uid="$(id -u)" --gid="$(id -g)" --working-directory="$dir" \
+      --setenv=PATH=/usr/bin:/bin --setenv=CGROUP_DELEGATED=1 --setenv=BWRAP_REQUIRED=1 \
+      "$program" --exact "$name" --nocapture 2>&1) || status=$?
+    case "$status $out" in
+      "0 "*"test result: ok. 1 passed"*) echo "unit: $name passed" ;;
+      *)
+        printf '%s\nunit: %s failed (%s)\n' "$out" "$name" "$status" >&2
+        exit 1
+        ;;
+    esac
+  done
+  [ "$found" = 1 ] || { echo "$test is not found" >&2; exit 1; }
+done
+echo "unit: all checks passed"
