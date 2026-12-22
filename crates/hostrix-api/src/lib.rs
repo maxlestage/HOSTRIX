@@ -86,6 +86,7 @@ pub mod nodes;
 pub mod openapi;
 pub mod organizations;
 pub mod repairs;
+pub mod reports;
 pub mod secrets;
 pub mod status;
 pub mod templates;
@@ -484,6 +485,7 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ViewMetrics),
     ),
     route("GET", "/v1/advice", Access::Needs(Permission::ViewMetrics)),
+    route("GET", "/v1/report", Access::Needs(Permission::ViewMetrics)),
     route(
         "GET",
         "/v1/apps/:id/environments/:env/advice",
@@ -1158,6 +1160,7 @@ pub fn app(state: ApiState) -> App {
     metrics::routes(&mut app);
     advice::routes(&mut app);
     traces::routes(&mut app);
+    reports::routes(&mut app);
     incidents::routes(&mut app);
     repairs::routes(&mut app);
     status::routes(&mut app);

@@ -171,6 +171,7 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | ninguno | El servidor de correo de los canales de e-mail (`starttls`, `tls` o `none`) |
 | `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` o `url`, `secret` para los webhooks firmados |
 | `[[alerts.rules]]` | ninguna | `min_severity` y `channels`; sin reglas, avisos y alertas críticas van a todos |
+| `[[alerts.thresholds]]` | ninguna | Sus propias alertas sobre una duración: `name`, `on` (`server` por defecto, `apps`, o el nombre de una aplicación), `metric`, `above`, `for_minutes` (1 a 1440), `severity` (`warning` por defecto, o `critical`); vea [Operaciones](operations.md) |
 
 ## `[repositories]`
 

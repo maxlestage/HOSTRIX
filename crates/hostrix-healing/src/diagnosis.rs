@@ -194,7 +194,9 @@ pub fn diagnose(
         | Symptom::BackupBroken
         | Symptom::AuditBroken
         | Symptom::NodeLost
-        | Symptom::NodeHeld => (0, Vec::new()),
+        | Symptom::NodeHeld
+        // What a person asked to be told of: theirs to judge.
+        | Symptom::RuleHeld => (0, Vec::new()),
     };
     let lasted = (now - check.since).to_std().unwrap_or_default();
     if lasted >= LASTS && !actions.is_empty() {

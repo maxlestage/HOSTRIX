@@ -757,6 +757,43 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Report",
+        object(
+            &["days", "since", "until", "usage_kept", "apps", "incidents"],
+            json!({
+                "days": { "type": "integer" },
+                "since": { "type": "string", "format": "date-time" },
+                "until": { "type": "string", "format": "date-time" },
+                "usage_kept": { "type": "boolean", "description": "Whether the hours of use are kept on this server." },
+                "apps": { "type": "array", "items": object(
+                    &["app", "usage", "incidents", "critical", "incident_secs"],
+                    json!({
+                        "app": { "type": "string" },
+                        "usage": { "description": "Everything it used, as one; null when nothing was kept.", "oneOf": [schema("UsagePoint"), { "type": "null" }] },
+                        "incidents": { "type": "integer", "description": "Its incidents going on in the period." },
+                        "critical": { "type": "integer" },
+                        "incident_secs": { "type": "integer", "description": "How long they lasted within the period." }
+                    }),
+                ) },
+                "incidents": { "type": "array", "items": object(
+                    &["id", "subject", "app", "level", "fault", "message", "started_at", "ended_at", "secs", "how"],
+                    json!({
+                        "id": { "type": "integer" },
+                        "subject": { "type": "string" },
+                        "app": { "type": ["string", "null"], "description": "The application it was about; null: the server." },
+                        "level": { "type": "string" },
+                        "fault": { "type": "string" },
+                        "message": { "type": "string" },
+                        "started_at": { "type": "string", "format": "date-time" },
+                        "ended_at": { "type": ["string", "null"], "format": "date-time" },
+                        "secs": { "type": "integer", "description": "How long it lasted within the period." },
+                        "how": { "type": ["string", "null"], "description": "How it ended." }
+                    }),
+                ) }
+            }),
+        ),
+    )
+    .schema(
         "Allocation",
         object(
             &["instances", "memory_mib", "cpu_millis"],
@@ -2451,6 +2488,28 @@ fn describe(method: &str, path: &str) -> Operation {
             "What the application used",
             schema("AppUsage"),
         ))),
+        ("GET", "/v1/report") => invalid(ok(
+            op.summary("A report of the last days, to take away")
+                .description(
+                    "For each application the caller may see the metrics of: what it used over the \
+                     last `days` (the hours measured, its CPU, memory and instances, its requests, \
+                     errors, availability and p95, as the usage of an application says them; null \
+                     when the hours of use are not kept or nothing was kept of it) and how many \
+                     incidents it had, how many critical, and for how long. Then the incidents \
+                     going on in the period, those of the server included for who sees the whole \
+                     installation. `format=markdown` answers it as a text to read \
+                     (`text/markdown`); `format=csv` as a table (`text/csv`), the applications \
+                     (`section=apps`, the default) or the incidents (`section=incidents`), both \
+                     as a file to save.",
+                )
+                .tag("apps")
+                .operation_id("report")
+                .query("days", "How many days back, today included: 1 to 730 (30 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 730 }))
+                .query("format", "How it is written", json!({ "type": "string", "enum": ["json", "csv", "markdown"] }))
+                .query("section", "With `format=csv`: which table", json!({ "type": "string", "enum": ["apps", "incidents"] })),
+            "The report",
+            schema("Report"),
+        )),
         ("GET", "/v1/advice") => invalid(ok(
             op.summary("Where something is advised, and what it frees")
                 .description(

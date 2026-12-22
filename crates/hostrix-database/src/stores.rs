@@ -710,6 +710,25 @@ impl IncidentStore<'_> {
             .map_err(db_error)
     }
 
+    /// Those that were going on at some time from `since` to `until`: begun
+    /// before `until`, and not over before `since`; the oldest first.
+    pub async fn between(
+        &self,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> HostrixResult<Vec<IncidentRecord>> {
+        let begun = IncidentRecord::query()
+            .filter(IncidentRecord::STARTED_AT.lt(until))
+            .order_by(IncidentRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(begun
+            .into_iter()
+            .filter(|incident| incident.ended_at.is_none_or(|ended| ended >= since))
+            .collect())
+    }
+
     /// Forgets those over before `before`, and the repairs of that time.
     pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
         RepairRecord::delete_many()

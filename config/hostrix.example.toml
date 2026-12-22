@@ -216,6 +216,25 @@ cooldown_minutes = 15
 # [[alerts.rules]]
 # min_severity = "critical"
 # channels = ["ops"]
+#
+# Alerts of your own: a measure that stays at a level for a while. Checked
+# every minute with the rest; told once when it starts to hold, and when it
+# no longer does. `on`: "server" (the default), "apps" (each application) or
+# the name of one. Of the server: cpu_percent, memory_percent, disk_percent.
+# Of an application: cpu_percent (of one CPU: 200 is two busy), memory_mib,
+# error_percent, p95_ms.
+# [[alerts.thresholds]]
+# name = "cpu-high"
+# metric = "cpu_percent"
+# above = 90
+# for_minutes = 5
+# severity = "warning"       # or critical
+# [[alerts.thresholds]]
+# name = "slow"
+# on = "apps"
+# metric = "p95_ms"
+# above = 2000
+# for_minutes = 10
 
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.

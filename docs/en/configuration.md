@@ -168,6 +168,7 @@ See [Operations](operations.md#backups).
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | none | The mail server for e-mail channels (`starttls`, `tls` or `none`) |
 | `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` or `url`, `secret` for signed webhooks |
 | `[[alerts.rules]]` | none | `min_severity` and `channels`; without rules, warnings and critical alerts go everywhere |
+| `[[alerts.thresholds]]` | none | Alerts of your own over a duration: `name`, `on` (`server` by default, `apps`, or the name of an application), `metric`, `above`, `for_minutes` (1 to 1440), `severity` (`warning` by default, or `critical`); see [Operations](operations.md) |
 
 ## `[repositories]`
 

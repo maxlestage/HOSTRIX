@@ -2845,6 +2845,138 @@
         ],
         "type": "object"
       },
+      "Report": {
+        "properties": {
+          "apps": {
+            "items": {
+              "properties": {
+                "app": {
+                  "type": "string"
+                },
+                "critical": {
+                  "type": "integer"
+                },
+                "incident_secs": {
+                  "description": "How long they lasted within the period.",
+                  "type": "integer"
+                },
+                "incidents": {
+                  "description": "Its incidents going on in the period.",
+                  "type": "integer"
+                },
+                "usage": {
+                  "description": "Everything it used, as one; null when nothing was kept.",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UsagePoint"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "app",
+                "usage",
+                "incidents",
+                "critical",
+                "incident_secs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "days": {
+            "type": "integer"
+          },
+          "incidents": {
+            "items": {
+              "properties": {
+                "app": {
+                  "description": "The application it was about; null: the server.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ended_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fault": {
+                  "type": "string"
+                },
+                "how": {
+                  "description": "How it ended.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "level": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "secs": {
+                  "description": "How long it lasted within the period.",
+                  "type": "integer"
+                },
+                "started_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "subject",
+                "app",
+                "level",
+                "fault",
+                "message",
+                "started_at",
+                "ended_at",
+                "secs",
+                "how"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "usage_kept": {
+            "description": "Whether the hours of use are kept on this server.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "until",
+          "usage_kept",
+          "apps",
+          "incidents"
+        ],
+        "type": "object"
+      },
       "Repository": {
         "properties": {
           "apps": {
@@ -16593,6 +16725,129 @@
         "x-hostrix-roles": [
           "developer",
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/report": {
+      "get": {
+        "description": "For each application the caller may see the metrics of: what it used over the last `days` (the hours measured, its CPU, memory and instances, its requests, errors, availability and p95, as the usage of an application says them; null when the hours of use are not kept or nothing was kept of it) and how many incidents it had, how many critical, and for how long. Then the incidents going on in the period, those of the server included for who sees the whole installation. `format=markdown` answers it as a text to read (`text/markdown`); `format=csv` as a table (`text/csv`), the applications (`section=apps`, the default) or the incidents (`section=incidents`), both as a file to save.",
+        "operationId": "report",
+        "parameters": [
+          {
+            "description": "How many days back, today included: 1 to 730 (30 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 730,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How it is written",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv",
+                "markdown"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `format=csv`: which table",
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "enum": [
+                "apps",
+                "incidents"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "The report"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A report of the last days, to take away",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]

@@ -134,6 +134,46 @@ receives (the file being filled is sent again as it grows).
   of its quota…) go to the channels of `[alerts]`: e-mail, Slack, Discord, a
   signed webhook. `POST /v1/alerts/test` sends a test to each channel.
 
+- **Alerts of your own**, over a duration: `[[alerts.thresholds]]` says a
+  measure that must not stay at a level for a while, on the server
+  (`cpu_percent`, `memory_percent`, `disk_percent`), on each application
+  (`on = "apps"`) or on one (`on = "shop"`: `cpu_percent` of one CPU,
+  `memory_mib`, `error_percent`, `p95_ms`):
+
+  ```toml
+  [[alerts.thresholds]]
+  name = "cpu-high"
+  metric = "cpu_percent"
+  above = 90
+  for_minutes = 5
+  severity = "warning"      # or critical
+  ```
+
+  It is checked every minute with the rest, on the measures taken every 15
+  seconds: it holds when **every** measure of the last `for_minutes` is at the
+  level or above, so a peak never alerts. It is told once when it starts to
+  hold and once when it no longer does, to the channels its severity reaches,
+  shows in `GET /v1/status` as `rule cpu-high` (or `rule slow: shop`), and
+  opens an incident. Nothing is repaired because of it. Nothing is said of a
+  rule until the measures cover its minutes: after a restart, wait that long.
+- **A node that is no longer heard from** is critical (`node <name>`), told
+  like the rest, and its instances are started again elsewhere (see the
+  cluster).
+- **A report to take away**: `GET /v1/report?days=30` answers, for each
+  application you may see, what it used over the period (hours measured,
+  processor, memory, requests, errors, availability, p95) and its incidents,
+  then the incidents themselves, those of the server included for who sees
+  everything. `format=markdown` answers a text to read, `format=csv` a table
+  for a spreadsheet (`section=apps`, or `section=incidents`), both as a file:
+
+  ```sh
+  curl -H "Authorization: Bearer $TOKEN" \
+    "https://hostrix.example.com/v1/report?days=30&format=csv" -o apps.csv
+  ```
+
+  The usage comes from the hours kept (`[metrics] keep_days`); the incidents
+  are those the monitor recorded, kept a year.
+
 ## What repairs itself
 
 What the monitor finds is repaired within the policies of `[healing]`

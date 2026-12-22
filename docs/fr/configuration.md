@@ -169,6 +169,7 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | aucune | Le serveur de courrier des canaux e-mail (`starttls`, `tls` ou `none`) |
 | `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` ou `url`, `secret` pour les webhooks signés |
 | `[[alerts.rules]]` | aucune | `min_severity` et `channels` ; sans règle, avertissements et alertes critiques vont partout |
+| `[[alerts.thresholds]]` | aucune | Vos propres alertes sur une durée : `name`, `on` (`server` par défaut, `apps`, ou le nom d'une application), `metric`, `above`, `for_minutes` (1 à 1440), `severity` (`warning` par défaut, ou `critical`) ; voir [Exploitation](operations.md) |
 
 ## `[repositories]`
 
