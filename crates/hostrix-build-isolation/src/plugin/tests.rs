@@ -166,6 +166,7 @@ async fn perl(jail: &PluginJail, script: &str) -> Vec<String> {
         ("SYS_capget", libc::SYS_capget),
         ("SYS_getpid", libc::SYS_getpid),
         ("SYS_exit", libc::SYS_exit),
+        ("SYS_fcntl", libc::SYS_fcntl),
     ] {
         script = script.replace(name, &number.to_string());
     }
@@ -283,7 +284,7 @@ print "host: ", (POSIX::uname())[1], "\n";
 print "sees the test: ", kill(0, TEST), "\n";
 # Those open, but /dev/null above 2: what the test itself was started with.
 sub null { open(my $f, "<&=", $_[0]) or return 0; -c $f && (stat($f))[6] == 0x103 }
-my @open = grep { syscall(72, $_, 1, 0) >= 0 && ($_ < 3 || !null($_)) } 0 .. 4095;
+my @open = grep { syscall(SYS_fcntl, $_, 1, 0) >= 0 && ($_ < 3 || !null($_)) } 0 .. 4095;
 print "descriptors: @open\n";
 "#
         .replace("TEST", &std::process::id().to_string()),
