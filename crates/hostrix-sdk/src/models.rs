@@ -406,6 +406,39 @@ pub struct AppBackup {
     pub destinations: Vec<String>,
 }
 
+/// Volumes brought back from a backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restore {
+    /// The backup.
+    pub backup: String,
+    /// The volumes.
+    pub volumes: Vec<String>,
+    /// The backup made just before, of what they replaced: restore it to
+    /// go back.
+    pub before: Option<String>,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// How long it took, in seconds.
+    pub took_secs: u64,
+    /// Why it failed.
+    pub error: Option<String>,
+}
+
+/// A backup an application can be restored from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restorable {
+    /// Its name.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: DateTime<Utc>,
+    /// Its bytes, encrypted.
+    pub bytes: u64,
+    /// Whether it is one of the whole server.
+    pub server: bool,
+    /// The destinations that hold it.
+    pub destinations: Vec<String>,
+}
+
 /// `GET /v1/apps/:id/backups`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBackups {
@@ -417,12 +450,15 @@ pub struct AppBackups {
     pub destinations: Vec<String>,
     /// When the next one is due.
     pub next_at: Option<DateTime<Utc>>,
-    /// Whether one is being made.
+    /// Whether one is being made, or restored.
     pub running: bool,
     /// Why the last attempt failed, or what it did not reach.
     pub error: Option<String>,
     /// Its backups, the newest first.
     pub backups: Vec<AppBackup>,
+    /// The last restores, the newest first.
+    #[serde(default)]
+    pub restores: Vec<Restore>,
 }
 
 /// How much an environment is given: what is `None` is left as it is when

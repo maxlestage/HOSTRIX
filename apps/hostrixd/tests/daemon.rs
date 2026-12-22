@@ -506,6 +506,69 @@ fn a_lost_server_comes_back_from_its_backup() {
     assert!(!again.status.success());
     // A second restore into the database now there is refused.
     assert!(!run(&["--restore-backup", &name]).status.success());
+
+    // One application alone: its volumes, the others left as they are.
+    let shop = {
+        use hostrix_database::{Database, DatabaseOptions, stores};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let options = DatabaseOptions::new(data.join("db"), data.join("secrets/database.key"));
+            let database = std::sync::Arc::new(Database::open(options).unwrap());
+            let clock = std::sync::Arc::new(hostrix_core::clock::SystemClock);
+            let app = stores::Stores::new(database.clone(), clock)
+                .apps()
+                .create(stores::NewApp::new("shop"))
+                .await
+                .unwrap();
+            database.close().unwrap();
+            data.join("volumes").join(app.id.to_string()).join("data")
+        })
+    };
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::write(shop.join("orders"), "shop 1").unwrap();
+    let from_before = run(&["--restore-backup", &name, "--into", "shop"]);
+    assert!(!from_before.status.success(), "it holds nothing of shop");
+    let backup = run(&["--backup-now"]);
+    let name = String::from_utf8_lossy(&backup.stdout)
+        .lines()
+        .find(|l| l.starts_with("hostrix-") && l.ends_with(".hxb"))
+        .unwrap()
+        .to_owned();
+    std::fs::write(shop.join("orders"), "shop 2").unwrap();
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let restored = run(&[
+        "--restore-backup",
+        &name,
+        "--into",
+        "shop",
+        "--volume",
+        "data",
+    ]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored.stdout)
+    );
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("orders")).unwrap();
+    assert_eq!(read(&shop), "shop 1");
+    assert_eq!(read(&volume), "order 2");
+    // What was replaced is kept: brought back from its own backup.
+    let own = std::fs::read_dir(dir.path().join("disk2"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .find(|n| n.starts_with("app_"))
+        .unwrap();
+    assert!(
+        run(&["--restore-backup", &own, "--into", "shop"])
+            .status
+            .success()
+    );
+    assert_eq!(read(&shop), "shop 2");
+    assert!(
+        !run(&["--restore-backup", &own, "--into", "nobody"])
+            .status
+            .success()
+    );
 }
 
 /// Every file under `dir`, with what it holds.

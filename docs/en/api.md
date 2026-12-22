@@ -232,6 +232,8 @@ exists or not.
 | `GET /v1/apps/:id/backups` | view_apps |
 | `PUT /v1/apps/:id/backups` | manage_apps |
 | `POST /v1/apps/:id/backups` | deploy |
+| `GET /v1/apps/:id/backups/restorable` | view_apps |
+| `POST /v1/apps/:id/backups/restore` | delete_apps |
 | `GET /v1/apps/:id/environments` | view_apps |
 | `POST /v1/apps/:id/environments` | manage_apps |
 | `PUT /v1/apps/:id/environments/:env` | manage_apps |

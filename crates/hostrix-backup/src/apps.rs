@@ -11,6 +11,11 @@
 //! the same destinations as the backups of the server, which never judge
 //! nor delete it. Its database rows are in the backups of the server.
 //!
+//! **Brought back** ([`AppBackups::restore`]): all its volumes or one, from
+//! its own backups or from one of the server, the other applications left
+//! as they are. What is replaced is backed up first, and the instances that
+//! run are started again ([`Restarter`]) on what was brought back.
+//!
 //! The backups of an application deleted since stay on the destinations:
 //! they may be all that is left of it.
 
@@ -22,15 +27,19 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind, Severity};
 use hostrix_contracts::prelude::{AppId, HostrixError, HostrixResult};
-use hostrix_database::models::{App, AppBackup, BackupPolicy, names_in};
+use hostrix_core::id::SnapshotId;
+use hostrix_database::models::{App, AppBackup, BackupPolicy, VolumeRestore, names_in};
 use hostrix_database::stores::{Held, Stores};
 use hostrix_snapshot::Snapshots;
 use serde::Serialize;
 
-use crate::{BackupTarget, Backups, Retention, name_of, snapshot_of, taken_at};
+use crate::{BackupTarget, Backups, Retention, name_of, parts, snapshot_of, taken_at};
 
 /// How long after a backup that failed it is tried again, at most.
 const AGAIN_AFTER_HOURS: i64 = 1;
+
+/// What the names of the backups of the server begin with.
+const SERVER: &str = "hostrix";
 
 /// How often the policies are looked at.
 pub const LOOK_EVERY: Duration = Duration::from_secs(60);
@@ -92,10 +101,49 @@ pub struct Standing {
     pub backups: Vec<AppBackup>,
     /// When the next one is due; `None` when none is.
     pub next_at: Option<DateTime<Utc>>,
-    /// Whether one is being made.
+    /// Whether one is being made, or restored.
     pub running: bool,
+    /// The last restores, the newest first.
+    pub restores: Vec<VolumeRestore>,
     /// Why the last attempt failed, or what it did not reach.
     pub error: Option<String>,
+}
+
+/// What starts the instances of an application again, once its volumes are
+/// not the ones they mounted.
+#[async_trait::async_trait]
+pub trait Restarter: Send + Sync {
+    /// Starts again what runs of `app`; how many environments.
+    async fn restart(&self, app: AppId) -> HostrixResult<usize>;
+}
+
+/// A backup the volumes of an application can be brought back from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restorable {
+    /// Its name.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: DateTime<Utc>,
+    /// Its bytes, encrypted.
+    pub bytes: u64,
+    /// Whether it is one of the whole server.
+    pub server: bool,
+    /// The names of the destinations that hold it.
+    pub destinations: Vec<String>,
+}
+
+/// What a restore of volumes did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restored {
+    /// The backup.
+    pub name: String,
+    /// The volumes brought back.
+    pub volumes: Vec<String>,
+    /// The backup made just before, of what they replaced; `None` when
+    /// there was nothing.
+    pub before: Option<String>,
+    /// The environments started again.
+    pub restarted: usize,
 }
 
 /// The backups of the applications that have a policy of their own.
@@ -106,6 +154,7 @@ pub struct AppBackups {
     destinations: Vec<Destination>,
     stores: Stores,
     running: Arc<Mutex<HashSet<AppId>>>,
+    restarter: Option<Arc<dyn Restarter>>,
 }
 
 impl std::fmt::Debug for AppBackups {
@@ -160,11 +209,22 @@ impl AppBackups {
     pub fn new(backups: &Backups, destinations: Vec<Destination>, stores: Stores) -> Self {
         AppBackups {
             snapshots: backups.snapshots.kept_in(backups.work.join("apps")),
-            backups: backups.clone(),
+            backups: Backups {
+                targets: destinations.iter().map(|d| Arc::clone(&d.target)).collect(),
+                ..backups.clone()
+            },
             destinations,
             stores,
             running: Arc::default(),
+            restarter: None,
         }
+    }
+
+    /// The same, `restarter` starting the applications again after a
+    /// restore.
+    pub fn with_restarter(mut self, restarter: Arc<dyn Restarter>) -> Self {
+        self.restarter = Some(restarter);
+        self
     }
 
     /// The names of the destinations.
@@ -232,14 +292,17 @@ impl AppBackups {
             Some(last) if last.error.is_some() => Health::Partial,
             Some(_) => Health::Fine,
         };
+        let restores = self.stores.backups().restores(app, 10).await?;
+        let running = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&app);
         Ok(Standing {
             health,
             next_at,
-            running: self
-                .running
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains(&app),
+            running,
+            restores,
             error: last.and_then(|b| b.error),
             policy,
             backups,
@@ -251,9 +314,21 @@ impl AppBackups {
     /// being made, and without any volume.
     pub async fn run(&self, app: AppId) -> HostrixResult<AppReport> {
         let app = self.stores.apps().get(app).await?;
-        let _running = self.start(app.id).ok_or_else(|| {
-            HostrixError::Conflict(format!("{} is already being backed up", app.name))
-        })?;
+        let _running = self.begin(&app)?;
+        self.back_up(&app).await
+    }
+
+    /// Notes that `app` is being worked on, or says that it already is.
+    fn begin(&self, app: &App) -> HostrixResult<Running> {
+        self.start(app.id).ok_or_else(|| {
+            HostrixError::Conflict(format!(
+                "{} is already being backed up or restored",
+                app.name
+            ))
+        })
+    }
+
+    async fn back_up(&self, app: &App) -> HostrixResult<AppReport> {
         if self.is_empty(app.id)? {
             return Err(HostrixError::Conflict(format!(
                 "{} has no volume: there is nothing to back up",
@@ -263,7 +338,7 @@ impl AppBackups {
         let policy = self.stores.backups().policy(app.id).await?;
         let begun = self.now();
         let started = std::time::Instant::now();
-        let outcome = self.make(&app, &policy, begun).await;
+        let outcome = self.make(app, &policy, begun).await;
         let mut noted = AppBackup {
             id: 0,
             app: app.id,
@@ -305,9 +380,201 @@ impl AppBackups {
                 snapshot: snapshot_of(&report.name)?,
             },
         );
-        report.pruned = self.tidy(&app, &policy, &report.sent_to).await;
+        report.pruned = self.tidy(app, &policy, &report.sent_to).await;
         tracing::info!(app = %app.name, name = %report.name, bytes = report.bytes, sent = report.sent_to.len(), "application backed up");
         Ok(report)
+    }
+
+    /// The backups the volumes of `app` can be brought back from: its own,
+    /// and those of the server, the newest first. A destination that does
+    /// not answer is left out; an error when none does.
+    pub async fn restorable(&self, app: AppId) -> HostrixResult<Vec<Restorable>> {
+        let own = app.to_string();
+        let mut found: Vec<Restorable> = Vec::new();
+        let (mut answered, mut last_error) = (false, None);
+        for destination in &self.destinations {
+            let held = match destination.target.list().await {
+                Ok(held) => held,
+                Err(error) => {
+                    tracing::warn!(destination = %destination.name, %error, "backups not listed");
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+            answered = true;
+            for stored in held {
+                let Some((of, taken_at, _)) = parts(&stored.name) else {
+                    continue;
+                };
+                let server = of == SERVER;
+                if !server && of != own {
+                    continue;
+                }
+                if let Some(known) = found.iter_mut().find(|r| r.name == stored.name) {
+                    known.destinations.push(destination.name.clone());
+                    continue;
+                }
+                found.push(Restorable {
+                    taken_at,
+                    bytes: stored.bytes,
+                    server,
+                    destinations: vec![destination.name.clone()],
+                    name: stored.name,
+                });
+            }
+        }
+        if !answered && let Some(error) = last_error {
+            return Err(error);
+        }
+        found.sort_by(|a, b| {
+            b.taken_at
+                .cmp(&a.taken_at)
+                .then_with(|| b.name.cmp(&a.name))
+        });
+        Ok(found)
+    }
+
+    /// Checks that `name` is a backup `app` may be restored from: one of
+    /// its own, or one of the server.
+    pub fn check_restorable(&self, app: AppId, name: &str) -> HostrixResult<()> {
+        match parts(name) {
+            Some((of, _, _)) if of == SERVER || of == app.to_string() => Ok(()),
+            Some(_) => Err(HostrixError::invalid(format!(
+                "`{name}` is a backup of another application"
+            ))),
+            None => Err(HostrixError::invalid(format!(
+                "`{name}` is not the name of a backup"
+            ))),
+        }
+    }
+
+    /// Brings the volumes of `app` back from the backup `name` (or only
+    /// `volume`), the rest left as it is. What they replace is backed up
+    /// first: when it cannot be, nothing is changed. Then what runs of it
+    /// is started again. Noted, and alerted when it fails.
+    pub async fn restore(
+        &self,
+        app: AppId,
+        name: &str,
+        volume: Option<&str>,
+    ) -> HostrixResult<Restored> {
+        self.check_restorable(app, name)?;
+        self.restore_from(app, app, name, volume).await
+    }
+
+    /// The same, from the volumes of the application `from` in the backup:
+    /// for one deleted since, made again under another identifier. For who
+    /// runs the server: `name` is not checked to be one `app` may read.
+    pub async fn restore_from(
+        &self,
+        from: AppId,
+        app: AppId,
+        name: &str,
+        volume: Option<&str>,
+    ) -> HostrixResult<Restored> {
+        let app = self.stores.apps().get(app).await?;
+        let _running = self.begin(&app)?;
+        let started_at = self.now();
+        let started = std::time::Instant::now();
+        let mut before = None;
+        let outcome = self.bring_back(from, &app, name, volume, &mut before).await;
+        let error = outcome.as_ref().err().map(ToString::to_string);
+        if let Some(error) = &error {
+            self.publish(
+                app.id,
+                EventKind::Alert {
+                    severity: Severity::Critical,
+                    message: format!("the restore of {} from {name}: {error}", app.name),
+                },
+            );
+        }
+        let volumes = match &outcome {
+            Ok((volumes, _)) => volumes.join(","),
+            Err(_) => volume.unwrap_or_default().to_owned(),
+        };
+        self.stores
+            .backups()
+            .note_restore(VolumeRestore {
+                id: 0,
+                app: app.id,
+                backup: name.to_owned(),
+                volumes,
+                before: before.clone(),
+                started_at,
+                took_secs: i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX),
+                error,
+            })
+            .await?;
+        let (volumes, restarted) = outcome?;
+        tracing::info!(app = %app.name, %name, ?volumes, restarted, "volumes brought back");
+        Ok(Restored {
+            name: name.to_owned(),
+            volumes,
+            before,
+            restarted,
+        })
+    }
+
+    /// The volumes brought back, and the environments started again.
+    async fn bring_back(
+        &self,
+        from: AppId,
+        app: &App,
+        name: &str,
+        volume: Option<&str>,
+        before: &mut Option<String>,
+    ) -> HostrixResult<(Vec<String>, usize)> {
+        // In a folder of its own, gone whatever happens.
+        let folder = self
+            .backups
+            .work
+            .join(format!("restore-{}", SnapshotId::new()));
+        let fetched = self.snapshots.kept_in(&folder);
+        let outcome = self
+            .exchange(&fetched, from, app, name, volume, before)
+            .await;
+        let _ = tokio::fs::remove_dir_all(&folder).await;
+        let volumes = outcome?;
+        let restarted = match &self.restarter {
+            Some(restarter) => restarter.restart(app.id).await.map_err(|error| {
+                HostrixError::Unavailable(format!(
+                    "the volumes are back, but it could not be started again: {error}"
+                ))
+            })?,
+            None => 0,
+        };
+        Ok((volumes, restarted))
+    }
+
+    async fn exchange(
+        &self,
+        fetched: &Snapshots,
+        from: AppId,
+        app: &App,
+        name: &str,
+        volume: Option<&str>,
+        before: &mut Option<String>,
+    ) -> HostrixResult<Vec<String>> {
+        // Fetched and checked first: the backup made below may take its
+        // place on the destinations.
+        let id = self.backups.fetch_into(name, fetched).await?;
+        let held = fetched.get(id)?;
+        let mut volumes = held.volumes.iter().filter(|v| v.app == from);
+        if !volumes.any(|v| volume.is_none_or(|name| name == v.name)) {
+            return Err(HostrixError::not_found(
+                "volume in the backup",
+                volume.unwrap_or(&app.name),
+            ));
+        }
+        if !self.is_empty(app.id)? {
+            let saved = self.back_up(app).await.map_err(|error| {
+                HostrixError::Unavailable(format!(
+                    "nothing was changed, what is there could not be backed up first: {error}"
+                ))
+            })?;
+            *before = Some(saved.name);
+        }
+        fetched.restore_into(id, from, app.id, volume).await
     }
 
     fn publish(&self, app: AppId, kind: EventKind) {

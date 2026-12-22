@@ -12,6 +12,14 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- One application, or one of its volumes, is restored without touching the
+  others, from its own backups or those of the server: `hostrix backups <app>
+  restore`, `POST /v1/apps/:id/backups/restore`, or, hostrixd stopped,
+  `hostrixd --restore-backup <name> --into <app>`. What is replaced is backed
+  up first, and what runs of the application is started again.
+- A restore no longer empties a volume before it is sure of what takes its
+  place: each one is unpacked beside, then exchanged at once; its files keep
+  their owner when hostrixd may give them.
 - An application may have a backup policy of its own: how often, a short
   retention (the newest) and a long one (the last of each day, week and
   month), and the destinations it names. `hostrix backups <app>`,

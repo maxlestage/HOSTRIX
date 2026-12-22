@@ -73,6 +73,15 @@ struct Cli {
     /// --list-backups, the database directory being empty, then exits.
     #[arg(long, value_name = "NAME")]
     restore_backup: Option<String>,
+    /// With --restore-backup: only the volumes of this application, which
+    /// must exist; the database and the other applications are left as they
+    /// are. From one of its backups, one of the server, or one of an
+    /// application deleted since. hostrixd must be stopped.
+    #[arg(long, value_name = "APP", requires = "restore_backup")]
+    into: Option<String>,
+    /// With --into: only this volume.
+    #[arg(long, value_name = "NAME", requires = "into")]
+    volume: Option<String>,
     /// Lists the copies of the audit log kept beside the backups (on the
     /// first destination that answers), then exits.
     #[arg(long)]
@@ -184,6 +193,9 @@ fn main() -> ExitCode {
     }
     if cli.audit_copies || cli.fetch_audit_copy.is_some() {
         return audit_copies_command(&config, path.as_deref(), cli.fetch_audit_copy.as_deref());
+    }
+    if let (Some(name), Some(app)) = (&cli.restore_backup, &cli.into) {
+        return restore_into_command(&config, name, app, cli.volume.as_deref());
     }
     if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
         return backup_command(
@@ -1391,6 +1403,85 @@ fn backup_command(
     }
 }
 
+/// `--restore-backup <name> --into <app>`: the volumes of one application,
+/// `hostrixd` stopped.
+fn restore_into_command(
+    config: &HostrixConfig,
+    name: &str,
+    app: &str,
+    volume: Option<&str>,
+) -> ExitCode {
+    if !config.backups.is_configured() {
+        tracing::error!("no backup destination is configured ([backups] dir, s3 or destinations)");
+        return ExitCode::from(2);
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
+    let done = runtime.block_on(async {
+        let database = Arc::new(Database::open(database_options(config))?);
+        let stores = Stores::new(Arc::clone(&database), Arc::clone(&clock));
+        let restored = async {
+            // A database older than this hostrixd: it gets its tables first.
+            hostrix_database::migrations::migrate(&database).await?;
+            let backups = backups(
+                config,
+                None,
+                storage_of(config),
+                Arc::new(hostrix_snapshot::NoFreezer),
+                &EventBus::new(16, 16),
+                &clock,
+            )?;
+            let own = hostrix_backup::AppBackups::new(
+                &backups,
+                backup_destinations(config)?,
+                stores.clone(),
+            );
+            let app = stores.apps().by_name(app).await?;
+            // One of an application deleted since holds the volumes of that
+            // one; one of the server, those of every application.
+            let from = hostrix_backup::app_of(name).unwrap_or(app.id);
+            own.restore_from(from, app.id, name, volume).await
+        }
+        .await;
+        database.close()?;
+        restored
+    });
+    match done {
+        Ok(restored) => {
+            tracing::info!(
+                backup = %restored.name,
+                volumes = %restored.volumes.join(", "),
+                before = restored.before.as_deref().unwrap_or("nothing was there"),
+                "volumes restored: start hostrixd"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "the volumes were not restored");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Starts again what runs of an application whose volumes were restored.
+struct StartAgain(hostrix_deploy::Deployer);
+
+#[async_trait::async_trait]
+impl hostrix_backup::Restarter for StartAgain {
+    async fn restart(&self, app: hostrix_core::id::AppId) -> HostrixResult<usize> {
+        self.0.restart_running(app).await
+    }
+}
+
 /// `--audit-copies` and `--fetch-audit-copy`: the copies of the audit log
 /// kept beside the backups, listed, or one brought back decrypted.
 fn audit_copies_command(
@@ -1913,7 +2004,8 @@ async fn run(
             &backups,
             backup_destinations(&config)?,
             stores.clone(),
-        );
+        )
+        .with_restarter(Arc::new(StartAgain(deployer.clone())));
         tokio::spawn(own.clone().follow(stopped.clone()));
         api_state.backups = Some(own.clone());
         app_backups = Some(own);

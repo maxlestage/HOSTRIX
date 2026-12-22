@@ -359,6 +359,35 @@ async fn a_person_works_on_a_server_from_a_terminal() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
     assert!(made.starts_with("fine: "), "{made}");
+    // Brought back from it.
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let from = ok!("backups", "shop", "restorable").out;
+    let name = from.split_whitespace().last().unwrap().to_owned();
+    assert!(name.ends_with(".hxb"), "{from}");
+    let unsure = run(&["backups", "shop", "restore", &name, "--confirm", "blog"]).await;
+    assert_eq!(unsure.code, 5);
+    ok!(
+        "backups",
+        "shop",
+        "restore",
+        &name,
+        "--volume",
+        "data",
+        "--confirm",
+        "shop"
+    );
+    loop {
+        let seen = ok!("backups", "shop").out;
+        if seen.contains("done; what was there is in app_") {
+            break;
+        }
+        assert!(!seen.contains("failed"), "{seen}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
     ok!("backups", "shop", "off");
     // What was not said stayed as it was.
     let again = ok!("backups", "shop", "policy", "--to", "all");

@@ -10,7 +10,7 @@ use memoire_orm::prelude::*;
 
 use super::Stores;
 use crate::db_error;
-use crate::models::{AppBackup, BackupPolicy, names_in};
+use crate::models::{AppBackup, BackupPolicy, VolumeRestore, names_in};
 
 /// The policies and the backups of the applications.
 #[derive(Debug, Clone, Copy)]
@@ -170,5 +170,24 @@ impl AppBackupStore<'_> {
             backup.insert(self.0.db()).await.map_err(db_error)?;
         }
         Ok(())
+    }
+
+    /// Notes a restore of volumes, done or failed.
+    pub async fn note_restore(&self, mut restore: VolumeRestore) -> HostrixResult<VolumeRestore> {
+        self.0.apps().get(restore.app).await?;
+        restore.id = 0;
+        restore.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(restore)
+    }
+
+    /// The last restores of `app`, the newest first.
+    pub async fn restores(&self, app: AppId, limit: u64) -> HostrixResult<Vec<VolumeRestore>> {
+        VolumeRestore::query()
+            .filter(VolumeRestore::APP.eq(app))
+            .order_by(VolumeRestore::ID.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
     }
 }

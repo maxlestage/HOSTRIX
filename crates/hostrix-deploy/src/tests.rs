@@ -64,6 +64,24 @@ struct World {
     bus: Arc<EventBus>,
     app: AppId,
     deployer: Deployer,
+    _ended: Ended,
+}
+
+/// Kills what the instances of a test run when it ends, even on a failure:
+/// left behind, they would hold the ports of the next run.
+struct Ended(Instances);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        for instance in self.0.all() {
+            // The simulated runtimes have no process.
+            if let Some(Ok(pid)) = instance.status.handle.map(|h| h.parse())
+                && instance.status.state.is_alive()
+            {
+                let _ = hostrix_process::signal_group(pid, hostrix_process::Signal::Kill);
+            }
+        }
+    }
 }
 
 async fn world() -> World {
@@ -155,6 +173,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
     deployer.clone().follow(&bus);
     World {
         deployer,
+        _ended: Ended(instances.clone()),
         _dir: dir,
         origin,
         client,
@@ -2069,18 +2088,18 @@ impl hostrix_contracts::node::DataPlane for Recording {
 
 #[tokio::test]
 async fn the_engine_reaches_the_node_only_through_the_data_plane() {
+    let logs = tempfile::tempdir().unwrap();
+    let instances = Instances::new(
+        Arc::new(NativeRuntime::new(
+            logs.path().join("logs"),
+            Arc::new(SystemClock),
+        )),
+        Arc::new(hostrix_contracts::events::NoEvents),
+        Arc::new(SystemClock),
+    );
+    let _ended = Ended(instances.clone());
     let recording = Arc::new(Recording {
-        inner: node::LocalNode::new(
-            Instances::new(
-                Arc::new(NativeRuntime::new(
-                    tempfile::tempdir().unwrap().keep().join("logs"),
-                    Arc::new(SystemClock),
-                )),
-                Arc::new(hostrix_contracts::events::NoEvents),
-                Arc::new(SystemClock),
-            ),
-            fresh_ports(),
-        ),
+        inner: node::LocalNode::new(instances, fresh_ports()),
         calls: std::sync::Mutex::default(),
     });
     let on_node = Arc::clone(&recording);
@@ -3703,6 +3722,7 @@ async fn an_application_starts_again_and_stays_stopped_in_quarantine() {
     let world = world().await;
     let deployer = world.deployer.clone();
     assert!(deployer.restart(world.app).await.is_err(), "nothing yet");
+    assert_eq!(deployer.restart_running(world.app).await.unwrap(), 0);
     let commit = world.origin.commits.last().unwrap().clone();
     let v1 = deployer
         .deploy(world.app, &commit, Trigger::Manual)
@@ -3716,6 +3736,9 @@ async fn an_application_starts_again_and_stays_stopped_in_quarantine() {
     assert_eq!(running.len(), 1);
     assert_eq!(running[0].id, again.instance);
     assert_ne!(again.instance, v1.instance);
+    assert_eq!(deployer.restart_running(world.app).await.unwrap(), 1);
+    let again = live(&world).remove(0);
+    assert_ne!(again.id, running[0].id);
 
     // What works is not stopped.
     let error = deployer.quarantine(world.app, "why").await.unwrap_err();
@@ -3732,9 +3755,10 @@ async fn an_application_starts_again_and_stays_stopped_in_quarantine() {
     );
 
     // Unwell: stopped, and nothing starts it again by itself.
-    world.instances.health(again.instance, false).unwrap();
+    world.instances.health(again.id, false).unwrap();
     assert_eq!(deployer.quarantine(world.app, "why").await.unwrap(), 1);
     assert!(live(&world).is_empty());
+    assert_eq!(deployer.restart_running(world.app).await.unwrap(), 0);
     assert!(deployer.restore(world.app).await.unwrap().is_none());
     assert!(
         live(&world).is_empty(),

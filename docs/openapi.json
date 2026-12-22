@@ -306,8 +306,56 @@
           "policy": {
             "$ref": "#/components/schemas/BackupPolicy"
           },
+          "restores": {
+            "description": "The last ten, the newest first.",
+            "items": {
+              "properties": {
+                "backup": {
+                  "description": "Where the volumes came from.",
+                  "type": "string"
+                },
+                "before": {
+                  "description": "The backup made just before, of what they replaced: restore it to go back.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "description": "Why it failed.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "started_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "took_secs": {
+                  "type": "integer"
+                },
+                "volumes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "backup",
+                "volumes",
+                "before",
+                "started_at",
+                "took_secs",
+                "error"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "running": {
-            "description": "Whether one is being made.",
+            "description": "Whether one is being made, or restored.",
             "type": "boolean"
           }
         },
@@ -318,7 +366,8 @@
           "next_at",
           "running",
           "error",
-          "backups"
+          "backups",
+          "restores"
         ],
         "type": "object"
       },
@@ -3273,6 +3322,40 @@
           "private",
           "archived",
           "apps"
+        ],
+        "type": "object"
+      },
+      "Restorable": {
+        "properties": {
+          "bytes": {
+            "description": "Encrypted.",
+            "type": "integer"
+          },
+          "destinations": {
+            "description": "Those that hold it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "server": {
+            "description": "Whether it is a backup of the whole server: only the volumes of the application are taken from it.",
+            "type": "boolean"
+          },
+          "taken_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "taken_at",
+          "bytes",
+          "server",
+          "destinations"
         ],
         "type": "object"
       },
@@ -6319,6 +6402,265 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/backups/restorable": {
+      "get": {
+        "description": "Its own and those of the whole server, the newest first, asked of each destination.",
+        "operationId": "listRestorable",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Restorable"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The backups"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination, or none answers"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The backups an application can be restored from",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/backups/restore": {
+      "post": {
+        "description": "All of them, or one; nothing else on the server changes. In the background: the backup is fetched and checked, what is there is backed up first (when it cannot be, nothing is changed), each volume is exchanged at once, and what runs of the application is started again. `restores` of `GET /v1/apps/:id/backups` says how it went. Audited.",
+        "operationId": "restoreApp",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "backup": {
+                    "description": "Its name, of `GET /v1/apps/:id/backups/restorable`.",
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "description": "The name of the application, again: its data is replaced.",
+                    "type": "string"
+                  },
+                  "volume": {
+                    "description": "One volume; null or not said: all.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "backup",
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBackups"
+                }
+              }
+            },
+            "description": "Begun"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "One is being made or restored"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Brings the volumes of an application back from a backup",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
           "admin",
           "owner"
         ]

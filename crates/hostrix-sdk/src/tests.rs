@@ -377,6 +377,34 @@ async fn applications_are_made_deployed_read_and_deleted() {
     assert_eq!((made.health.as_str(), made.error), ("fine", None));
     assert_eq!(made.backups[0].destinations, ["near"]);
     assert!(made.backups[0].bytes > 0);
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let from = hostrix.restorable("shop").await.unwrap();
+    assert_eq!(
+        (from[0].name.as_str(), from[0].server),
+        (made.backups[0].name.as_str(), false)
+    );
+    let unsure = refused(
+        hostrix
+            .restore_app("shop", &from[0].name, None, "blog")
+            .await,
+    );
+    assert_eq!(unsure.status, 400);
+    hostrix
+        .restore_app("shop", &from[0].name, Some("data"), "shop")
+        .await
+        .unwrap();
+    let done = loop {
+        let now = hostrix.app_backups("shop").await.unwrap();
+        if let Some(restore) = now.restores.first() {
+            break restore.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!((done.volumes, done.error), (vec!["data".to_owned()], None));
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
 
     // What it wrote.
     served

@@ -288,7 +288,7 @@ enum Command {
         #[command(subcommand)]
         action: Option<DomainAction>,
     },
-    /// The backups an application has of its own, or `now`, `policy`, `off`.
+    /// The backups of an application; `now`, `policy`, `off`, `restorable`, `restore`.
     Backups {
         /// The application.
         app: String,
@@ -396,6 +396,22 @@ enum BackupAction {
     },
     /// Leaves it to the backups of the whole server.
     Off,
+    /// The backups it can be restored from, those of the server included.
+    Restorable,
+    /// Brings its volumes back from a backup, the rest left as it is.
+    ///
+    /// What they replace is backed up first; then the application is
+    /// started again.
+    Restore {
+        /// The backup, as `restorable` names it.
+        backup: String,
+        /// Only this volume.
+        #[arg(long)]
+        volume: Option<String>,
+        /// The name of the application again: nothing is replaced without it.
+        #[arg(long, value_name = "NAME")]
+        confirm: String,
+    },
 }
 
 /// Where what was asked for is written.
@@ -1267,10 +1283,47 @@ async fn logs(hostrix: &Client, out: &Out, app: &str, which: &LogQuery, follow: 
 }
 
 async fn backups(hostrix: &Client, out: &Out, app: &str, action: Option<BackupAction>) -> Done {
+    match &action {
+        Some(BackupAction::Restorable) => {
+            return out.show(&hostrix.restorable(app).await?, |found| {
+                if found.is_empty() {
+                    return "No backup on the destinations yet.\n".into();
+                }
+                let rows: Vec<Vec<String>> = found
+                    .iter()
+                    .map(|r| {
+                        vec![
+                            day_time(r.taken_at),
+                            if r.server { "server" } else { "application" }.into(),
+                            format!("{} KiB", r.bytes.div_ceil(1024)),
+                            r.destinations.join(", "),
+                            r.name.clone(),
+                        ]
+                    })
+                    .collect();
+                table(&["TAKEN (UTC)", "OF THE", "SIZE", "ON", "NAME"], &rows)
+            });
+        }
+        Some(BackupAction::Restore {
+            backup,
+            volume,
+            confirm,
+        }) => {
+            let begun = hostrix
+                .restore_app(app, backup, volume.as_deref(), confirm)
+                .await?;
+            return out.show(&begun, |_| {
+                format!("{app} is being restored: hostrix backups {app}\n")
+            });
+        }
+        _ => {}
+    }
     let known = hostrix.app_backups(app).await?;
     let mut policy = known.policy.clone();
     match action {
-        None => out.show(&known, |known| backups_text(app, known)),
+        None | Some(BackupAction::Restorable | BackupAction::Restore { .. }) => {
+            out.show(&known, |known| backups_text(app, known))
+        }
         Some(BackupAction::Now) => out.show(&hostrix.back_up_app(app).await?, |_| {
             format!("{app} is being backed up: hostrix backups {app}\n")
         }),
@@ -1329,7 +1382,7 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
         )
     };
     if known.running {
-        text.push_str("One is being made.\n");
+        text.push_str("One is being made, or restored.\n");
     } else if let Some(next) = known.next_at {
         text.push_str(&format!("The next one: {} (UTC)\n", day_time(next)));
     }
@@ -1350,6 +1403,18 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
             })
             .collect();
         text.push_str(&table(&["TAKEN (UTC)", "SIZE", "ON", "NAME"], &rows));
+    }
+    if let Some(last) = known.restores.first() {
+        text.push_str(&format!(
+            "Restored {} (UTC) from {}: {}\n",
+            day_time(last.started_at),
+            last.backup,
+            match (&last.error, &last.before) {
+                (Some(error), _) => format!("failed, {error}"),
+                (None, Some(before)) => format!("done; what was there is in {before}"),
+                (None, None) => "done".into(),
+            }
+        ));
     }
     text
 }

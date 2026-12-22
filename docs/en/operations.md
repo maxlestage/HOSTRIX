@@ -76,6 +76,40 @@ hostrix backups shop off                   # only the backups of the server agai
 - The backups of a deleted application stay on the destinations, until someone
   deletes them there.
 
+### Restore one application, or one volume
+
+While hostrixd runs, without touching anything else:
+
+```sh
+hostrix backups shop restorable                          # its own backups and those of the server
+hostrix backups shop restore <name> --confirm shop       # all the volumes it holds of shop
+hostrix backups shop restore <name> --volume data --confirm shop
+hostrix backups shop                                     # how it went
+```
+
+1. The backup is fetched, decrypted and checked, apart.
+2. What is there now is **backed up first**: when it cannot be, nothing is
+   changed. To change your mind, restore that backup; its name is given.
+3. Each volume is unpacked beside the one in place, then exchanged at once: a
+   restore cut short leaves the volume as it was.
+4. What runs of the application (all its environments share its volumes) is
+   started again, to mount what was brought back. What was stopped stays so.
+
+What the application writes between the backup of step 2 and the exchange is
+lost: stop its writes first when it matters. A volume the backup does not hold
+stays as it is. Only the volumes come back: the settings and the secrets are in
+the database, restored with the whole server. It takes the right to delete the
+application.
+
+Without the API, hostrixd stopped, `--into` does the same, and also takes the
+backup of an application deleted since:
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume data
+systemctl start hostrixd
+```
+
 ## Damaged data
 
 At each start, hostrixd reads every page of its database (checksums, order,

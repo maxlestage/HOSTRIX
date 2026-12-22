@@ -47,8 +47,8 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
-    LogLine, LogQuery, Me, NewApp, Node, Release, Restarting, RollingBack, Scale, SignedIn, Status,
-    Token,
+    LogLine, LogQuery, Me, NewApp, Node, Release, Restarting, Restorable, RollingBack, Scale,
+    SignedIn, Status, Token,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -536,6 +536,32 @@ impl Client {
     pub async fn back_up_app(&self, app: &str) -> Result<AppBackups> {
         self.call(Method::POST, &["v1", "apps", app, "backups"], &[], NOTHING)
             .await
+    }
+
+    /// The backups an application can be restored from: its own, and those
+    /// of the whole server.
+    pub async fn restorable(&self, app: &str) -> Result<Vec<Restorable>> {
+        self.get(&["v1", "apps", app, "backups", "restorable"], &[])
+            .await
+    }
+
+    /// Brings the volumes of an application back from `backup`, or only
+    /// `volume`, in the background; what they replace is backed up first.
+    /// `name` is its name said again: the API replaces nothing without it.
+    pub async fn restore_app(
+        &self,
+        app: &str,
+        backup: &str,
+        volume: Option<&str>,
+        name: &str,
+    ) -> Result<AppBackups> {
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "backups", "restore"],
+            &[],
+            Some(&serde_json::json!({ "backup": backup, "volume": volume, "confirm": name })),
+        )
+        .await
     }
 
     // Deployments.

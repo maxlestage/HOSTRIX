@@ -1355,6 +1355,31 @@ pub struct AppBackup {
     pub error: Option<String>,
 }
 
+/// Volumes brought back from a backup.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "volume_restores")]
+pub struct VolumeRestore {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The backup they come from.
+    pub backup: String,
+    /// The volumes, separated by commas; those asked for when it failed
+    /// (empty: all).
+    pub volumes: String,
+    /// The backup made just before, of what they replaced.
+    pub before: Option<String>,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// How long it took, in seconds, the application started again.
+    pub took_secs: i64,
+    /// Why it failed.
+    pub error: Option<String>,
+}
+
 /// The names in a list separated by commas, as kept in a column.
 pub fn names_in(list: &str) -> Vec<String> {
     list.split(',')

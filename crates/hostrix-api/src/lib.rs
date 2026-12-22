@@ -571,6 +571,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/backups/restorable",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/backups/restore",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/environments",
         Access::Needs(Permission::ViewApps),
     ),

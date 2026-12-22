@@ -81,6 +81,42 @@ hostrix backups shop off                   # de nouveau les seules sauvegardes d
 - Les sauvegardes d'une application supprimée restent sur les destinations,
   jusqu'à ce que quelqu'un les y supprime.
 
+### Restaurer une application, ou un volume
+
+Pendant que hostrixd tourne, sans toucher à rien d'autre :
+
+```sh
+hostrix backups shop restorable                          # ses sauvegardes et celles du serveur
+hostrix backups shop restore <nom> --confirm shop        # tous les volumes qu'elle a de shop
+hostrix backups shop restore <nom> --volume data --confirm shop
+hostrix backups shop                                     # comment ça s'est passé
+```
+
+1. La sauvegarde est récupérée, déchiffrée et vérifiée, à part.
+2. Ce qui est en place est **d'abord sauvegardé** : si c'est impossible, rien
+   n'est changé. Pour revenir en arrière, restaurez cette sauvegarde-là ; son
+   nom est donné.
+3. Chaque volume est déballé à côté de celui en place, puis échangé d'un coup :
+   une restauration interrompue laisse le volume comme il était.
+4. Ce qui tourne de l'application (tous ses environnements partagent ses
+   volumes) est redémarré, pour monter ce qui est revenu. Ce qui était arrêté le
+   reste.
+
+Ce que l'application écrit entre la sauvegarde de l'étape 2 et l'échange est
+perdu : arrêtez d'abord ses écritures quand cela compte. Un volume absent de la
+sauvegarde reste comme il est. Seuls les volumes reviennent : les réglages et
+les secrets sont dans la base, restaurée avec le serveur entier. Il faut le
+droit de supprimer l'application.
+
+Sans l'API, hostrixd arrêté, `--into` fait de même, et accepte aussi la
+sauvegarde d'une application supprimée depuis :
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume data
+systemctl start hostrixd
+```
+
 ## Données endommagées
 
 À chaque démarrage, hostrixd lit chaque page de sa base (sommes de contrôle,

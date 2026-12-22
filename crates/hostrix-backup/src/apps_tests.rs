@@ -392,3 +392,172 @@ async fn what_cannot_be_backed_up_is_refused() {
     assert!(w.stores.backups().of(w.shop).await.unwrap().is_empty());
     assert_eq!(w.files("far").len(), 1);
 }
+
+/// Counts the restarts asked for; refuses them once `broken`.
+#[derive(Default)]
+struct Restarts {
+    asked: Mutex<Vec<AppId>>,
+    broken: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Restarter for Restarts {
+    async fn restart(&self, app: AppId) -> HostrixResult<usize> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(HostrixError::Unavailable("it does not answer".into()));
+        }
+        self.asked.lock().unwrap().push(app);
+        Ok(1)
+    }
+}
+
+impl World {
+    fn write(&self, app: AppId, volume: &str, text: &str) {
+        std::fs::write(self.storage.ensure(app, volume).unwrap().join("data"), text).unwrap();
+    }
+
+    fn read(&self, app: AppId, volume: &str) -> Option<String> {
+        std::fs::read_to_string(self.storage.path(app, volume).unwrap().join("data")).ok()
+    }
+}
+
+#[tokio::test]
+async fn one_application_or_one_volume_is_brought_back_alone() {
+    let mut w = world().await;
+    let restarts = Arc::new(Restarts::default());
+    w.apps = w.apps.clone().with_restarter(restarts.clone());
+    let blog = w
+        .stores
+        .apps()
+        .create(NewApp::new("blog"))
+        .await
+        .unwrap()
+        .id;
+    let write_all = |w: &World, text: &str| {
+        w.write(w.shop, "data", text);
+        w.write(w.shop, "media", text);
+        w.write(blog, "posts", text);
+    };
+    write_all(&w, "one");
+    let server = w.server.run(&w.database).await.unwrap().name;
+    w.follow(24, 5, &[]).await;
+    w.pass(1);
+    write_all(&w, "two");
+    let own = w.apps.run(w.shop).await.unwrap().name;
+    let of_blog = w.apps.run(blog).await.unwrap().name;
+    write_all(&w, "three");
+    w.write(w.shop, "added", "since");
+    w.pass(1);
+
+    // Its own and those of the server, never those of another.
+    let from: Vec<(String, bool)> = w
+        .apps
+        .restorable(w.shop)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.name, r.server))
+        .collect();
+    assert!(from.contains(&(own.clone(), false)) && from.contains(&(server.clone(), true)));
+    assert_eq!(from.len(), 2);
+
+    // One volume, from its own.
+    let done = w.apps.restore(w.shop, &own, Some("media")).await.unwrap();
+    assert_eq!(
+        (done.volumes, done.restarted),
+        (vec!["media".to_owned()], 1)
+    );
+    assert_eq!(w.read(w.shop, "media").unwrap(), "two");
+    assert_eq!(w.read(w.shop, "data").unwrap(), "three");
+    let before = done.before.unwrap();
+    // All of it, from the server: what is not in it stays.
+    w.pass(1);
+    let done = w.apps.restore(w.shop, &server, None).await.unwrap();
+    assert_eq!(done.volumes, ["data", "media"]);
+    assert_eq!(w.read(w.shop, "data").unwrap(), "one");
+    assert_eq!(w.read(w.shop, "added").unwrap(), "since");
+    assert_eq!(w.read(blog, "posts").unwrap(), "three", "left alone");
+    // Changed one's mind: what was there before is back.
+    w.pass(1);
+    w.apps.restore(w.shop, &before, None).await.unwrap();
+    assert_eq!(w.read(w.shop, "media").unwrap(), "three");
+    assert_eq!(restarts.asked.lock().unwrap().as_slice(), [w.shop; 3]);
+    let noted = w.apps.standing(w.shop).await.unwrap().restores;
+    let noted: Vec<&str> = noted.iter().map(|r| r.volumes.as_str()).collect();
+    assert_eq!(noted, ["added,data,media", "data,media", "media"]);
+
+    // Not from another, not what is not there, not from nothing.
+    for (name, volume, kind) in [
+        (of_blog.as_str(), None, ErrorKind::InvalidInput),
+        ("../../etc/passwd", None, ErrorKind::InvalidInput),
+        (own.as_str(), Some("moon"), ErrorKind::NotFound),
+    ] {
+        let refused = w.apps.restore(w.shop, name, volume).await.unwrap_err();
+        assert_eq!(refused.kind(), kind, "{name}: {refused}");
+    }
+    // For who runs the server: another application, from its backup.
+    w.stores.apps().delete(blog).await.unwrap();
+    w.storage.remove_app(blog).unwrap();
+    let again = w
+        .stores
+        .apps()
+        .create(NewApp::new("blog"))
+        .await
+        .unwrap()
+        .id;
+    let done = w
+        .apps
+        .restore_from(blog, again, &of_blog, None)
+        .await
+        .unwrap();
+    assert_eq!(done.before, None, "there was nothing to keep");
+    assert_eq!(w.read(again, "posts").unwrap(), "two");
+    // Nothing fetched stays.
+    let left: Vec<_> = std::fs::read_dir(w.dir.path().join("work"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|name| name != "apps")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn a_restore_that_cannot_be_undone_changes_nothing() {
+    let mut w = world().await;
+    let restarts = Arc::new(Restarts::default());
+    w.apps = w.apps.clone().with_restarter(restarts.clone());
+    w.write(w.shop, "data", "one");
+    w.follow(24, 5, &["near"]).await;
+    let own = w.apps.run(w.shop).await.unwrap().name;
+    w.write(w.shop, "data", "two");
+    w.pass(1);
+    // What is there cannot be backed up.
+    w.near.down.store(true, Ordering::SeqCst);
+    let refused = w.apps.restore(w.shop, &own, None).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("nothing was changed"),
+        "{refused}"
+    );
+    assert_eq!(w.read(w.shop, "data").unwrap(), "two");
+    w.near.down.store(false, Ordering::SeqCst);
+    // A damaged backup.
+    let file = w.dir.path().join("near").join(&own);
+    let sound = std::fs::read(&file).unwrap();
+    let mut damaged = sound.clone();
+    let middle = damaged.len() / 2;
+    damaged[middle] ^= 1;
+    std::fs::write(&file, damaged).unwrap();
+    w.apps.restore(w.shop, &own, None).await.unwrap_err();
+    assert_eq!(w.read(w.shop, "data").unwrap(), "two");
+    std::fs::write(&file, sound).unwrap();
+    // Back, but not started again: said.
+    restarts.broken.store(true, Ordering::SeqCst);
+    let half = w.apps.restore(w.shop, &own, None).await.unwrap_err();
+    assert!(half.to_string().contains("the volumes are back"), "{half}");
+    assert_eq!(w.read(w.shop, "data").unwrap(), "one");
+    let standing = w.apps.standing(w.shop).await.unwrap();
+    assert_eq!(standing.restores.len(), 3);
+    assert!(standing.restores.iter().all(|r| r.error.is_some()));
+    assert!(standing.restores[0].before.is_some());
+    assert!(!standing.running);
+}

@@ -78,6 +78,40 @@ hostrix backups shop off                   # de nuevo solo las copias del servid
 - Las copias de una aplicación eliminada se quedan en los destinos, hasta que
   alguien las borre allí.
 
+### Restaurar una aplicación, o un volumen
+
+Mientras hostrixd funciona, sin tocar nada más:
+
+```sh
+hostrix backups shop restorable                          # sus copias y las del servidor
+hostrix backups shop restore <nombre> --confirm shop     # todos los volúmenes que tiene de shop
+hostrix backups shop restore <nombre> --volume data --confirm shop
+hostrix backups shop                                     # cómo ha ido
+```
+
+1. La copia se trae, se descifra y se comprueba, aparte.
+2. Lo que hay ahora se **copia primero**: si no se puede, no se cambia nada.
+   Para volver atrás, restaure esa copia; se da su nombre.
+3. Cada volumen se desempaqueta junto al que está en uso y luego se cambia de
+   una vez: una restauración interrumpida deja el volumen como estaba.
+4. Lo que funciona de la aplicación (todos sus entornos comparten sus volúmenes)
+   se reinicia, para montar lo que ha vuelto. Lo que estaba parado sigue parado.
+
+Lo que la aplicación escribe entre la copia del paso 2 y el cambio se pierde:
+detenga antes sus escrituras cuando importe. Un volumen que la copia no tiene se
+queda como está. Solo vuelven los volúmenes: los ajustes y los secretos están en
+la base de datos, restaurada con el servidor entero. Hace falta el derecho de
+eliminar la aplicación.
+
+Sin la API, con hostrixd parado, `--into` hace lo mismo, y acepta también la
+copia de una aplicación eliminada desde entonces:
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --restore-backup app_….hxb --into shop --volume data
+systemctl start hostrixd
+```
+
 ## Datos dañados
 
 En cada arranque, hostrixd lee cada página de su base (sumas de control, orden,

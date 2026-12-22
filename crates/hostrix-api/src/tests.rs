@@ -3627,6 +3627,46 @@ async fn an_application_is_backed_up_as_asked() {
         assert_eq!(log.iter().filter(|e| e.action == action).count(), 1);
     }
 
+    // Brought back: confirmed, by who may delete it, from its own.
+    std::fs::write(volume.join("orders"), "order 2").unwrap();
+    let from: Value = client
+        .get("/v1/apps/shop/backups/restorable")
+        .header("authorization", vera)
+        .await
+        .json();
+    assert_eq!(from[0]["server"], false);
+    let restore = |token: &str, asked: Value| {
+        client
+            .post("/v1/apps/shop/backups/restore")
+            .header("authorization", token)
+            .json(&asked)
+    };
+    let asked = json!({ "backup": from[0]["name"], "volume": "data", "confirm": "shop" });
+    assert_eq!(restore(vera, asked.clone()).await.status(), 403);
+    for (field, value) in [("confirm", json!("blog")), ("backup", json!("notes.txt"))] {
+        let mut wrong = asked.clone();
+        wrong[field] = value;
+        assert_eq!(restore(max, wrong).await.status(), 400, "{field}");
+    }
+    let res = restore(max, asked).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let done = loop {
+        let now: Value = client.get(path).header("authorization", max).await.json();
+        if now["restores"][0].is_object() {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(done["restores"][0]["volumes"], json!(["data"]));
+    assert_eq!(done["restores"][0]["error"], Value::Null);
+    assert!(done["restores"][0]["before"].is_string());
+    assert_eq!(
+        std::fs::read_to_string(volume.join("orders")).unwrap(),
+        "order 1"
+    );
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert!(log.iter().any(|e| e.action == "app.restore"));
+
     // A server without a destination says so.
     let res = TestClient::new(app(ApiState::new(stores)))
         .get(path)

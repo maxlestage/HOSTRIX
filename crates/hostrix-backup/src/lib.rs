@@ -22,6 +22,8 @@
 //!   the volumes restore;
 //! - an application may have **a policy of its own** ([`AppBackups`]): its
 //!   volumes alone, as often as it needs, to the destinations it names;
+//!   its volumes are brought back, all or one, without touching the others,
+//!   from its own backups or those of the server;
 //! - what a destination keeps is a [`Retention`]: the newest, whatever
 //!   their age, then the last one of each day, week and month;
 //! - the **audit log** is copied apart from the database and sent to the
@@ -51,7 +53,9 @@ use hostrix_snapshot::Snapshots;
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
-pub use apps::{AppBackups, AppReport, Destination, Health, Standing};
+pub use apps::{
+    AppBackups, AppReport, Destination, Health, Restarter, Restorable, Restored, Standing,
+};
 pub use audit::{AuditCopy, Copied, SetAside};
 pub use crypt::BackupKey;
 pub use keys::{KEY_FILES, KEYS_SUFFIX};
@@ -140,6 +144,11 @@ pub fn snapshot_of(name: &str) -> HostrixResult<SnapshotId> {
 /// When the backup `name` was taken, by its name.
 pub fn taken_at(name: &str) -> Option<DateTime<Utc>> {
     parts(name).map(|(_, at, _)| at)
+}
+
+/// The application the backup `name` is of; `None` for one of the server.
+pub fn app_of(name: &str) -> Option<hostrix_core::id::AppId> {
+    parts(name).and_then(|(of, _, _)| of.parse().ok())
 }
 
 /// The name of a backup: of what (`hostrix`, or an application), when, and
@@ -639,7 +648,8 @@ impl Backups {
     async fn fetch_into(&self, name: &str, snapshots: &Snapshots) -> HostrixResult<SnapshotId> {
         let id = snapshot_of(name)?;
         tokio::fs::create_dir_all(&self.work).await?;
-        let downloaded = self.work.join(format!("{name}.download"));
+        // A name of its own: the same backup may be fetched twice at once.
+        let downloaded = self.work.join(format!("{}.download", SnapshotId::new()));
         let mut fetched = Err(HostrixError::not_found("backup", name));
         for target in &self.targets {
             fetched = target.get(name, &downloaded).await;

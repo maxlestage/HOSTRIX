@@ -32,7 +32,7 @@ use crate::models::{
     IncidentRecord, InstancePeak, Invitation, NeedDecision, NodeRecord, NodeSettings, Organization,
     Preview, Project, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds,
     SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice,
-    User, VolumeHome, WebhookDelivery,
+    User, VolumeHome, VolumeRestore, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -187,6 +187,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(26, "app_backups")
             .create_table::<BackupPolicy>()
             .create_table::<AppBackup>(),
+        Change::expand(27, "volume_restores").create_table::<VolumeRestore>(),
     ]
 }
 

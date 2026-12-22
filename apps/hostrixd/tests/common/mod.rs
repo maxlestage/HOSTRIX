@@ -10,13 +10,38 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// Kills hostrixd when the test ends, even on a failure.
+/// Kills hostrixd when the test ends, even on a failure, and what it runs:
+/// left behind, the instances would hold the ports of the next run.
 pub struct Guard(pub Child);
 
 impl Drop for Guard {
     fn drop(&mut self) {
+        let instances = children(self.0.id());
         let _ = self.0.kill();
         let _ = self.0.wait();
+        end(&instances);
+    }
+}
+
+/// The processes `pid` started: each leads a group of its own.
+fn children(pid: u32) -> Vec<String> {
+    let listed = Command::new("ps")
+        .args(["-o", "pid=", "--ppid", &pid.to_string()])
+        .output();
+    listed.map_or(Vec::new(), |out| {
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+fn end(leaders: &[String]) {
+    for leader in leaders {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{leader}")])
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -132,9 +157,12 @@ pub fn start_command(mut command: Command) -> (Guard, String) {
     }
 }
 
+/// Stops hostrixd as the system does, then what it ran.
 pub fn stop(mut guard: Guard) {
+    let instances = children(guard.0.id());
     run(Command::new("kill").args(["-TERM", &guard.0.id().to_string()]));
     let status = guard.0.wait().unwrap();
+    end(&instances);
     assert!(status.success(), "{status}");
 }
 

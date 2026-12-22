@@ -155,3 +155,43 @@ fn is_root() -> bool {
         })
         .unwrap_or(false)
 }
+
+#[test]
+fn a_volume_is_replaced_at_once_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path().join("volumes"), 1000);
+    let app = AppId::new();
+    let write = |text: &'static str| {
+        move |folder: &Path| -> HostrixResult<()> {
+            std::fs::write(folder.join("f"), text)?;
+            Ok(())
+        }
+    };
+    let read = || std::fs::read_to_string(storage.path(app, "data").unwrap().join("f")).unwrap();
+    // Made when it was not there.
+    storage.replace(app, "data", write("one")).unwrap();
+    assert_eq!(read(), "one");
+    storage.replace(app, "data", write("two")).unwrap();
+    assert_eq!(read(), "two");
+    // Half written: as before, and nothing left.
+    let failed = storage.replace(app, "data", |folder| {
+        std::fs::write(folder.join("f"), "half")?;
+        Err(HostrixError::other("the disk is full"))
+    });
+    assert!(failed.is_err());
+    assert_eq!(read(), "two");
+    let left: Vec<_> = std::fs::read_dir(storage.root()).unwrap().collect();
+    assert_eq!(left.len(), 1);
+    // Cut short between the two moves: the volume set aside is the only
+    // copy, and comes back before anything else.
+    let aside = storage.root().join(format!(".old-{app}-data"));
+    std::fs::rename(storage.path(app, "data").unwrap(), &aside).unwrap();
+    storage.ensure(app, "data").unwrap();
+    assert_eq!(read(), "two");
+    std::fs::rename(storage.path(app, "data").unwrap(), &aside).unwrap();
+    let failed = storage.replace(app, "data", |_| Err(HostrixError::other("no")));
+    assert!(failed.is_err());
+    assert_eq!(read(), "two");
+    assert_eq!(storage.names(app), ["data"]);
+    assert!(storage.replace(app, "../x", write("no")).is_err());
+}
