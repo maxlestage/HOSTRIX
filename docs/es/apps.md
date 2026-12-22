@@ -173,6 +173,41 @@ devuelve, como hace una vuelta atrás mientras tanto. Los despliegues siguientes
 de la aplicación esperan al final; los de las demás no. Sin dominio, o si nada
 funcionaba antes, no hay tráfico que repartir: la versión lo recibe entero.
 
+## Migraciones de base de datos y vuelta atrás
+
+HOSTRIX no ejecuta las migraciones de una aplicación, las lee: en cada
+despliegue, las que son nuevas desde la versión en servicio. Una que elimina o
+renombra una tabla o una columna, cambia el tipo de una columna o borra filas es
+**destructiva**: la versión anterior no podría vivir con ella. La versión que la
+hace queda marcada `"reversible": false`, una alerta lo dice, y:
+
+- una vuelta atrás por encima se rechaza (409) con el nombre de las migraciones;
+  `{"force": true}` vuelve de todos modos, para una persona que sabe que la
+  versión anterior todavía funciona;
+- la vuelta atrás automática de una versión que falla en bucle no pasa por
+  encima: alerta en su lugar;
+- `GET /v1/apps/:id/releases` dice para cada versión por qué ya no se puede volver
+  a ella (`blocked`).
+
+Se encuentran en las carpetas `migrations`, `migration`, `migrate` y
+`alembic/versions`, en SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…) o en el
+código de Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM y Entity
+Framework; lo que las deshace (`down`) no cuenta.
+
+```toml
+[migrations]
+paths = ["sql/changes"]   # otras carpetas que leer
+destructive = true        # esta lo es, aunque sus archivos no lo muestren
+```
+
+Es una lectura, no una prueba: una migración que la aplicación hace en su propio
+código no se ve (dígalo con `destructive`), y una mal juzgada se disculpa con el
+comentario `hostrix: reversible` en su archivo. El primer despliegue tras instalar
+esta versión de HOSTRIX solo toma nota de las migraciones ya presentes. Con
+`zero_downtime`, `blue_green` y `canary`, la versión anterior sigue sirviendo un
+rato después de la migración: elimine una columna solo cuando ninguna versión en
+servicio la lea.
+
 ## Cómo reparte el proxy las peticiones
 
 `[routing] balance`: `round_robin` (por defecto, cada instancia por turno) o

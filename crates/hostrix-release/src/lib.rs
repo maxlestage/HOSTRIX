@@ -89,6 +89,10 @@ pub struct ReleaseConfig {
     /// How it takes the traffic, when it is a canary.
     #[serde(default)]
     pub canary: hostrix_contracts::model::CanaryPolicy,
+    /// The database migrations it was made with; `None` before HOSTRIX
+    /// looked at them.
+    #[serde(default)]
+    pub migrations: Option<migrations::Migrations>,
 }
 
 /// One difference between two releases.
@@ -129,6 +133,7 @@ impl ReleaseConfig {
             strategy: plan.strategy,
             routing: plan.routing,
             canary: plan.canary.clone(),
+            migrations: None,
         }
     }
 
@@ -262,6 +267,12 @@ pub struct ReleaseView {
     pub config: Option<ReleaseConfig>,
     /// The digest of that configuration.
     pub digest: Option<String>,
+    /// Whether the release before it can still be gone back to: `false`
+    /// once it made a destructive migration.
+    pub reversible: bool,
+    /// Why this release can no longer be gone back to from the one running;
+    /// `None` when it can.
+    pub blocked: Option<String>,
 }
 
 /// The `limit` newest releases of `environment`, the current one marked.
@@ -275,25 +286,49 @@ pub async fn history(
         .get(environment)
         .await?
         .current_release;
+    let running = match current {
+        Some(current) => {
+            let release = stores.releases().get(current).await?;
+            ReleaseConfig::parse(&release.config).ok()
+        }
+        None => None,
+    };
     let releases = stores.releases().of_environment(environment, limit).await?;
-    Ok(releases
-        .into_iter()
-        .map(|release| {
-            let config = ReleaseConfig::parse(&release.config).ok();
-            ReleaseView {
-                id: release.id,
-                version: release.version,
-                build: release.build,
-                created_at: release.created_at,
-                current: current == Some(release.id),
-                digest: config.as_ref().map(ReleaseConfig::digest),
-                config,
+    // The newest first: what the ones already seen did is what a release
+    // older than them may not know.
+    let mut newer = BTreeMap::new();
+    let mut views = Vec::with_capacity(releases.len());
+    for release in releases {
+        let config = ReleaseConfig::parse(&release.config).ok();
+        let blocked = match (&running, &config) {
+            (Some(running), Some(config)) if current != Some(release.id) => {
+                migrations::unknown_to(config, running, &newer)
             }
-        })
-        .collect())
+            _ => None,
+        };
+        if let Some(made) = config.as_ref().and_then(|c| c.migrations.as_ref()) {
+            newer.extend(made.destructive.clone());
+        }
+        views.push(ReleaseView {
+            id: release.id,
+            version: release.version,
+            build: release.build,
+            created_at: release.created_at,
+            current: current == Some(release.id),
+            digest: config.as_ref().map(ReleaseConfig::digest),
+            reversible: config
+                .as_ref()
+                .and_then(|c| c.migrations.as_ref())
+                .is_none_or(|m| m.destructive.is_empty()),
+            blocked,
+            config,
+        });
+    }
+    Ok(views)
 }
 
 pub mod canary;
+pub mod migrations;
 pub mod switch;
 
 #[cfg(test)]

@@ -66,6 +66,7 @@ use hostrix_git::FetchRequest;
 use hostrix_health::Policy;
 use hostrix_manifest::{Manifest, Plan};
 use hostrix_network::Network;
+use hostrix_release::migrations::{Before, Migrations};
 use hostrix_release::{Origin as ReleaseOrigin, ReleaseConfig};
 use hostrix_repository::RepositoryCache;
 use hostrix_runtime::is_alive;
@@ -603,6 +604,10 @@ impl Deployer {
             checkout.path.join(&plan.root)
         };
         let requests = hostrix_dependency::requests(&project, plan.stack)?;
+        // Read now: the build may write files, and moves the project.
+        let migrations = self
+            .migrations_of(&project, &plan, commit, place.current_release)
+            .await?;
         t.done();
 
         // 5. Choose the mode.
@@ -985,11 +990,22 @@ impl Deployer {
                 .env
                 .insert("PATH".into(), format!("{}:{rest}", runtime_bins.join(":")));
         }
+        let destructive = migrations.said();
+        frozen.migrations = Some(migrations);
         let release = self
             .stores
             .releases()
             .create(environment, artifact_build, &frozen.to_value())
             .await?;
+        if !destructive.is_empty() {
+            let said = format!(
+                "v{} makes destructive migrations: {destructive}. The releases before it can \
+                 no longer be gone back to",
+                release.version
+            );
+            log.line(&said);
+            self.alert(app, Severity::Warning, said);
+        }
         log.line(&format!(
             "release v{} frozen (sha256 {})",
             release.version,
@@ -997,9 +1013,26 @@ impl Deployer {
         ));
         t.done();
 
-        let started = self
+        let started = match self
             .put_in_service(t, environment, &release, &frozen, Placed::New)
-            .await?;
+            .await
+        {
+            Ok(started) => started,
+            Err(error) => {
+                if !destructive.is_empty() && previous_release.is_some() {
+                    self.alert(
+                        app,
+                        Severity::Critical,
+                        format!(
+                            "v{} failed, but may have made its destructive migrations: \
+                             {destructive}. The release before may no longer match its database",
+                            release.version
+                        ),
+                    );
+                }
+                return Err(error);
+            }
+        };
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
 
         // 18. Clean up.
@@ -1507,6 +1540,49 @@ impl Deployer {
         Ok(started)
     }
 
+    /// The migrations of the project at `project`, those new since the
+    /// release `previous` judged.
+    async fn migrations_of(
+        &self,
+        project: &std::path::Path,
+        plan: &Plan,
+        commit: &str,
+        previous: Option<ReleaseId>,
+    ) -> HostrixResult<Migrations> {
+        let before = match previous {
+            Some(previous) => {
+                let release = self.stores.releases().get(previous).await?;
+                Some(
+                    ReleaseConfig::parse(&release.config)
+                        .ok()
+                        .and_then(|c| c.migrations),
+                )
+            }
+            None => None,
+        };
+        let declared = plan
+            .migrations
+            .destructive
+            .then(|| format!("commit {}", commit.get(..12).unwrap_or(commit)));
+        let project = project.to_path_buf();
+        let paths = plan.migrations.paths.clone();
+        tokio::task::spawn_blocking(move || {
+            let before = match &before {
+                None => Before::Nothing,
+                Some(None) => Before::Unknown,
+                Some(Some(known)) => Before::Known(known),
+            };
+            Migrations::after(
+                before,
+                hostrix_detector::migrations::files(&project, &paths),
+                declared,
+                |file| hostrix_detector::migrations::judge(&project, file),
+            )
+        })
+        .await
+        .map_err(|e| HostrixError::other(e.to_string()))
+    }
+
     /// Takes the instances `started` through the shares of a canary, in
     /// production, when something serves already.
     async fn canary_first(
@@ -1603,6 +1679,10 @@ impl Deployer {
             self.stores.environments().set_settings(settings).await?;
             return Ok(None);
         }
+        // The release scaled made them, not this one.
+        if let Some(migrations) = &mut frozen.migrations {
+            migrations.destructive.clear();
+        }
         // Checked before anything runs.
         self.stores.environments().set_settings(settings).await?;
         let release = self
@@ -1634,7 +1714,19 @@ impl Deployer {
     /// before the current), started again from its frozen configuration,
     /// with no build: the 19 steps, those a rollback does not need marked
     /// skipped.
+    ///
+    /// Refused over a destructive migration: [`Deployer::force_rollback`].
     pub async fn rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
+        self.roll_back(app, to, false).await
+    }
+
+    /// The same, even over a destructive migration: a person knows the
+    /// earlier release still works with the database.
+    pub async fn force_rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
+        self.roll_back(app, to, true).await
+    }
+
+    async fn roll_back(&self, app: AppId, to: Option<i64>, force: bool) -> HostrixResult<Deployed> {
         let environment = self.stores.environments().production(app).await?;
         // Kept ready by blue-green: the routes switch back, nothing starts.
         if let Some(standby) = self.blue_green.standby(environment.id)
@@ -1645,9 +1737,13 @@ impl Deployer {
                     .is_ok_and(|i| is_alive(i.status.state))
             })
         {
+            // Ready is not enough: it must still match the database.
+            hostrix_rollback::target(&self.stores, environment.id, Some(standby.version), force)
+                .await?;
             return self.switch_back(app, environment.id, standby).await;
         }
-        let (release, frozen) = hostrix_rollback::target(&self.stores, environment.id, to).await?;
+        let (release, frozen) =
+            hostrix_rollback::target(&self.stores, environment.id, to, force).await?;
         self.back_to(app, environment.id, &release, &frozen, Trigger::Rollback)
             .await
     }
@@ -2437,7 +2533,7 @@ impl Deployer {
                     });
                     continue;
                 }
-                if let (Some(app), EventKind::RollbackRequested { to_version }) =
+                if let (Some(app), EventKind::RollbackRequested { to_version, force }) =
                     (event.app, &event.kind)
                 {
                     // During a canary, going back is sending it back: the
@@ -2450,9 +2546,9 @@ impl Deployer {
                         continue;
                     }
                     let deployer = self.clone();
-                    let to_version = *to_version;
+                    let (to_version, force) = (*to_version, *force);
                     queues.push(app, async move {
-                        if let Err(error) = deployer.rollback(app, to_version).await {
+                        if let Err(error) = deployer.roll_back(app, to_version, force).await {
                             tracing::warn!(%app, %error, "the rollback failed");
                         }
                     });

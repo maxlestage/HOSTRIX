@@ -39,6 +39,7 @@ pub mod docker;
 pub mod dotnet;
 pub mod go;
 pub mod java;
+pub mod migrations;
 pub mod needs;
 pub mod node;
 pub mod php;

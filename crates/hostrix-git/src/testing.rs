@@ -78,9 +78,12 @@ pub fn origin() -> Origin {
 }
 
 impl Origin {
-    /// Commits `content` as `file` on `main`, answering the new commit.
+    /// Commits `content` as `file` (its folders made) on `main`, answering
+    /// the new commit.
     pub fn commit(&mut self, file: &str, content: &str) -> String {
-        std::fs::write(self.work.join(file), content).unwrap();
+        let path = self.work.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
         git(&self.work, &["add", "."]);
         git(&self.work, &["commit", "-q", "-m", file]);
         let commit = git(&self.work, &["rev-parse", "HEAD"]);

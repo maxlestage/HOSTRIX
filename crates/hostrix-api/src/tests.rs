@@ -2188,7 +2188,8 @@ async fn a_rollback_is_asked_for_in_one_action() {
     assert!(matches!(
         published[0].kind,
         EventKind::RollbackRequested {
-            to_version: Some(1)
+            to_version: Some(1),
+            force: false
         }
     ));
 
@@ -2205,6 +2206,67 @@ async fn a_rollback_is_asked_for_in_one_action() {
         .await;
     assert_eq!(res.status(), 404);
 
+    // Over a destructive migration: refused with the reason, unless forced.
+    let running = stores
+        .environments()
+        .get(environment.id)
+        .await
+        .unwrap()
+        .current_release
+        .unwrap();
+    let v2 = stores.releases().get(running).await.unwrap();
+    let mut config: Value = serde_json::from_str(&v2.config).unwrap();
+    config["migrations"] = serde_json::json!({
+        "known": ["migrations/1.sql"],
+        "destructive": { "migrations/1.sql": "drops a table" }
+    });
+    let v3 = stores
+        .releases()
+        .create(environment.id, v2.build, &config)
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(environment.id, v3.id)
+        .await
+        .unwrap();
+    let back = |body: Value| {
+        client
+            .post("/v1/apps/shop/rollback")
+            .header("authorization", &token)
+            .json(&body)
+    };
+    let res = back(serde_json::json!({ "version": 2 })).await;
+    assert_eq!(res.status(), 409);
+    assert!(
+        res.text().contains("migrations/1.sql (drops a table)"),
+        "{}",
+        res.text()
+    );
+    let listed: Value = client
+        .get("/v1/apps/shop/releases")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(listed[0]["reversible"], false);
+    assert_eq!(listed[0]["blocked"], Value::Null);
+    assert_eq!(listed[1]["blocked"], "migrations/1.sql (drops a table)");
+    let res = back(serde_json::json!({ "version": 2, "force": true })).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let asked = bus.history(&Filter::all().app(app_id).kind("rollback_requested"));
+    assert!(matches!(
+        asked.last().unwrap().kind,
+        EventKind::RollbackRequested {
+            to_version: Some(2),
+            force: true
+        }
+    ));
+    stores
+        .environments()
+        .set_current_release(environment.id, running)
+        .await
+        .unwrap();
+
     // A canary: nothing to decide when there is none.
     let decide = |decision: &str| {
         client
@@ -2214,13 +2276,13 @@ async fn a_rollback_is_asked_for_in_one_action() {
     };
     assert_eq!(decide("promote").await.status(), 409);
     assert_eq!(decide("maybe").await.status(), 400);
-    let (under_way, decided) = canaries.start(environment.id, 3);
+    let (under_way, decided) = canaries.start(environment.id, 4);
     let seen: Value = client
         .get("/v1/apps/shop/canary")
         .header("authorization", &token)
         .await
         .json();
-    assert_eq!(seen["canary"]["version"], 3);
+    assert_eq!(seen["canary"]["version"], 4);
     let res = decide("promote").await;
     assert_eq!(res.status(), 202, "{}", res.text());
     assert_eq!(*decided.borrow(), Some(true));

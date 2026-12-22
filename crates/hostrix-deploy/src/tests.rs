@@ -3321,3 +3321,195 @@ async fn applications_do_not_wait_for_each_other_but_keep_their_own_order() {
     assert_eq!(said.recv().await, Some("slow 1"));
     assert_eq!(said.recv().await, Some("slow 2"));
 }
+
+#[tokio::test]
+async fn a_destructive_migration_closes_the_way_back() {
+    let mut world = world_with(|deployer, _| deployer.auto_rollback = true).await;
+    let deployer = world.deployer.clone();
+    world.origin.commit(
+        "migrations/1_users.sql",
+        "CREATE TABLE users (id int, age int);",
+    );
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let production = v1_environment(&world).await;
+
+    // One that only adds: back and forth as before.
+    world
+        .origin
+        .commit("migrations/2_mail.sql", "ALTER TABLE users ADD mail text;");
+    let second = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    let back = deployer.rollback(world.app, None).await.unwrap();
+    assert_eq!(back.release, v1.release);
+    let v3 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+
+    // One that drops a column: said, and the way back closed.
+    world
+        .origin
+        .commit("migrations/3_age.sql", "ALTER TABLE users DROP COLUMN age;");
+    let third = world.origin.commits.last().unwrap().clone();
+    let v4 = deployer
+        .deploy(world.app, &third, Trigger::Manual)
+        .await
+        .unwrap();
+    let alerts = || {
+        world
+            .bus
+            .history(&Filter::all().app(world.app).kind("alert"))
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EventKind::Alert { message, .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        alerts()
+            .iter()
+            .any(|m| m.contains("migrations/3_age.sql (drops a column)")),
+        "{:?}",
+        alerts()
+    );
+    for to in [None, Some(3), Some(1)] {
+        let error = deployer
+            .rollback(world.app, to)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("no longer matches the database: migrations/3_age.sql (drops a column)"),
+            "{error}"
+        );
+    }
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v4.instance, "it serves on");
+    // The automatic one does not go over it either, and says so.
+    assert!(
+        deployer
+            .heal(world.app, v4.instance)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        alerts()
+            .iter()
+            .any(|m| m.contains("cannot be rolled back: ") && m.contains("3_age.sql")),
+        "{:?}",
+        alerts()
+    );
+
+    // A scale of it is not a new migration: back to v4 is allowed.
+    let scaled = deployer
+        .scale(
+            world.app,
+            production,
+            crate::Scale {
+                instances: Some(2),
+                ..crate::Scale::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(scaled.instances.len(), 2);
+    let seen = hostrix_release::history(&world.stores, production, 50)
+        .await
+        .unwrap();
+    let seen: Vec<(i64, bool, bool)> = seen
+        .iter()
+        .map(|r| (r.version, r.reversible, r.blocked.is_some()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (5, true, false),
+            (4, false, false),
+            (3, true, true),
+            (2, true, true),
+            (1, true, true)
+        ]
+    );
+    let back = deployer.rollback(world.app, Some(4)).await.unwrap();
+    assert_eq!(back.release, v4.release);
+
+    // A person who knows better.
+    let back = deployer.force_rollback(world.app, Some(3)).await.unwrap();
+    assert_eq!(back.release, v3.release);
+    // And from there, going further is no worse, nor is going forward.
+    deployer.rollback(world.app, Some(1)).await.unwrap();
+    deployer.rollback(world.app, Some(4)).await.unwrap();
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+async fn v1_environment(world: &World) -> hostrix_core::id::EnvironmentId {
+    world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn blue_green_does_not_switch_back_over_a_destructive_migration() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    world
+        .stores
+        .apps()
+        .set_strategy(
+            world.app,
+            Some(hostrix_contracts::model::Strategy::BlueGreen),
+        )
+        .await
+        .unwrap();
+    world.origin.commit(
+        "db/migrate/1_drop.rb",
+        "def change\n  drop_table :old\nend\n",
+    );
+    let second = world.origin.commits.last().unwrap().clone();
+    let v2 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    let production = v1_environment(&world).await;
+    assert!(deployer.blue_green.standby(production).is_some());
+    let error = deployer
+        .rollback(world.app, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("1_drop.rb (drops a table)"), "{error}");
+    let current = world.stores.environments().get(production).await.unwrap();
+    assert_eq!(current.current_release, Some(v2.release));
+    let back = deployer.force_rollback(world.app, None).await.unwrap();
+    assert_eq!(back.instances, [v1.instance], "still at once");
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

@@ -78,7 +78,7 @@ async fn releases(current: usize) -> (tempfile::TempDir, Stores, EnvironmentId, 
 #[tokio::test]
 async fn the_release_before_the_current_one() {
     let (_dir, stores, environment, made) = releases(4).await;
-    let (release, config) = target(&stores, environment, None).await.unwrap();
+    let (release, config) = target(&stores, environment, None, false).await.unwrap();
     assert_eq!(release.id, made[2].id);
     assert_eq!(config.commit, "3".repeat(40));
 }
@@ -86,12 +86,16 @@ async fn the_release_before_the_current_one() {
 #[tokio::test]
 async fn a_version_given() {
     let (_dir, stores, environment, made) = releases(4).await;
-    let (release, _) = target(&stores, environment, Some(2)).await.unwrap();
+    let (release, _) = target(&stores, environment, Some(2), false).await.unwrap();
     assert_eq!(release.id, made[1].id);
     // Forward again, after going back.
     let (_dir, stores, environment, made) = releases(2).await;
     assert_eq!(
-        target(&stores, environment, Some(4)).await.unwrap().0.id,
+        target(&stores, environment, Some(4), false)
+            .await
+            .unwrap()
+            .0
+            .id,
         made[3].id
     );
 }
@@ -99,30 +103,34 @@ async fn a_version_given() {
 #[tokio::test]
 async fn what_cannot_be_gone_back_to() {
     let (_dir, stores, environment, _) = releases(4).await;
-    let error = target(&stores, environment, Some(4)).await.unwrap_err();
+    let error = target(&stores, environment, Some(4), false)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Conflict, "the one running");
     assert_eq!(
-        target(&stores, environment, Some(9))
+        target(&stores, environment, Some(9), false)
             .await
             .unwrap_err()
             .kind(),
         ErrorKind::NotFound
     );
-    let error = target(&stores, environment, Some(1)).await.unwrap_err();
+    let error = target(&stores, environment, Some(1), false)
+        .await
+        .unwrap_err();
     assert!(
         error.to_string().contains("cannot be started again"),
         "{error}"
     );
 
     let (_dir, stores, environment, _) = releases(2).await;
-    let error = target(&stores, environment, None).await.unwrap_err();
+    let error = target(&stores, environment, None, false).await.unwrap_err();
     assert!(
         error.to_string().contains("no earlier release"),
         "v1 has no frozen configuration: {error}"
     );
 
     let (_dir, stores, environment, _) = releases(0).await;
-    let error = target(&stores, environment, None).await.unwrap_err();
+    let error = target(&stores, environment, None, false).await.unwrap_err();
     assert!(error.to_string().contains("nothing runs yet"), "{error}");
 }
 

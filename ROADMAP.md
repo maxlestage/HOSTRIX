@@ -244,7 +244,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 26.2 Blue-green : environnement préparé, vérifié, bascule atomique, retour possible
 - [x] 26.3 Proxy : routage pondéré, par chemin, au moins de connexions, affinité de session en option
 - [x] 26.4 Canari : pourcentage initial, durée d'observation, paliers, seuils d'erreurs et de latence, validation ou retour arrière
-- [ ] 26.5 Migrations des applications : une release qui a fait une migration destructive n'est plus marquée réversible
+- [x] 26.5 Migrations des applications : une release qui a fait une migration destructive n'est plus marquée réversible
 - [ ] 26.6 Proxy : chaque configuration validée (syntaxe, certificats, destinations), activée atomiquement, la précédente remise en cas d'échec
 
 ### Phase 27 · Self-Healing

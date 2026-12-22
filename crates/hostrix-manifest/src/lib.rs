@@ -93,6 +93,9 @@ pub struct Manifest {
     /// "canary"`): `initial_percent`, `steps`, `observe_secs`,
     /// `max_error_percent`, `max_p95_ms`, `min_requests`.
     pub canary: hostrix_contracts::model::CanaryPolicy,
+    /// Its database migrations, for what they forbid: going back over a
+    /// destructive one.
+    pub migrations: MigrationsSection,
     /// Plain environment variables, for the build and the run.
     pub env: BTreeMap<String, String>,
 }
@@ -107,6 +110,18 @@ pub struct AppSection {
     pub mode: Option<ExecutionMode>,
     /// The directory of the project, relative to the repository.
     pub root: Option<String>,
+}
+
+/// `[migrations]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MigrationsSection {
+    /// Folders of migrations HOSTRIX does not find by itself, relative to
+    /// the project.
+    pub paths: Vec<String>,
+    /// Whether the releases made with it migrate destructively in a way
+    /// their files do not show.
+    pub destructive: bool,
 }
 
 /// `[build]`.
@@ -366,6 +381,9 @@ impl Manifest {
             }
         }
         out.extend(self.canary.problems());
+        for path in &self.migrations.paths {
+            check_relative("migrations.paths", path, &mut out);
+        }
         out
     }
 }
