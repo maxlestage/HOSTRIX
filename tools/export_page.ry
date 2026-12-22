@@ -1,0 +1,10 @@
+# Moves the addresses of one saved page under the path of the project:
+# scripts/export-site.sh uses it for 404.html, which Rythme cannot fetch
+# (`http_get` gives an error for that answer, not its text).
+#
+#   rythme tools/export_page.ry _site/404.html /HOSTRIX
+use lib/export
+
+[file base] = args()
+page = read_file(file) |> unwrap
+write_file(file export.html(base page)) |> unwrap

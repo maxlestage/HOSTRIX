@@ -22,7 +22,7 @@ et publié sur **GitHub Pages** : <https://maxlestage.github.io/HOSTRIX/>.
 | `client/*.ry` | les îlots (Rythme dans le navigateur, en WebAssembly) |
 | `public/` | la feuille de style et les icônes |
 | `tests/` | les tests Facile (`facile test`) et le test du navigateur |
-| `../scripts/export-site-static.mjs` | l'export statique pour GitHub Pages |
+| `../scripts/export-site.sh` | l'export statique pour GitHub Pages (en Rythme, `../tools/export_site.ry`) |
 | `../scripts/serve-pages.mjs` | sert l'export comme GitHub Pages, pour le tester |
 
 ```sh

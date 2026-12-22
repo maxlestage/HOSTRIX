@@ -23,7 +23,9 @@
 #   a minute each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the
 #   seeds of crates/hostrix-fuzz; an input that breaks one is kept as an
 #   artifact;
-# - test: the site: `facile check`, `rythme fmt --check`, `facile test`, then the
+# - test: what is written in Rythme (.rythme-version, scripts/install-rythme.sh):
+#   the tools of tools/ (`rythme check`, `rythme fmt --check`, `rythme test`),
+#   then the site: `facile check`, `rythme fmt --check`, `facile test`, the
 #   site in Chromium at phone and desktop widths (no horizontal scrolling, no
 #   console error); then the static export for GitHub Pages, through Chromium too;
 # - merge: when the Rust and the site are green, any branch other than master is
@@ -58,7 +60,6 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name != 'master' }}
 
 env:
-  RELEASES: https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
@@ -76,11 +77,11 @@ jobs:
         name: Does this push touch the site?
         run: |
           # master publishes the site: always tested there. Elsewhere, only when the
-          # site, its scripts, this workflow or ROADMAP.md (the roadmap page)
+          # site, its tools, the version of Rythme, this workflow or ROADMAP.md (the roadmap page)
           # differ from master.
           if [ "$GITHUB_REF_NAME" = master ] || ! git rev-parse -q --verify origin/master >/dev/null; then
             echo "site=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet origin/master HEAD -- site scripts .github ROADMAP.md; then
+          elif git diff --quiet origin/master HEAD -- site scripts tools .rythme-version .github ROADMAP.md; then
             echo "site=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Site::unchanged from master, its tests are skipped"
           else
@@ -128,9 +129,10 @@ jobs:
         run: |
           shellcheck scripts/*.sh
           ./scripts/test-install.sh
+      - uses: ./.github/actions/rythme
       - name: Release notes and publication (a simulated GitHub)
         run: |
-          ./scripts/release-notes.sh > /dev/null
+          rythme tools/release_notes.ry > /dev/null
           ./scripts/test-release.sh
       - uses: taiki-e/install-action@v2
         with:
@@ -216,23 +218,16 @@ jobs:
         working-directory: site
     steps:
       - uses: actions/checkout@v7
-      - name: Install Rythme and Facile (latest releases, SHA-256 verified)
+      - uses: ./.github/actions/rythme
+      - name: The roadmap page, from ROADMAP.md
+        working-directory: .
+        run: rythme tools/roadmap.ry && rythme fmt site/feuille_donnees.ry
+      - name: The tools of the repository, in Rythme (format, check, tests)
         working-directory: .
         run: |
-          set -euo pipefail
-          mkdir -p "$HOME/bin" /tmp/dl
-          for pair in releases/rythme facile/facile; do
-            dir=${pair%/*} name=${pair#*/}
-            asset="$name-linux-x86_64.tar.gz"
-            curl -fsSL --retry 3 -o "/tmp/dl/$asset" "$RELEASES/$dir/latest/$asset"
-            curl -fsSL --retry 3 -o /tmp/dl/SHA256SUMS "$RELEASES/$dir/latest/SHA256SUMS"
-            (cd /tmp/dl && grep " $asset\$" SHA256SUMS | sha256sum -c -)
-            tar -xzf "/tmp/dl/$asset" -C "$HOME/bin"
-          done
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-      - run: facile version
-      - name: The roadmap page, from ROADMAP.md
-        run: ../scripts/roadmap-site.sh
+          rythme fmt --check tools
+          for file in tools/*.ry tools/lib/*.ry; do rythme check "$file"; done
+          rythme test tools
       - run: facile check
       - run: rythme fmt --check .
       - run: facile test
@@ -261,7 +256,7 @@ jobs:
           for _ in $(seq 1 30); do curl -fsS localhost:3000/health >/dev/null 2>&1 && break; sleep 1; done
           node tests/browser/site.cjs http://localhost:3000 || { cat /tmp/facile.log; exit 1; }
       - name: Static export for GitHub Pages
-        run: node ../scripts/export-site-static.mjs http://localhost:3000 ../_site "$BASE_PATH"
+        run: ../scripts/export-site.sh http://localhost:3000 ../_site "$BASE_PATH"
       - name: The export in Chromium, served as GitHub Pages serves it
         run: |
           node ../scripts/serve-pages.mjs ../_site "$BASE_PATH" 4000 &
@@ -311,7 +306,7 @@ jobs:
             echo "::notice title=Auto-merge::$BRANCH merged into master"
             # Publishes the site when it changed: a workflow started by
             # workflow_dispatch does run (a push made here would not).
-            if git diff --quiet "$before" HEAD -- site scripts .github ROADMAP.md; then
+            if git diff --quiet "$before" HEAD -- site scripts tools .rythme-version .github ROADMAP.md; then
               echo "The site did not change: nothing to publish."
             else
               gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=master
@@ -342,6 +337,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostrix-linux-x86_64 --dir dist
+      - uses: ./.github/actions/rythme
       - name: The release of this version, unless published already
         env:
           GH_TOKEN: ${{ github.token }}

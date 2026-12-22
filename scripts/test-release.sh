@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests scripts/release-notes.sh and scripts/publish-release.sh against a
+# Tests tools/release_notes.ry and scripts/publish-release.sh against a
 # simulated GitHub (a fake gh keeping its releases in a folder):
 #
 # - the notes of a version are its section of CHANGELOG.md, and a version
@@ -10,7 +10,7 @@
 # - files that do not match (VERSION, SHA256SUMS, the VERSION in the archive)
 #   are refused, and so is a tag that exists without a release.
 #
-# Needs nothing but sh, tar and sha256sum: it packs its own small archive.
+# Needs rythme (scripts/install-rythme.sh), tar and sha256sum: it packs its own small archive.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -18,7 +18,7 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
 # The notes.
-./scripts/release-notes.sh > "$work/notes"
+rythme tools/release_notes.ry > "$work/notes"
 grep -q . "$work/notes" || fail "no notes for the version of Cargo.toml"
 ! grep -q '^## ' "$work/notes" || fail "the notes run into another version"
 cat > "$work/CHANGELOG.md" <<'EOF'
@@ -36,11 +36,11 @@ cat > "$work/CHANGELOG.md" <<'EOF'
 ## 0.9.0 — 2026-12-31
 
 EOF
-[ "$(./scripts/release-notes.sh 1.0.0 "$work/CHANGELOG.md")" = "$(printf -- '- One.\n- Still one.')" ] ||
+[ "$(rythme tools/release_notes.ry 1.0.0 "$work/CHANGELOG.md")" = "$(printf -- '- One.\n- Still one.')" ] ||
   fail "the notes of 1.0.0"
-[ "$(./scripts/release-notes.sh 2.0.0 "$work/CHANGELOG.md")" = "- Two." ] || fail "the notes of 2.0.0"
-! ./scripts/release-notes.sh 0.9.0 "$work/CHANGELOG.md" 2>/dev/null || fail "empty notes accepted"
-! ./scripts/release-notes.sh 1.0 "$work/CHANGELOG.md" 2>/dev/null || fail "a prefix of a version accepted"
+[ "$(rythme tools/release_notes.ry 2.0.0 "$work/CHANGELOG.md")" = "- Two." ] || fail "the notes of 2.0.0"
+! rythme tools/release_notes.ry 0.9.0 "$work/CHANGELOG.md" 2>/dev/null || fail "empty notes accepted"
+! rythme tools/release_notes.ry 1.0 "$work/CHANGELOG.md" 2>/dev/null || fail "a prefix of a version accepted"
 
 # A simulated GitHub.
 mkdir -p "$work/bin" "$work/github/releases" "$work/github/tags"

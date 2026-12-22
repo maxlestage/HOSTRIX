@@ -1,0 +1,23 @@
+# The notes of the versions, in CHANGELOG.md (`## X.Y.Z — date`).
+
+## The section of a version, without its heading: an error when the version has
+## none, or an empty one.
+fn notes_of(changelog version)
+  mine = false
+  kept = []
+  for line in lines(changelog) do
+    if starts_with(line "## ") then
+      mine = get(split(line " ") 1) == Some(version)
+    else if mine then
+      kept = push(kept line)
+    end
+  end
+  notes = join(kept "\n") |> trim
+  if notes == "" then Err("no notes for {version}: add a section \"## {version} — date\"") else Ok(notes)
+end
+
+## The version of the workspace, in Cargo.toml.
+fn version_of(cargo) = match captures(cargo "\nversion = \"([^\"]+)\"")
+  Some([_ version]) -> Ok(version)
+  _ -> Err("Cargo.toml has no version")
+end

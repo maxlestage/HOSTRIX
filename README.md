@@ -2,8 +2,10 @@
 
 Hostrix is a platform for building, running, deploying and operating
 applications across managed and self-hosted nodes. This repository contains the
-**official Rust architecture**: a Cargo workspace that decomposes the platform
-into small, single-responsibility crates plus two binaries.
+platform in Rust, a Cargo workspace of small, single-responsibility crates and
+its binaries, and what is around it in
+[Rythme 4](https://github.com/maxlestage/Rythme): the site and the tools
+([which language for what](docs/ARCHITECTURE.md#languages)).
 
 Progress, phase by phase: [`ROADMAP.md`](ROADMAP.md).
 
@@ -80,6 +82,8 @@ hostrix/
 │   ├── hostrixd/             # management daemon (binary)
 │   └── hostrix-agent/        # the root agent: firewall, updates (binary)
 │
+├── site/                     # the presentation site, in Rythme 4
+├── tools/                    # the tools of the repository, in Rythme 4
 ├── migrations/               # database migrations
 ├── templates/                # deployable templates
 ├── tests/                    # workspace / integration tests
@@ -89,6 +93,7 @@ hostrix/
 │   ├── hostrixd.socket       # ports 80 and 443, kept open across restarts
 │   └── hostrix-agent.service # systemd service (root: firewall, updates)
 └── scripts/
+    ├── install-rythme.sh     # Rythme and Facile, in the versions used here
     ├── install.sh            # one-command installer (Debian 13, Ubuntu 26.04)
     ├── package.sh            # the archive install.sh installs
     └── test-install.sh       # install.sh in Debian and Ubuntu containers
@@ -142,6 +147,15 @@ cargo fmt --all
 # Dependencies: RustSec advisories, licenses, sources (as the CI does)
 cargo audit
 cargo deny check
+```
+
+The site and the tools, in Rythme 4:
+
+```sh
+./scripts/install-rythme.sh          # rythme and facile, in ~/.local/bin
+rythme test tools                    # the tools
+facile dev site                      # the site, on http://localhost:3000
+rythme tools/roadmap.ry              # the roadmap page, from ROADMAP.md
 ```
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the dependency model

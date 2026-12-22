@@ -1,0 +1,13 @@
+# Turns ROADMAP.md into site/feuille_donnees.ry, the data of the roadmap page of
+# the site (/roadmap): its versions, their phases, each task with whether it is
+# done or set aside (⏸). The CI runs it before testing and publishing the site,
+# so a box ticked in ROADMAP.md (from a phone, on github.com) shows on the site
+# at the next publication.
+#
+#   rythme tools/roadmap.ry && rythme fmt site/feuille_donnees.ry
+use lib/roadmap
+
+out = "site/feuille_donnees.ry"
+versions = roadmap.read_roadmap(read_file("ROADMAP.md") |> expect("run it from the root of the repository"))
+write_file(out roadmap.as_site_data(versions)) |> expect("cannot write {out}")
+print("{out}: {len(roadmap.all_tasks(versions))} tasks")

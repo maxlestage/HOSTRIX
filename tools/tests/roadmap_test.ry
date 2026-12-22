@@ -1,0 +1,38 @@
+use ../lib/roadmap
+
+page = "# Title
+
+- [ ] 0.0 not in a version
+
+## Version 1.0 — In production
+
+### Phase 7 · Alerts \{for all}
+- [x] 7.1 A `quoted` \"word\"
+- [ ] 7.2 ⏸ Set aside
+  a line that is not a task
+### Phase 8 · Empty
+
+## Notes
+- [x] 9.9 not in a version either
+"
+
+test "the versions, their phases and their tasks"
+  assert_eq(roadmap.read_roadmap(page) [["1.0" "In production" [
+    ["7" "Alerts \{for all}" [["7.1" true false "A `quoted` \"word\""] ["7.2" false true "Set aside"]]]
+    ["8" "Empty" []]
+  ]]])
+end
+
+test "what the site reads is what was written"
+  data = roadmap.as_site_data(roadmap.read_roadmap(page))
+  assert(contains(data "      [\"7.1\" true false \"A `quoted` \\\"word\\\"\"]\n") data)
+  assert(contains(data "\"Alerts \\\{for all") data)
+end
+
+test "every box of ROADMAP.md is a task"
+  markdown = read_file("ROADMAP.md") |> unwrap
+  boxes = lines(markdown).filter(fn(line) = matches(line "- \\[[ x]\\] [0-9].*"))
+  tasks = roadmap.all_tasks(roadmap.read_roadmap(markdown))
+  assert(len(tasks) > 100)
+  assert_eq(len(tasks) len(boxes))
+end

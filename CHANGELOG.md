@@ -8,7 +8,7 @@ builds and tests its archive (`hostrix-linux-x86_64.tar.gz`: `hostrixd`,
 with its `SHA256SUMS` and `VERSION`) and keeps it as an artifact of the run;
 it publishes it as a GitHub release of this repository only when the
 repository variable `PUBLISH_RELEASES` is `true`
-(`scripts/release-notes.sh`, `scripts/publish-release.sh`).
+(`tools/release_notes.ry`, `scripts/publish-release.sh`).
 
 ## Unreleased
 
