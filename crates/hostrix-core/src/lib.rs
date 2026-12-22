@@ -11,6 +11,7 @@ pub mod clock;
 mod db;
 pub mod error;
 pub mod id;
+pub mod names;
 pub mod prelude;
 pub mod secret;
 
