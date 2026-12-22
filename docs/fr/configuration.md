@@ -205,7 +205,7 @@ Ce qui change ici compte au redémarrage de hostrixd.
 
 ## `[cluster]`
 
-**Aucun déploiement ne va encore sur les nœuds** : voir [Plusieurs serveurs](servers.md).
+Comment ajouter un nœud, et quelles applications y vont : [Plusieurs serveurs](servers.md).
 
 Les nœuds de la grappe se connectent au Control Plane en TLS mutuel : chacun
 est enregistré (`POST /v1/nodes`), reçoit une fois son certificat et ses clés,
@@ -225,12 +225,10 @@ y sont mis en file (10 000 au plus, une alerte dit combien ont été perdus
 au-delà). Reconnecté, il dit ce qu'il exécute et envoie ses événements, chacun
 publié une fois et retiré une fois acquitté.
 
-Le placement vérifie tout avant de demander quoi que ce soit à un nœud : les
-secrets de la version existent, les instances d'une application à volumes vont
-sur le nœud qui les garde, un nœud porte chaque étiquette demandée
+Une instance ne va que sur un nœud qui porte chaque étiquette demandée
 (`PUT /v1/nodes/:name/labels`), a la mémoire, le processeur et les ports, est
-en ligne et n'est pas mis à l'écart ; sinon chaque instance va sur le nœud qui
-a le plus de mémoire libre. `POST /v1/nodes/:name/drain` met un nœud à l'écart,
+en ligne et n'est pas mis à l'écart ; parmi eux, sur celui qui en a le moins de
+son application, puis qui a le plus de mémoire libre. `POST /v1/nodes/:name/drain` met un nœud à l'écart,
 `…/reintegrate` le reprend ; un nœud perdu puis revenu reste à l'écart jusqu'à
 sa réintégration. `POST /v1/apps/:id/placement` dit où iraient les instances,
 ou toutes les raisons pour lesquelles elles ne le peuvent pas.

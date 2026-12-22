@@ -318,6 +318,150 @@ async fn a_node_joins_over_mutual_tls_with_its_enrollment() {
     accepting.abort();
 }
 
+#[tokio::test]
+async fn a_stream_goes_only_to_who_asked_from_the_node_asked() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let world = world().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let registry = world.registry.clone();
+    let accepting = tokio::spawn(async move { registry.accept(listener).await });
+    let dial = async |name: &str, ticket: String| {
+        let enrollment = world.registry.register(name, None).await.unwrap();
+        let config =
+            hostrix_agent_protocol::tls::stream_config(&enrollment.ca_pem, &enrollment.identity());
+        let socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut stream = tokio_rustls::TlsConnector::from(config.unwrap())
+            .connect(tls::control_server_name(), socket)
+            .await
+            .unwrap();
+        stream.write_all(ticket.as_bytes()).await.unwrap();
+        stream
+    };
+
+    let (ticket, waiting) = world.registry.ticket("paris-1").unwrap();
+    // Another node of the cluster, with the ticket of this one; and one
+    // nobody gave: closed, the ticket still good.
+    for (name, text) in [
+        ("madrid-1", ticket.text.clone()),
+        ("oslo-1", "0".repeat(64)),
+    ] {
+        let mut stream = dial(name, text).await;
+        let mut nothing = Vec::new();
+        let _ = stream.read_to_end(&mut nothing).await;
+        assert!(nothing.is_empty(), "{name}");
+    }
+    let mut node = dial("paris-1", ticket.text.clone()).await;
+    let mut here = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    node.write_all(b"hello").await.unwrap();
+    let mut heard = [0; 5];
+    here.read_exact(&mut heard).await.unwrap();
+    assert_eq!(&heard, b"hello");
+
+    // Used once, or not at all: forgotten.
+    assert!(world.registry.awaited.lock().unwrap().is_empty());
+    let (unused, _waiting) = world.registry.ticket("paris-1").unwrap();
+    drop(unused);
+    assert!(world.registry.awaited.lock().unwrap().is_empty());
+    accepting.abort();
+}
+
+/// A node that is connected and answers nothing more (its network cut, its
+/// machine frozen): a deployment does not wait for it longer than for a node
+/// lost, and the application runs here.
+#[tokio::test]
+async fn a_deployment_does_not_wait_for_a_node_that_no_longer_answers() {
+    use hostrix_contracts::ports::{NullLogs, Runtime as _};
+
+    let mut world = world().await;
+    world.registry.timeout = Duration::from_secs(1);
+    world.registry.register("paris-1", None).await.unwrap();
+    let (mut node, _served) = connect(&world, "paris-1");
+    node.say(&hello("paris-1", vec![1, 2, 3])).await;
+    assert_eq!(node.hear().await, Some(Message::Welcome { version: 3 }));
+    node.sender.speak(3);
+    node.say(&heartbeat(4000)).await;
+    while world.registry.candidates().await.unwrap()[0].capacity.ports == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let packaged = world._dir.path().join("packaged");
+    std::fs::create_dir_all(&packaged).unwrap();
+    let (mut spec, _) = crate::journal::tests::spec();
+    spec.placement.nodes = true;
+    // A port free now is enough: nothing else is started on it.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    spec.port = free.local_addr().unwrap().port();
+    drop(free);
+    let artifacts = hostrix_artifacts::ArtifactStore::new(
+        world._dir.path().join("artifacts"),
+        Arc::new(world.clock.clone()),
+    );
+    artifacts
+        .adopt(
+            spec.app,
+            spec.artifact.build,
+            &packaged,
+            spec.artifact.mode,
+            None,
+        )
+        .await
+        .unwrap();
+    let here = hostrix_runtime::MemoryRuntime::new();
+    let runtime = cluster::ClusterRuntime::new(
+        here.clone(),
+        world.registry.clone(),
+        cluster::Sources {
+            artifacts,
+            runtimes: world._dir.path().join("runtimes"),
+            logs: world._dir.path().join("logs"),
+            scratch: world._dir.path().join("bundles"),
+        },
+    );
+    let started = tokio::time::timeout(Duration::from_secs(20), runtime.start(&spec, &NullLogs));
+    started.await.unwrap().unwrap();
+    // It was asked, and never answered.
+    assert!(matches!(
+        node.hear().await,
+        Some(Message::Command {
+            command: hostrix_agent_protocol::Command::Fetch { ticket: None, .. },
+            ..
+        })
+    ));
+    assert_eq!(here.alive(), 1, "it runs here");
+    assert!(runtime.node_of(spec.instance).is_none());
+}
+
+#[tokio::test]
+async fn a_stop_of_the_control_plane_is_not_the_fault_of_the_nodes() {
+    let world = world().await;
+    world.registry.register("paris-1", None).await.unwrap();
+    let mut node = world.stores.nodes().get("paris-1").await.unwrap();
+    node.state = "online".to_owned();
+    node.last_seen_at = Some(world.clock.now());
+    world.stores.nodes().save(&node).await.unwrap();
+
+    // Stopped for an hour, then started: the node has its time to connect.
+    world.clock.advance(Duration::from_secs(3600));
+    let again = Registry::open(
+        &world._dir.path().join("cluster"),
+        world.stores.clone(),
+        Arc::new(world.clock.clone()),
+        world.seen.clone(),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(again.sweep().await.unwrap().is_empty());
+    world.clock.advance(Duration::from_secs(31));
+    assert_eq!(again.sweep().await.unwrap(), ["paris-1"]);
+}
+
 mod agent {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -394,6 +538,7 @@ mod agent {
                     .unwrap(),
             ),
             updates: None,
+            outpost: None,
         }
     }
 
@@ -732,6 +877,7 @@ mod alone {
             software: "test".into(),
             journal,
             updates: None,
+            outpost: None,
         }
     }
 
@@ -776,6 +922,7 @@ mod alone {
                 Command::Keep {
                     spec: Box::new(spec.clone()),
                     watch: watch.clone(),
+                    restart: true,
                 },
             ),
         ] {

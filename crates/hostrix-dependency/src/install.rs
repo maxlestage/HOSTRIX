@@ -351,6 +351,24 @@ impl Installer {
         }
     }
 
+    /// Installs under `root` what HOSTRIX installs, each runtime from its
+    /// publisher: Node.js (its checksums signed by its releasers), Go, and
+    /// Rythme and Facile from `rythme_facile`.
+    pub fn published(root: impl Into<PathBuf>, rythme_facile: &str) -> HostrixResult<Self> {
+        Ok(Installer::new(root, Arc::new(HttpFetch::new()?))
+            .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
+            .with_keyring(Runtime::Node, crate::signature::Keyring::node()?)
+            .with_source(Runtime::Go, Arc::new(GoReleases::default()))
+            .with_source(
+                Runtime::Rythme,
+                Arc::new(BucketReleases::rythme(rythme_facile)),
+            )
+            .with_source(
+                Runtime::Facile,
+                Arc::new(BucketReleases::facile(rythme_facile)),
+            ))
+    }
+
     /// The same installer, for another platform.
     pub fn for_platform(mut self, platform: Platform) -> Self {
         self.platform = platform;

@@ -15,9 +15,11 @@ chrono = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 hostrix-agent-protocol = { workspace = true }
+hostrix-artifacts = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
+hostrix-dependency = { workspace = true }
 hostrix-update = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -28,6 +30,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 flate2 = { workspace = true }
+hostrix-runtime = { workspace = true }
 tar = { workspace = true }
 tempfile = { workspace = true }
 

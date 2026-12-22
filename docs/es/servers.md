@@ -1,18 +1,16 @@
 # Varios servidores
 
-Dos maneras, que hoy no hacen lo mismo:
+Dos maneras, para dos necesidades:
 
 | | Lo que da |
 | --- | --- |
 | **Servidores en paralelo** | Cada uno con su HOSTRIX, sus aplicaciones, sus copias; una línea de comandos y un teléfono para todos |
-| **Un clúster** | Un HOSTRIX que conoce otras máquinas, las vigila y las actualiza. **Todavía no despliega en ellas** |
+| **Un clúster** | Un HOSTRIX que ejecuta aplicaciones también en otras máquinas, las vigila y las actualiza |
 
-> **Cómo está el clúster.** Las instancias de las aplicaciones funcionan todas en
-> la máquina de `hostrixd`. Un nodo se une, se le sigue, dice lo que podría
-> tomar, se actualiza; no se le envía ningún despliegue, y el proxy no le envía
-> ninguna petición. Perder la máquina de `hostrixd` para las aplicaciones: para
-> estar preparado, [copias enviadas a otra parte](operations.md#copias-de-seguridad) y un
-> servidor donde restaurarlas.
+> **Lo que un clúster no es.** El proxy, la base de datos y las compilaciones se
+> quedan en la máquina de `hostrixd`: perder un nodo mueve sus instancias, perder
+> esa máquina para los sitios. Para estar preparado, [copias enviadas a otra
+> parte](operations.md#copias-de-seguridad) y un servidor donde restaurarlas.
 
 ## Servidores en paralelo
 
@@ -76,3 +74,41 @@ No abre ningún puerto: llama al servidor, con TLS mutuo, y se reconecta solo.
 Un nodo en silencio durante 30 segundos está perdido: una alerta lo dice. Las
 [actualizaciones](operations.md#actualizaciones) toman los nodos uno a uno, antes
 que el servidor. Ajustes: [`[cluster]`](configuration.md#cluster).
+
+### Una aplicación en los nodos
+
+Su `hostrix.toml` lo pide; sin esto, se queda en el servidor:
+
+```toml
+[run]
+instances = 2
+
+[placement]
+nodes = true
+labels = { region = "eu" }   # opcional: solo los nodos así etiquetados
+```
+
+La compilación se hace en el servidor; lo que produce se envía a cada nodo,
+comparado con su huella, una vez por versión. Cada instancia va al nodo que tiene
+menos de la aplicación, y luego al que tiene más memoria libre. El sitio conserva
+su dirección: el proxy llega a las instancias por las conexiones que abren los
+nodos, con TLS mutuo. Sus registros, su salud y su consumo se leen como los de las
+demás.
+
+| Cuándo | Lo que ocurre |
+| --- | --- |
+| Ningún nodo puede tomarla (ninguno en línea, sin espacio, sin la etiqueta) | Funciona en el servidor; el registro de hostrixd dice por qué |
+| Una instancia falla | Se relanza, en un nodo elegido de nuevo |
+| Se pierde un nodo | Sus instancias arrancan en los otros, en las mismas direcciones; de vuelta, debe parar las que guardó, y no toma nada hasta reintegrarse |
+| hostrixd se reinicia | Los nodos tienen 15 segundos para conectarse, luego arrancan las aplicaciones |
+| El nodo está apartado | Lo que ejecuta sigue ahí hasta el próximo despliegue |
+
+**Lo que se queda en el servidor**: las aplicaciones en contenedor (y por tanto sus
+volúmenes), cuya imagen solo está ahí.
+
+**Con lo que una aplicación no debe contar**, en un nodo: `localhost`. Una base de
+datos u otra aplicación del servidor no está ahí; las direcciones internas de las
+aplicaciones (`HOSTRIX_SERVICE_…`) son las del servidor. Dele una dirección que el nodo
+alcance. HOSTRIX instala solo Node.js, Go, Rythme y Facile en un nodo; Python,
+Ruby, PHP, Java y .NET deben instalarse ahí, como en el servidor. Sus instancias
+funcionan con el usuario del nodo, sin un servicio systemd para cada una.

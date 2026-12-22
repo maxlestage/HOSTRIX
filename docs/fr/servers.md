@@ -1,17 +1,15 @@
 # Plusieurs serveurs
 
-Deux façons, qui ne font pas la même chose aujourd'hui :
+Deux façons, pour deux besoins :
 
 | | Ce que cela donne |
 | --- | --- |
 | **Des serveurs côte à côte** | Chacun son HOSTRIX, ses applications, ses sauvegardes ; une ligne de commande et un téléphone pour tous |
-| **Un cluster** | Un HOSTRIX qui connaît d'autres machines, les surveille et les met à jour. **Il n'y déploie pas encore** |
+| **Un cluster** | Un HOSTRIX qui fait aussi tourner des applications sur d'autres machines, les surveille et les met à jour |
 
-> **Où en est le cluster.** Les instances des applications tournent toutes sur la
-> machine de `hostrixd`. Un nœud rejoint, est suivi, dit ce qu'il pourrait
-> prendre, est mis à jour ; aucun déploiement ne lui est envoyé, et le proxy ne
-> lui envoie aucune requête. Perdre la machine de `hostrixd` arrête les
-> applications : pour y être prêt, des
+> **Ce qu'un cluster n'est pas.** Le proxy, la base et les builds restent sur la
+> machine de `hostrixd` : perdre un nœud déplace ses instances, perdre cette
+> machine arrête les sites. Pour y être prêt, des
 > [sauvegardes envoyées ailleurs](operations.md#sauvegardes) et un serveur où les
 > restaurer.
 
@@ -78,3 +76,42 @@ tout seul.
 Un nœud silencieux depuis 30 secondes est perdu : une alerte le dit. Les
 [mises à jour](operations.md#mises-à-jour) prennent les nœuds un par un, avant le
 serveur. Réglages : [`[cluster]`](configuration.md#cluster).
+
+### Une application sur les nœuds
+
+Son `hostrix.toml` le demande ; sans cela, elle reste sur le serveur :
+
+```toml
+[run]
+instances = 2
+
+[placement]
+nodes = true
+labels = { region = "eu" }   # facultatif : seulement les nœuds ainsi étiquetés
+```
+
+Le build se fait sur le serveur ; ce qu'il produit est envoyé à chaque nœud,
+comparé à son empreinte, une fois par version. Chaque instance va sur le nœud qui
+en a le moins de l'application, puis qui a le plus de mémoire libre. Le site garde
+son adresse : le proxy joint les instances par les connexions que les nœuds
+ouvrent, en TLS mutuel. Leurs journaux, leur santé et leur consommation se lisent
+comme ceux des autres.
+
+| Quand | Ce qui se passe |
+| --- | --- |
+| Aucun nœud ne peut la prendre (aucun en ligne, pas de place, pas l'étiquette) | Elle tourne sur le serveur ; le journal de hostrixd dit pourquoi |
+| Une instance plante | Elle est relancée, sur un nœud choisi à nouveau |
+| Un nœud est perdu | Ses instances démarrent sur les autres, aux mêmes adresses ; revenu, il doit arrêter celles qu'il a gardées, et ne prend rien avant d'être réintégré |
+| hostrixd redémarre | Les nœuds ont 15 secondes pour se connecter, puis les applications démarrent |
+| Le nœud est à l'écart | Ce qu'il fait tourner y reste jusqu'au prochain déploiement |
+
+**Ce qui reste sur le serveur** : les applications en conteneur (et donc leurs
+volumes), dont l'image n'est que là.
+
+**Ce sur quoi une application ne doit pas compter**, sur un nœud : `localhost`. Une
+base ou une autre application du serveur n'y est pas ; les adresses internes des
+applications (`HOSTRIX_SERVICE_…`) sont celles du serveur. Donnez-lui une adresse que le
+nœud peut joindre. HOSTRIX installe seul Node.js, Go, Rythme et Facile sur un
+nœud ; Python, Ruby, PHP, Java et .NET doivent y être installés, comme sur le
+serveur. Ses instances tournent sous l'utilisateur du nœud, sans service systemd
+pour chacune.

@@ -14,7 +14,8 @@ use async_trait::async_trait;
 use crate::model::{
     Detection, HealthCheck, HealthReport, InstanceSpec, InstanceStatus, Route, RouteChange,
 };
-use hostrix_core::error::HostrixResult;
+use crate::node::HealthWatch;
+use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
 
 /// Where the output of a build or of an instance goes, line by line.
@@ -49,6 +50,35 @@ pub trait Runtime: Send + Sync {
 
     /// The current status of an instance.
     async fn status(&self, instance: InstanceId) -> HostrixResult<InstanceStatus>;
+
+    /// Whether an instance runs on another machine. Its health is then
+    /// checked there ([`Runtime::wait_healthy`], [`Runtime::keep`]), and
+    /// [`Runtime::status`] says it.
+    fn elsewhere(&self, instance: InstanceId) -> bool {
+        let _ = instance;
+        false
+    }
+
+    /// Waits until an instance on another machine is healthy.
+    async fn wait_healthy(&self, instance: InstanceId, watch: &HealthWatch) -> HostrixResult<()> {
+        let _ = watch;
+        Err(HostrixError::Unavailable(format!(
+            "the instance {instance} runs on this machine"
+        )))
+    }
+
+    /// Checks the health of an instance on another machine from now on, and
+    /// has it kept there if that machine restarts.
+    fn keep(&self, spec: &InstanceSpec, watch: &HealthWatch) {
+        let _ = (spec, watch);
+    }
+
+    /// What an instance on another machine uses: its CPU in percent of one,
+    /// its memory in bytes.
+    fn usage(&self, instance: InstanceId) -> Option<(f64, u64)> {
+        let _ = instance;
+        None
+    }
 }
 
 /// Checks that an instance answers.

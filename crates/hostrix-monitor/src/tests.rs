@@ -91,6 +91,7 @@ async fn world() -> World {
 
 async fn start(w: &World) -> InstanceId {
     let spec = InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: w.app,
         release: w.release,
@@ -356,6 +357,7 @@ async fn listening(w: &World, status: &'static str) -> (InstanceId, u16) {
         }
     });
     let spec = InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: w.app,
         release: w.release,

@@ -1,17 +1,16 @@
 # Several servers
 
-Two ways, and they do not do the same thing today:
+Two ways, for two needs:
 
 | | What it gives |
 | --- | --- |
 | **Servers side by side** | Each with its own HOSTRIX, its applications, its backups; one command line and one phone for all |
-| **A cluster** | One HOSTRIX that knows other machines, watches them and updates them. **It does not deploy on them yet** |
+| **A cluster** | One HOSTRIX that runs applications on other machines too, watches them and updates them |
 
-> **Where the cluster stands.** The instances of the applications all run on the
-> machine of `hostrixd`. A node joins, is followed, says what it could take, is
-> updated; no deployment is sent to it, and the proxy sends it no request.
-> Losing the machine of `hostrixd` stops the applications: to be ready for that,
-> [backups sent elsewhere](operations.md#backups) and a server to restore them on.
+> **What a cluster is not.** The proxy, the database and the builds stay on the
+> machine of `hostrixd`: losing a node moves its instances, losing that machine
+> stops the sites. To be ready for that, [backups sent
+> elsewhere](operations.md#backups) and a server to restore them on.
 
 ## Servers side by side
 
@@ -73,3 +72,40 @@ It opens no port: it dials out, over mutual TLS, and connects again by itself.
 A node not heard from for 30 seconds is lost: an alert says so. The
 [updates](operations.md#updates) take the nodes one by one, before the server.
 Settings: [`[cluster]`](configuration.md#cluster).
+
+### An application on the nodes
+
+Its `hostrix.toml` asks for it; without this, it stays on the server:
+
+```toml
+[run]
+instances = 2
+
+[placement]
+nodes = true
+labels = { region = "eu" }   # optional: only the nodes labelled so
+```
+
+The build is done on the server; what it made is sent to each node, checked
+against its digest, once per version. Each instance goes to the node that runs
+the fewest of the application, then has the most memory left. The site keeps its
+address: the proxy reaches the instances through the connections the nodes open,
+over mutual TLS. Their logs, health and use are read as those of the others.
+
+| When | What happens |
+| --- | --- |
+| No node can take it (none online, no room, no such label) | It runs on the server; the log of hostrixd says why |
+| An instance crashes | It is started again, on a node chosen anew |
+| A node is lost | Its instances start on the others, at the same addresses; back, it is told to stop those it kept, and takes nothing until reintegrated |
+| hostrixd restarts | The nodes have 15 seconds to connect, then the applications start |
+| The node is held out | What it runs stays until the next deployment |
+
+**What stays on the server**: the applications in a container (and so their
+volumes), whose image is only there.
+
+**What an application must not count on**, on a node: `localhost`. A database or
+another application of the server is not there; the internal addresses of the
+applications (`HOSTRIX_SERVICE_…`) are those of the server. Give it an address the node
+reaches. HOSTRIX installs Node.js, Go, Rythme and Facile on a node by itself;
+Python, Ruby, PHP, Java and .NET must be installed there, as on the server. Its
+instances run as the user of the node, without a systemd service for each.

@@ -33,6 +33,13 @@ pub struct Kept {
     pub spec: InstanceSpec,
     /// How its health is checked.
     pub watch: HealthWatch,
+    /// Whether the node restarts it by itself when it crashes.
+    #[serde(default = "by_itself")]
+    pub restart: bool,
+}
+
+const fn by_itself() -> bool {
+    true
 }
 
 /// The state of the queue: the events themselves are appended to
@@ -172,9 +179,14 @@ impl Journal {
     }
 
     /// Keeps `spec`: the Control Plane validated it.
-    pub fn keep(&self, spec: InstanceSpec, watch: HealthWatch) -> HostrixResult<()> {
+    pub fn keep(&self, spec: InstanceSpec, watch: HealthWatch, restart: bool) -> HostrixResult<()> {
         let mut inner = self.lock();
-        inner.kept.insert(spec.instance, Kept { spec, watch });
+        let kept = Kept {
+            spec,
+            watch,
+            restart,
+        };
+        inner.kept.insert(kept.spec.instance, kept);
         self.save_kept(&inner)
     }
 
@@ -302,6 +314,7 @@ pub(crate) mod tests {
         let build = BuildId::new();
         (
             InstanceSpec {
+                placement: Default::default(),
                 instance: InstanceId::new(),
                 app: AppId::new(),
                 release: ReleaseId::new(),
@@ -352,8 +365,8 @@ pub(crate) mod tests {
         let journal = Journal::open(dir.path()).unwrap();
         let (a, watch) = spec();
         let (b, _) = spec();
-        journal.keep(a.clone(), watch.clone()).unwrap();
-        journal.keep(b.clone(), watch.clone()).unwrap();
+        journal.keep(a.clone(), watch.clone(), true).unwrap();
+        journal.keep(b.clone(), watch.clone(), false).unwrap();
         journal.drop_instance(b.instance).unwrap();
         drop(journal);
         let again = Journal::open(dir.path()).unwrap();

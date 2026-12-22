@@ -246,6 +246,7 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
     let served = world.dir.path().join("served");
     std::fs::create_dir_all(&served).unwrap();
     let spec = Box::new(InstanceSpec {
+        placement: Default::default(),
         instance,
         app,
         release: ReleaseId::new(),
@@ -285,7 +286,16 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
             },
         )
         .await;
-    world.ask("node-a", NodeCommand::Keep { spec, watch }).await;
+    world
+        .ask(
+            "node-a",
+            NodeCommand::Keep {
+                spec,
+                watch,
+                restart: true,
+            },
+        )
+        .await;
     let running = async |count: i64| {
         for _ in 0..100 {
             if world.stores.nodes().get("node-a").await.unwrap().instances == count {

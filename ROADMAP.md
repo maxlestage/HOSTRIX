@@ -234,7 +234,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 24.5 Placement : volumes, secrets, ports et contraintes vérifiés avant d'affecter ; drain d'un nœud, réintégration après incident
 - [x] 24.6 Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise
 - [x] 24.7 Tests de cluster simulés : plusieurs nœuds sur une machine, perte et retour d'un nœud
-- [ ] 24.9 Déployer sur les nœuds : artefact envoyé et vérifié, instances placées, lancées et surveillées à distance, trafic du proxy porté par le canal TLS, instances replacées quand un nœud est perdu (le registre, le placement et le protocole existent ; le moteur de déploiement ne connaît encore que la machine de `hostrixd`)
+- [x] 24.9 Déployer sur les nœuds : `[placement] nodes = true` dans le `hostrix.toml` ; artefact envoyé et vérifié, instances réparties, lancées, surveillées et mesurées à distance, trafic du proxy porté par le canal TLS, instances replacées quand un nœud est perdu (les conteneurs restent sur la machine de `hostrixd`)
 - [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines
 
 ### Phase 25 · Advanced Runtime

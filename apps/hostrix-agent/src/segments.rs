@@ -420,6 +420,7 @@ mod tests {
 
     fn spec(dir: &Path, app: AppId, port: u16) -> InstanceSpec {
         InstanceSpec {
+            placement: Default::default(),
             instance: InstanceId::new(),
             app,
             release: ReleaseId::new(),

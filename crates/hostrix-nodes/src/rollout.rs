@@ -462,6 +462,8 @@ impl Registry {
             ask(Command::UpdateChunk { offset, data }, PART_WITHIN).await?;
             offset += part.len() as u64;
         }
+        // What it runs stops and starts with it: not to be moved meanwhile.
+        self.expect_back(node, within);
         match self.command(node, Command::UpdateSwitch, PART_WITHIN).await {
             Ok(Outcome::Failed { error }) => return Err(HostrixError::Unavailable(error)),
             // It may go before its answer comes: whether it is back says all.

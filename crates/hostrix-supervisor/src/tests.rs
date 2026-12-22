@@ -98,6 +98,7 @@ fn a_stable_run_starts_over_and_old_crashes_leave_the_window() {
 
 fn spec(app: AppId, port: u16, location: &str, command: &str) -> InstanceSpec {
     InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app,
         release: ReleaseId::new(),

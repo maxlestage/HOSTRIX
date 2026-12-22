@@ -552,6 +552,9 @@ struct Parts {
     storage: hostrix_storage::Storage,
     /// Where the builds are limited ([`cgroups`]).
     cgroups: Option<PathBuf>,
+    /// The nodes of the cluster, when there is one, and what stops the
+    /// server.
+    nodes: Option<(hostrix_nodes::Registry, watch::Receiver<bool>)>,
 }
 
 /// The internal network of the applications; kept apart when the
@@ -638,23 +641,49 @@ fn deployer(
         proxy,
         storage,
         cgroups,
+        nodes,
     } = parts;
     let paths = &config.paths;
+    let logs = paths.logs().join("instances");
+    let artifacts = hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
+        .with_retention(retention(&config.deployments));
+    // Each application a service of its own, made by hostrix-agent.
+    let mut native = (config.deployments.native_isolation == "systemd").then(|| {
+        Arc::new(hostrix_native::systemd::SystemdRuntime::new(
+            Arc::new(hostrix_native::broker::AgentUnits::new(
+                hostrix_native::broker::SOCKET,
+            )),
+            Arc::clone(&clock),
+        )) as Arc<dyn hostrix_contracts::ports::Runtime>
+    });
+    // In a cluster, the applications that ask for the nodes run there.
+    if let Some((registry, stopped)) = nodes {
+        let here = native.unwrap_or_else(|| {
+            Arc::new(hostrix_native::NativeRuntime::new(
+                logs.clone(),
+                Arc::clone(&clock),
+            ))
+        });
+        let cluster = hostrix_nodes::cluster::ClusterRuntime::new(
+            here,
+            registry,
+            hostrix_nodes::cluster::Sources {
+                artifacts: artifacts.clone(),
+                runtimes: paths.runtimes(),
+                logs: logs.clone(),
+                scratch: paths.builds().join("bundles"),
+            },
+        );
+        tokio::spawn(cluster.clone().follow(stopped));
+        native = Some(Arc::new(cluster));
+    }
     let hostrix_deploy::node::ThisMachine { node, engine } = hostrix_deploy::node::this_machine(
-        &paths.logs().join("instances"),
+        &logs,
         config.proxy.app_port_start..=config.proxy.app_port_end,
         Some(storage),
         events.clone(),
         Arc::clone(&clock),
-        // Each application a service of its own, made by hostrix-agent.
-        (config.deployments.native_isolation == "systemd").then(|| {
-            Arc::new(hostrix_native::systemd::SystemdRuntime::new(
-                Arc::new(hostrix_native::broker::AgentUnits::new(
-                    hostrix_native::broker::SOCKET,
-                )),
-                Arc::clone(&clock),
-            )) as Arc<dyn hostrix_contracts::ports::Runtime>
-        }),
+        native,
         hostrix_deploy::node::ContainerSettings {
             secrets_dir: Some(paths.data_dir.join("run/secrets")),
             apart: config.network.between_apps == "restricted",
@@ -681,8 +710,7 @@ fn deployer(
         },
         toolbox,
         workspaces: paths.builds().join("workspaces"),
-        artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
-            .with_retention(retention(&config.deployments)),
+        artifacts,
         node: Arc::new(node.clone()),
         events: events.clone(),
         clock,
@@ -839,24 +867,13 @@ fn installer(
 /// Where the runtimes are installed, and from where: nowhere when
 /// `[runtimes] install` is off, and then it only says what is there.
 fn runtimes(config: &HostrixConfig) -> HostrixResult<hostrix_dependency::Installer> {
-    use hostrix_dependency::Runtime;
-    use hostrix_dependency::install::{BucketReleases, GoReleases, HttpFetch, NodeReleases};
-    let installer =
-        hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?));
-    if !config.runtimes.install {
-        return Ok(installer);
+    let root = config.paths.runtimes();
+    if config.runtimes.install {
+        hostrix_dependency::Installer::published(root, &config.runtimes.rythme_facile_url)
+    } else {
+        let fetch = hostrix_dependency::install::HttpFetch::new()?;
+        Ok(hostrix_dependency::Installer::new(root, Arc::new(fetch)))
     }
-    let bucket = &config.runtimes.rythme_facile_url;
-    Ok(installer
-        .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
-        // Its lists of checksums are trusted only signed by its releasers.
-        .with_keyring(
-            Runtime::Node,
-            hostrix_dependency::signature::Keyring::node()?,
-        )
-        .with_source(Runtime::Go, Arc::new(GoReleases::default()))
-        .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
-        .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))))
 }
 
 /// The cgroup systemd delegated to the service (`Delegate=`), where the
@@ -1964,6 +1981,10 @@ async fn run(
             (_, Err(error)) => tracing::warn!(%error, "HTTPS cannot be set up"),
         }
     }
+    if let Some(listen) = config.cluster.listen {
+        api_state.nodes =
+            Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
+    }
     // Pushes marked to deploy become running applications.
     let (mut deployer, node) = deployer(
         &config,
@@ -1976,6 +1997,10 @@ async fn run(
             proxy: proxy.clone(),
             storage: storage.clone(),
             cgroups,
+            nodes: api_state
+                .nodes
+                .clone()
+                .map(|nodes| (nodes, stopped.clone())),
         },
     )?;
     // The backups of the whole server, when a destination is configured.
@@ -2354,10 +2379,6 @@ async fn run(
         });
     }
     tokio::spawn(deployer.follow(&events));
-    if let Some(listen) = config.cluster.listen {
-        api_state.nodes =
-            Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
-    }
     // What hostrix-agent asks before it replaces hostrixd.
     let mut rollout = hostrix_nodes::rollout::Rollout::new(
         hostrix_update::releases(&config.updates.url)?,

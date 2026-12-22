@@ -50,9 +50,13 @@ the instances, checks their health and restarts them when they crash. The
 engine asks a node only through `hostrix_contracts::node::DataPlane`, with the
 types of the contracts, so the node can be this machine
 (`hostrix_deploy::node::LocalNode`, the single-node mode, assembled by
-`hostrixd`) or a remote one behind the agent protocol. The protocol, the
-registry of the nodes and the placement exist (`hostrix-nodes`); the engine
-does not use them yet (roadmap 24.9).
+`hostrixd`). In a cluster, the native runtime of that node is a
+`hostrix_nodes::cluster::ClusterRuntime`: it places the instances of the
+applications that ask for the nodes, sends their artifacts, listens in their
+place on the loopback of the server and carries each connection to them, over
+streams the nodes open. The engine, the supervisor, the monitoring, the logs and
+the proxy see instances like any other. A node lost is a crash of its instances:
+the supervisor starts them again, elsewhere.
 
 Each crate, its layer, its dependencies and its dependents:
 [`architecture/crates.md`](architecture/crates.md), checked against the

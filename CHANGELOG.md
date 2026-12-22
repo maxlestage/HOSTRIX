@@ -24,8 +24,16 @@ repository variable `PUBLISH_RELEASES` is `true`
   (`tools/release_check.ry`): newer, its notes and its tasks complete, the last
   night green, its files signed, no secret found in the repository.
 - The documentation has three more subjects, in each language: the architecture,
-  several servers, and how to come from 0.1.0. It now says plainly that a
-  cluster watches and updates its nodes but does not deploy on them yet.
+  several servers, and how to come from 0.1.0.
+- Applications run on the nodes of a cluster: `[placement] nodes = true` in
+  their `hostrix.toml`, with labels if needed. What was built is sent and
+  checked, the instances are spread, watched and measured there, the proxy
+  reaches them through the connections the nodes open. They move when their node
+  is lost, at the same address. Containers stay on the server.
+- The HTTP health check reads the whole answer: an application that writes it in
+  several parts no longer finds its connection cut, nor says so in its logs.
+- A stop of hostrixd longer than the timeout of the heartbeats no longer holds
+  every node out of placement when it starts again.
 - `/etc/hostrix/hostrix.env`: the secrets of the configuration, kept out of
   `hostrix.toml`. The service, the agent, `--doctor` and the updates read it.
 - A push is never forgotten: past a thousand events waiting (some hundreds of

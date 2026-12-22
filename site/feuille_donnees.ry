@@ -200,7 +200,7 @@ versions = [
       ["24.5" true false "Placement : volumes, secrets, ports et contraintes vérifiés avant d'affecter ; drain d'un nœud, réintégration après incident"]
       ["24.6" true false "Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise"]
       ["24.7" true false "Tests de cluster simulés : plusieurs nœuds sur une machine, perte et retour d'un nœud"]
-      ["24.9" false false "Déployer sur les nœuds : artefact envoyé et vérifié, instances placées, lancées et surveillées à distance, trafic du proxy porté par le canal TLS, instances replacées quand un nœud est perdu (le registre, le placement et le protocole existent ; le moteur de déploiement ne connaît encore que la machine de `hostrixd`)"]
+      ["24.9" true false "Déployer sur les nœuds : `[placement] nodes = true` dans le `hostrix.toml` ; artefact envoyé et vérifié, instances réparties, lancées, surveillées et mesurées à distance, trafic du proxy porté par le canal TLS, instances replacées quand un nœud est perdu (les conteneurs restent sur la machine de `hostrixd`)"]
       ["24.8" false true "Essai multi-nœuds sur de vraies machines"]
     ]]
     ["25" "Advanced Runtime" [

@@ -7,6 +7,7 @@ use crate::*;
 
 fn spec(port: u16) -> InstanceSpec {
     InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),
         release: ReleaseId::new(),

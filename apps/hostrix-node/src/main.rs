@@ -16,8 +16,12 @@
 //! Alone, it goes on: the instances the Control Plane validated are kept
 //! in its journal (`<data-dir>/state`) and started again if it restarts,
 //! its events queued and sent once it is connected again. A lost connection
-//! is tried again, waiting longer each time (up to a minute). Refused by the Control Plane (revoked, unknown, no version in
+//! is tried again, waiting longer each time (up to ten seconds). Refused by the Control Plane (revoked, unknown, no version in
 //! common), it stops with the code 3, saying why.
+//!
+//! The instances of the deployments run here too
+//! ([`hostrix_nodes::outpost`]): the node receives their artifacts, installs
+//! their runtimes and carries their traffic, over connections it opens.
 //!
 //! The Control Plane may give it the program of a newer release, signed by
 //! a key of the releases (those of the enrollment, or `--release-keys`):
@@ -32,13 +36,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use clap::Parser;
-use hostrix_agent_protocol::{Capacity, tls};
-use hostrix_contracts::node::DataPlane;
+use hostrix_agent_protocol::{Capacity, InstanceUsage, tls};
+use hostrix_contracts::node::{DataPlane, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::{SharedClock, SystemClock};
+use hostrix_core::id::InstanceId;
 use hostrix_nodes::Enrollment;
 use hostrix_nodes::agent::{CapacityProbe, Ended, NodeAgent};
 use hostrix_nodes::journal::Journal;
+use hostrix_nodes::outpost::{Dialer, Outpost};
 use hostrix_nodes::software::Software;
 
 #[derive(Parser, Debug)]
@@ -62,6 +68,13 @@ struct Cli {
     /// What the volumes of its instances may hold, in MiB.
     #[arg(long, default_value_t = 10_240)]
     volume_quota_mib: u64,
+    /// Where Rythme and Facile are published, for the applications that run
+    /// on them (Node.js and Go come from their publishers).
+    #[arg(
+        long,
+        default_value = "https://pub-557c67d3ac8344c8a14acaf22f106562.r2.dev"
+    )]
+    rythme_facile_url: String,
     /// The public keys the releases of HOSTRIX are signed with, besides
     /// those of the enrollment: it updates to what they signed only.
     #[arg(long, env = "HOSTRIX_NODE_RELEASE_KEYS", value_delimiter = ',')]
@@ -82,6 +95,11 @@ fn version() -> &'static str {
 
 /// How long its instances have to stop before it starts on another program.
 const INSTANCES_STOP: Duration = Duration::from_secs(10);
+
+/// The longest wait between two connections: less than the time after which
+/// the Control Plane moves what the node runs (`[cluster]
+/// heartbeat_timeout_secs`, 30 by default).
+const RECONNECT_MAX: Duration = Duration::from_secs(10);
 
 /// What the node does once it is done.
 enum End {
@@ -117,6 +135,33 @@ impl CapacityProbe for Machine {
             disk_mib: sample.free_disk_mib().unwrap_or(0),
             ports: ports.saturating_sub(used),
         }
+    }
+
+    fn usage(&self, instances: &[NodeInstance]) -> Vec<InstanceUsage> {
+        use hostrix_metrics::Probe as _;
+        let pids: Vec<(InstanceId, u32)> = instances
+            .iter()
+            .filter(|i| i.status.state.is_alive())
+            .filter_map(|i| Some((i.id, i.status.handle.as_deref()?.parse().ok()?)))
+            .collect();
+        if pids.is_empty() {
+            return Vec::new();
+        }
+        let asked: Vec<u32> = pids.iter().map(|(_, pid)| *pid).collect();
+        let used = self
+            .probe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .processes(&asked);
+        pids.into_iter()
+            .filter_map(|(instance, pid)| {
+                used.get(&pid).map(|u| InstanceUsage {
+                    instance,
+                    cpu_percent: u.cpu_percent,
+                    memory_bytes: u.memory_bytes,
+                })
+            })
+            .collect()
     }
 }
 
@@ -184,8 +229,21 @@ async fn run(cli: Cli) -> HostrixResult<End> {
     let clock: SharedClock = Arc::new(SystemClock);
     // What it keeps to go on alone: what it runs, what happened.
     let journal = Arc::new(Journal::open(&cli.data_dir.join("state"))?);
+    // What the instances of the deployments run: received, installed.
+    let logs = cli.data_dir.join("logs");
+    let runtimes = cli.data_dir.join("runtimes");
+    let outpost = Outpost::new(
+        hostrix_artifacts::ArtifactStore::new(cli.data_dir.join("artifacts"), Arc::clone(&clock)),
+        &runtimes,
+        &logs,
+        Dialer::new(&cli.control, &enrollment)?,
+    )
+    .with_runtimes(Arc::new(hostrix_dependency::Installer::published(
+        &runtimes,
+        &cli.rythme_facile_url,
+    )?));
     let machine = hostrix_deploy::node::this_machine(
-        &cli.data_dir.join("logs"),
+        &logs,
         ports(&cli.ports)?,
         Some(hostrix_storage::Storage::new(
             cli.data_dir.join("volumes"),
@@ -220,6 +278,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         software: version().to_owned(),
         journal,
         updates: Some(Arc::clone(&software)),
+        outpost: Some(Arc::new(outpost)),
     };
     // Its applications go on, with or without the Control Plane.
     match agent.restore().await {
@@ -291,7 +350,7 @@ async fn talk(agent: &NodeAgent, connector: &tokio_rustls::TlsConnector, control
             Err(error) => tracing::warn!(%error, "no connection to the Control Plane"),
         }
         tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(Duration::from_secs(60));
+        wait = (wait * 2).min(RECONNECT_MAX);
     }
 }
 

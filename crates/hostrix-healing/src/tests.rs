@@ -889,6 +889,7 @@ async fn a_crash_loop_ended_between_two_reports_is_kept() {
     let (w, stores) = (&k.w, &k.w.stores);
     let release = k.goes_live(Trigger::Push).await;
     let spec = InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: k.app,
         release,

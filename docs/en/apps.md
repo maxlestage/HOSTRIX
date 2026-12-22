@@ -112,6 +112,10 @@ strategy = "zero_downtime" # standard, zero_downtime (default)
 balance = "round_robin"     # or "least_connections"
 sticky = false
 
+[placement]               # in a cluster only
+nodes = false             # true: on its nodes; here when none can take it
+labels = {}               # { region = "eu" }: on the nodes labelled so
+
 [env]                     # plain settings; secrets go in the dashboard
 RUST_LOG = "info"
 ```

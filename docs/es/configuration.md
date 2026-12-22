@@ -207,7 +207,7 @@ Lo que se cambia aquí cuenta al reiniciar hostrixd.
 
 ## `[cluster]`
 
-**Ningún despliegue va todavía a los nodos**: ver [Varios servidores](servers.md).
+Cómo añadir un nodo, y qué aplicaciones van ahí: [Varios servidores](servers.md).
 
 Los nodos del clúster se conectan al Control Plane con TLS mutuo: cada uno
 se registra (`POST /v1/nodes`), recibe una vez su certificado y sus claves, y
@@ -227,12 +227,10 @@ secretos) y se relanzan si se reinicia; sus eventos se ponen en cola allí
 Reconectado, dice lo que ejecuta y envía sus eventos, cada uno publicado una
 vez y retirado una vez confirmado.
 
-La colocación lo comprueba todo antes de pedirle nada a un nodo: los secretos
-de la versión existen, las instancias de una aplicación con volúmenes van al
-nodo que los guarda, un nodo lleva cada etiqueta pedida
+Una instancia solo va a un nodo que lleva cada etiqueta pedida
 (`PUT /v1/nodes/:name/labels`), tiene la memoria, la CPU y los puertos, está en
-línea y no está apartado; si no, cada instancia va al nodo con más memoria
-libre. `POST /v1/nodes/:name/drain` aparta un nodo, `…/reintegrate` lo
+línea y no está apartado; entre ellos, al que tiene menos de su aplicación, y
+luego más memoria libre. `POST /v1/nodes/:name/drain` aparta un nodo, `…/reintegrate` lo
 recupera; un nodo perdido y luego de vuelta queda apartado hasta su
 reintegración. `POST /v1/apps/:id/placement` dice adónde irían las instancias,
 o todas las razones por las que no pueden.

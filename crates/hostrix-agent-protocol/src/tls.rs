@@ -36,6 +36,10 @@ pub const CONTROL_NAME: &str = "control.hostrix.internal";
 /// The names of the nodes end with this.
 pub const NODES_DOMAIN: &str = "nodes.hostrix.internal";
 
+/// What a node asks for in the handshake (ALPN) when the connection is a
+/// stream (an artifact, the traffic of an instance) and not its session.
+pub const STREAM: &[u8] = b"hostrix-stream/1";
+
 /// How long a certificate is valid, in days.
 pub const VALID_DAYS: i64 = 365;
 
@@ -327,7 +331,7 @@ pub fn server_config(
             .with_crls([crl])
             .build()
             .map_err(failed)?;
-    let config = rustls::ServerConfig::builder_with_provider(provider())
+    let mut config = rustls::ServerConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(failed)?
         .with_client_cert_verifier(verifier)
@@ -336,6 +340,8 @@ pub fn server_config(
             private_key(&identity.key_pem)?,
         )
         .map_err(failed)?;
+    // A node says so when it opens a stream rather than a session.
+    config.alpn_protocols = vec![STREAM.to_vec()];
     Ok(Arc::new(config))
 }
 
@@ -354,6 +360,16 @@ pub fn client_config(
             private_key(&identity.key_pem)?,
         )
         .map_err(failed)?;
+    Ok(Arc::new(config))
+}
+
+/// The same, for the streams ([`STREAM`]).
+pub fn stream_config(
+    ca_pem: &str,
+    identity: &Identity,
+) -> HostrixResult<Arc<rustls::ClientConfig>> {
+    let mut config = client_config(ca_pem, identity)?.as_ref().clone();
+    config.alpn_protocols = vec![STREAM.to_vec()];
     Ok(Arc::new(config))
 }
 

@@ -86,6 +86,9 @@ pub struct ReleaseConfig {
     /// How the proxy spreads its requests.
     #[serde(default)]
     pub routing: hostrix_contracts::model::Routing,
+    /// Where its instances run, in a cluster.
+    #[serde(default)]
+    pub placement: hostrix_contracts::model::Placement,
     /// How it takes the traffic, when it is a canary.
     #[serde(default)]
     pub canary: hostrix_contracts::model::CanaryPolicy,
@@ -132,6 +135,7 @@ impl ReleaseConfig {
             branch: origin.branch,
             strategy: plan.strategy,
             routing: plan.routing,
+            placement: plan.placement.clone(),
             canary: plan.canary.clone(),
             migrations: None,
         }
@@ -193,6 +197,7 @@ impl ReleaseConfig {
         }
         env.insert("HOSTRIX_RELEASE".into(), format!("v{version}"));
         Ok(InstanceSpec {
+            placement: self.placement.clone(),
             instance,
             app,
             release,

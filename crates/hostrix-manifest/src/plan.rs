@@ -141,6 +141,9 @@ pub struct Plan {
     pub strategy: hostrix_contracts::model::Strategy,
     /// How the proxy spreads its requests.
     pub routing: hostrix_contracts::model::Routing,
+    /// Where its instances run, in a cluster.
+    #[serde(default)]
+    pub placement: hostrix_contracts::model::Placement,
     /// How a canary release takes the traffic.
     pub canary: hostrix_contracts::model::CanaryPolicy,
     /// Its database migrations.
@@ -313,6 +316,14 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         ));
     }
 
+    if m.placement.nodes && mode == ExecutionMode::Container {
+        warnings.push(
+            "placement.nodes is for native applications: a container runs on this server, where \
+             its image is"
+                .to_owned(),
+        );
+    }
+
     Ok(Plan {
         stack,
         framework: candidate.and_then(|c| c.finding.detection.framework.clone()),
@@ -353,6 +364,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         auto_deploy: m.deploy.auto,
         strategy: m.deploy.strategy.unwrap_or_default(),
         routing: m.routing,
+        placement: m.placement.clone(),
         canary: m.canary.clone(),
         migrations: m.migrations.clone(),
         origins,

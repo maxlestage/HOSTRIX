@@ -20,9 +20,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_agent_protocol::{
-    Capacity, Command, HELLO, Message, Outcome, Receiver, Sender, VERSIONS, frame,
+    Capacity, Command, HELLO, InstanceUsage, Message, Outcome, Receiver, Sender, TAKES_INSTANCES,
+    VERSIONS, frame,
 };
-use hostrix_contracts::node::{DataPlane, NodeInfo};
+use hostrix_contracts::node::{DataPlane, NodeInfo, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -30,12 +31,19 @@ use tokio::sync::mpsc;
 
 use crate::CONTROL;
 use crate::journal::Journal;
+use crate::outpost::Outpost;
 use crate::software::Software;
 
 /// What the machine has free.
 pub trait CapacityProbe: Send + Sync {
     /// Now.
     fn capacity(&self) -> Capacity;
+
+    /// What `instances` use now, those that can be measured.
+    fn usage(&self, instances: &[NodeInstance]) -> Vec<InstanceUsage> {
+        let _ = instances;
+        Vec::new()
+    }
 }
 
 /// A capacity that does not change (tests, or a machine that cannot say).
@@ -70,8 +78,16 @@ pub async fn execute(node: &dyn DataPlane, command: Command) -> Outcome {
             Ok(()) => Outcome::Ok,
             Err(error) => failed(error),
         },
-        Command::Keep { spec, watch } => {
-            node.keep(*spec, watch);
+        Command::Keep {
+            spec,
+            watch,
+            restart,
+        } => {
+            if restart {
+                node.keep(*spec, watch);
+            } else {
+                node.watch(spec.instance, spec.port, watch);
+            }
             Outcome::Ok
         }
         Command::Retire { instance, grace } => {
@@ -84,6 +100,10 @@ pub async fn execute(node: &dyn DataPlane, command: Command) -> Outcome {
         }
         Command::Instances { app } => Outcome::Instances {
             instances: node.instances_of(app),
+        },
+        // Asked of the node itself ([`NodeAgent::perform`]).
+        Command::Fetch { .. } | Command::Open { .. } | Command::Logs { .. } => Outcome::Failed {
+            error: "this node does not take the instances of the deployments".into(),
         },
         // Taken by the node itself, in its session.
         Command::UpdateOffer { .. } | Command::UpdateChunk { .. } | Command::UpdateSwitch => {
@@ -116,7 +136,13 @@ pub struct NodeAgent {
     pub journal: Arc<Journal>,
     /// How its own program is replaced; `None`: it is not.
     pub updates: Option<Arc<Software>>,
+    /// What it runs the instances of the deployments with; `None`: it
+    /// takes none.
+    pub outpost: Option<Arc<Outpost>>,
 }
+
+/// Between two looks at what runs.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// Whether `command` is about the program of the node itself.
 fn is_update(command: &Command) -> bool {
@@ -197,15 +223,18 @@ impl NodeAgent {
         let Some(answer) = frame::read(&mut reader).await? else {
             return Ok(Ended::Closed);
         };
-        match receiver.open(&answer, self.now_ms())? {
-            Message::Welcome { version } => sender.speak(version),
+        let version = match receiver.open(&answer, self.now_ms())? {
+            Message::Welcome { version } => {
+                sender.speak(version);
+                version
+            }
             Message::Refused { reason, .. } => return Ok(Ended::Refused(reason)),
             other => {
                 return Err(HostrixError::Unauthenticated(format!(
                     "the Control Plane answered the hello with {other:?}"
                 )));
             }
-        }
+        };
         tracing::info!(node = %self.name, "welcomed by the Control Plane");
         // The program of an update proved itself: it is kept.
         if let Some(updates) = &self.updates {
@@ -227,8 +256,9 @@ impl NodeAgent {
                 },
             ))?;
         }
+        let mut said = self.node.all_instances();
         let inventory = Message::Inventory {
-            instances: self.node.all_instances(),
+            instances: said.clone(),
         };
         frame::write(&mut writer, &sender.seal(&inventory, self.now_ms())?).await?;
         let mut sent_upto = 0;
@@ -247,6 +277,17 @@ impl NodeAgent {
         }));
         let (done_tx, mut done) = mpsc::channel::<Message>(64);
         let mut tick = tokio::time::interval(self.heartbeat);
+        // Looked at in a task of its own: a container engine that does not
+        // answer never delays a heartbeat.
+        let node = Arc::clone(&self.node);
+        let _looking = AbortOnDrop(tokio::spawn(async move {
+            loop {
+                node.refresh().await;
+                tokio::time::sleep(LOOK_EVERY).await;
+            }
+        }));
+        let mut look = tokio::time::interval(LOOK_EVERY);
+        look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _ = tick.tick() => {
@@ -255,7 +296,24 @@ impl NodeAgent {
                         instances: u32::try_from(self.node.running()).unwrap_or(u32::MAX),
                     };
                     frame::write(&mut writer, &sender.seal(&beat, self.now_ms())?).await?;
+                    if version >= TAKES_INSTANCES {
+                        let instances = self.capacity.usage(&self.node.all_instances());
+                        if !instances.is_empty() {
+                            let usage = Message::Usage { instances };
+                            frame::write(&mut writer, &sender.seal(&usage, self.now_ms())?).await?;
+                        }
+                    }
                     self.flush(&mut writer, &mut sender, &mut sent_upto).await?;
+                }
+                // What runs, as it is after the answers sent already: said
+                // when it changed.
+                _ = look.tick(), if version >= TAKES_INSTANCES => {
+                    let now = self.node.all_instances();
+                    if now != said {
+                        said.clone_from(&now);
+                        let changed = Message::Inventory { instances: now };
+                        frame::write(&mut writer, &sender.seal(&changed, self.now_ms())?).await?;
+                    }
                 }
                 Some(answer) = done.recv() => {
                     frame::write(&mut writer, &sender.seal(&answer, self.now_ms())?).await?;
@@ -280,21 +338,27 @@ impl NodeAgent {
                                 break Ok(Ended::Updated);
                             }
                         }
-                        Message::Command { id, command } => {
+                        Message::Command { id, mut command } => {
+                            self.resolve(&mut command);
                             // The configuration validated: kept on the disk.
                             match &command {
-                                Command::Keep { spec, watch } => {
-                                    self.journal.keep((**spec).clone(), watch.clone())?;
+                                Command::Keep {
+                                    spec,
+                                    watch,
+                                    restart,
+                                } => {
+                                    self.journal
+                                        .keep((**spec).clone(), watch.clone(), *restart)?;
                                 }
                                 Command::Retire { instance, .. } | Command::Forget { instance } => {
                                     self.journal.drop_instance(*instance)?;
                                 }
                                 _ => {}
                             }
-                            let node = Arc::clone(&self.node);
+                            let agent = self.clone();
                             let done_tx = done_tx.clone();
                             tokio::spawn(async move {
-                                let outcome = execute(node.as_ref(), command).await;
+                                let outcome = agent.perform(command).await;
                                 let _ = done_tx.send(Message::Done { id, outcome }).await;
                             });
                         }
@@ -313,6 +377,64 @@ impl NodeAgent {
 }
 
 impl NodeAgent {
+    /// Puts the folders of this node in `command`.
+    fn resolve(&self, command: &mut Command) {
+        let Some(outpost) = &self.outpost else {
+            return;
+        };
+        match command {
+            Command::Start { spec } => outpost.resolve(spec),
+            Command::WaitHealthy { watch, .. } => outpost.resolve_watch(watch),
+            Command::Keep { spec, watch, .. } => {
+                outpost.resolve(spec);
+                outpost.resolve_watch(watch);
+            }
+            _ => {}
+        }
+    }
+
+    /// Does what `command` asks: what is for the node itself, or for its
+    /// Data Plane.
+    async fn perform(&self, command: Command) -> Outcome {
+        let Some(outpost) = &self.outpost else {
+            return execute(self.node.as_ref(), command).await;
+        };
+        let answer = match command {
+            Command::Fetch { record, ticket } => {
+                let in_use: Vec<_> = self
+                    .journal
+                    .kept()
+                    .iter()
+                    .map(|k| k.spec.artifact.build)
+                    .collect();
+                outpost
+                    .fetch(record, ticket.as_deref(), &in_use)
+                    .await
+                    .map(|()| Outcome::Ok)
+            }
+            Command::Open { instance, ticket } => match self.node.instance(instance) {
+                Ok(found) => outpost
+                    .open(found.port, &ticket)
+                    .await
+                    .map(|()| Outcome::Ok),
+                Err(error) => Err(error),
+            },
+            Command::Logs {
+                instance,
+                offset,
+                last,
+            } => outpost.logs(instance, offset, last),
+            Command::Start { spec } => match outpost.runtimes(&spec).await {
+                Ok(()) => return execute(self.node.as_ref(), Command::Start { spec }).await,
+                Err(error) => Err(error),
+            },
+            other => return execute(self.node.as_ref(), other).await,
+        };
+        answer.unwrap_or_else(|error| Outcome::Failed {
+            error: error.to_string(),
+        })
+    }
+
     /// Sends the events queued after `sent_upto`, if any.
     async fn flush<W>(
         &self,
@@ -351,8 +473,13 @@ impl NodeAgent {
                 spec.port = self.node.reserve(spec.app, id)?;
                 self.node.start(&spec).await?;
                 self.node.wait_healthy(id, spec.port, &kept.watch).await?;
-                self.node.keep(spec.clone(), kept.watch.clone());
-                self.journal.keep(spec.clone(), kept.watch.clone())
+                if kept.restart {
+                    self.node.keep(spec.clone(), kept.watch.clone());
+                } else {
+                    self.node.watch(id, spec.port, kept.watch.clone());
+                }
+                self.journal
+                    .keep(spec.clone(), kept.watch.clone(), kept.restart)
             }
             .await;
             match outcome {

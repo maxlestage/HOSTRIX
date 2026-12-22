@@ -38,6 +38,9 @@
 //! branch = "main"
 //! auto = true
 //!
+//! [placement]               # in a cluster: on its nodes
+//! nodes = true
+//!
 //! [env]                     # plain settings; secrets go in the dashboard
 //! RUST_LOG = "info"
 //! ```
@@ -90,6 +93,10 @@ pub struct Manifest {
     /// default) or `"least_connections"`, `sticky = true` to keep each
     /// client on its instance.
     pub routing: hostrix_contracts::model::Routing,
+    /// Where its instances run, in a cluster: `nodes = true` for the nodes
+    /// (the server of hostrixd when none can), `labels = { zone = "a" }`
+    /// for those that have these labels only.
+    pub placement: hostrix_contracts::model::Placement,
     /// How a canary release takes the traffic (`[deploy] strategy =
     /// "canary"`): `initial_percent`, `steps`, `observe_secs`,
     /// `max_error_percent`, `max_p95_ms`, `min_requests`.
@@ -388,6 +395,11 @@ impl Manifest {
                     ));
                 }
             }
+        }
+        if !self.placement.nodes && !self.placement.labels.is_empty() {
+            out.push(
+                "placement.labels chooses among the nodes: add placement.nodes = true".to_owned(),
+            );
         }
         out.extend(self.canary.problems());
         for path in &self.migrations.paths {
