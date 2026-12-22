@@ -100,6 +100,11 @@ impl Stores {
         GrantStore(self)
     }
 
+    /// The organisations, their projects, members and invitations.
+    pub fn organizations(&self) -> OrganizationStore<'_> {
+        OrganizationStore(self)
+    }
+
     /// The devices people sign in from.
     pub fn devices(&self) -> DeviceStore<'_> {
         DeviceStore(self)
@@ -166,6 +171,12 @@ impl Stores {
 /// An application name: 1 to 40 lower-case letters, digits and dashes, not
 /// starting or ending with a dash (it becomes a sub-domain).
 pub fn check_app_name(name: &str) -> HostrixResult<()> {
+    check_name("application", name)
+}
+
+/// The name of an application, an organisation or a project, as it goes in
+/// addresses: lower case, digits and dashes.
+pub fn check_name(what: &str, name: &str) -> HostrixResult<()> {
     let ok = (1..=40).contains(&name.len())
         && name
             .bytes()
@@ -176,7 +187,7 @@ pub fn check_app_name(name: &str) -> HostrixResult<()> {
         Ok(())
     } else {
         Err(HostrixError::invalid(format!(
-            "`{name}` is not a valid application name: 1 to 40 lower-case letters, digits and dashes, not starting or ending with a dash"
+            "`{name}` is not a valid {what} name: 1 to 40 lower-case letters, digits and dashes, not starting or ending with a dash"
         )))
     }
 }
@@ -539,6 +550,10 @@ impl AppStore<'_> {
                         .await?;
                     GrantRecord::delete_many()
                         .filter(GrantRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AppProject::delete_many()
+                        .filter(AppProject::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -1207,13 +1222,36 @@ impl EnvironmentStore<'_> {
             .first(self.0.db())
             .await
             .map_err(db_error)?;
-        Ok(found.unwrap_or_else(|| ScaleBounds {
+        let mut bounds = found.unwrap_or_else(|| ScaleBounds {
             id: 0,
             environment: id,
             min_instances: 1,
             max_instances: MAX_SCALE,
             updated_at: self.0.now(),
-        }))
+        });
+        // Never above what its organisation lets one environment run,
+        // whatever was said before that limit.
+        if let Some(most) = self.most_instances(id).await? {
+            bounds.max_instances = bounds.max_instances.min(most);
+            bounds.min_instances = bounds.min_instances.min(most);
+        }
+        Ok(bounds)
+    }
+
+    /// The most instances the organisation of `id` lets one environment
+    /// run; `None` without an organisation, or without such a limit.
+    pub async fn most_instances(&self, id: EnvironmentId) -> HostrixResult<Option<i64>> {
+        let Some(environment) = Environment::find(self.0.db(), id).await.map_err(db_error)? else {
+            return Ok(None);
+        };
+        let organizations = self.0.organizations();
+        let Some(home) = organizations.home_of(environment.app).await? else {
+            return Ok(None);
+        };
+        let organization = organizations.get(home.organization).await?;
+        Ok(organization
+            .max_instances
+            .map(|most| most.clamp(1, MAX_SCALE)))
     }
 
     /// Replaces the bounds of `bounds.environment`, once checked: from 1 to
@@ -1228,6 +1266,14 @@ impl EnvironmentStore<'_> {
                 "min_instances ({}) and max_instances ({}): from 1 to {MAX_SCALE}, the fewest \
                  at most the most",
                 bounds.min_instances, bounds.max_instances
+            )));
+        }
+        if let Some(most) = self.most_instances(bounds.environment).await?
+            && bounds.max_instances > most
+        {
+            return Err(HostrixError::Conflict(format!(
+                "max_instances ({}): its organisation lets an environment run {most} at most",
+                bounds.max_instances
             )));
         }
         let existing = ScaleBounds::query()
@@ -1964,6 +2010,65 @@ impl GrantStore<'_> {
             .map_err(db_error)
     }
 
+    /// What was given on the thing `target` of kind `scope` itself, the
+    /// oldest first.
+    pub async fn on(&self, scope: &str, target: &str) -> HostrixResult<Vec<GrantRecord>> {
+        GrantRecord::query()
+            .filter(GrantRecord::SCOPE.eq(scope.to_owned()))
+            .filter(GrantRecord::TARGET.eq(target.to_owned()))
+            .order_by(GrantRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Gives `user` the `role` on the thing `target` of kind `scope`; it
+    /// replaces the role they had there.
+    pub(crate) async fn give_on(
+        &self,
+        user: UserId,
+        role: Role,
+        scope: &'static str,
+        target: String,
+        by: Option<UserId>,
+    ) -> HostrixResult<GrantRecord> {
+        self.0.users().get(user).await?;
+        let had = self.at(user, scope, &target).await?;
+        let mut grant = GrantRecord {
+            id: had.as_ref().map_or(0, |g| g.id),
+            user,
+            role,
+            scope: scope.to_owned(),
+            target,
+            app: None,
+            created_at: self.0.now(),
+            created_by: by,
+        };
+        if had.is_some() {
+            grant.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            grant.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(grant)
+    }
+
+    /// Takes back what `user` was given on the thing `target` of kind
+    /// `scope`; what it was, if anything.
+    pub(crate) async fn take_on(
+        &self,
+        user: UserId,
+        scope: &str,
+        target: &str,
+    ) -> HostrixResult<Option<GrantRecord>> {
+        let Some(grant) = self.at(user, scope, target).await? else {
+            return Ok(None);
+        };
+        GrantRecord::delete_by_key(self.0.db(), grant.id)
+            .await
+            .map_err(db_error)?;
+        Ok(Some(grant))
+    }
+
     /// Gives `user` the `role` on `app`, or on its `environment` alone; it
     /// replaces the role they had there.
     pub async fn give(
@@ -2606,6 +2711,9 @@ impl SecretRecordStore<'_> {
             .map_err(db_error)
     }
 }
+
+mod organizations;
+pub use organizations::{NewInvitation, OrganizationStore, Usage};
 
 #[cfg(test)]
 mod tests;

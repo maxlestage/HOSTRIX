@@ -375,6 +375,8 @@ const INCIDENTS_KEPT_DAYS: i64 = 365;
 const CLEANUP_SCHEDULE: &str = "17 4 * * *";
 /// How long a device nobody signs in from any more is remembered.
 const DEVICES_KEPT_DAYS: i64 = 180;
+/// How long an invitation used or expired is remembered.
+const INVITATIONS_KEPT_DAYS: i64 = 30;
 /// How long a webhook delivery is remembered against replays.
 const DELIVERIES_KEPT_DAYS: i64 = 30;
 
@@ -423,12 +425,18 @@ impl hostrix_scheduler::Job for Cleanup {
             .incidents()
             .purge(now - chrono::Duration::days(INCIDENTS_KEPT_DAYS))
             .await?;
+        let invitations = self
+            .stores
+            .organizations()
+            .purge_invitations(now - chrono::Duration::days(INVITATIONS_KEPT_DAYS))
+            .await?;
         let repositories = self.repositories.cleanup(self.policy).await?;
         tracing::info!(
             deliveries,
             sessions,
             devices,
             incidents,
+            invitations,
             repositories = repositories.removed.len(),
             "cleanup done"
         );

@@ -861,3 +861,251 @@ async fn roles_given_on_one_thing_go_with_it() {
     assert!(g.take(ana.id, blog.id, None).await.unwrap().is_some());
     assert!(g.of_user(ana.id).await.unwrap().is_empty());
 }
+
+const SOME_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA";
+
+async fn person(s: &Stores, email: &str) -> UserId {
+    let made = s
+        .users()
+        .create(email, "Someone", Role::Guest, SOME_HASH.to_owned())
+        .await
+        .unwrap();
+    made.id
+}
+
+#[tokio::test]
+async fn an_organisation_has_projects_and_applications_within_its_quotas() {
+    let (_dir, _clock, s) = stores().await;
+    let o = s.organizations();
+    let acme = o.create("acme", "Acme Corp", None).await.unwrap();
+    assert_eq!(o.find("acme").await.unwrap(), acme);
+    assert_eq!(o.find(&acme.id.to_string()).await.unwrap(), acme);
+    assert_eq!(
+        o.create("acme", "", None).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    assert!(o.create("Acme Corp", "", None).await.is_err());
+    // Without a name for people, the name in addresses is it.
+    let other = o.create("other", " ", None).await.unwrap();
+    assert_eq!(other.title, "other");
+
+    // Its limits: one or more, never above what an environment may run.
+    let mut limited = acme.clone();
+    limited.name = "renamed".into();
+    limited.max_apps = Some(1);
+    limited.max_projects = Some(2);
+    limited.max_instances = Some(3);
+    let acme = o.update(limited.clone()).await.unwrap();
+    assert_eq!(acme.name, "acme", "the name in addresses stays");
+    assert_eq!((acme.max_apps, acme.max_instances), (Some(1), Some(3)));
+    for wrong in [Some(0), Some(-1), Some(MAX_SCALE + 1)] {
+        limited.max_instances = wrong;
+        assert!(o.update(limited.clone()).await.is_err(), "{wrong:?}");
+    }
+
+    // Projects, named once in an organisation, counted.
+    let web = o.create_project(acme.id, "web", None).await.unwrap();
+    let api = o.create_project(acme.id, "api", None).await.unwrap();
+    assert_eq!(
+        o.create_project(acme.id, "web", None)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Conflict
+    );
+    let full = o.create_project(acme.id, "third", None).await.unwrap_err();
+    assert!(full.to_string().contains("2 projects at most"), "{full}");
+    let elsewhere = o.create_project(other.id, "web", None).await.unwrap();
+    assert_eq!(o.project_of(acme.id, "web").await.unwrap(), web);
+    assert_eq!(
+        o.project_of(acme.id, &api.id.to_string()).await.unwrap(),
+        api
+    );
+    // The project of another organisation is not found through this one.
+    assert!(
+        o.project_of(acme.id, &elsewhere.id.to_string())
+            .await
+            .is_err()
+    );
+    let names: Vec<_> = o.projects(acme.id).await.unwrap();
+    assert_eq!(names, [api.clone(), web.clone()]);
+
+    // Applications come in while the quota lets them, and move within.
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let blog = s.apps().create(NewApp::new("blog")).await.unwrap().id;
+    assert_eq!(o.home_of(shop).await.unwrap(), None);
+    let home = o.put(shop, Some(web.id)).await.unwrap().unwrap();
+    assert_eq!((home.project, home.organization), (web.id, acme.id));
+    let full = o.put(blog, Some(api.id)).await.unwrap_err();
+    assert_eq!(full.kind(), ErrorKind::Conflict);
+    let moved = o.put(shop, Some(api.id)).await.unwrap().unwrap();
+    assert_eq!(moved.project, api.id, "between its projects: not counted");
+    assert_eq!(o.apps_of(acme.id).await.unwrap().len(), 1);
+    assert_eq!(
+        o.usage(acme.id).await.unwrap(),
+        Usage {
+            apps: 1,
+            projects: 2,
+            members: 0
+        }
+    );
+
+    // Its limit on instances bounds every environment of its applications,
+    // whatever was said before.
+    let production = s.environments().production(shop).await.unwrap().id;
+    let bounds = s.environments().bounds(production).await.unwrap();
+    assert_eq!((bounds.min_instances, bounds.max_instances), (1, 3));
+    let mut wanted = bounds.clone();
+    wanted.max_instances = 4;
+    let refused = s.environments().set_bounds(wanted.clone()).await;
+    assert_eq!(refused.unwrap_err().kind(), ErrorKind::Conflict);
+    wanted.max_instances = 2;
+    s.environments().set_bounds(wanted).await.unwrap();
+    let free = s.environments().production(blog).await.unwrap().id;
+    let bounds = s.environments().bounds(free).await.unwrap();
+    assert_eq!(bounds.max_instances, MAX_SCALE);
+
+    // Nothing with applications is deleted; out of it, they are free again.
+    assert_eq!(
+        o.delete_project(api.id).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    assert_eq!(
+        o.delete(acme.id).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    o.delete_project(web.id).await.unwrap();
+    assert_eq!(o.put(shop, None).await.unwrap(), None);
+    let bounds = s.environments().bounds(production).await.unwrap();
+    assert_eq!(bounds.max_instances, 2, "what was said stays");
+    o.put(shop, Some(api.id)).await.unwrap();
+    // An application deleted leaves its project.
+    s.apps().delete(shop).await.unwrap();
+    assert!(o.apps_of(acme.id).await.unwrap().is_empty());
+    o.delete(acme.id).await.unwrap();
+    assert!(o.find("acme").await.is_err());
+    assert!(o.project(api.id).await.is_err());
+    assert_eq!(o.list().await.unwrap(), [other]);
+}
+
+#[tokio::test]
+async fn people_join_an_organisation_by_role_or_by_invitation() {
+    let (_dir, clock, s) = stores().await;
+    let o = s.organizations();
+    let acme = o.create("acme", "", None).await.unwrap();
+    let web = o.create_project(acme.id, "web", None).await.unwrap();
+    let (ana, ben, cy) = (
+        person(&s, "ana@example.com").await,
+        person(&s, "ben@example.com").await,
+        person(&s, "cy@example.com").await,
+    );
+    let mut limited = acme.clone();
+    limited.max_members = Some(2);
+    o.update(limited).await.unwrap();
+
+    // A role on the organisation, a role on one of its projects: both are
+    // people of the organisation, counted once.
+    o.give(acme.id, ana, Role::Viewer, None).await.unwrap();
+    let again = o.give(acme.id, ana, Role::Admin, None).await.unwrap();
+    assert_eq!(again.role, Role::Admin, "replaced");
+    o.give_on_project(web.id, ana, Role::Developer, None)
+        .await
+        .unwrap();
+    o.give_on_project(web.id, ben, Role::Developer, None)
+        .await
+        .unwrap();
+    assert_eq!(o.usage(acme.id).await.unwrap().members, 2);
+    let full = o.give(acme.id, cy, Role::Viewer, None).await.unwrap_err();
+    assert!(full.to_string().contains("2 members at most"), "{full}");
+    assert!(
+        o.give_on_project(web.id, cy, Role::Viewer, None)
+            .await
+            .is_err()
+    );
+    // Who is in already changes role freely.
+    o.give(acme.id, ben, Role::Viewer, None).await.unwrap();
+    assert_eq!(o.members(acme.id).await.unwrap().len(), 2);
+    assert_eq!(o.project_members(web.id).await.unwrap().len(), 2);
+    let read = s.grants().of_user(ben).await.unwrap();
+    let scopes: Vec<_> = read.iter().map(|g| g.scope.as_str()).collect();
+    assert_eq!(scopes, [scope::PROJECT, scope::ORGANIZATION]);
+    assert!(read.iter().all(|g| g.app.is_none()));
+
+    // Taken out of the organisation, nothing given in it is left: on it,
+    // on its projects, on its applications; what is elsewhere stays.
+    let dee = person(&s, "dee@example.com").await;
+    let mut wider = o.get(acme.id).await.unwrap();
+    wider.max_members = Some(3);
+    o.update(wider).await.unwrap();
+    let inside = s.apps().create(NewApp::new("inside")).await.unwrap().id;
+    let outside = s.apps().create(NewApp::new("outside")).await.unwrap().id;
+    o.put(inside, Some(web.id)).await.unwrap();
+    o.give(acme.id, dee, Role::Viewer, None).await.unwrap();
+    o.give_on_project(web.id, dee, Role::Developer, None)
+        .await
+        .unwrap();
+    for app in [inside, outside] {
+        s.grants()
+            .give(dee, Role::Admin, app, None, None)
+            .await
+            .unwrap();
+    }
+    assert_eq!(o.remove(acme.id, dee).await.unwrap(), 3);
+    let left = s.grants().of_user(dee).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].app, Some(outside));
+    assert_eq!(o.remove(acme.id, dee).await.unwrap(), 0);
+    s.apps().delete(inside).await.unwrap();
+    let mut narrower = o.get(acme.id).await.unwrap();
+    narrower.max_members = Some(2);
+    o.update(narrower).await.unwrap();
+
+    // An invitation waits a while, and is used once.
+    let invite = |email: &str, hash: &str| NewInvitation {
+        organization: acme.id,
+        email: email.to_owned(),
+        role: Role::Developer,
+        token_hash: hash.to_owned(),
+        expires_at: s.now() + chrono::Duration::days(7),
+        by: Some(ana),
+    };
+    assert!(o.invite(invite("not an address", "h0")).await.is_err());
+    let first = o.invite(invite("Cy@Example.com", "h1")).await.unwrap();
+    assert_eq!(first.email, "cy@example.com");
+    // Invited again: the first token works no more.
+    let second = o.invite(invite("cy@example.com", "h2")).await.unwrap();
+    assert_eq!(o.invitation("h1").await.unwrap(), None);
+    assert_eq!(
+        o.invitations(acme.id).await.unwrap(),
+        std::slice::from_ref(&second)
+    );
+    // No room: nothing is given, and it still waits.
+    assert!(o.accept(&second, cy).await.is_err());
+    assert!(o.invitation("h2").await.unwrap().is_some());
+    o.take_on_project(web.id, ben).await.unwrap();
+    assert_eq!(
+        o.take(acme.id, ben).await.unwrap().unwrap().role,
+        Role::Viewer
+    );
+    assert_eq!(o.take(acme.id, ben).await.unwrap(), None);
+    let given = o.accept(&second, cy).await.unwrap();
+    assert_eq!((given.role, given.created_by), (Role::Developer, Some(ana)));
+    assert_eq!(o.invitation("h2").await.unwrap(), None, "used");
+    assert!(o.accept(&second, ben).await.is_err());
+    assert!(o.invitations(acme.id).await.unwrap().is_empty());
+
+    // One withdrawn, one left to expire.
+    let third = o.invite(invite("ben@example.com", "h3")).await.unwrap();
+    assert!(o.withdraw(acme.id, third.id + 100).await.is_err());
+    o.withdraw(acme.id, third.id).await.unwrap();
+    assert_eq!(o.invitation("h3").await.unwrap(), None);
+    o.invite(invite("ben@example.com", "h4")).await.unwrap();
+    clock.advance(std::time::Duration::from_secs(8 * 24 * 3600));
+    assert_eq!(o.invitation("h4").await.unwrap(), None, "too late");
+    assert_eq!(o.purge_invitations(s.now()).await.unwrap(), 2);
+
+    // The organisation gone, so are the roles given in it.
+    o.delete(acme.id).await.unwrap();
+    assert!(s.grants().of_user(ana).await.unwrap().is_empty());
+    assert!(s.grants().of_user(cy).await.unwrap().is_empty());
+}

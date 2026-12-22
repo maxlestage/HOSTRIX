@@ -77,6 +77,7 @@ pub mod metrics;
 pub mod needs;
 pub mod nodes;
 pub mod openapi;
+pub mod organizations;
 pub mod repairs;
 pub mod secrets;
 pub mod status;
@@ -190,6 +191,113 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "DELETE",
         "/v1/apps/:id/access/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "GET",
+        "/v1/organizations",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations",
+        Access::Needs(Permission::ManageOrganizations),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PATCH",
+        "/v1/organizations/:org",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org",
+        Access::Needs(Permission::ManageOrganizations),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/quotas",
+        Access::Needs(Permission::ManageOrganizations),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/members",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/members/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/members/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/invitations",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/invitations",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/invitations/:invitation",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route("POST", "/v1/invitations/look", Access::Public),
+    route("POST", "/v1/invitations/accept", Access::Public),
+    route(
+        "GET",
+        "/v1/organizations/:org/projects",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/projects",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/projects/:project",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/projects/:project",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/projects/:project/access",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/projects/:project/access/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/projects/:project/access/:user",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/project",
+        Access::Needs(Permission::ManageAccess),
+    ),
+    route(
+        "DELETE",
+        "/v1/apps/:id/project",
         Access::Needs(Permission::ManageAccess),
     ),
     route("GET", "/v1/apps", Access::Needs(Permission::ViewApps)),
@@ -798,6 +906,7 @@ pub fn app(state: ApiState) -> App {
         .doc(crate::openapi::operation("GET", "/v1/info"));
     auth::routes(&mut app);
     access::routes(&mut app);
+    organizations::routes(&mut app);
     users::routes(&mut app);
     apps::routes(&mut app);
     secrets::routes(&mut app);

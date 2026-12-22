@@ -173,12 +173,150 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Given",
         object(
-            &["role", "app", "app_name", "environment"],
+            &["role", "organization", "project", "app", "app_name", "environment"],
             json!({
                 "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "organization": { "type": ["string", "null"], "description": "The organisation it is given on, or of the project it is given on." },
+                "project": { "type": ["string", "null"], "description": "The project it is given on." },
+                "app": { "type": ["string", "null"], "description": "The application it is given on, or of the environment." },
+                "app_name": { "type": ["string", "null"] },
+                "environment": { "type": ["string", "null"], "description": "The environment it is given on alone." }
+            }),
+        ),
+    )
+    .schema(
+        "Organization",
+        object(
+            &["id", "name", "title", "quotas", "created_at"],
+            json!({
+                "id": id("org"),
+                "name": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$" },
+                "title": { "type": "string" },
+                "quotas": schema("Quotas"),
+                "created_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "Quotas",
+        object(
+            &["max_apps", "max_projects", "max_members", "max_instances"],
+            json!({
+                "max_apps": { "type": ["integer", "null"], "description": "The most applications; null: no limit." },
+                "max_projects": { "type": ["integer", "null"] },
+                "max_members": { "type": ["integer", "null"], "description": "The most people with a role on it or on one of its projects." },
+                "max_instances": { "type": ["integer", "null"], "description": "The most instances one environment of its applications may run." }
+            }),
+        ),
+    )
+    .schema(
+        "OrganizationDetail",
+        json!({ "allOf": [
+            schema("Organization"),
+            object(&["usage", "projects"], json!({
+                "usage": object(&["apps", "projects", "members"], json!({
+                    "apps": { "type": "integer" },
+                    "projects": { "type": "integer" },
+                    "members": { "type": "integer" }
+                })),
+                "projects": list_of("Project")
+            }))
+        ] }),
+    )
+    .schema(
+        "Project",
+        object(
+            &["id", "name", "organization", "created_at"],
+            json!({
+                "id": id("prj"),
+                "name": { "type": "string" },
+                "organization": { "type": "string", "description": "The name of its organisation." },
+                "created_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "ProjectDetail",
+        json!({ "allOf": [
+            schema("Project"),
+            object(&["apps"], json!({
+                "apps": { "type": "array", "items": object(&["id", "name"], json!({
+                    "id": id("app"),
+                    "name": { "type": "string" }
+                })) }
+            }))
+        ] }),
+    )
+    .schema(
+        "Member",
+        object(
+            &["user", "email", "name", "role", "given_at", "given_by"],
+            json!({
+                "user": id("usr"),
+                "email": { "type": "string" },
+                "name": { "type": "string" },
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "given_at": date(),
+                "given_by": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
+        "Invitation",
+        object(
+            &["id", "email", "role", "created_at", "created_by", "expires_at"],
+            json!({
+                "id": { "type": "integer" },
+                "email": { "type": "string" },
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "created_at": date(),
+                "created_by": { "type": ["string", "null"] },
+                "expires_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "InvitationMade",
+        json!({ "allOf": [
+            schema("Invitation"),
+            object(&["token"], json!({
+                "token": { "type": "string", "description": "To pass on to who is invited; shown only now." }
+            }))
+        ] }),
+    )
+    .schema(
+        "InvitationLook",
+        object(
+            &["organization", "title", "email", "role", "expires_at", "has_account"],
+            json!({
+                "organization": { "type": "string" },
+                "title": { "type": "string" },
+                "email": { "type": "string" },
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "expires_at": date(),
+                "has_account": { "type": "boolean", "description": "Whether the address has an account: sign in to accept, or make it." }
+            }),
+        ),
+    )
+    .schema(
+        "Joined",
+        object(
+            &["organization", "role", "user"],
+            json!({
+                "organization": { "type": "string" },
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "user": schema("User")
+            }),
+        ),
+    )
+    .schema(
+        "Placed",
+        object(
+            &["app", "organization", "project"],
+            json!({
                 "app": id("app"),
-                "app_name": { "type": "string" },
-                "environment": { "type": ["string", "null"], "description": "The environment it is given on alone; null: the whole application." }
+                "organization": { "type": "string" },
+                "project": { "type": "string" }
             }),
         ),
     )
@@ -325,7 +463,9 @@ fn schemas(spec: OpenApi) -> OpenApi {
         "AppDetail",
         json!({ "allOf": [
             schema("App"),
-            object(&["environments", "domains"], json!({
+            object(&["organization", "project", "environments", "domains"], json!({
+                "organization": { "type": ["string", "null"], "description": "Its organisation, when it is in a project." },
+                "project": { "type": ["string", "null"] },
                 "environments": list_of("Environment"),
                 "domains": list_of("Domain")
             }))
@@ -913,6 +1053,7 @@ pub fn spec() -> OpenApi {
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
             .tag("access", "Roles given on one application or environment")
+            .tag("organizations", "Organisations, their members, invitations, projects and quotas")
             .tag("apps", "Applications")
             .tag("domains", "Domains, DNS verification and sub-domains")
             .tag("secrets", "Encrypted secrets of the applications")
@@ -1021,6 +1162,27 @@ fn describe(method: &str, path: &str) -> Operation {
         op.path_param(
             "id",
             "The application: its id or its name",
+            json!({ "type": "string" }),
+        )
+    };
+    let org = |op: Operation| {
+        op.path_param(
+            "org",
+            "The organisation: its id or its name",
+            json!({ "type": "string" }),
+        )
+    };
+    let project = |op: Operation| {
+        op.path_param(
+            "project",
+            "The project: its id or its name",
+            json!({ "type": "string" }),
+        )
+    };
+    let user = |op: Operation| {
+        op.path_param(
+            "user",
+            "The user: an id or an e-mail address",
             json!({ "type": "string" }),
         )
     };
@@ -1299,6 +1461,238 @@ fn describe(method: &str, path: &str) -> Operation {
             )
             .response(204, "Taken back"),
         )),
+        ("GET", "/v1/organizations") => ok(
+            op.summary("The organisations")
+                .description("Those shown to who asks: all of them, or those they have a role in.")
+                .tag("organizations")
+                .operation_id("listOrganizations"),
+            "The organisations, by name",
+            list_of("Organization"),
+        ),
+        ("POST", "/v1/organizations") => invalid(created(
+            op.summary("Makes an organisation")
+                .tag("organizations")
+                .operation_id("createOrganization")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Its name in addresses: lower case, digits and dashes." },
+                    "title": { "type": "string", "description": "Its name for people." }
+                }))),
+            "The organisation, with no limit",
+            "Organization",
+        ))
+        .response_json(409, "An organisation of this name exists", schema("Problem")),
+        ("GET", "/v1/organizations/:org") => missing(ok(
+            org(op.summary("One organisation")
+                .tag("organizations")
+                .operation_id("getOrganization")),
+            "The organisation, what it uses of its quotas, and its projects",
+            schema("OrganizationDetail"),
+        )),
+        ("PATCH", "/v1/organizations/:org") => missing(invalid(ok(
+            org(op.summary("Changes the name of an organisation for people")
+                .tag("organizations")
+                .operation_id("changeOrganization")
+                .body(body(&["title"], json!({ "title": { "type": "string" } })))),
+            "The organisation",
+            schema("Organization"),
+        ))),
+        ("DELETE", "/v1/organizations/:org") => missing(invalid(
+            org(op.summary("Deletes an organisation")
+                .description(
+                    "With its projects, the roles given in it and its invitations. Refused (409) \
+                     while it has applications.",
+                )
+                .tag("organizations")
+                .operation_id("deleteOrganization")
+                .query("confirm", "The name of the organisation, repeated", json!({ "type": "string" })))
+            .response(204, "Deleted")
+            .response_json(409, "It still has applications", schema("Problem")),
+        )),
+        ("PUT", "/v1/organizations/:org/quotas") => missing(invalid(ok(
+            org(op.summary("Sets what an organisation may have")
+                .description(
+                    "Each limit is a number, or left out for none. A limit under what is used \
+                     already removes nothing: nothing more is added. `max_instances` bounds \
+                     every environment of its applications at once.",
+                )
+                .tag("organizations")
+                .operation_id("setQuotas")
+                .body(body(&[], json!({
+                    "max_apps": { "type": ["integer", "null"], "minimum": 1 },
+                    "max_projects": { "type": ["integer", "null"], "minimum": 1 },
+                    "max_members": { "type": ["integer", "null"], "minimum": 1 },
+                    "max_instances": { "type": ["integer", "null"], "minimum": 1, "maximum": 64 }
+                })))),
+            "The organisation",
+            schema("Organization"),
+        ))),
+        ("GET", "/v1/organizations/:org/members") => missing(ok(
+            org(op.summary("Who has a role on an organisation")
+                .tag("organizations")
+                .operation_id("listMembers")),
+            "Its members, the oldest first",
+            list_of("Member"),
+        )),
+        ("PUT", "/v1/organizations/:org/members/:user") => missing(invalid(ok(
+            user(org(op.summary("Gives a user a role on an organisation")
+                .description(
+                    "It counts on all its projects and applications, and replaces the role the \
+                     user had on it. Refused (409) when the organisation has all its members.",
+                )
+                .tag("organizations")
+                .operation_id("giveMember")
+                .body(body(&["role"], json!({ "role": { "type": "string", "enum": ["viewer", "billing", "developer", "operator", "security", "admin"] } }))))),
+            "The member",
+            schema("Member"),
+        )))
+        .response_json(409, "The quota of members is reached", schema("Problem")),
+        ("DELETE", "/v1/organizations/:org/members/:user") => missing(
+            user(org(op.summary("Takes a user out of an organisation")
+                .description(
+                    "Their role on it, and those they were given on its projects, its \
+                     applications and their environments.",
+                )
+                .tag("organizations")
+                .operation_id("takeMember")))
+            .response(204, "Taken back"),
+        ),
+        ("GET", "/v1/organizations/:org/invitations") => missing(ok(
+            org(op.summary("The invitations of an organisation still waiting")
+                .tag("organizations")
+                .operation_id("listInvitations")),
+            "The invitations, the oldest first",
+            list_of("Invitation"),
+        )),
+        ("POST", "/v1/organizations/:org/invitations") => missing(invalid(created(
+            org(op.summary("Invites someone to an organisation")
+                .description(
+                    "HOSTRIX sends nothing: the token is shown once, to pass on. It is good for \
+                     seven days and used once. Inviting the same address again replaces its \
+                     invitation.",
+                )
+                .tag("organizations")
+                .operation_id("invite")
+                .body(body(&["email", "role"], json!({
+                    "email": { "type": "string" },
+                    "role": { "type": "string", "enum": ["viewer", "billing", "developer", "operator", "security", "admin"] }
+                })))),
+            "The invitation and its token",
+            "InvitationMade",
+        ))),
+        ("DELETE", "/v1/organizations/:org/invitations/:invitation") => missing(
+            org(op.summary("Withdraws an invitation")
+                .tag("organizations")
+                .operation_id("withdrawInvitation")
+                .path_param("invitation", "The invitation", json!({ "type": "integer" })))
+            .response(204, "Withdrawn"),
+        ),
+        ("POST", "/v1/invitations/look") => missing(invalid(ok(
+            op.summary("What an invitation is, for who holds its token")
+                .tag("organizations")
+                .operation_id("lookInvitation")
+                .body(body(&["token"], json!({ "token": { "type": "string" } }))),
+            "The invitation",
+            schema("InvitationLook"),
+        ))),
+        ("POST", "/v1/invitations/accept") => missing(invalid(ok(
+            op.summary("Accepts an invitation")
+                .description(
+                    "Signed in with the address invited: the role is given (200). Not signed in, \
+                     with `name` and `password`: the account is made, a `guest` of the \
+                     installation, and joins (201). A token for another address is answered as \
+                     one that does not exist.",
+                )
+                .tag("organizations")
+                .operation_id("acceptInvitation")
+                .body(body(&["token"], json!({
+                    "token": { "type": "string" },
+                    "name": { "type": "string" },
+                    "password": { "type": "string", "minLength": 12 }
+                }))),
+            "Joined, with the account there was",
+            schema("Joined"),
+        )))
+        .response_json(201, "Joined, with the account just made", schema("Joined"))
+        .response_json(401, "The credential sent is not valid", schema("Problem"))
+        .response_json(409, "The address has an account (sign in), or the organisation has all its members", schema("Problem")),
+        ("GET", "/v1/organizations/:org/projects") => missing(ok(
+            org(op.summary("The projects of an organisation")
+                .tag("organizations")
+                .operation_id("listProjects")),
+            "Its projects, those shown to who asks, by name",
+            list_of("Project"),
+        )),
+        ("POST", "/v1/organizations/:org/projects") => missing(invalid(created(
+            org(op.summary("Makes a project in an organisation")
+                .tag("organizations")
+                .operation_id("createProject")
+                .body(body(&["name"], json!({ "name": { "type": "string" } })))),
+            "The project",
+            "Project",
+        )))
+        .response_json(409, "A project of this name exists, or the quota is reached", schema("Problem")),
+        ("GET", "/v1/organizations/:org/projects/:project") => missing(ok(
+            project(org(op.summary("One project")
+                .tag("organizations")
+                .operation_id("getProject"))),
+            "The project and its applications, those shown to who asks",
+            schema("ProjectDetail"),
+        )),
+        ("DELETE", "/v1/organizations/:org/projects/:project") => missing(
+            project(org(op.summary("Deletes a project")
+                .description("With the roles given on it. Refused (409) while it has applications.")
+                .tag("organizations")
+                .operation_id("deleteProject")))
+            .response(204, "Deleted")
+            .response_json(409, "It still has applications", schema("Problem")),
+        ),
+        ("GET", "/v1/organizations/:org/projects/:project/access") => missing(ok(
+            project(org(op.summary("Who has a role on a project")
+                .tag("organizations")
+                .operation_id("listProjectAccess"))),
+            "The roles given on it, the oldest first",
+            list_of("Member"),
+        )),
+        ("PUT", "/v1/organizations/:org/projects/:project/access/:user") => missing(invalid(ok(
+            user(project(org(op.summary("Gives a user a role on a project")
+                .description("It counts on the applications of the project, and replaces the role the user had on it.")
+                .tag("organizations")
+                .operation_id("giveProjectAccess")
+                .body(body(&["role"], json!({ "role": { "type": "string", "enum": ["viewer", "billing", "developer", "operator", "security", "admin"] } })))))),
+            "The role given",
+            schema("Member"),
+        )))
+        .response_json(409, "The quota of members is reached", schema("Problem")),
+        ("DELETE", "/v1/organizations/:org/projects/:project/access/:user") => missing(
+            user(project(org(op.summary("Takes back the role of a user on a project")
+                .tag("organizations")
+                .operation_id("takeProjectAccess"))))
+            .response(204, "Taken back"),
+        ),
+        ("PUT", "/v1/apps/:id/project") => missing(invalid(ok(
+            app_id(op.summary("Puts an application in a project")
+                .description(
+                    "It changes who has access to it: it takes managing the access of the \
+                     application, and managing the applications of the project it goes to. \
+                     Coming into an organisation counts against its quota.",
+                )
+                .tag("organizations")
+                .operation_id("putApp")
+                .body(body(&["organization", "project"], json!({
+                    "organization": { "type": "string" },
+                    "project": { "type": "string" }
+                })))),
+            "Where it is now",
+            schema("Placed"),
+        )))
+        .response_json(409, "The quota of applications is reached", schema("Problem")),
+        ("DELETE", "/v1/apps/:id/project") => missing(
+            app_id(op.summary("Takes an application out of its project")
+                .description("It is of the installation alone again.")
+                .tag("organizations")
+                .operation_id("takeApp"))
+            .response(204, "Taken out"),
+        ),
         ("GET", "/v1/audit") => invalid(ok(
             op.summary("The audit log, newest first")
                 .tag("users")
@@ -1320,8 +1714,15 @@ fn describe(method: &str, path: &str) -> Operation {
             op.summary("Makes an application and its production environment")
                 .tag("apps")
                 .operation_id("createApp")
+                .description(
+                    "With `organization` and `project`, it is made in that project, by whoever \
+                     manages the applications there, if the quota of the organisation lets it; \
+                     with neither, it is of the installation alone.",
+                )
                 .body(body(&["name"], json!({
                     "name": { "type": "string" },
+                    "organization": { "type": "string", "description": "The organisation of the project: its id or its name." },
+                    "project": { "type": "string", "description": "The project to make it in: its id or its name." },
                     "repository": { "type": "string", "description": "`owner/name` on GitHub." },
                     "branch": { "type": "string", "default": "main" },
                     "auto_deploy": { "type": "boolean", "default": true }

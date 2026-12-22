@@ -628,7 +628,7 @@ async fn every_route_says_who_may_use_it() {
         let (_, owner) = &sessions[3];
         let status = call(&client, spec, Some(owner)).await;
         assert_ne!(status, 405, "{spec:?}");
-        if !spec.path.contains(":id") {
+        if !spec.path.contains(':') {
             assert_ne!(status, 404, "{spec:?}");
         }
     }
@@ -1256,6 +1256,22 @@ mod documented {
     /// Checks `value` against a JSON Schema of the document (the parts the
     /// API uses: `$ref`, `allOf`, `type`, `enum`, `const`, `required`,
     /// `properties`, `items`).
+    /// Panics unless `body`, answered with `status` by `method route`, is
+    /// what the document says of it.
+    pub(super) fn conforms(doc: &Value, method: &str, route: &str, status: u16, body: &Value) {
+        let op = &doc["paths"][template(route)][method.to_lowercase()];
+        let answer = &op["responses"][status.to_string()];
+        assert!(
+            answer.is_object(),
+            "{method} {route}: {status} is not documented"
+        );
+        let schema = &answer["content"]["application/json"]["schema"];
+        assert!(schema.is_object(), "{method} {route} {status}: no schema");
+        if let Err(e) = validate(doc, schema, body, "body") {
+            panic!("{method} {route} {status}: {e}\n{body:#}");
+        }
+    }
+
     fn validate(doc: &Value, schema: &Value, value: &Value, at: &str) -> Result<(), String> {
         if let Some(reference) = schema["$ref"].as_str() {
             let name = reference.trim_start_matches("#/components/schemas/");
@@ -4526,23 +4542,29 @@ mod given_roles {
     use super::*;
     use hostrix_database::stores::NewApp;
 
-    struct World {
+    pub(super) struct World {
         _dir: tempfile::TempDir,
-        client: TestClient,
-        stores: Stores,
+        pub(super) client: TestClient,
+        pub(super) stores: Stores,
         sessions: Vec<(Role, String)>,
         /// Two guests: with no role given, they see nothing.
-        ana: (UserId, String),
-        ben: (UserId, String),
-        shop: AppId,
+        pub(super) ana: (UserId, String),
+        pub(super) ben: (UserId, String),
+        pub(super) shop: AppId,
     }
 
     impl World {
-        fn of(&self, role: Role) -> &str {
+        pub(super) fn of(&self, role: Role) -> &str {
             &self.sessions.iter().find(|(r, _)| *r == role).unwrap().1
         }
 
-        async fn call(&self, method: &str, path: &str, auth: &str, body: Value) -> (u16, Value) {
+        pub(super) async fn call(
+            &self,
+            method: &str,
+            path: &str,
+            auth: &str,
+            body: Value,
+        ) -> (u16, Value) {
             let method: paquets::vitesse::http::Method = method.parse().unwrap();
             let mut req = self
                 .client
@@ -4556,16 +4578,22 @@ mod given_roles {
             (res.status().as_u16(), json)
         }
 
-        async fn status(&self, method: &str, path: &str, auth: &str, body: Value) -> u16 {
+        pub(super) async fn status(
+            &self,
+            method: &str,
+            path: &str,
+            auth: &str,
+            body: Value,
+        ) -> u16 {
             self.call(method, path, auth, body).await.0
         }
 
-        async fn get(&self, path: &str, auth: &str) -> (u16, Value) {
+        pub(super) async fn get(&self, path: &str, auth: &str) -> (u16, Value) {
             self.call("GET", path, auth, Value::Null).await
         }
     }
 
-    async fn world() -> World {
+    pub(super) async fn world() -> World {
         let (dir, state, sessions) = state_with_every_role().await;
         let stores = state.stores.clone();
         let ana = signed_as(&state, "ana@example.com", Role::Guest).await;
@@ -4584,7 +4612,7 @@ mod given_roles {
         }
     }
 
-    fn names(listed: &Value) -> Vec<&str> {
+    pub(super) fn names(listed: &Value) -> Vec<&str> {
         let listed = listed.as_array().unwrap().iter();
         listed.map(|one| one["name"].as_str().unwrap()).collect()
     }
@@ -4668,7 +4696,8 @@ mod given_roles {
         assert_eq!(me["user"]["role"], "guest");
         assert_eq!(me["permissions"], serde_json::json!([]));
         let hers = serde_json::json!([{
-            "role": "developer", "app": w.shop, "app_name": "shop", "environment": null
+            "role": "developer", "organization": null, "project": null,
+            "app": w.shop, "app_name": "shop", "environment": null
         }]);
         assert_eq!(me["access"], hers);
         let path = format!("/v1/users/{}/access", w.ana.0);
@@ -4677,7 +4706,7 @@ mod given_roles {
         assert_eq!(seen["user"]["email"], "ana@example.com");
         assert_eq!(w.get(&path, w.of(Role::Developer)).await.0, 403);
         let (_, owner) = w.get("/v1/me", w.of(Role::Owner)).await;
-        assert_eq!(owner["permissions"].as_array().unwrap().len(), 16);
+        assert_eq!(owner["permissions"].as_array().unwrap().len(), 17);
 
         // Taken back, by her id this time: nothing is hers any more.
         let by_id = format!("/v1/apps/shop/access/{}", w.ana.0);
@@ -4989,7 +5018,7 @@ mod given_roles {
             serde_json::json!(["view_apps", "view_metrics"])
         );
         let permissions = listed["permissions"].as_array().unwrap();
-        assert_eq!(permissions.len(), 16);
+        assert_eq!(permissions.len(), 17);
         let deploy = permissions
             .iter()
             .find(|p| p["permission"] == "deploy")
@@ -5009,5 +5038,544 @@ mod given_roles {
             (&owners["reach"], &owners["roles"]),
             (&"installation".into(), &serde_json::json!(["owner"]))
         );
+    }
+}
+
+mod organizations {
+    use super::given_roles::{World, names, world};
+    use super::*;
+
+    /// `acme`, made by the admin of the installation, with Ana as its admin.
+    async fn acme(w: &World) -> Value {
+        let admin = w.of(Role::Admin);
+        let new = serde_json::json!({ "name": "acme", "title": "Acme Corp" });
+        let (status, made) = w.call("POST", "/v1/organizations", admin, new).await;
+        assert_eq!(status, 201, "{made}");
+        let role = serde_json::json!({ "role": "admin" });
+        let path = "/v1/organizations/acme/members/ana@example.com";
+        let (status, member) = w.call("PUT", path, admin, role).await;
+        assert_eq!(status, 200, "{member}");
+        made
+    }
+
+    #[tokio::test]
+    async fn an_organisation_gives_its_people_its_applications() {
+        let w = world().await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, ana, ben) = (w.of(Role::Admin), w.ana.1.as_str(), w.ben.1.as_str());
+        let none = Value::Null;
+
+        // Made by who manages the organisations of the installation.
+        let new = serde_json::json!({ "name": "acme" });
+        let made = w.status(
+            "POST",
+            "/v1/organizations",
+            w.of(Role::Developer),
+            new.clone(),
+        );
+        assert_eq!(made.await, 403);
+        assert_eq!(w.get("/v1/organizations", ana).await.0, 403);
+        let made = acme(&w).await;
+        documented::conforms(&doc, "POST", "/v1/organizations", 201, &made);
+        assert_eq!(made["title"], "Acme Corp");
+        assert_eq!(made["quotas"]["max_apps"], Value::Null);
+        assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 409);
+        let bad = serde_json::json!({ "name": "Acme Corp" });
+        assert_eq!(w.status("POST", "/v1/organizations", admin, bad).await, 400);
+
+        // Ana, its admin, sees it, names it, and makes a project in it.
+        let (_, listed) = w.get("/v1/organizations", ana).await;
+        documented::conforms(&doc, "GET", "/v1/organizations", 200, &listed);
+        assert_eq!(names(&listed), ["acme"]);
+        let title = serde_json::json!({ "title": "Acme" });
+        let (status, changed) = w.call("PATCH", "/v1/organizations/acme", ana, title).await;
+        assert_eq!((status, &changed["title"]), (200, &"Acme".into()));
+        let web = serde_json::json!({ "name": "web" });
+        let projects = "/v1/organizations/acme/projects";
+        let (status, project) = w.call("POST", projects, ana, web.clone()).await;
+        assert_eq!(status, 201, "{project}");
+        documented::conforms(
+            &doc,
+            "POST",
+            "/v1/organizations/:org/projects",
+            201,
+            &project,
+        );
+        assert_eq!(w.status("POST", projects, ana, web).await, 409);
+        let ops = serde_json::json!({ "name": "ops" });
+        assert_eq!(w.status("POST", projects, ana, ops).await, 201);
+        // What is of the installation is not hers: its limits, its end.
+        let quotas = "/v1/organizations/acme/quotas";
+        let more = serde_json::json!({ "max_apps": 100 });
+        assert_eq!(w.status("PUT", quotas, ana, more).await, 403);
+        let gone = "/v1/organizations/acme?confirm=acme";
+        assert_eq!(w.status("DELETE", gone, ana, none.clone()).await, 403);
+
+        // An application made in the project is hers; none outside it.
+        let store =
+            serde_json::json!({ "name": "store", "organization": "acme", "project": "web" });
+        let (status, app) = w.call("POST", "/v1/apps", ana, store).await;
+        assert_eq!(status, 201, "{app}");
+        let loose = serde_json::json!({ "name": "loose" });
+        assert_eq!(w.status("POST", "/v1/apps", ana, loose).await, 403);
+        let half = serde_json::json!({ "name": "half", "organization": "acme" });
+        assert_eq!(w.status("POST", "/v1/apps", ana, half).await, 400);
+        for (organization, project) in [("acme", "nothing"), ("nothing", "web")] {
+            let lost = serde_json::json!({
+                "name": "lost", "organization": organization, "project": project
+            });
+            assert_eq!(w.status("POST", "/v1/apps", admin, lost.clone()).await, 404);
+            // Who manages no application anywhere is refused before that.
+            assert_eq!(w.status("POST", "/v1/apps", ben, lost).await, 403);
+        }
+        assert_eq!(names(&w.get("/v1/apps", ana).await.1), ["store"]);
+        let (status, detail) = w.get("/v1/apps/store", ana).await;
+        documented::conforms(&doc, "GET", "/v1/apps/:id", status, &detail);
+        assert_eq!(
+            (&detail["organization"], &detail["project"]),
+            (&"acme".into(), &"web".into())
+        );
+        let change = serde_json::json!({ "auto_deploy": false });
+        assert_eq!(w.status("PATCH", "/v1/apps/store", ana, change).await, 200);
+        assert_eq!(w.get("/v1/apps/shop", ana).await.0, 403);
+
+        // Ben, developer of one project, works in it and sees what holds it.
+        let on_web = "/v1/organizations/acme/projects/web/access/ben@example.com";
+        let developer = serde_json::json!({ "role": "developer" });
+        assert_eq!(w.status("PUT", on_web, ben, developer.clone()).await, 403);
+        let (status, given) = w.call("PUT", on_web, ana, developer).await;
+        assert_eq!((status, &given["role"]), (200, &"developer".into()));
+        let route = "/v1/organizations/:org/projects/:project/access/:user";
+        documented::conforms(&doc, "PUT", route, 200, &given);
+        assert_eq!(names(&w.get("/v1/apps", ben).await.1), ["store"]);
+        assert_eq!(names(&w.get("/v1/organizations", ben).await.1), ["acme"]);
+        let (status, detail) = w.get("/v1/organizations/acme", ben).await;
+        documented::conforms(&doc, "GET", "/v1/organizations/:org", status, &detail);
+        assert_eq!(names(&detail["projects"]), ["web"], "not the other project");
+        assert_eq!(
+            detail["usage"],
+            serde_json::json!({ "apps": 1, "projects": 2, "members": 2 })
+        );
+        assert_eq!(names(&w.get(projects, ben).await.1), ["web"]);
+        let (status, project) = w.get("/v1/organizations/acme/projects/web", ben).await;
+        documented::conforms(
+            &doc,
+            "GET",
+            "/v1/organizations/:org/projects/:project",
+            status,
+            &project,
+        );
+        assert_eq!(names(&project["apps"]), ["store"]);
+        for other in ["ops", "nothing"] {
+            let path = format!("/v1/organizations/acme/projects/{other}");
+            assert_eq!(w.get(&path, ben).await.0, 403, "{path}");
+        }
+        let api = serde_json::json!({ "name": "api", "organization": "acme", "project": "web" });
+        assert_eq!(w.status("POST", "/v1/apps", ben, api.clone()).await, 201);
+        let elsewhere =
+            serde_json::json!({ "name": "x", "organization": "acme", "project": "ops" });
+        assert_eq!(w.status("POST", "/v1/apps", ben, elsewhere).await, 403);
+        // The organisation itself is not his: its projects, its members.
+        let more = serde_json::json!({ "name": "more" });
+        assert_eq!(w.status("POST", projects, ben, more).await, 403);
+        assert_eq!(w.get("/v1/organizations/acme/members", ben).await.0, 403);
+        let (_, me) = w.get("/v1/me", ben).await;
+        assert_eq!(
+            me["access"],
+            serde_json::json!([{
+                "role": "developer", "organization": "acme", "project": "web",
+                "app": null, "app_name": null, "environment": null
+            }])
+        );
+        let (status, members) = w.get("/v1/organizations/acme/members", ana).await;
+        documented::conforms(
+            &doc,
+            "GET",
+            "/v1/organizations/:org/members",
+            status,
+            &members,
+        );
+        assert_eq!(members[0]["email"], "ana@example.com");
+        let (_, on_project) = w
+            .get("/v1/organizations/acme/projects/web/access", ana)
+            .await;
+        assert_eq!(on_project[0]["email"], "ben@example.com");
+
+        // Who has nothing there is refused, whether it exists or not; who
+        // sees everything is told what does not exist.
+        let guest = w.of(Role::Guest);
+        for path in ["/v1/organizations/acme", "/v1/organizations/nothing"] {
+            assert_eq!(w.get(path, guest).await.0, 403, "{path}");
+        }
+        assert_eq!(
+            w.get("/v1/organizations/nothing", w.of(Role::Viewer))
+                .await
+                .0,
+            404
+        );
+        assert_eq!(
+            w.get("/v1/organizations/acme", w.of(Role::Viewer)).await.0,
+            200
+        );
+
+        // An application comes in by who manages its access, and goes out.
+        let to_web = serde_json::json!({ "organization": "acme", "project": "web" });
+        let place = "/v1/apps/shop/project";
+        assert_eq!(w.status("PUT", place, ana, to_web.clone()).await, 403);
+        assert_eq!(
+            w.status("PUT", place, w.of(Role::Developer), to_web.clone())
+                .await,
+            403
+        );
+        let (status, placed) = w.call("PUT", place, admin, to_web).await;
+        documented::conforms(&doc, "PUT", "/v1/apps/:id/project", status, &placed);
+        assert_eq!(
+            names(&w.get("/v1/apps", ben).await.1),
+            ["api", "shop", "store"]
+        );
+        // Nothing with applications is deleted.
+        assert_eq!(w.status("DELETE", gone, admin, none.clone()).await, 409);
+        let web = "/v1/organizations/acme/projects/web";
+        assert_eq!(w.status("DELETE", web, ana, none.clone()).await, 409);
+        assert_eq!(w.status("DELETE", web, ben, none.clone()).await, 403);
+        assert_eq!(w.status("DELETE", place, ben, none.clone()).await, 403);
+        assert_eq!(w.status("DELETE", place, ana, none.clone()).await, 204);
+        assert_eq!(w.get("/v1/apps/shop", ana).await.0, 403, "out of her reach");
+        assert_eq!(w.status("DELETE", place, admin, none.clone()).await, 404);
+
+        // Taken back, a role gives nothing more; all of it is in the log.
+        assert_eq!(w.status("DELETE", on_web, ana, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", on_web, ana, none.clone()).await, 404);
+        assert_eq!(w.get("/v1/apps", ben).await.0, 403);
+        // Taken out of the organisation, nothing given in it is left: not
+        // the role on a project, not the one on an application.
+        let developer = serde_json::json!({ "role": "developer" });
+        assert_eq!(w.status("PUT", on_web, ana, developer.clone()).await, 200);
+        let on_store = "/v1/apps/store/access/ben@example.com";
+        assert_eq!(w.status("PUT", on_store, ana, developer).await, 200);
+        let member = "/v1/organizations/acme/members/ben@example.com";
+        assert_eq!(w.status("DELETE", member, ana, none.clone()).await, 204);
+        assert!(w.stores.grants().of_user(w.ben.0).await.unwrap().is_empty());
+        assert_eq!(w.status("DELETE", member, ana, none.clone()).await, 404);
+        assert_eq!(w.get("/v1/apps", ben).await.0, 403);
+        let (_, entries) = w.get("/v1/audit?limit=500", w.of(Role::Owner)).await;
+        let actions: Vec<_> = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        for action in [
+            "organization.create",
+            "organization.update",
+            "project.create",
+            "access.give",
+            "access.take",
+            "app.move",
+        ] {
+            assert!(actions.contains(&action), "{action}: {actions:?}");
+        }
+        // Emptied, it goes, with what was given in it.
+        for app in ["store", "api"] {
+            let path = format!("/v1/apps/{app}?confirm={app}");
+            assert_eq!(w.status("DELETE", &path, ana, none.clone()).await, 204);
+        }
+        assert_eq!(w.status("DELETE", web, ana, none.clone()).await, 204);
+        let unconfirmed = "/v1/organizations/acme";
+        assert_eq!(
+            w.status("DELETE", unconfirmed, admin, none.clone()).await,
+            400
+        );
+        assert_eq!(w.status("DELETE", gone, admin, none).await, 204);
+        assert!(w.stores.grants().of_user(w.ana.0).await.unwrap().is_empty());
+        assert_eq!(w.get("/v1/organizations", ana).await.0, 403);
+    }
+
+    #[tokio::test]
+    async fn an_organisation_stays_within_its_quotas() {
+        let w = world().await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, ana) = (w.of(Role::Admin), w.ana.1.as_str());
+        acme(&w).await;
+        let quotas = "/v1/organizations/acme/quotas";
+        for wrong in [
+            serde_json::json!({ "max_apps": 0 }),
+            serde_json::json!({ "max_instances": 65 }),
+            serde_json::json!({ "max_cats": 3 }),
+        ] {
+            assert_eq!(
+                w.status("PUT", quotas, admin, wrong.clone()).await,
+                400,
+                "{wrong}"
+            );
+        }
+        let limits = serde_json::json!({
+            "max_apps": 1, "max_projects": 1, "max_members": 2, "max_instances": 2
+        });
+        let (status, limited) = w.call("PUT", quotas, admin, limits.clone()).await;
+        documented::conforms(
+            &doc,
+            "PUT",
+            "/v1/organizations/:org/quotas",
+            status,
+            &limited,
+        );
+        assert_eq!(limited["quotas"], limits);
+
+        // One project, one application: the second of each is refused, and
+        // no application is left behind.
+        let projects = "/v1/organizations/acme/projects";
+        let project = |name: &str| serde_json::json!({ "name": name });
+        assert_eq!(w.status("POST", projects, ana, project("web")).await, 201);
+        assert_eq!(w.status("POST", projects, ana, project("ops")).await, 409);
+        let app = |name: &str| serde_json::json!({ "name": name, "organization": "acme", "project": "web" });
+        assert_eq!(w.status("POST", "/v1/apps", ana, app("store")).await, 201);
+        let (status, refused) = w.call("POST", "/v1/apps", ana, app("second")).await;
+        assert_eq!(status, 409, "{refused}");
+        assert!(
+            refused["detail"]
+                .as_str()
+                .unwrap()
+                .contains("1 applications at most")
+        );
+        assert_eq!(w.get("/v1/apps/second", admin).await.0, 404);
+        let to_web = serde_json::json!({ "organization": "acme", "project": "web" });
+        assert_eq!(
+            w.status("PUT", "/v1/apps/shop/project", admin, to_web.clone())
+                .await,
+            409
+        );
+
+        // Two people: Ana and Ben, not a third.
+        let role = serde_json::json!({ "role": "viewer" });
+        let member = |email: &str| format!("/v1/organizations/acme/members/{email}");
+        assert_eq!(
+            w.status("PUT", &member("ben@example.com"), ana, role.clone())
+                .await,
+            200
+        );
+        assert_eq!(
+            w.status("PUT", &member("guest@example.com"), ana, role.clone())
+                .await,
+            409
+        );
+        // Who is in changes role freely.
+        let developer = serde_json::json!({ "role": "developer" });
+        assert_eq!(
+            w.status("PUT", &member("ben@example.com"), ana, developer)
+                .await,
+            200
+        );
+
+        // No environment of its applications above two instances.
+        let bounds = "/v1/apps/store/environments/production/bounds";
+        let three = serde_json::json!({ "min_instances": 1, "max_instances": 3 });
+        let (status, refused) = w.call("PUT", bounds, ana, three).await;
+        assert_eq!(status, 409, "{refused}");
+        let scale = "/v1/apps/store/environments/production/scale";
+        let (status, refused) = w
+            .call("POST", scale, ana, serde_json::json!({ "instances": 3 }))
+            .await;
+        assert_eq!(status, 400, "{refused}");
+        assert!(
+            refused["detail"].as_str().unwrap().contains("from 1 to 2"),
+            "{refused}"
+        );
+        let two = serde_json::json!({ "min_instances": 1, "max_instances": 2 });
+        assert_eq!(w.status("PUT", bounds, ana, two).await, 200);
+
+        let (_, detail) = w.get("/v1/organizations/acme", ana).await;
+        assert_eq!(
+            detail["usage"],
+            serde_json::json!({ "apps": 1, "projects": 1, "members": 2 })
+        );
+        // Without limits again, there is room.
+        let (_, free) = w.call("PUT", quotas, admin, serde_json::json!({})).await;
+        assert_eq!(free["quotas"]["max_apps"], Value::Null);
+        assert_eq!(
+            w.status("PUT", "/v1/apps/shop/project", admin, to_web)
+                .await,
+            200
+        );
+        assert_eq!(
+            w.status("PUT", &member("guest@example.com"), ana, role)
+                .await,
+            200
+        );
+    }
+
+    #[tokio::test]
+    async fn people_join_an_organisation_with_an_invitation() {
+        let w = world().await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (ana, ben) = (w.ana.1.as_str(), w.ben.1.as_str());
+        acme(&w).await;
+        let invitations = "/v1/organizations/acme/invitations";
+        let invite = |email: &str, role: &str| serde_json::json!({ "email": email, "role": role });
+        // By who manages the access of the organisation; never as owner.
+        assert_eq!(
+            w.status("POST", invitations, ben, invite("cy@example.com", "viewer"))
+                .await,
+            403
+        );
+        assert_eq!(
+            w.status("POST", invitations, ana, invite("cy@example.com", "owner"))
+                .await,
+            400
+        );
+        assert_eq!(
+            w.status("POST", invitations, ana, invite("nobody", "viewer"))
+                .await,
+            400
+        );
+        let (status, made) = w
+            .call(
+                "POST",
+                invitations,
+                ana,
+                invite("Cy@Example.com", "developer"),
+            )
+            .await;
+        assert_eq!(status, 201, "{made}");
+        documented::conforms(
+            &doc,
+            "POST",
+            "/v1/organizations/:org/invitations",
+            201,
+            &made,
+        );
+        let token = made["token"].as_str().unwrap().to_string();
+        assert!(token.starts_with("hxi_"));
+        let (status, waiting) = w.get(invitations, ana).await;
+        documented::conforms(
+            &doc,
+            "GET",
+            "/v1/organizations/:org/invitations",
+            status,
+            &waiting,
+        );
+        assert_eq!(waiting[0]["email"], "cy@example.com");
+        assert!(!waiting.to_string().contains("token"), "{waiting}");
+
+        // Who holds the token sees what it is, and makes their account.
+        let public = |path: &'static str, body: Value| {
+            let asked = w.client.post(path).json(&body);
+            async move {
+                let res = asked.await;
+                let json: Value = serde_json::from_str(&res.text()).unwrap_or(Value::Null);
+                (res.status().as_u16(), json)
+            }
+        };
+        let with = |token: &str| serde_json::json!({ "token": token });
+        let (status, look) = public("/v1/invitations/look", with(&token)).await;
+        documented::conforms(&doc, "POST", "/v1/invitations/look", status, &look);
+        assert_eq!(look["organization"], "acme");
+        assert_eq!(look["title"], "Acme Corp");
+        assert_eq!(
+            (&look["role"], &look["has_account"]),
+            (&"developer".into(), &false.into())
+        );
+        let wrong = format!("hxi_{}", "0".repeat(64));
+        assert_eq!(public("/v1/invitations/look", with(&wrong)).await.0, 404);
+        assert_eq!(public("/v1/invitations/accept", with(&token)).await.0, 400);
+        let weak = serde_json::json!({ "token": token, "name": "Cy", "password": "short" });
+        assert_eq!(public("/v1/invitations/accept", weak).await.0, 400);
+        let join = serde_json::json!({ "token": token, "name": "Cy", "password": PASSWORD });
+        let (status, joined) = public("/v1/invitations/accept", join.clone()).await;
+        assert_eq!(status, 201, "{joined}");
+        documented::conforms(&doc, "POST", "/v1/invitations/accept", 201, &joined);
+        assert_eq!(
+            joined["user"]["role"], "guest",
+            "nothing on the installation"
+        );
+        assert_eq!(
+            (&joined["organization"], &joined["role"]),
+            (&"acme".into(), &"developer".into())
+        );
+        assert_eq!(public("/v1/invitations/accept", join).await.0, 404, "used");
+        // The account signs in, and has what the organisation gives.
+        let sign_in = serde_json::json!({ "email": "cy@example.com", "password": PASSWORD });
+        let (status, signed) = public("/v1/auth/sign-in", sign_in).await;
+        assert_eq!(status, 201);
+        let cy = format!("Bearer {}", signed["token"].as_str().unwrap());
+        assert_eq!(names(&w.get("/v1/organizations", &cy).await.1), ["acme"]);
+        assert_eq!(w.get("/v1/users", &cy).await.0, 403);
+
+        // Someone with an account signs in to accept, and only their own.
+        let (_, made) = w
+            .call(
+                "POST",
+                invitations,
+                ana,
+                invite("ben@example.com", "viewer"),
+            )
+            .await;
+        let token = made["token"].as_str().unwrap().to_string();
+        assert_eq!(
+            public("/v1/invitations/look", with(&token)).await.1["has_account"],
+            true
+        );
+        let join = serde_json::json!({ "token": token, "name": "Ben", "password": PASSWORD });
+        assert_eq!(public("/v1/invitations/accept", join).await.0, 409);
+        let accept = "/v1/invitations/accept";
+        assert_eq!(
+            w.status("POST", accept, "Bearer hxs_nothing", with(&token))
+                .await,
+            401
+        );
+        assert_eq!(
+            w.status("POST", accept, ana, with(&token)).await,
+            404,
+            "not hers"
+        );
+        let (status, joined) = w.call("POST", accept, ben, with(&token)).await;
+        assert_eq!(status, 200, "{joined}");
+        documented::conforms(&doc, "POST", accept, 200, &joined);
+        assert_eq!(joined["user"]["email"], "ben@example.com");
+        assert_eq!(w.get("/v1/organizations/acme", ben).await.0, 200);
+        assert_eq!(
+            w.status("POST", accept, ben, with(&token)).await,
+            404,
+            "used"
+        );
+
+        // Withdrawn, a token opens nothing.
+        let (_, made) = w
+            .call(
+                "POST",
+                invitations,
+                ana,
+                invite("dee@example.com", "viewer"),
+            )
+            .await;
+        let token = made["token"].as_str().unwrap().to_string();
+        let one = format!("{invitations}/{}", made["id"]);
+        assert_eq!(w.status("DELETE", &one, ben, Value::Null).await, 403);
+        assert_eq!(w.status("DELETE", &one, ana, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", &one, ana, Value::Null).await, 404);
+        assert_eq!(public("/v1/invitations/look", with(&token)).await.0, 404);
+        assert_eq!(w.get(invitations, ana).await.1, serde_json::json!([]));
+
+        let (_, entries) = w
+            .get("/v1/audit?action=invitation.", w.of(Role::Owner))
+            .await;
+        let actions: Vec<_> = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                "invitation.withdraw",
+                "invitation.create",
+                "invitation.accept",
+                "invitation.create",
+                "invitation.accept",
+                "invitation.create",
+            ]
+        );
+        assert!(!entries.to_string().contains("hxi_"), "no token in the log");
     }
 }

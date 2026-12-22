@@ -37,7 +37,9 @@
 
 use hostrix_contracts::prelude::*;
 pub use hostrix_database::models::Role;
-use hostrix_database::models::{GrantRecord, scope};
+use std::collections::HashMap;
+
+use hostrix_database::models::{AppProject, GrantRecord, Project, scope};
 use serde::Serialize;
 
 /// A kind of thing a permission is about.
@@ -68,6 +70,8 @@ pub enum Resource {
     Audit,
     /// The server itself: its nodes, its alerts, its repairs.
     Server,
+    /// The organisations: which exist, and what each may have.
+    Organizations,
 }
 
 /// What is done to a resource.
@@ -132,13 +136,15 @@ pub enum Permission {
     ViewAudit,
     /// Run the server: its nodes, its alerts, the repairs that delete.
     ManageSettings,
+    /// Make and remove organisations, and set what each may have.
+    ManageOrganizations,
     /// Name, change and remove owners.
     ManageOwners,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Permission; 16] = [
+    pub const ALL: [Permission; 17] = [
         Permission::ViewApps,
         Permission::ViewLogs,
         Permission::ViewMetrics,
@@ -154,6 +160,7 @@ impl Permission {
         Permission::LockUsers,
         Permission::ViewAudit,
         Permission::ManageSettings,
+        Permission::ManageOrganizations,
         Permission::ManageOwners,
     ];
 
@@ -175,6 +182,7 @@ impl Permission {
             Permission::LockUsers => "lock_users",
             Permission::ViewAudit => "view_audit",
             Permission::ManageSettings => "manage_settings",
+            Permission::ManageOrganizations => "manage_organizations",
             Permission::ManageOwners => "manage_owners",
         }
     }
@@ -197,6 +205,7 @@ impl Permission {
             }
             Permission::ViewAudit => Resource::Audit,
             Permission::ManageSettings => Resource::Server,
+            Permission::ManageOrganizations => Resource::Organizations,
             Permission::ManageOwners => Resource::Owners,
         }
     }
@@ -216,6 +225,7 @@ impl Permission {
             | Permission::ManageAccess
             | Permission::ManageUsers
             | Permission::ManageSettings
+            | Permission::ManageOrganizations
             | Permission::ManageOwners => Action::Manage,
             Permission::Deploy => Action::Run,
             Permission::DeleteApps => Action::Delete,
@@ -241,6 +251,7 @@ impl Permission {
             | Permission::ManageUsers
             | Permission::LockUsers
             | Permission::ManageSettings
+            | Permission::ManageOrganizations
             | Permission::ManageOwners => Reach::Installation,
         }
     }
@@ -315,6 +326,7 @@ pub const fn granted(role: Role) -> &'static [Permission] {
             LockUsers,
             ViewAudit,
             ManageSettings,
+            ManageOrganizations,
         ],
         Role::Owner => &Permission::ALL,
     }
@@ -427,16 +439,6 @@ impl Scope {
         }
     }
 
-    /// Whether this is in `place` without being all of it: an environment
-    /// of the application asked about. Whoever sees a part is shown what
-    /// holds it.
-    fn part_of(self, place: &Place) -> bool {
-        match self {
-            Scope::Environment { app, .. } => place.app == Some(app) && place.environment.is_none(),
-            _ => false,
-        }
-    }
-
     /// The place it is.
     pub fn place(self) -> Place {
         match self {
@@ -491,6 +493,26 @@ impl Place {
         app: None,
         environment: None,
     };
+
+    /// An organisation.
+    pub const fn organization(organization: OrganizationId) -> Place {
+        Place {
+            organization: Some(organization),
+            project: None,
+            app: None,
+            environment: None,
+        }
+    }
+
+    /// A project of an organisation.
+    pub const fn project(organization: OrganizationId, project: ProjectId) -> Place {
+        Place {
+            organization: Some(organization),
+            project: Some(project),
+            app: None,
+            environment: None,
+        }
+    }
 
     /// An application.
     pub const fn app(app: AppId) -> Place {
@@ -548,18 +570,72 @@ pub struct Grant {
     pub scope: Scope,
 }
 
+/// Where things are: the project of each application that has one, and the
+/// organisation of each project. With it, a role given on an organisation
+/// or a project counts on their applications.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Homes {
+    apps: HashMap<AppId, ProjectId>,
+    projects: HashMap<ProjectId, OrganizationId>,
+}
+
+impl Homes {
+    /// What the database says of where things are.
+    pub fn of(apps: &[AppProject], projects: &[Project]) -> Homes {
+        Homes {
+            apps: apps.iter().map(|home| (home.app, home.project)).collect(),
+            projects: projects.iter().map(|p| (p.id, p.organization)).collect(),
+        }
+    }
+
+    /// With `project` in `organization`.
+    #[must_use]
+    pub fn project(mut self, project: ProjectId, organization: OrganizationId) -> Homes {
+        self.projects.insert(project, organization);
+        self
+    }
+
+    /// With `app` in `project`.
+    #[must_use]
+    pub fn app(mut self, app: AppId, project: ProjectId) -> Homes {
+        self.apps.insert(app, project);
+        self
+    }
+
+    /// `place`, with the project and the organisation that hold it.
+    pub fn locate(&self, place: &Place) -> Place {
+        let mut place = *place;
+        if place.project.is_none()
+            && let Some(app) = place.app
+        {
+            place.project = self.apps.get(&app).copied();
+        }
+        if place.organization.is_none()
+            && let Some(project) = place.project
+        {
+            place.organization = self.projects.get(&project).copied();
+        }
+        place
+    }
+}
+
 /// Everything a user may do: their role on the installation, and the roles
 /// they were given on one thing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
     role: Role,
     grants: Vec<Grant>,
+    homes: Homes,
 }
 
 impl Access {
     /// The access of a user with `role` and these `grants`.
     pub fn new(role: Role, grants: Vec<Grant>) -> Access {
-        Access { role, grants }
+        Access {
+            role,
+            grants,
+            homes: Homes::default(),
+        }
     }
 
     /// The access of a user with `role` and what the database says they
@@ -574,7 +650,15 @@ impl Access {
                 })
             })
             .collect();
-        Access { role, grants }
+        Access::new(role, grants)
+    }
+
+    /// Knowing where things are: without it, a role given on an
+    /// organisation or a project counts on nothing below.
+    #[must_use]
+    pub fn knowing(mut self, homes: Homes) -> Access {
+        self.homes = homes;
+        self
     }
 
     /// The role on the installation.
@@ -588,11 +672,32 @@ impl Access {
     }
 
     /// The roles that count at `place`: given on it, or on what holds it.
-    fn given_at<'a>(&'a self, place: &'a Place) -> impl Iterator<Item = Role> + 'a {
+    fn given_at(&self, place: &Place) -> impl Iterator<Item = Role> + '_ {
+        let place = self.homes.locate(place);
         self.grants
             .iter()
-            .filter(|grant| grant.scope.holds(place))
+            .filter(move |grant| grant.scope.holds(&place))
             .map(|grant| grant.role)
+    }
+
+    /// Whether `scope` is in `place` without being all of it: an
+    /// environment of the application asked about, an application of the
+    /// project, anything of the organisation. Whoever sees a part is shown
+    /// what holds it.
+    fn inside(&self, scope: Scope, place: &Place) -> bool {
+        let own = self.homes.locate(&scope.place());
+        let place = self.homes.locate(place);
+        if place.environment.is_some() {
+            false
+        } else if let Some(app) = place.app {
+            own.app == Some(app) && own.environment.is_some()
+        } else if let Some(project) = place.project {
+            own.project == Some(project) && own.app.is_some()
+        } else if let Some(organization) = place.organization {
+            own.organization == Some(organization) && (own.project.is_some() || own.app.is_some())
+        } else {
+            false
+        }
     }
 
     /// Whether `permission` is held at `place`.
@@ -624,7 +729,7 @@ impl Access {
                 && self
                     .grants
                     .iter()
-                    .any(|grant| grant.scope.part_of(place) && allows(grant.role, permission)))
+                    .any(|grant| self.inside(grant.scope, place) && allows(grant.role, permission)))
     }
 
     /// Whether `place` is shown: it may be seen, or a part of it may.
