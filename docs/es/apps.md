@@ -128,7 +128,13 @@ el manifiesto), para cada despliegue, vuelta atrás y escalado:
   una breve interrupción, para una aplicación que no puede funcionar dos veces
   a la vez (un bloqueo, un solo escritor, poca memoria). Si la nueva versión
   falla, la anterior se arranca de nuevo;
-- `blue_green` y `canary` las rechaza esta versión.
+- `blue_green`: la nueva versión se prepara junto a la que está en servicio,
+  cada instancia comprobada sana, y luego todas comprobadas otra vez juntas;
+  las rutas de todos los dominios cambian de una vez; la versión anterior
+  sigue funcionando, lista, durante `[deployments] blue_green_keep_mins` (30):
+  una vuelta atrás en ese tiempo devuelve las rutas, sin arrancar nada. Tras un
+  reinicio del servidor, no se conserva nada listo;
+- `canary` la rechaza esta versión.
 
 ## Lo que recibe una instancia
 

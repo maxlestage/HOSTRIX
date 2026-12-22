@@ -457,6 +457,9 @@ fn deployer(
             base: config.domains.base.clone(),
         },
         safeguard: None,
+        blue_green: hostrix_deploy::bluegreen::BlueGreen::new(std::time::Duration::from_secs(
+            u64::from(config.deployments.blue_green_keep_mins) * 60,
+        )),
         network: Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::open(
                 &paths.data_dir.join("network/services.json"),
@@ -1670,6 +1673,24 @@ async fn run(
                     Ok(0) => {}
                     Ok(closed) => tracing::info!(closed, "expired previews deleted"),
                     Err(error) => tracing::warn!(%error, "the previews were not checked"),
+                }
+            }
+        });
+    }
+    {
+        // What blue-green kept ready past its time stops.
+        let deployer = deployer.clone();
+        let mut stop = stopped.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    _ = stop.wait_for(|s| *s) => break,
+                }
+                let stopped = deployer.expire_standby().await;
+                if stopped > 0 {
+                    tracing::info!(stopped, "the release kept ready is no longer needed");
                 }
             }
         });

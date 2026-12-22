@@ -74,6 +74,9 @@ artifacts_max_mib = 0
 # without a push.
 previews = false
 preview_ttl_hours = 72
+# With the blue-green strategy, the release before stays running, ready to
+# take the traffic back at once (a rollback), for this many minutes.
+blue_green_keep_mins = 30
 # How native applications run: "process", or "systemd" (each a service of
 # its own, made by hostrix-agent: a Linux user of its own, its artifact
 # read-only, its own /tmp, the data of HOSTRIX out of sight).

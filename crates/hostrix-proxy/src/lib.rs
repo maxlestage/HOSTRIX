@@ -758,6 +758,10 @@ impl Proxy for HttpProxy {
         self.routes.set(route)
     }
 
+    async fn set_routes(&self, routes: Vec<Route>) -> HostrixResult<()> {
+        self.routes.set_all(routes)
+    }
+
     async fn remove_route(&self, domain: &str) -> HostrixResult<()> {
         self.routes.remove(domain);
         Ok(())

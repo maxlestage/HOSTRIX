@@ -108,6 +108,7 @@ impl Server {
             caches: Default::default(),
             previews: Default::default(),
             safeguard: None,
+            blue_green: Default::default(),
         };
         (deployer, bus, instances)
     }

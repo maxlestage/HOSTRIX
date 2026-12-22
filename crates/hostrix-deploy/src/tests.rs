@@ -147,6 +147,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         caches: Default::default(),
         previews: Default::default(),
         safeguard: None,
+        blue_green: Default::default(),
         drain: std::time::Duration::from_millis(200),
     };
     setup(&mut deployer, &instances);
@@ -576,6 +577,7 @@ mod modes {
             caches: Default::default(),
             previews: Default::default(),
             safeguard: None,
+            blue_green: Default::default(),
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -2961,6 +2963,103 @@ async fn the_standard_strategy_stops_first_and_brings_the_old_back_on_failure() 
         .await
         .unwrap();
     assert_eq!(world.stores.apps().strategy(world.app).await.unwrap(), None);
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn blue_green_keeps_the_release_before_ready_to_switch_back_at_once() {
+    use hostrix_contracts::model::Strategy;
+
+    let mut world = world_with(|deployer, _| {
+        deployer.blue_green = crate::bluegreen::BlueGreen::new(Duration::from_secs(4));
+    })
+    .await;
+    let deployer = world.deployer.clone();
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    world
+        .stores
+        .apps()
+        .set_strategy(world.app, Some(Strategy::BlueGreen))
+        .await
+        .unwrap();
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+
+    // Green prepared, checked, switched; blue kept ready.
+    world.origin.commit("VERSION", "2");
+    let second = world.origin.commits.last().unwrap().clone();
+    let v2 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    let kept = v2.steps.iter().find(|s| s.step == 16).unwrap();
+    assert!(
+        kept.note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("kept ready"),
+        "{:?}",
+        v2.steps
+    );
+    let standby = deployer.blue_green.standby(production.id).unwrap();
+    assert_eq!(standby.instances[0].0, v1.instance);
+    assert_eq!(live(&world).len(), 2, "blue and green both run");
+    let green_port = world.instances.get(v2.instance).unwrap().port;
+    assert!(get(green_port, "/built.txt").await.contains("built from 2"));
+
+    // Back at once: the same instance of v1, nothing started.
+    let back = deployer.rollback(world.app, None).await.unwrap();
+    assert_eq!(back.release, v1.release);
+    assert_eq!(back.instances, vec![v1.instance], "not started again");
+    assert!(
+        back.steps
+            .iter()
+            .filter(|s| (2..=13).contains(&s.step))
+            .all(|s| s.note.as_deref().unwrap_or_default().contains("kept ready")),
+        "{:?}",
+        back.steps
+    );
+    assert!(deployer.blue_green.standby(production.id).is_none());
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v1.instance);
+    let current = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap()
+        .current_release;
+    assert_eq!(current, Some(v1.release));
+
+    // Kept ready only for a while.
+    let v3 = deployer
+        .deploy(world.app, &second, Trigger::Manual)
+        .await
+        .unwrap();
+    assert_eq!(live(&world).len(), 2);
+    assert_eq!(deployer.expire_standby().await, 0, "not yet");
+    tokio::time::sleep(Duration::from_millis(4200)).await;
+    assert_eq!(deployer.expire_standby().await, 1);
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v3.instance);
+    // Nothing kept: a rollback starts the release before again.
+    let again = deployer.rollback(world.app, None).await.unwrap();
+    assert_ne!(again.instances, vec![v1.instance]);
 
     world
         .instances

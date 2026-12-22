@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Blue-green deployments (`strategy = "blue_green"`): the new release
+  prepared beside, checked, the routes of every domain switched in one change
+  (`Proxy::set_routes`, atomic in the HOSTRIX proxy); the release before kept
+  ready for `blue_green_keep_mins`, a rollback then switching back at once.
 - One deployment strategy per application (`[deploy] strategy`, or
   `PUT /v1/apps/:id/strategy`): `zero_downtime` (the default, as before) or
   `standard` (the old instances stop first; the release before started again

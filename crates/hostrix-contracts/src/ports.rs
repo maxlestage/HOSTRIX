@@ -62,6 +62,16 @@ pub trait Proxy: Send + Sync {
     /// Adds or replaces the route of a domain, without dropping open connections.
     async fn set_route(&self, route: Route) -> HostrixResult<()>;
 
+    /// Adds or replaces the routes of several domains together: all of them,
+    /// or none when one is wrong. A proxy that cannot do it at once sets
+    /// them one by one (this default).
+    async fn set_routes(&self, routes: Vec<Route>) -> HostrixResult<()> {
+        for route in routes {
+            self.set_route(route).await?;
+        }
+        Ok(())
+    }
+
     /// Removes the route of a domain.
     async fn remove_route(&self, domain: &str) -> HostrixResult<()>;
 

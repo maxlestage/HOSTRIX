@@ -318,6 +318,9 @@ pub struct Deployments {
     pub previews: bool,
     /// A preview nothing was pushed to for this many hours is deleted.
     pub preview_ttl_hours: u32,
+    /// With the blue-green strategy, the release before is kept running,
+    /// ready to take the traffic back, for this many minutes.
+    pub blue_green_keep_mins: u32,
     /// How native applications run: `process` (processes of hostrixd) or
     /// `systemd` (each a service of its own, a Linux user of its own, its
     /// files restricted, a `/tmp` of its own; made by hostrix-agent).
@@ -334,6 +337,7 @@ impl Default for Deployments {
             artifacts_max_mib: 0,
             previews: false,
             preview_ttl_hours: 72,
+            blue_green_keep_mins: 30,
             native_isolation: "process".to_owned(),
         }
     }
@@ -1159,6 +1163,9 @@ impl HostrixConfig {
         }
         if self.cluster.heartbeat_timeout_secs < 5 {
             out.push("cluster.heartbeat_timeout_secs must be at least 5".into());
+        }
+        if self.deployments.blue_green_keep_mins == 0 {
+            out.push("deployments.blue_green_keep_mins must be at least 1".into());
         }
         if self.deployments.preview_ttl_hours == 0 {
             out.push("deployments.preview_ttl_hours must be at least 1".into());

@@ -73,6 +73,7 @@ use hostrix_secrets::Vault;
 use serde::{Deserialize, Serialize};
 
 pub mod autoscale;
+pub mod bluegreen;
 pub mod cache;
 pub mod environments;
 pub mod mode;
@@ -176,6 +177,8 @@ pub struct Deployer {
     /// What backs the server up before a change of runtime, when backups
     /// are configured.
     pub safeguard: Option<Arc<dyn Safeguard>>,
+    /// The releases kept ready by the blue-green strategy.
+    pub blue_green: bluegreen::BlueGreen,
 }
 
 /// Backs the server up, before something that could lose data.
@@ -1307,6 +1310,16 @@ impl Deployer {
                 return Err(error);
             }
         }
+        // Blue-green: all of them checked once more, together, right before
+        // the switch (the first may have been healthy long before the last).
+        if strategy == hostrix_contracts::model::Strategy::BlueGreen {
+            for (instance, port) in &started {
+                if let Err(error) = self.node.wait_healthy(*instance, *port, &watch).await {
+                    abandon(started).await;
+                    return Err(error);
+                }
+            }
+        }
         t.done();
 
         // 15. Route the traffic to the new instances.
@@ -1334,17 +1347,19 @@ impl Deployer {
             (None, _) => t.skip("no proxy yet: the instances answer on their local ports"),
             (Some(_), true) => t.skip("no domain for this environment"),
             (Some(proxy), false) => {
-                for (domain, secure) in &domains {
-                    let route = Route {
+                // Every domain in one change.
+                let routes = domains
+                    .iter()
+                    .map(|(domain, secure)| Route {
                         domain: domain.clone(),
                         app,
                         upstreams: upstreams.clone(),
                         force_https: *secure,
-                    };
-                    if let Err(error) = proxy.set_route(route).await {
-                        abandon(started).await;
-                        return Err(error);
-                    }
+                    })
+                    .collect();
+                if let Err(error) = proxy.set_routes(routes).await {
+                    abandon(started).await;
+                    return Err(error);
                 }
                 t.done();
             }
@@ -1371,8 +1386,50 @@ impl Deployer {
             self.node.forget(dead.id);
         }
         // Those of this environment: the others keep running.
-        let previous = self.alive_in(app, environment, &new).await?;
-        if previous.is_empty() && stopped_first > 0 {
+        let mut previous = self.alive_in(app, environment, &new).await?;
+        // Blue-green: the release before stays ready to take the traffic
+        // back; what was kept ready before it goes.
+        let mut kept_ready = None;
+        let replaced = self.blue_green.take(environment);
+        if strategy == hostrix_contracts::model::Strategy::BlueGreen
+            && let Some(before) = self
+                .stores
+                .environments()
+                .get(environment)
+                .await?
+                .current_release
+            && before != release.id
+        {
+            let (ready, rest): (Vec<_>, Vec<_>) =
+                previous.into_iter().partition(|old| old.release == before);
+            previous = rest;
+            if !ready.is_empty() {
+                let version = self.stores.releases().get(before).await?.version;
+                let standby = bluegreen::Standby {
+                    release: before,
+                    version,
+                    instances: ready.iter().map(|i| (i.id, i.port)).collect(),
+                    until: self.stores.clock().now()
+                        + chrono::Duration::from_std(self.blue_green.keep)
+                            .unwrap_or_else(|_| chrono::Duration::minutes(30)),
+                };
+                kept_ready = Some((version, ready.len()));
+                self.blue_green.keep_ready(environment, standby);
+            }
+        }
+        drop(replaced);
+        if let Some((version, count)) = kept_ready {
+            if !previous.is_empty() {
+                tokio::time::sleep(self.drain).await;
+                for old in previous {
+                    self.node.retire(old.id, Duration::from_secs(10)).await;
+                }
+            }
+            t.skip(format!(
+                "v{version} ({count} instances) kept ready {} min to switch back",
+                self.blue_green.keep.as_secs() / 60
+            ));
+        } else if previous.is_empty() && stopped_first > 0 {
             t.skip(format!(
                 "{stopped_first} stopped before the new ones started (standard strategy)"
             ));
@@ -1497,6 +1554,17 @@ impl Deployer {
     /// skipped.
     pub async fn rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
         let environment = self.stores.environments().production(app).await?;
+        // Kept ready by blue-green: the routes switch back, nothing starts.
+        if let Some(standby) = self.blue_green.standby(environment.id)
+            && to.is_none_or(|v| v == standby.version)
+            && standby.instances.iter().all(|(id, _)| {
+                self.node
+                    .instance(*id)
+                    .is_ok_and(|i| is_alive(i.status.state))
+            })
+        {
+            return self.switch_back(app, environment.id, standby).await;
+        }
         let (release, frozen) = hostrix_rollback::target(&self.stores, environment.id, to).await?;
         self.back_to(app, environment.id, &release, &frozen, Trigger::Rollback)
             .await
@@ -1646,6 +1714,147 @@ impl Deployer {
     }
 
     /// Starts `release` again in place of the current one: a rollback.
+    /// Blue-green: the traffic back to the release kept ready.
+    async fn switch_back(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        standby: bluegreen::Standby,
+    ) -> HostrixResult<Deployed> {
+        let release = self.stores.releases().get(standby.release).await?;
+        let frozen = ReleaseConfig::parse(&release.config)?;
+        let deployment = self
+            .stores
+            .deployments()
+            .create(environment, &frozen.commit, Trigger::Rollback, None)
+            .await?;
+        self.publish(
+            app,
+            EventKind::DeploymentQueued {
+                deployment: deployment.id,
+                commit: deployment.commit.clone(),
+            },
+        );
+        let mut tracker = Tracker {
+            deployer: self,
+            deployment: deployment.id,
+            app,
+            next: 0,
+            running: None,
+            records: Vec::new(),
+        };
+        let result = self
+            .switch_back_steps(&mut tracker, environment, &release, standby)
+            .await;
+        self.conclude(tracker, result).await
+    }
+
+    async fn switch_back_steps(
+        &self,
+        t: &mut Tracker<'_>,
+        environment: EnvironmentId,
+        release: &hostrix_database::models::Release,
+        standby: bluegreen::Standby,
+    ) -> HostrixResult<(ReleaseId, Vec<InstanceId>, String)> {
+        let app = t.app;
+        // 1. Wait for its turn.
+        t.begin().await?;
+        let turn = self.turn_of(app);
+        let _turn = turn.lock().await;
+        t.done();
+        // Taken: from now on, it is no longer kept ready but serving.
+        if self.blue_green.take(environment).as_ref() != Some(&standby) {
+            return Err(HostrixError::Conflict(format!(
+                "v{} is no longer kept ready",
+                standby.version
+            )));
+        }
+        // 2 to 13: nothing to build nor start.
+        for _ in 2..=13 {
+            t.begin().await?;
+            t.skip(format!("v{} kept ready: it runs already", release.version));
+        }
+        // 14. Still healthy, all of them.
+        t.begin().await?;
+        for (id, _) in &standby.instances {
+            let alive = self
+                .node
+                .instance(*id)
+                .is_ok_and(|i| is_alive(i.status.state));
+            if !alive {
+                return Err(HostrixError::Conflict(format!(
+                    "an instance of v{} kept ready stopped: roll back again to start it anew",
+                    release.version
+                )));
+            }
+        }
+        t.done();
+        // 15. The routes back, every domain in one change.
+        t.begin().await?;
+        let upstreams: Vec<String> = standby
+            .instances
+            .iter()
+            .map(|(_, port)| format!("127.0.0.1:{port}"))
+            .collect();
+        let routes: Vec<Route> = self
+            .stores
+            .domains()
+            .of_app(app)
+            .await?
+            .into_iter()
+            .filter(|d| d.environment == environment)
+            .map(|d| Route {
+                domain: d.hostname,
+                app,
+                upstreams: upstreams.clone(),
+                force_https: d.tls == hostrix_database::models::TlsStatus::Active,
+            })
+            .collect();
+        match (&self.proxy, routes.is_empty()) {
+            (Some(proxy), false) => {
+                proxy.set_routes(routes).await?;
+                t.done();
+            }
+            _ => t.skip("no route to switch"),
+        }
+        let ports: Vec<u16> = standby.instances.iter().map(|(_, p)| *p).collect();
+        if self.stores.environments().get(environment).await?.name == "production" {
+            self.expose(app, &ports).await;
+        }
+        // 16. The release left stops, once drained.
+        t.begin().await?;
+        let ids: Vec<InstanceId> = standby.instances.iter().map(|(id, _)| *id).collect();
+        let left = self.alive_in(app, environment, &ids).await?;
+        tokio::time::sleep(self.drain).await;
+        for old in left {
+            self.node.retire(old.id, Duration::from_secs(10)).await;
+        }
+        t.done();
+        // 17. Live again.
+        t.begin().await?;
+        self.stores
+            .environments()
+            .set_current_release(environment, release.id)
+            .await?;
+        t.done();
+        // 18.
+        t.begin().await?;
+        t.skip("nothing was built");
+        Ok((release.id, ids, format!("http://127.0.0.1:{}", ports[0])))
+    }
+
+    /// Stops what blue-green kept ready past its time; how many instances.
+    pub async fn expire_standby(&self) -> usize {
+        let mut stopped = 0;
+        for standby in self.blue_green.expired(self.stores.clock().now()) {
+            for (id, _) in standby.instances {
+                self.node.retire(id, Duration::from_secs(10)).await;
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
     async fn back_to(
         &self,
         app: AppId,
