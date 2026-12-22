@@ -88,6 +88,30 @@ lost. With no sound snapshot, restore a backup.
   of its quota…) go to the channels of `[alerts]`: e-mail, Slack, Discord, a
   signed webhook. `POST /v1/alerts/test` sends a test to each channel.
 
+## What repairs itself
+
+What the monitor finds is repaired within the policies of `[healing]`
+(configuration), the least costly first, and every repair is kept with its reason
+(`GET /v1/repairs`):
+
+| What is seen | What is done |
+| --- | --- |
+| No instance, or some missing | The release is started again, then rolled back |
+| A crash loop | The last release that went live comes back; with none, **quarantine** |
+| No connection, wrong answers, failing requests | Started again; rolled back first when the release is less than an hour old |
+| A domain that leads nowhere | The domains are routed again |
+| A certificate that ends, failed or is missing | Asked for again |
+| A backup late or failed | Made now |
+| A disk nearly full | Old artifacts, images and repository caches are deleted, **if a person agrees** (or `mode = "auto"`) |
+| A damaged artifact | The release is built again from its commit, if a person agrees |
+| A damaged database | Its last snapshot is put back, **if an owner agrees**: HOSTRIX restarts for it, what was written since the snapshot is lost, and the damaged database is kept beside (`db.damaged-…`) |
+
+An application in **quarantine** stays stopped, even after a restart of HOSTRIX,
+until someone deploys it, rolls it back, or starts it again
+(`POST /v1/apps/:id/restart`). An application with one instance that works is never
+put in quarantine. A rollback never goes over a destructive migration by itself,
+and is asked for when `deployments.auto_rollback` is off.
+
 ## Users and security
 
 | Role | May |

@@ -54,6 +54,8 @@ pub enum Fault {
 pub enum Symptom {
     /// The instances crash in a loop: no longer started again.
     CrashLoop,
+    /// Left stopped after a crash loop, until a person looks at it.
+    Quarantined,
     /// No instance runs.
     Stopped,
     /// Fewer instances run than asked.

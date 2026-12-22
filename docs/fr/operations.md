@@ -94,6 +94,31 @@ est perdu. Sans instantané sain, restaurez une sauvegarde.
   e-mail, Slack, Discord, un webhook signé. `POST /v1/alerts/test` envoie un
   essai à chaque canal.
 
+## Ce qui se répare seul
+
+Ce que la surveillance trouve est réparé dans les limites de `[healing]`
+(configuration), en commençant par le moins coûteux, et chaque réparation est
+gardée avec sa raison (`GET /v1/repairs`) :
+
+| Ce qui est vu | Ce qui est fait |
+| --- | --- |
+| Aucune instance, ou il en manque | La version est redémarrée, puis retour arrière |
+| Un plantage en boucle | La dernière version qui a fonctionné revient ; s'il n'y en a pas, **quarantaine** |
+| Pas de connexion, mauvaises réponses, requêtes en échec | Redémarrage ; retour arrière d'abord si la version a moins d'une heure |
+| Un domaine qui ne mène nulle part | Les domaines sont routés de nouveau |
+| Un certificat qui se termine, a échoué ou manque | Demandé de nouveau |
+| Une sauvegarde en retard ou échouée | Faite maintenant |
+| Un disque presque plein | Les anciens artefacts, images et caches de dépôts sont supprimés, **si une personne est d'accord** (ou `mode = "auto"`) |
+| Un artefact abîmé | La version est reconstruite depuis son commit, si une personne est d'accord |
+| Une base de données abîmée | Son dernier instantané est remis, **si un propriétaire est d'accord** : HOSTRIX redémarre pour cela, ce qui a été écrit depuis l'instantané est perdu, et la base abîmée est gardée à côté (`db.damaged-…`) |
+
+Une application en **quarantaine** reste arrêtée, même après un redémarrage de
+HOSTRIX, jusqu'à ce que quelqu'un la déploie, revienne en arrière ou la redémarre
+(`POST /v1/apps/:id/restart`). Une application dont une instance fonctionne n'est
+jamais mise en quarantaine. Un retour arrière ne passe jamais seul par-dessus une
+migration destructive, et il est demandé quand `deployments.auto_rollback` est
+désactivé.
+
 ## Utilisateurs et sécurité
 
 | Rôle | Peut |

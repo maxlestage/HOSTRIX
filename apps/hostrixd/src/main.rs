@@ -20,6 +20,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 mod certify;
+mod repair;
 
 use clap::Parser;
 use hostrix_api::ApiState;
@@ -161,6 +162,14 @@ fn main() -> ExitCode {
     }
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
+    }
+    // Allowed by an owner before hostrixd stopped for it. It is not tried
+    // twice: refused, hostrixd starts on the database as it is.
+    if repair::RestoreRequest::taken(&restore_marker(&config)) {
+        match restore_snapshot(&config) {
+            Ok(said) => tracing::warn!("{said}"),
+            Err(error) => tracing::error!(%error, "the snapshot was not put back"),
+        }
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -803,50 +812,68 @@ fn integrity_command(config: &HostrixConfig) -> ExitCode {
     }
 }
 
-/// `--restore-snapshot`: the damaged database moved aside, its last
-/// snapshot restored in its place, then checked.
-fn restore_snapshot_command(config: &HostrixConfig) -> ExitCode {
-    let outcome = (|| -> HostrixResult<String> {
-        let backup_dir = config.database_backup_dir().ok_or_else(|| {
-            HostrixError::Config(
-                "the database keeps no snapshot ([database] backup = false)".into(),
-            )
-        })?;
-        let summary = Database::inspect_backup(&backup_dir)?.ok_or_else(|| {
-            HostrixError::not_found("snapshot of the database", backup_dir.display())
-        })?;
-        let dir = config.paths.database();
-        let aside = dir.with_file_name(format!(
-            "db.damaged-{}",
-            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
-        ));
-        if dir.exists() {
-            std::fs::rename(&dir, &aside)?;
-        }
+/// The file that asks for [`restore_snapshot`] at the next start.
+fn restore_marker(config: &HostrixConfig) -> PathBuf {
+    config.paths.data_dir.join("restore-snapshot")
+}
+
+/// Puts the last snapshot of the database in its place: the damaged one is
+/// moved aside, never deleted, and comes back if the snapshot is no better.
+fn restore_snapshot(config: &HostrixConfig) -> HostrixResult<String> {
+    let backup_dir = config.database_backup_dir().ok_or_else(|| {
+        HostrixError::Config("the database keeps no snapshot ([database] backup = false)".into())
+    })?;
+    let summary = Database::inspect_backup(&backup_dir)?
+        .ok_or_else(|| HostrixError::not_found("snapshot of the database", backup_dir.display()))?;
+    let dir = config.paths.database();
+    let aside = dir.with_file_name(format!(
+        "db.damaged-{}",
+        chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+    ));
+    let had_one = dir.exists();
+    if had_one {
+        std::fs::rename(&dir, &aside)?;
+    }
+    let restored = (|| {
         Database::restore(&backup_dir, database_options(config))?;
         let mut options = database_options(config);
         options.backup = None;
         let database = Database::open(options)?;
         let checked = database.check_integrity()?;
         database.close()?;
-        if let Err(reason) = checked {
-            return Err(HostrixError::Conflict(format!(
-                "the snapshot is damaged too ({reason}): restore a backup (hostrixd --list-backups, \
-                 --restore-backup)"
-            )));
-        }
-        Ok(format!(
-            "the database is back as it was on {}; the damaged one is kept in {}: start hostrixd",
-            summary.snapshot_at.map_or_else(
-                || "an unknown date".to_owned(),
-                |at| at.format("%Y-%m-%d %H:%M UTC").to_string()
-            ),
-            aside.display()
-        ))
+        checked.map_err(|reason| {
+            HostrixError::Conflict(format!(
+                "the snapshot is damaged too ({reason}): restore a backup (hostrixd \
+                 --list-backups, --restore-backup)"
+            ))
+        })
     })();
-    match outcome {
+    if let Err(error) = restored {
+        if had_one {
+            // What was just restored is of no use; what was there is all
+            // there is.
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir)?;
+            }
+            std::fs::rename(&aside, &dir)?;
+        }
+        return Err(error);
+    }
+    Ok(format!(
+        "the database is back as it was on {}; the damaged one is kept in {}",
+        summary.snapshot_at.map_or_else(
+            || "an unknown date".to_owned(),
+            |at| at.format("%Y-%m-%d %H:%M UTC").to_string()
+        ),
+        aside.display()
+    ))
+}
+
+/// `--restore-snapshot`.
+fn restore_snapshot_command(config: &HostrixConfig) -> ExitCode {
+    match restore_snapshot(config) {
         Ok(said) => {
-            println!("hostrixd: {said}");
+            println!("hostrixd: {said}: start hostrixd");
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -1585,6 +1612,36 @@ async fn run(
         Arc::clone(&alerter).follow(&events, stopped.clone());
         api_state.alerts = Some(alerter);
     }
+    let certifier = certificates.clone().map(|certificates| certify::Certifier {
+        certificates,
+        stores: stores.clone(),
+        proxy: proxy.clone(),
+        events: events.clone(),
+        clock: Arc::clone(&clock),
+    });
+    // What the monitor finds is repaired, within the policies.
+    let restarting = Arc::new(tokio::sync::Notify::new());
+    let healer = hostrix_healing::Healer::new(
+        stores.clone(),
+        hostrix_healing::Policies::from(&config),
+        Arc::new(repair::Repairs {
+            deployer: deployer.clone(),
+            certifier: certifier.clone(),
+            repositories: repositories.clone(),
+            restore: repair::RestoreRequest {
+                marker: restore_marker(&config),
+                snapshots: config.database_backup_dir(),
+                stop: Arc::clone(&restarting),
+            },
+        }),
+        events.clone(),
+    );
+    let cut = healer.resume().await?;
+    if cut > 0 {
+        tracing::warn!(cut, "repairs were cut short by the restart");
+    }
+    api_state.healer = Some(Arc::clone(&healer));
+    tokio::spawn(healer.follow(monitor.reports(), stopped.clone()));
     tokio::spawn(monitor.run(std::time::Duration::from_secs(60), stopped.clone()));
     tokio::spawn(
         hostrix_logs::Collector::new(
@@ -1610,15 +1667,8 @@ async fn run(
     // The domains of the applications that go live get their certificates;
     // they are renewed every day. Listening before the recovery: what it
     // starts again on a new server gets its certificates too.
-    let certifying = certificates.clone().map(|certificates| {
-        certify::Certifier {
-            certificates,
-            stores: stores.clone(),
-            proxy: proxy.clone(),
-            events: events.clone(),
-            clock: Arc::clone(&clock),
-        }
-        .run(
+    let certifying = certifier.map(|certifier| {
+        certifier.run(
             &events,
             std::time::Duration::from_secs(24 * 3600),
             stopped.clone(),
@@ -1748,7 +1798,10 @@ async fn run(
         "hostrixd is ready"
     );
 
-    let signal = shutdown_signal().await?;
+    let (signal, restoring) = tokio::select! {
+        signal = shutdown_signal() => (signal?, false),
+        () = restarting.notified() => ("restore of the database", true),
+    };
     tracing::info!(signal, "stopping: the running tasks finish first");
     stop.send_replace(true);
     match api.await {
@@ -1775,13 +1828,20 @@ async fn run(
         )
         .await?;
     write_audit_head(&config, &stores.audit().head().await?)?;
-    if database.backup_report().target.is_some() {
+    // Not when it is damaged: it would replace the snapshot to put back.
+    if database.backup_report().target.is_some() && !restoring {
         match database.backup_now().await {
             Ok(()) => tracing::info!("database backed up"),
             Err(e) => tracing::error!(error = %e, "the last backup failed"),
         }
     }
     database.close()?;
+    if restoring {
+        // An error for systemd, which starts hostrixd again.
+        return Err(HostrixError::Unavailable(
+            "stopped to put the database back from its snapshot, at the next start".into(),
+        ));
+    }
     tracing::info!("hostrixd stopped");
     Ok(())
 }

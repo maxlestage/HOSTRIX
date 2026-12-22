@@ -66,7 +66,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-fuzz` | what comes from outside (webhooks, manifests, API requests), given anything | `agent-protocol`, `api`, `auth`, `core`, `database`, `detector`, `manifest`, `webhooks` | — |
 | `hostrix-git` | fetch a branch or a commit (gix, pure Rust) and write its tree | `contracts`, `core` | `deploy`, `repository` |
 | `hostrix-github` | the GitHub App (JWT, installation tokens) and the API client | `contracts`, `core`, `events` | `api`, `repository`, `hostrixd` |
-| `hostrix-healing` | from what is wrong to a diagnosis, and what a policy allows to repair by itself, asks a person, or leaves to one | `config`, `contracts`, `core`, `database`, `monitor` | `api` |
+| `hostrix-healing` | from what is wrong to a diagnosis, and what a policy allows to repair by itself, asks a person, or leaves to one | `config`, `contracts`, `core`, `database`, `monitor` | `api`, `hostrixd` |
 | `hostrix-health` | HTTP, TCP and command checks, time limits and thresholds, watched all along | `contracts`, `core`, `manifest`, `runtime` | `deploy` |
 | `hostrix-logs` | the output of the instances collected per application, rotated and compressed, searched, followed live | `contracts`, `core`, `runtime` | `api`, `hostrixd` |
 | `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked; the needs proposed, then decided | `contracts`, `core`, `detector` | `api`, `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository` |
@@ -97,7 +97,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-webhooks` | GitHub deliveries, their HMAC signature and their identity | `contracts`, `core` | `api`, `fuzz` |
 | `hostrix-agent` | the firewall of the server and the updates of HOSTRIX itself | `config`, `contracts`, `core`, `firewall`, `native` | — |
 | `hostrix-node` | it dials out to the Control Plane over mutual TLS and runs instances with the same runtime as hostrixd | `agent-protocol`, `contracts`, `core`, `deploy`, `metrics`, `nodes`, `storage` | — |
-| `hostrixd` | deploys, runs and manages the applications of a VPS | `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `contracts`, `core`, `database`, `dependency`, `deploy`, `domains`, `events`, `github`, `logs`, `metrics`, `monitor`, `native`, `network`, `nodes`, `process`, `proxy`, `proxy-ha`, `recovery`, `repository`, `runtime`, `scheduler`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates` | — |
+| `hostrixd` | deploys, runs and manages the applications of a VPS | `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `contracts`, `core`, `database`, `dependency`, `deploy`, `domains`, `events`, `github`, `healing`, `logs`, `metrics`, `monitor`, `native`, `network`, `nodes`, `process`, `proxy`, `proxy-ha`, `recovery`, `repository`, `runtime`, `scheduler`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates` | — |
 
 <!-- end -->
 

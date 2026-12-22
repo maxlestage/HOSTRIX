@@ -210,8 +210,7 @@ usar varios núcleos, nunca la hacen altamente disponible.
 
 Lo que HOSTRIX puede reparar solo, para cada tipo de fallo de
 `GET /v1/status`. **Lo que puede perder datos se pregunta siempre a una persona,
-se escriba lo que se escriba aquí.** *Esta versión decide, pregunta y registra;
-las reparaciones llegan con la siguiente.*
+se escriba lo que se escriba aquí.**
 
 | Clave | Por defecto | Significado |
 | --- | --- | --- |

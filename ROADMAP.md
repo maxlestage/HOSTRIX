@@ -250,7 +250,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 ### Phase 27 · Self-Healing
 - [x] 27.1 Détection unifiée : processus, HTTP, TCP, mémoire, processeur, disque, proxy, certificat, sauvegarde, corruption, nœud perdu
 - [x] 27.2 Politiques : gravité, confiance du diagnostic, risque de perte, tentatives, délais, permissions ; validation humaine pour toute action destructive
-- [ ] 27.3 Actions : redémarrage, quarantaine d'une boucle de crash, retour arrière, renouvellement, nettoyage autorisé, dernière configuration proxy validée
+- [x] 27.3 Actions : redémarrage, quarantaine d'une boucle de crash, retour arrière, renouvellement, nettoyage autorisé, dernière configuration proxy validée
 - [ ] 27.4 Historique des incidents : nœud, application, métriques, journaux, diagnostic, actions, résultat, durée de récupération
 - [ ] 27.5 Parcours de récupération : incident simulé, détection, diagnostic, action autorisée, récupération, vérification
 

@@ -15,8 +15,7 @@ use hostrix_monitor::{Check, Fault, Level, Report, Symptom};
 use super::*;
 
 fn policies(toml: &str) -> Policies {
-    let config = HostrixConfig::from_toml_str(toml).unwrap();
-    Policies::from(&config.healing)
+    Policies::from(&HostrixConfig::from_toml_str(toml).unwrap())
 }
 
 fn at(secs: i64) -> DateTime<Utc> {
@@ -253,6 +252,36 @@ fn the_configuration_changes_only_what_it_says() {
         let error = HostrixConfig::from_toml_str(wrong).unwrap_err().to_string();
         assert!(error.contains(said), "{said}: {error}");
     }
+}
+
+#[test]
+fn what_is_impossible_is_not_tried_twice_and_a_rollback_may_be_kept_for_people() {
+    let looping = diagnose(
+        &seen(Fault::Process, Symptom::CrashLoop, at(0)),
+        None,
+        at(0),
+    )
+    .unwrap();
+    // Nothing older to go back to: at once the next.
+    let nothing_older = past(Action::RollBack, state::IMPOSSIBLE, at(61));
+    assert_eq!(
+        act_on(&decide(
+            &policies(""),
+            &looping,
+            &[nothing_older],
+            Now::default(),
+            at(62)
+        )),
+        Some(Action::Quarantine)
+    );
+    let kept = policies("[deployments]\nauto_rollback = false\n");
+    assert!(matches!(
+        decide(&kept, &looping, &[], Now::default(), at(61)),
+        Decision::Ask {
+            action: Action::RollBack,
+            ..
+        }
+    ));
 }
 
 #[test]

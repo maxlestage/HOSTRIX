@@ -24,7 +24,15 @@ repository variable `PUBLISH_RELEASES` is `true`
 - Policies for repairs (`[healing]`): for each kind of fault, whether HOSTRIX
   repairs by itself, asks a person (`GET /v1/repairs`, `POST /v1/repairs/:id`) or
   only alerts, with how sure, how long, how many times. What may lose data is
-  always asked. The repairs themselves are not connected yet.
+  always asked.
+- The repairs themselves: an application started again (also by hand,
+  `POST /v1/apps/:id/restart`), taken back, built again, or left in quarantine;
+  certificates, backups and routes made again; old builds deleted once allowed; a
+  damaged database put back from its snapshot, once an owner agrees.
+- Fixed: the deployments of production no longer delete the artifact another
+  environment runs; `--restore-snapshot` puts the database back as it was when the
+  snapshot is damaged too; one instance crashing in a loop beside others that work
+  is a warning, not a failure of the whole application.
 - One detection for every kind of trouble (`GET /v1/status`): beside the
   processes, certificates, backups and disk, now the answers of the
   applications, the connections, memory, processors, the proxy and its routes,

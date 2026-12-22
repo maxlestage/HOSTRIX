@@ -136,6 +136,8 @@ pub enum EventKind {
         #[serde(default)]
         force: bool,
     },
+    /// A person asked to start the release in production again.
+    RestartRequested,
     /// A person asked to scale an environment by hand.
     ScaleRequested {
         /// The environment (`production`).
@@ -305,7 +307,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 26] = [
+    pub const NAMES: [&'static str; 27] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -315,6 +317,7 @@ impl EventKind {
         "build_step",
         "mode_switch_requested",
         "rollback_requested",
+        "restart_requested",
         "scale_requested",
         "canary_step",
         "repair_changed",
@@ -346,6 +349,7 @@ impl EventKind {
             EventKind::BuildStep { .. } => "build_step",
             EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
             EventKind::RollbackRequested { .. } => "rollback_requested",
+            EventKind::RestartRequested => "restart_requested",
             EventKind::ScaleRequested { .. } => "scale_requested",
             EventKind::CanaryStep { .. } => "canary_step",
             EventKind::RepairChanged { .. } => "repair_changed",
@@ -448,6 +452,7 @@ mod tests {
                 to_version: Some(3),
                 force: false,
             },
+            EventKind::RestartRequested,
             EventKind::ScaleRequested {
                 environment: "production".into(),
                 instances: Some(3),

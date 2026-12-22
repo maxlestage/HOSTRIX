@@ -91,6 +91,30 @@ una instantánea sana, restaure una copia.
   Slack, Discord, un webhook firmado. `POST /v1/alerts/test` envía una prueba a
   cada canal.
 
+## Lo que se repara solo
+
+Lo que encuentra la vigilancia se repara dentro de los límites de `[healing]`
+(configuración), empezando por lo menos costoso, y cada reparación se guarda con
+su razón (`GET /v1/repairs`):
+
+| Lo que se ve | Lo que se hace |
+| --- | --- |
+| Ninguna instancia, o faltan algunas | La versión arranca de nuevo, y luego vuelta atrás |
+| Una caída en bucle | Vuelve la última versión que funcionó; si no hay, **cuarentena** |
+| Sin conexión, malas respuestas, peticiones fallidas | Arranque de nuevo; vuelta atrás primero si la versión tiene menos de una hora |
+| Un dominio que no lleva a ninguna parte | Los dominios se enrutan de nuevo |
+| Un certificado que termina, falló o falta | Se pide de nuevo |
+| Una copia con retraso o fallida | Se hace ahora |
+| Un disco casi lleno | Se borran artefactos, imágenes y cachés de repositorios antiguos, **si una persona está de acuerdo** (o `mode = "auto"`) |
+| Un artefacto dañado | La versión se construye de nuevo desde su commit, si una persona está de acuerdo |
+| Una base de datos dañada | Se repone su última instantánea, **si un propietario está de acuerdo**: HOSTRIX se reinicia para ello, lo escrito desde la instantánea se pierde, y la base dañada se guarda al lado (`db.damaged-…`) |
+
+Una aplicación en **cuarentena** sigue detenida, incluso tras un reinicio de
+HOSTRIX, hasta que alguien la despliegue, vuelva atrás o la arranque de nuevo
+(`POST /v1/apps/:id/restart`). Una aplicación con una instancia que funciona nunca
+se pone en cuarentena. Una vuelta atrás nunca pasa sola por encima de una migración
+destructiva, y se pregunta cuando `deployments.auto_rollback` está desactivado.
+
 ## Usuarios y seguridad
 
 | Rol | Puede |

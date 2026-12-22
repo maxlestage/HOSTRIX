@@ -34,8 +34,10 @@ pub mod state {
     pub const RUNNING: &str = "running";
     /// It was made; whether the fault is gone, the next reports say.
     pub const DONE: &str = "done";
-    /// It could not be made.
+    /// It could not be made, this time.
     pub const FAILED: &str = "failed";
+    /// It cannot be made: trying again would change nothing.
+    pub const IMPOSSIBLE: &str = "impossible";
     /// A person refused it.
     pub const REFUSED: &str = "refused";
     /// Nobody answered in time.

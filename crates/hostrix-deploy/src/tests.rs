@@ -3613,3 +3613,177 @@ async fn a_route_that_cannot_be_served_leaves_everything_as_it_was() {
     deployer.reroute(world.app).await.unwrap();
     assert!(Proxy::routes(&proxy).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_application_starts_again_and_stays_stopped_in_quarantine() {
+    let world = world().await;
+    let deployer = world.deployer.clone();
+    assert!(deployer.restart(world.app).await.is_err(), "nothing yet");
+    let commit = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+
+    // Again: new instances of the same release, then the old ones stop.
+    let again = deployer.restart(world.app).await.unwrap();
+    assert_eq!(again.release, v1.release);
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, again.instance);
+    assert_ne!(again.instance, v1.instance);
+
+    // What works is not stopped.
+    let error = deployer.quarantine(world.app, "why").await.unwrap_err();
+    assert!(error.to_string().contains("is well"), "{error}");
+    assert_eq!(live(&world).len(), 1);
+    assert!(
+        world
+            .stores
+            .apps()
+            .quarantined(world.app)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Unwell: stopped, and nothing starts it again by itself.
+    world.instances.health(again.instance, false).unwrap();
+    assert_eq!(deployer.quarantine(world.app, "why").await.unwrap(), 1);
+    assert!(live(&world).is_empty());
+    assert!(deployer.restore(world.app).await.unwrap().is_none());
+    assert!(
+        live(&world).is_empty(),
+        "not even after a restart of HOSTRIX"
+    );
+
+    // A person starts it again: over.
+    deployer.restart(world.app).await.unwrap();
+    assert_eq!(live(&world).len(), 1);
+    assert!(
+        world
+            .stores
+            .apps()
+            .quarantined(world.app)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+/// The artifact of the release running in the environment `name`.
+async fn artifact_of(world: &World, name: &str) -> std::path::PathBuf {
+    let environment = world
+        .stores
+        .environments()
+        .named(world.app, name)
+        .await
+        .unwrap();
+    let release = world
+        .stores
+        .releases()
+        .get(environment.current_release.unwrap())
+        .await
+        .unwrap();
+    ReleaseConfig::parse(&release.config)
+        .unwrap()
+        .artifact
+        .location
+        .into()
+}
+
+#[tokio::test]
+async fn a_cleanup_keeps_what_runs_everywhere_and_the_way_back() {
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    world
+        .stores
+        .environments()
+        .create(world.app, "staging")
+        .await
+        .unwrap();
+    let first = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy_to(world.app, "staging", &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let staging = artifact_of(&world, "staging").await;
+    // More releases of production than artifacts are kept.
+    let mut production = Vec::new();
+    for n in 0..7 {
+        world.origin.commit("VERSION", &format!("p{n}"));
+        let commit = world.origin.commits.last().unwrap().clone();
+        deployer
+            .deploy(world.app, &commit, Trigger::Manual)
+            .await
+            .unwrap();
+        production.push(artifact_of(&world, "production").await);
+    }
+    assert!(
+        staging.exists(),
+        "what staging runs is not cleaned up by production"
+    );
+    assert!(production[4].exists());
+
+    let cleaned = deployer.clean_up().await.unwrap();
+    assert!(
+        cleaned.artifacts >= 1 && cleaned.freed_bytes > 0,
+        "{cleaned:?}"
+    );
+    assert!(staging.exists() && production[6].exists(), "they run");
+    assert!(production[5].exists(), "the one to go back to");
+    assert!(!production[4].exists());
+    assert_eq!(deployer.clean_up().await.unwrap().artifacts, 0, "once");
+    let (version, _) = deployer.back_to_healthy(world.app).await.unwrap();
+    assert_eq!(version, 6);
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_damaged_artifact_is_built_again() {
+    let world = world().await;
+    let deployer = world.deployer.clone();
+    let commit = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    assert!(
+        deployer
+            .rebuild_damaged(world.app)
+            .await
+            .unwrap()
+            .is_empty(),
+        "sound"
+    );
+    let damaged = artifact_of(&world, "production").await;
+    let file = damaged.join("built.txt");
+    let good = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, "something else").unwrap();
+    assert_eq!(
+        deployer.rebuild_damaged(world.app).await.unwrap(),
+        ["production"]
+    );
+    let again = artifact_of(&world, "production").await;
+    assert_ne!(again, damaged, "built, not reused");
+    assert_eq!(
+        std::fs::read_to_string(again.join("built.txt")).unwrap(),
+        good
+    );
+    assert_eq!(live(&world).len(), 1);
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

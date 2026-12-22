@@ -330,7 +330,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "action": { "type": "string", "enum": ["restore_routes", "renew", "back_up", "restart", "roll_back", "rebuild", "quarantine", "clean_up", "restore_database"] },
                 "risk": { "type": ["string", "null"], "enum": ["safe", "interrupts", "discards", "destroys", null], "description": "What it may cost; destroys: data, never without a person." },
                 "needs": { "type": ["string", "null"], "description": "The permission to answer it." },
-                "state": { "type": "string", "enum": ["asked", "running", "done", "failed", "refused", "expired", "obsolete"] },
+                "state": { "type": "string", "enum": ["asked", "running", "done", "failed", "impossible", "refused", "expired", "obsolete"] },
                 "created_at": { "type": "string", "format": "date-time" },
                 "decided_by": { "type": ["string", "null"], "description": "Who answered; null: HOSTRIX by itself, or nobody yet." },
                 "started_at": { "type": ["string", "null"], "format": "date-time" },
@@ -1099,6 +1099,21 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The deployments, the newest first",
             list_of("Deployment"),
+        )),
+        ("POST", "/v1/apps/:id/restart") => missing(app_id(
+            op.summary("Starts an application again")
+                .description(
+                    "The release running in production, as it was frozen: new instances take the \
+                     traffic once healthy, then the old ones stop. Ends its quarantine. Answered at \
+                     once (202); follow it with the `deployment_*` events. Audited.",
+                )
+                .tag("apps")
+                .operation_id("restartApp")
+                .response_json(202, "Asked for", object(&["release", "version"], json!({
+                    "release": { "type": "string" },
+                    "version": { "type": "integer" }
+                })))
+                .response_json(409, "Nothing was deployed yet", schema("Problem")),
         )),
         ("POST", "/v1/apps/:id/rollback") => missing(invalid(
             app_id(

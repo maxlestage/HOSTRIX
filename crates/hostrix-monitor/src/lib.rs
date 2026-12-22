@@ -123,6 +123,8 @@ pub struct Monitor {
     proxy: Option<Proxied>,
     traffic: Mutex<HashMap<AppId, faults::Traffic>>,
     integrity: Option<Integrity>,
+    /// The last report made by watching.
+    reports: tokio::sync::watch::Sender<Option<Arc<Report>>>,
     /// When it was last read again, and what was damaged.
     damages: Mutex<Option<(DateTime<Utc>, Vec<faults::Damage>)>>,
 }
@@ -201,8 +203,14 @@ impl Monitor {
             proxy: None,
             traffic: Mutex::default(),
             integrity: None,
+            reports: tokio::sync::watch::Sender::new(None),
             damages: Mutex::default(),
         }
+    }
+
+    /// Each report made by watching, as it is made.
+    pub fn reports(&self) -> tokio::sync::watch::Receiver<Option<Arc<Report>>> {
+        self.reports.subscribe()
     }
 
     /// The same, knowing the crash loops of `supervisor`.
@@ -307,7 +315,30 @@ impl Monitor {
             .filter(|i| i.status.state == InstanceState::Unhealthy)
             .collect();
         let version = release.version;
-        let (fault, symptom, level, message) = if looping {
+        let quarantine = self.stores.apps().quarantined(app.id).await?;
+        let (fault, symptom, level, message) = if let Some(quarantine) = quarantine {
+            (
+                Fault::Process,
+                Symptom::Quarantined,
+                Level::Critical,
+                format!(
+                    "v{version} is left stopped since {}: {}. Deploy, roll back or restart it once \
+                     looked at",
+                    quarantine.since.format("%Y-%m-%d %H:%M UTC"),
+                    quarantine.reason
+                ),
+            )
+        } else if looping && running > 0 {
+            // The others still serve: they are not to be stopped for it.
+            (
+                Fault::Process,
+                Symptom::Missing,
+                Level::Warning,
+                format!(
+                    "v{version}: {running} of {wanted} instances run, another crashes in a loop"
+                ),
+            )
+        } else if looping {
             (
                 Fault::Process,
                 Symptom::CrashLoop,
@@ -894,6 +925,8 @@ impl Monitor {
         }
         // Subjects gone (an application deleted) are forgotten.
         levels.retain(|subject, _| report.checks.iter().any(|c| c.subject == *subject));
+        drop(levels);
+        self.reports.send_replace(Some(Arc::new(report.clone())));
         Ok(report)
     }
 

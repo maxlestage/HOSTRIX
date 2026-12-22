@@ -86,6 +86,7 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `GET /v1/apps/:id/releases` | view_apps |
 | `GET /v1/apps/:id/deployments` | view_apps |
 | `POST /v1/apps/:id/rollback` | deploy |
+| `POST /v1/apps/:id/restart` | deploy |
 | `GET /v1/apps/:id/domains` | view_apps |
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
