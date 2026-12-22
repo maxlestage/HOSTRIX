@@ -100,6 +100,18 @@ impl Error {
         self.problem().is_some_and(|p| p.status == 404)
     }
 
+    /// Whether what was asked goes against what is there: a name already
+    /// taken, a release that is already live.
+    pub fn is_conflict(&self) -> bool {
+        self.problem().is_some_and(|p| p.status == 409)
+    }
+
+    /// Whether signing in takes the code of the authenticator app too: the
+    /// account has two-factor authentication, and none was given.
+    pub fn needs_code(&self) -> bool {
+        self.problem().is_some_and(|p| p.code == "totp_required")
+    }
+
     /// Whether the same request may pass later.
     pub fn is_retryable(&self) -> bool {
         match self {
@@ -426,6 +438,26 @@ impl Client {
         }
         self.call(Method::POST, &["v1", "tokens"], &[], Some(&body))
             .await
+    }
+
+    /// Makes an API token for a device, named after it: `name`, or
+    /// `name (2)`, `name (3)`… when the caller already has one of that name
+    /// (two phones called the same, a device whose token was lost).
+    pub async fn create_device_token(
+        &self,
+        name: &str,
+        valid_for_days: Option<u32>,
+    ) -> Result<CreatedToken> {
+        let mut answer = self.create_token(name, valid_for_days).await;
+        for number in 2..=20 {
+            if !answer.as_ref().is_err_and(Error::is_conflict) {
+                break;
+            }
+            answer = self
+                .create_token(&format!("{name} ({number})"), valid_for_days)
+                .await;
+        }
+        answer
     }
 
     /// Revokes one of the caller's tokens.

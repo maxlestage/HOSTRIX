@@ -105,6 +105,30 @@ for line in hostrix.logs("shop", &LogQuery::default()).await? {
 - Les sauvegardes n'ont pas de route : elles se gèrent sur le serveur. Leur
   état est dans `hostrix.status()` (`status.of("backup")`).
 
+## Le cœur des clients mobiles
+
+La crate `hostrix-mobile-core` contient ce que partagent les clients iOS et
+Android, sans leurs écrans (qui n'existent pas encore). Elle s'appuie sur
+`hostrix-sdk` :
+
+- **Un seul état** (`State`) est tout ce qu'un écran montre : les serveurs
+  connus, le compte et ce qu'il peut faire, l'état, les applications, les
+  incidents, les nœuds, l'application ouverte avec ses déploiements, ses
+  releases et ses journaux. `Core::watch` dit quand il change.
+- **Des actions** (`Action`) sont tout ce qu'une personne peut faire : se
+  connecter et se déconnecter, passer à un autre serveur, actualiser, ouvrir,
+  déployer, redémarrer, revenir en arrière. `Core::act` les fait ; ce qu'il en
+  est advenu est dans l'état.
+- **L'appareil** est derrière un trait (`Device`) : un coffre pour les jetons
+  (Keychain, Keystore), des réglages sans aucun secret, une horloge.
+  `MemoryDevice` le remplace dans les tests.
+- Le mot de passe est envoyé une fois et jamais gardé. L'appareil tient un
+  jeton à son nom, valable 90 jours et remplacé tant qu'il sert : le révoquer
+  ne déconnecte que cet appareil. Sans réseau, les dernières réponses restent
+  à l'écran, et une action est refusée plutôt que faite plus tard.
+- Un client en Swift ou en Kotlin lui parle en JSON : `Core::act_json`,
+  `Core::state_json`.
+
 ## Routes
 
 Ce que demande chaque route : **public**, **connecté**, ou une permission

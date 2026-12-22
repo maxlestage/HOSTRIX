@@ -198,9 +198,29 @@ async fn a_person_works_on_a_server_from_a_terminal() {
         0o600
     );
     let kept: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
-    let token = kept["servers"]["lab"]["token"].as_str().unwrap().to_owned();
+    let first = kept["servers"]["lab"]["token_id"].clone();
     assert_eq!(kept["current"].as_str(), Some("lab"));
-    assert!(kept["servers"]["lab"]["token_id"].is_str());
+    assert!(first.is_str());
+    // Signed in again from the same computer: the token is a new one, and
+    // the one before is revoked.
+    let mut login = hostrix(&file);
+    login
+        .args([
+            "login",
+            &served.address,
+            "--name",
+            "lab",
+            "--email",
+            "owner@example.com",
+        ])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    let again = ran(login, None).await;
+    assert_eq!(again.code, 0, "{}", again.err);
+    let kept: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+    let token = kept["servers"]["lab"]["token"].as_str().unwrap().to_owned();
+    assert_ne!(kept["servers"]["lab"]["token_id"], first);
+    let tokens: Value = serde_json::from_str(&ok!("api", "GET", "/v1/tokens").out).unwrap();
+    assert_eq!(tokens.as_array().unwrap().len(), 1, "{tokens}");
     said.push_str(&signed.out);
     said.push_str(&signed.err);
 

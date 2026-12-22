@@ -62,6 +62,7 @@ hostrix-rollback = { path = "crates/hostrix-rollback" }
 hostrix-runtime = { path = "crates/hostrix-runtime" }
 hostrix-scheduler = { path = "crates/hostrix-scheduler" }
 hostrix-sdk = { path = "crates/hostrix-sdk" }
+hostrix-mobile-core = { path = "crates/hostrix-mobile-core" }
 hostrix-secrets = { path = "crates/hostrix-secrets" }
 hostrix-snapshot = { path = "crates/hostrix-snapshot" }
 hostrix-ssl = { path = "crates/hostrix-ssl" }

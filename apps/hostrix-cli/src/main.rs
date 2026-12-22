@@ -662,14 +662,7 @@ async fn login(session: &mut Session, login: Login) -> Done {
             match client.sign_in(&email, &password, code.as_deref()).await {
                 Ok(_) => break,
                 // An account with two-factor authentication: its code.
-                Err(Error::Api(problem))
-                    if code.is_none()
-                        && problem.status == 401
-                        && problem
-                            .detail
-                            .as_deref()
-                            .is_some_and(|d| d.contains("authenticator")) =>
-                {
+                Err(error) if code.is_none() && error.needs_code() => {
                     code = Some(ask("Code of the authenticator app", false)?);
                 }
                 Err(error) => return Err(error.into()),
@@ -690,11 +683,14 @@ async fn login(session: &mut Session, login: Login) -> Done {
         } else {
             format!("hostrix-cli on {host}")
         };
-        let made = client.create_token(&label, Some(login.valid_days)).await?;
+        let made = client
+            .create_device_token(&label, Some(login.valid_days))
+            .await?;
         client.sign_out().await?;
         client = client.with_token(&made.token);
         (made.token, Some(made.about.id))
     };
+    let given = token.clone();
     // Whoever holds this token, as the server sees them.
     let me = client.me().await?;
     let name = match login.name {
@@ -714,7 +710,7 @@ async fn login(session: &mut Session, login: Login) -> Done {
             .unwrap_or("server")
             .to_owned(),
     };
-    session.servers.servers.insert(
+    let before = session.servers.servers.insert(
         name.clone(),
         config::Server {
             url: client.address().to_owned(),
@@ -725,6 +721,23 @@ async fn login(session: &mut Session, login: Login) -> Done {
     );
     session.servers.current = Some(name.clone());
     session.save()?;
+    // Signed in again under the same name: the token before is of no use any
+    // more. Best effort: it ends by itself, and may have already.
+    if let Some(config::Server {
+        url,
+        token,
+        token_id: Some(id),
+        insecure,
+    }) = before
+        && token != given
+        && let Ok(old) = if insecure {
+            Client::insecure(&url)
+        } else {
+            Client::new(&url)
+        }
+    {
+        let _ = old.with_token(token).revoke_token(&id).await;
+    }
     eprintln!(
         "hostrix: signed in to {} as {} ({}); kept as `{name}`",
         client.address(),

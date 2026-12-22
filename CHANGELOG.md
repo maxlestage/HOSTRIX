@@ -12,6 +12,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- `hostrix-mobile-core`, what the iOS and Android clients will share: one
+  state, its actions, several servers, a token of its own per device kept in
+  the safe of the device and replaced before it ends, the last answers kept
+  on the screen without the network. The clients themselves are not made yet.
+- `hostrix login` to a server already known, from the same computer, no longer
+  fails because the name of the token is taken: the token is replaced.
 - The dashboard has pages for the nodes (drain, reintegrate), the alerts
   (incidents, channels, a test), the runtimes and NUAGE; one search field for
   everything; favorites; restart or deploy of several applications at once; a

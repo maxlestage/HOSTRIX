@@ -1,6 +1,6 @@
 # The crates of HOSTRIX
 
-The workspace holds 54 crates (`crates/`) and four programs (`apps/`):
+The workspace holds 55 crates (`crates/`) and four programs (`apps/`):
 `hostrixd`, the daemon, `hostrix-agent`, the root agent, `hostrix-node`,
 a remote node, and `hostrix-cli`, the command line `hostrix`. This page is the
 review of roadmap 21.1: what each one is for, what it depends on, who uses it,
@@ -26,7 +26,7 @@ on every run, in the CI too.
 | Delivery | `hostrix-release`, `hostrix-rollback`, `hostrix-deploy`, `hostrix-nodes` |
 | Recovery | `hostrix-snapshot`, `hostrix-backup`, `hostrix-recovery` |
 | Observability | `hostrix-logs`, `hostrix-metrics`, `hostrix-monitor`, `hostrix-healing`, `hostrix-alerts`, `hostrix-traces` |
-| Interfaces | `hostrix-auth`, `hostrix-permissions`, `hostrix-api`, `hostrix-dashboard`, `hostrix-sdk` |
+| Interfaces | `hostrix-auth`, `hostrix-permissions`, `hostrix-api`, `hostrix-dashboard`, `hostrix-sdk`, `hostrix-mobile-core` |
 | Quality | `hostrix-fuzz` |
 | Programs | `hostrixd`, `hostrix-agent`, `hostrix-node`, `hostrix-cli` |
 
@@ -71,6 +71,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-logs` | the output of the instances collected per application, rotated and compressed, searched, followed live | `contracts`, `core`, `runtime` | `api`, `healing`, `hostrixd` |
 | `hostrix-manifest` | the hostrix.toml of an application, read from its repository and checked; the needs proposed, then decided | `contracts`, `core`, `detector` | `api`, `buildpacks`, `container`, `deploy`, `fuzz`, `health`, `release`, `repository` |
 | `hostrix-metrics` | CPU, memory, disk and network of the server and of each application, and the requests the proxy counted for each, sampled and kept a day, then hour by hour in the database, with what each environment is given against what its instances took | `container`, `contracts`, `core`, `database`, `runtime`, `storage` | `api`, `healing`, `monitor`, `node`, `hostrixd` |
+| `hostrix-mobile-core` | what the iOS and Android clients share, without their screens (servers, sign-in kept in the safe of the device, one state, its actions) | `sdk` | — |
 | `hostrix-monitor` | every kind of trouble in one report (processes, answers, load, disk, proxy, certificates, backups, corruption, nodes, the rules people add over a duration), alerts when it gets worse | `artifacts`, `backup`, `contracts`, `core`, `database`, `metrics`, `release`, `runtime`, `supervisor` | `api`, `healing`, `hostrixd` |
 | `hostrix-native` | the start command of an artifact, with its variables, its log and a graceful stop | `contracts`, `core`, `process` | `agent`, `deploy`, `network`, `hostrixd` |
 | `hostrix-network` | a stable service port per application, forwarded to its live instances, where each one is for the others, and which application may reach which | `contracts`, `core`, `native` | `api`, `deploy`, `hostrixd` |
@@ -85,7 +86,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-rollback` | back to an earlier release, started again from its frozen configuration | `contracts`, `core`, `database`, `release` | `api`, `deploy` |
 | `hostrix-runtime` | the common layer starting, stopping and following instances, native or container | `contracts`, `core` | `deploy`, `healing`, `health`, `logs`, `metrics`, `monitor`, `supervisor`, `hostrixd` |
 | `hostrix-scheduler` | periodic jobs (cron expressions, intervals), never run twice at once | `contracts`, `core` | `hostrixd` |
-| `hostrix-sdk` | the Rust client of the API, typed (sign-in and tokens, applications, deployments, logs, monitoring, domains, nodes) | — | `cli` |
+| `hostrix-sdk` | the Rust client of the API, typed (sign-in and tokens, applications, deployments, logs, monitoring, domains, nodes) | — | `cli`, `mobile-core` |
 | `hostrix-secrets` | envelope encryption (XChaCha20-Poly1305), versions, master key rotation, values only for deployments | `contracts`, `core`, `database` | `api`, `deploy`, `hostrixd` |
 | `hostrix-snapshot` | the database and every volume at one moment, applications frozen while archived, checked and restorable | `container`, `contracts`, `core`, `database`, `storage` | `backup`, `hostrixd` |
 | `hostrix-ssl` | Let's Encrypt (ACME, HTTP-01), certificate store, SNI resolver for rustls, automatic renewal | `contracts`, `core` | `proxy`, `proxy-ha`, `hostrixd` |

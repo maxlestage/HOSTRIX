@@ -276,7 +276,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 30.2 `hostrix-cli` : login, apps, deploy, rollback, logs, status, doctor… ; sortie JSON, codes de retour, autocomplétion, plusieurs serveurs
 - [x] 30.3 API temps réel (WebSocket ou SSE) : builds, déploiements, journaux, métriques, alertes, cluster
 - [x] 30.4 Dashboard : pages Nodes, Alerts, Runtimes et NUAGE, recherche globale, favoris, actions groupées, mode clair, FR/EN/ES, installable (PWA)
-- [ ] 30.5 `hostrix-mobile-core` : modèles, authentification et état partagés, en Rust
+- [x] 30.5 `hostrix-mobile-core` : modèles, authentification et état partagés, en Rust
 - [ ] 30.6 ⏸ Clients iOS et iPadOS (signature et distribution Apple)
 - [ ] 30.7 ⏸ Clients Android, smartphones et tablettes
 - [ ] 30.8 ⏸ Notifications push (APNs, FCM), sans secret dans les messages

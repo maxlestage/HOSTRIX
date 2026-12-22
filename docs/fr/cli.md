@@ -34,6 +34,7 @@ jamais par la ligne de commande. Dans un script, le mot de passe est lu dans
 `HOSTRIX_PASSWORD`, ou un jeton créé à l'avance est lu sur l'entrée :
 `hostrix login <adresse> --token-stdin`.
 
+Se reconnecter à un serveur déjà connu remplace son jeton.
 `hostrix logout` révoque ce jeton sur le serveur et oublie le serveur.
 
 Les serveurs sont gardés dans `~/.config/hostrix/config.toml` (ou sous
