@@ -882,25 +882,41 @@ fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_buil
     Ok(Some(Arc::new(jailer)))
 }
 
-/// Where the backups go.
+/// Where the backups go, each place by its name.
+fn backup_destinations(config: &HostrixConfig) -> HostrixResult<Vec<hostrix_backup::Destination>> {
+    let mut destinations = Vec::new();
+    for said in config.backups.every_destination() {
+        if let Some(dir) = &said.dir {
+            destinations.push(hostrix_backup::Destination {
+                name: said.name.clone(),
+                target: Arc::new(hostrix_backup::DirectoryTarget::new(dir)),
+            });
+        }
+        if let Some(s3) = &said.s3 {
+            destinations.push(hostrix_backup::Destination {
+                name: said.name.clone(),
+                target: Arc::new(hostrix_backup::S3Target::new(
+                    &s3.endpoint,
+                    &s3.bucket,
+                    &s3.prefix,
+                    &s3.region,
+                    &s3.access_key_id,
+                    s3.secret_access_key.clone(),
+                )?),
+            });
+        }
+    }
+    Ok(destinations)
+}
+
+/// The same places, for the backups of the whole server: all of them.
 fn backup_targets(
     config: &HostrixConfig,
 ) -> HostrixResult<Vec<Arc<dyn hostrix_backup::BackupTarget>>> {
-    let mut targets: Vec<Arc<dyn hostrix_backup::BackupTarget>> = Vec::new();
-    if let Some(dir) = &config.backups.dir {
-        targets.push(Arc::new(hostrix_backup::DirectoryTarget::new(dir)));
-    }
-    if let Some(s3) = &config.backups.s3 {
-        targets.push(Arc::new(hostrix_backup::S3Target::new(
-            &s3.endpoint,
-            &s3.bucket,
-            &s3.prefix,
-            &s3.region,
-            &s3.access_key_id,
-            s3.secret_access_key.clone(),
-        )?));
-    }
-    Ok(targets)
+    Ok(backup_destinations(config)?
+        .into_iter()
+        .map(|d| d.target)
+        .collect())
 }
 
 fn backups(
@@ -913,6 +929,7 @@ fn backups(
 ) -> HostrixResult<hostrix_backup::Backups> {
     let data = &config.paths.data_dir;
     let targets = backup_targets(config)?;
+    let count = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
     // Each backup is restored once away from the server, to prove it.
     let drill_config = config.clone();
     let drill: hostrix_backup::DrillOptions = Arc::new(move |dir: &std::path::Path| {
@@ -926,10 +943,16 @@ fn backups(
         targets,
         hostrix_backup::BackupKey::load_or_create(&data.join("secrets/backup.key"))?,
         data.join("backups/work"),
-        usize::try_from(config.backups.keep).unwrap_or(7),
+        count(config.backups.keep),
         events.clone(),
         Arc::clone(clock),
     )
+    .with_retention(hostrix_backup::Retention {
+        last: count(config.backups.keep),
+        daily: count(config.backups.keep_daily),
+        weekly: count(config.backups.keep_weekly),
+        monthly: count(config.backups.keep_monthly),
+    })
     .with_drill(drill);
     // The configuration, kept in each backup.
     let backups = match config_file.filter(|file| file.is_file()) {
@@ -1213,7 +1236,7 @@ fn backup_command(
     restore: Option<&str>,
 ) -> ExitCode {
     if !config.backups.is_configured() {
-        tracing::error!("no backup destination is configured ([backups] dir or s3)");
+        tracing::error!("no backup destination is configured ([backups] dir, s3 or destinations)");
         return ExitCode::from(2);
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -1376,7 +1399,7 @@ fn audit_copies_command(
     fetch: Option<&str>,
 ) -> ExitCode {
     if !config.backups.is_configured() {
-        tracing::error!("no backup destination is configured ([backups] dir or s3)");
+        tracing::error!("no backup destination is configured ([backups] dir, s3 or destinations)");
         return ExitCode::from(2);
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -1862,6 +1885,7 @@ async fn run(
     )?;
     // The backups of the whole server, when a destination is configured.
     let mut backed_up: Option<Arc<dyn hostrix_monitor::BackupSource>> = None;
+    let mut app_backups: Option<hostrix_backup::AppBackups> = None;
     let mut audit_copy = hostrix_backup::AuditCopy::new(
         audit_archive.clone(),
         stores.clone(),
@@ -1884,6 +1908,15 @@ async fn run(
         )?
         .with_every(every);
         backed_up = Some(Arc::new(backups.clone()));
+        // The applications that have a policy of their own.
+        let own = hostrix_backup::AppBackups::new(
+            &backups,
+            backup_destinations(&config)?,
+            stores.clone(),
+        );
+        tokio::spawn(own.clone().follow(stopped.clone()));
+        api_state.backups = Some(own.clone());
+        app_backups = Some(own);
         // The copy of the audit log goes where the backups go.
         audit_copy = audit_copy.sent_with(backups.clone());
         // A change of runtime is preceded by a backup.
@@ -1987,6 +2020,9 @@ async fn run(
     if let Some(backups) = backed_up {
         monitor = monitor.with_backups(backups);
     }
+    if let Some(own) = &app_backups {
+        monitor = monitor.with_app_backups(own.clone());
+    }
     if let Some(metrics) = &metrics {
         monitor = monitor.with_metrics(Arc::clone(metrics));
     }
@@ -2044,6 +2080,7 @@ async fn run(
             deployer: deployer.clone(),
             certifier: certifier.clone(),
             repositories: repositories.clone(),
+            app_backups,
             restore: repair::RestoreRequest {
                 marker: restore_marker(&config),
                 snapshots: config.database_backup_dir(),

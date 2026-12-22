@@ -27,10 +27,10 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, AppLink, AppProject, AppUsage, AutoscalePolicy, Build, BuildFingerprint,
-    Deployment, Device, Domain, Environment, EnvironmentSettings, GrantRecord, IncidentRecord,
-    InstancePeak, Invitation, NeedDecision, NodeRecord, NodeSettings, Organization, Preview,
-    Project, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds,
+    ApiToken, App, AppBackup, AppLink, AppProject, AppUsage, AutoscalePolicy, BackupPolicy, Build,
+    BuildFingerprint, Deployment, Device, Domain, Environment, EnvironmentSettings, GrantRecord,
+    IncidentRecord, InstancePeak, Invitation, NeedDecision, NodeRecord, NodeSettings, Organization,
+    Preview, Project, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds,
     SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice,
     User, VolumeHome, WebhookDelivery,
 };
@@ -184,6 +184,9 @@ pub fn changes() -> Vec<Change> {
         Change::expand(23, "app_links").create_table::<AppLink>(),
         Change::expand(24, "app_usage").create_table::<AppUsage>(),
         Change::expand(25, "instance_peaks").create_table::<InstancePeak>(),
+        Change::expand(26, "app_backups")
+            .create_table::<BackupPolicy>()
+            .create_table::<AppBackup>(),
     ]
 }
 

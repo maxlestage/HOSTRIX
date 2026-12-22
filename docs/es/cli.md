@@ -67,6 +67,7 @@ servidor; `--server` gana sobre ellos.
 | `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Reinicia; cambia el tamaño |
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | Las líneas escritas; `-f` sigue con las nuevas |
 | `domains <app> [add\|verify\|remove <dominio>]` | Los dominios de una aplicación |
+| `backups <app> [now\|policy\|off]` | Las copias propias de una aplicación: su política y las conservadas; una ahora; la frecuencia, lo que se conserva y dónde |
 | `status`, `incidents [--app] [--open]`, `nodes` | El estado del servidor, lo que fue mal, el clúster |
 | `report [--days] [--format markdown\|csv]` | El informe del periodo |
 | `doctor` | Si este ordenador puede hablar con el servidor: el archivo de los tokens, TLS, las versiones de ambos, la cuenta, cuánto le queda al token, el estado |

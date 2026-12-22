@@ -14,26 +14,33 @@
 //!   disk, a mounted share) and, optionally, a Cloudflare R2 bucket (or
 //!   any S3-compatible one, [`S3Target`]); one that fails does not stop
 //!   the others;
-//! - **scheduled** ([`Backups::run_every`]) and **kept** by number: the
-//!   newest `keep` on each destination, the older ones deleted; the
-//!   snapshots on the server itself are pruned too;
+//! - **scheduled** ([`Backups::run_every`]) and **kept** as said, the
+//!   others deleted on each destination; the snapshots on the server
+//!   itself are pruned too;
 //! - **fetched back** ([`Backups::fetch`]): downloaded, checked,
 //!   decrypted and unpacked into a snapshot, from which the database and
 //!   the volumes restore;
+//! - an application may have **a policy of its own** ([`AppBackups`]): its
+//!   volumes alone, as often as it needs, to the destinations it names;
+//! - what a destination keeps is a [`Retention`]: the newest, whatever
+//!   their age, then the last one of each day, week and month;
 //! - the **audit log** is copied apart from the database and sent to the
 //!   same destinations, beside the backups and never deleted with them
 //!   ([`AuditCopy`]).
 
+pub mod apps;
 pub mod audit;
 pub mod crypt;
 pub mod keys;
 pub mod manifest;
+pub mod retention;
 pub mod target;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
@@ -44,14 +51,18 @@ use hostrix_snapshot::Snapshots;
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
+pub use apps::{AppBackups, AppReport, Destination, Health, Standing};
 pub use audit::{AuditCopy, Copied, SetAside};
 pub use crypt::BackupKey;
 pub use keys::{KEY_FILES, KEYS_SUFFIX};
 pub use manifest::{MANIFEST, Manifest};
+pub use retention::Retention;
 pub use target::{BackupTarget, DirectoryTarget, S3Target, Stored};
 
 /// The beginning of the name of every backup.
 pub const PREFIX: &str = "hostrix-";
+/// How the time is written in the name of a backup.
+const STAMP: &str = "%Y%m%dT%H%M%SZ";
 /// The end of the name of every backup.
 pub const SUFFIX: &str = ".hxb";
 /// What ends the name of a file kept beside the backups, encrypted as they
@@ -82,7 +93,7 @@ pub type DrillOptions = Arc<dyn Fn(&Path) -> DatabaseOptions + Send + Sync>;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupState {
     /// When the last backup that reached a destination was made.
-    pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_success_at: Option<DateTime<Utc>>,
     /// Its name.
     pub last_name: Option<String>,
     /// Why the last one failed, when it did.
@@ -121,11 +132,30 @@ pub struct Drill {
 
 /// The snapshot a backup name holds.
 pub fn snapshot_of(name: &str) -> HostrixResult<SnapshotId> {
-    name.strip_prefix(PREFIX)
-        .and_then(|rest| rest.strip_suffix(SUFFIX))
-        .and_then(|rest| rest.split_once('-'))
-        .and_then(|(_, id)| id.parse().ok())
+    parts(name)
+        .map(|(_, _, id)| id)
         .ok_or_else(|| HostrixError::invalid(format!("`{name}` is not the name of a backup")))
+}
+
+/// When the backup `name` was taken, by its name.
+pub fn taken_at(name: &str) -> Option<DateTime<Utc>> {
+    parts(name).map(|(_, at, _)| at)
+}
+
+/// The name of a backup: of what (`hostrix`, or an application), when, and
+/// its snapshot.
+fn name_of(what: &str, at: DateTime<Utc>, id: SnapshotId) -> String {
+    format!("{what}-{}-{id}{SUFFIX}", at.format(STAMP))
+}
+
+fn parts(name: &str) -> Option<(&str, DateTime<Utc>, SnapshotId)> {
+    let mut parts = name.strip_suffix(SUFFIX)?.split('-');
+    let (what, at, id) = (parts.next()?, parts.next()?, parts.next()?);
+    let at = chrono::NaiveDateTime::parse_from_str(at, STAMP).ok()?;
+    parts
+        .next()
+        .is_none()
+        .then_some((what, at.and_utc(), id.parse().ok()?))
 }
 
 /// The backups of the server.
@@ -135,7 +165,7 @@ pub struct Backups {
     targets: Vec<Arc<dyn BackupTarget>>,
     key: BackupKey,
     work: PathBuf,
-    keep: usize,
+    keep: Retention,
     keep_snapshots: usize,
     drill_options: Option<DrillOptions>,
     state: Arc<std::sync::Mutex<BackupState>>,
@@ -198,7 +228,7 @@ impl Backups {
             targets,
             key,
             work: work.into(),
-            keep: keep.max(1),
+            keep: Retention::newest(keep),
             keep_snapshots: 2,
             drill_options: None,
             state: Arc::default(),
@@ -208,6 +238,12 @@ impl Backups {
             events,
             clock,
         }
+    }
+
+    /// The same, each destination keeping what `keep` says.
+    pub fn with_retention(mut self, keep: Retention) -> Self {
+        self.keep = keep;
+        self
     }
 
     /// The same, the file `file` of the server kept in each backup, as
@@ -313,6 +349,38 @@ impl Backups {
         outcome
     }
 
+    /// Packs the snapshot in `folder` and the `extras`, encrypted, as the
+    /// backup `name` in the work folder: where it is, and its bytes.
+    async fn seal(
+        &self,
+        name: &str,
+        folder: PathBuf,
+        extras: Vec<(String, PathBuf)>,
+    ) -> HostrixResult<(PathBuf, u64)> {
+        tokio::fs::create_dir_all(&self.work).await?;
+        let tar = self.work.join(format!("{name}.tar"));
+        let sealed = self.work.join(name);
+        let prepared = {
+            let (sealed, key, name) = (sealed.clone(), self.key.clone(), name.to_owned());
+            tokio::task::spawn_blocking(move || -> HostrixResult<u64> {
+                let packed = pack(&folder, &extras, &tar)
+                    .and_then(|()| crypt::seal_file(&key, &name, &tar, &sealed));
+                let _ = std::fs::remove_file(&tar);
+                packed?;
+                Ok(std::fs::metadata(&sealed)?.len())
+            })
+            .await
+            .map_err(|e| HostrixError::other(format!("the backup stopped: {e}")))?
+        };
+        match prepared {
+            Ok(bytes) => Ok((sealed, bytes)),
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&sealed).await;
+                Err(error)
+            }
+        }
+    }
+
     async fn run_once(&self, database: &Database) -> HostrixResult<Report> {
         if self.targets.is_empty() {
             return Err(HostrixError::Config(
@@ -320,40 +388,9 @@ impl Backups {
             ));
         }
         let manifest = self.snapshots.take(database).await?;
-        let name = format!(
-            "{PREFIX}{}-{}{SUFFIX}",
-            manifest.taken_at.format("%Y%m%dT%H%M%SZ"),
-            manifest.id
-        );
-        tokio::fs::create_dir_all(&self.work).await?;
-        let tar = self.work.join(format!("{name}.tar"));
-        let sealed = self.work.join(&name);
-        let prepared = {
-            let (folder, tar, sealed, key, name, extras) = (
-                self.snapshots.path(manifest.id),
-                tar.clone(),
-                sealed.clone(),
-                self.key.clone(),
-                name.clone(),
-                self.extras.clone(),
-            );
-            tokio::task::spawn_blocking(move || -> HostrixResult<u64> {
-                pack(&folder, &extras, &tar)?;
-                let sealed_ok = crypt::seal_file(&key, &name, &tar, &sealed);
-                let _ = std::fs::remove_file(&tar);
-                sealed_ok?;
-                Ok(std::fs::metadata(&sealed)?.len())
-            })
-            .await
-            .map_err(|e| HostrixError::other(format!("the backup stopped: {e}")))?
-        };
-        let bytes = match prepared {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                let _ = tokio::fs::remove_file(&sealed).await;
-                return Err(error);
-            }
-        };
+        let name = name_of("hostrix", manifest.taken_at, manifest.id);
+        let folder = self.snapshots.path(manifest.id);
+        let (sealed, bytes) = self.seal(&name, folder, self.extras.clone()).await?;
 
         // The keys, sealed under the passphrase, beside it.
         let keys = match &self.sealed_keys {
@@ -564,24 +601,15 @@ impl Backups {
             .unwrap_or_else(|| HostrixError::Config("no backup destination is configured".into())))
     }
 
-    /// Keeps the newest `keep` backups on `target`; how many were deleted.
+    /// Keeps on `target` what the retention says; how many were deleted.
     async fn prune(&self, target: &dyn BackupTarget) -> HostrixResult<usize> {
-        let mut backups: Vec<Stored> = target
-            .list()
-            .await?
-            .into_iter()
-            .filter(|s| s.name.starts_with(PREFIX) && s.name.ends_with(SUFFIX))
-            .collect();
-        // The names begin with their time: the newest sort last.
-        backups.sort_by(|a, b| b.name.cmp(&a.name));
-        let mut deleted = 0;
-        for old in backups.into_iter().skip(self.keep) {
+        let (_, old) = self.keep.sort_out(target.list().await?, "hostrix");
+        for old in &old {
             target.delete(&old.name).await?;
             // Its keys with it (none for a backup made without them).
             let _ = target.delete(&format!("{}{KEYS_SUFFIX}", old.name)).await;
-            deleted += 1;
         }
-        Ok(deleted)
+        Ok(old.len())
     }
 
     /// The backups on the first destination that answers, the newest first.
@@ -674,6 +702,11 @@ impl Backups {
         name: &str,
         database: DatabaseOptions,
     ) -> HostrixResult<FullRestore> {
+        if !name.starts_with(PREFIX) {
+            return Err(HostrixError::invalid(format!(
+                "`{name}` is not a backup of the whole server"
+            )));
+        }
         let id = self.fetch(name).await?;
         let copy = self.snapshots.path(id).join("database");
         tokio::task::spawn_blocking(move || Database::restore(&copy, database))

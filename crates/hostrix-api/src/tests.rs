@@ -3514,6 +3514,128 @@ async fn volumes_are_shown_with_their_size_and_deleted_when_unused() {
 }
 
 #[tokio::test]
+async fn an_application_is_backed_up_as_asked() {
+    use hostrix_backup::{AppBackups, BackupKey, Backups, Destination, DirectoryTarget};
+    use hostrix_database::stores::NewApp;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let clock = Arc::new(ManualClock::default());
+    let stores = Stores::new(Arc::new(db), clock.clone());
+    let storage = hostrix_storage::Storage::new(dir.path().join("volumes"), 1 << 20);
+    let server = Backups::new(
+        hostrix_snapshot::Snapshots::new(
+            dir.path().join("snapshots"),
+            storage.clone(),
+            Arc::new(hostrix_snapshot::NoFreezer),
+        ),
+        Vec::new(),
+        BackupKey::from_bytes([9; 32]),
+        dir.path().join("work"),
+        1,
+        hostrix_events::EventBus::new(16, 16),
+        clock,
+    );
+    let to = |name: &str| Destination {
+        name: name.into(),
+        target: Arc::new(DirectoryTarget::new(dir.path().join(name))),
+    };
+    let mut state = ApiState::new(stores.clone());
+    state.backups = Some(AppBackups::new(
+        &server,
+        vec![to("near"), to("far")],
+        stores.clone(),
+    ));
+    let mut tokens = Vec::new();
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    state
+        .auth
+        .create_user("vera@example.com", "Vera", Role::Viewer, PASSWORD)
+        .await
+        .unwrap();
+    for email in ["max@example.com", "vera@example.com"] {
+        let session = state
+            .auth
+            .sign_in(hostrix_auth::SignIn::new(email, PASSWORD))
+            .await
+            .unwrap();
+        tokens.push(format!("Bearer {}", session.token.expose()));
+    }
+    let (max, vera) = (&tokens[0], &tokens[1]);
+    let client = TestClient::new(app(state));
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let path = "/v1/apps/shop/backups";
+
+    let shown: Value = client.get(path).header("authorization", vera).await.json();
+    assert_eq!(shown["health"], "off");
+    assert_eq!(shown["destinations"], json!(["near", "far"]));
+    assert_eq!(shown["next_at"], Value::Null);
+    // Who only looks changes nothing, and backs nothing up.
+    let policy = json!({
+        "enabled": true, "every_hours": 6, "keep_last": 4, "keep_daily": 7,
+        "keep_weekly": 4, "keep_monthly": 12, "destinations": ["far"]
+    });
+    let put =
+        |token: &str, policy: &Value| client.put(path).header("authorization", token).json(policy);
+    let post = |token: &str| client.post(path).header("authorization", token);
+    assert_eq!(put(vera, &policy).await.status(), 403);
+    assert_eq!(post(vera).await.status(), 403);
+    assert_eq!(post(max).await.status(), 409, "it has no volume");
+
+    let volume = storage.ensure(shop, "data").unwrap();
+    std::fs::write(volume.join("orders"), "order 1").unwrap();
+    let res = put(max, &policy).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let set: Value = res.json();
+    assert_eq!(set["policy"], policy);
+    assert_eq!(set["health"], "waiting");
+    for (field, value) in [
+        ("every_hours", json!(0)),
+        ("keep_last", json!(0)),
+        ("keep_monthly", json!(121)),
+        ("destinations", json!(["moon"])),
+        ("surprise", json!(1)),
+    ] {
+        let mut wrong = policy.clone();
+        wrong[field] = value;
+        assert_eq!(put(max, &wrong).await.status(), 400, "{field}");
+    }
+
+    let res = post(max).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    assert_eq!(res.json::<Value>()["running"], true);
+    let made = loop {
+        let now: Value = client.get(path).header("authorization", max).await.json();
+        if now["running"] == false && now["health"] != "waiting" {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(made["health"], "fine", "{made}");
+    assert_eq!(made["backups"][0]["destinations"], json!(["far"]));
+    assert!(!dir.path().join("near").exists());
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    for action in ["app.backup_policy", "app.backup"] {
+        assert_eq!(log.iter().filter(|e| e.action == action).count(), 1);
+    }
+
+    // A server without a destination says so.
+    let res = TestClient::new(app(ApiState::new(stores)))
+        .get(path)
+        .header("authorization", max)
+        .await;
+    assert_eq!(res.status(), 503);
+}
+
+#[tokio::test]
 async fn logs_are_searched_and_followed() {
     use hostrix_database::stores::NewApp;
 

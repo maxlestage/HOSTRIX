@@ -229,6 +229,9 @@ exists or not.
 | `POST /v1/apps/:id/environments/:env/advice/apply` | deploy |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
+| `GET /v1/apps/:id/backups` | view_apps |
+| `PUT /v1/apps/:id/backups` | manage_apps |
+| `POST /v1/apps/:id/backups` | deploy |
 | `GET /v1/apps/:id/environments` | view_apps |
 | `POST /v1/apps/:id/environments` | manage_apps |
 | `PUT /v1/apps/:id/environments/:env` | manage_apps |

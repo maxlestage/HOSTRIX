@@ -228,6 +228,100 @@
         ],
         "type": "object"
       },
+      "AppBackups": {
+        "properties": {
+          "backups": {
+            "description": "The newest first.",
+            "items": {
+              "properties": {
+                "bytes": {
+                  "description": "Encrypted.",
+                  "type": "integer"
+                },
+                "destinations": {
+                  "description": "Those that hold it.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "taken_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "took_secs": {
+                  "description": "How long it took.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "taken_at",
+                "took_secs",
+                "bytes",
+                "destinations"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "destinations": {
+            "description": "Those of the server, which a policy may name.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "error": {
+            "description": "Why the last attempt failed, or the destinations it did not reach.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "health": {
+            "description": "`off`: no policy of its own, the backups of the server hold it; `empty`: no volume yet; `waiting`: the first one is to come; `partial`: the last one did not reach every destination; `late`: older than twice what the policy says.",
+            "enum": [
+              "off",
+              "empty",
+              "waiting",
+              "fine",
+              "partial",
+              "late",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "next_at": {
+            "description": "When the next one is due; null when none is.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy": {
+            "$ref": "#/components/schemas/BackupPolicy"
+          },
+          "running": {
+            "description": "Whether one is being made.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "health",
+          "policy",
+          "destinations",
+          "next_at",
+          "running",
+          "error",
+          "backups"
+        ],
+        "type": "object"
+      },
       "AppDetail": {
         "allOf": [
           {
@@ -767,6 +861,56 @@
           "bounds",
           "last_change_at",
           "note"
+        ],
+        "type": "object"
+      },
+      "BackupPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "destinations": {
+            "description": "None: every destination.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "every_hours": {
+            "maximum": 720,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "keep_daily": {
+            "maximum": 366,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keep_last": {
+            "description": "The newest kept, whatever their age.",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "keep_monthly": {
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keep_weekly": {
+            "maximum": 260,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "every_hours",
+          "keep_last",
+          "keep_daily",
+          "keep_weekly",
+          "keep_monthly"
         ],
         "type": "object"
       },
@@ -5795,6 +5939,386 @@
         "x-hostrix-roles": [
           "developer",
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/backups": {
+      "get": {
+        "description": "Its own, besides those of the whole server: its volumes alone, encrypted, as its policy says. Answers 503 when the server has no destination.",
+        "operationId": "listAppBackups",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBackups"
+                }
+              }
+            },
+            "description": "Its policy, its backups and how they go"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The backups of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "In the background, with the retention and the destinations of its policy, followed or not; the list says how it went. Audited.",
+        "operationId": "backUpApp",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBackups"
+                }
+              }
+            },
+            "description": "Begun"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "One is being made, or it has no volume"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Backs an application up now",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "One every `every_hours`; each destination keeps the `keep_last` newest (short retention), and the last one of each of the `keep_daily` days, `keep_weekly` weeks and `keep_monthly` months (long retention). `destinations`: their names, none for all. Its volumes are frozen while they are archived. Audited.",
+        "operationId": "setAppBackups",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "destinations": {
+                    "description": "None: every destination.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "every_hours": {
+                    "maximum": 720,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "keep_daily": {
+                    "maximum": 366,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "keep_last": {
+                    "description": "The newest kept, whatever their age.",
+                    "maximum": 500,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "keep_monthly": {
+                    "maximum": 120,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "keep_weekly": {
+                    "maximum": 260,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "every_hours",
+                  "keep_last",
+                  "keep_daily",
+                  "keep_weekly",
+                  "keep_monthly"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBackups"
+                }
+              }
+            },
+            "description": "Set"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sets how an application is backed up",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
           "admin",
           "owner"
         ]

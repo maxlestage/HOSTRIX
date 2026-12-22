@@ -12,6 +12,14 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- An application may have a backup policy of its own: how often, a short
+  retention (the newest) and a long one (the last of each day, week and
+  month), and the destinations it names. `hostrix backups <app>`,
+  `GET/PUT/POST /v1/apps/:id/backups`; late or failed ones are alerted and
+  made again. `[backups]` takes `keep_daily`, `keep_weekly`, `keep_monthly`
+  for the backups of the server, and more destinations
+  (`[[backups.destinations]]`).
+- Two backups never freeze the same application at the same time any more.
 - `hostrix-mobile-core`, what the iOS and Android clients will share: one
   state, its actions, several servers, a token of its own per device kept in
   the safe of the device and replaced before it ends, the last answers kept

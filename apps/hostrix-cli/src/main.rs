@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use hostrix_sdk::models::{AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Scale};
+use hostrix_sdk::models::{AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Scale};
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -288,6 +288,13 @@ enum Command {
         #[command(subcommand)]
         action: Option<DomainAction>,
     },
+    /// The backups an application has of its own, or `now`, `policy`, `off`.
+    Backups {
+        /// The application.
+        app: String,
+        #[command(subcommand)]
+        action: Option<BackupAction>,
+    },
     /// How the server and everything on it are; exits with 1 when critical.
     Status,
     /// What went wrong lately.
@@ -360,6 +367,35 @@ enum DomainAction {
         /// The domain.
         hostname: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum BackupAction {
+    /// Backs its volumes up now, in the background.
+    Now,
+    /// Backs it up by itself; what is not said stays as it is.
+    Policy {
+        /// Hours between two backups.
+        #[arg(long, value_name = "HOURS")]
+        every: Option<u32>,
+        /// How many of the newest are kept.
+        #[arg(long)]
+        last: Option<u32>,
+        /// And the last one of each of this many days.
+        #[arg(long)]
+        daily: Option<u32>,
+        /// And of each of this many weeks.
+        #[arg(long)]
+        weekly: Option<u32>,
+        /// And of each of this many months.
+        #[arg(long)]
+        monthly: Option<u32>,
+        /// The destinations, separated by commas; `all` for every one.
+        #[arg(long, value_delimiter = ',')]
+        to: Option<Vec<String>>,
+    },
+    /// Leaves it to the backups of the whole server.
+    Off,
 }
 
 /// Where what was asked for is written.
@@ -1018,6 +1054,7 @@ async fn served(session: &Session, command: Command) -> Done {
             logs(&hostrix, out, &app, &which, follow).await
         }
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
+        Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
         Command::Status => {
             let status = hostrix.status().await?;
             out.show(&status, |status| {
@@ -1227,6 +1264,94 @@ async fn logs(hostrix: &Client, out: &Out, app: &str, which: &LogQuery, follow: 
             }
         }
     }
+}
+
+async fn backups(hostrix: &Client, out: &Out, app: &str, action: Option<BackupAction>) -> Done {
+    let known = hostrix.app_backups(app).await?;
+    let mut policy = known.policy.clone();
+    match action {
+        None => out.show(&known, |known| backups_text(app, known)),
+        Some(BackupAction::Now) => out.show(&hostrix.back_up_app(app).await?, |_| {
+            format!("{app} is being backed up: hostrix backups {app}\n")
+        }),
+        Some(BackupAction::Off) => {
+            policy.enabled = false;
+            out.show(&hostrix.set_backup_policy(app, &policy).await?, |_| {
+                format!("{app} is left to the backups of the whole server\n")
+            })
+        }
+        Some(BackupAction::Policy {
+            every,
+            last,
+            daily,
+            weekly,
+            monthly,
+            to,
+        }) => {
+            policy.enabled = true;
+            policy.every_hours = every.unwrap_or(policy.every_hours);
+            policy.keep_last = last.unwrap_or(policy.keep_last);
+            policy.keep_daily = daily.unwrap_or(policy.keep_daily);
+            policy.keep_weekly = weekly.unwrap_or(policy.keep_weekly);
+            policy.keep_monthly = monthly.unwrap_or(policy.keep_monthly);
+            if let Some(to) = to {
+                policy.destinations = if to == ["all"] { Vec::new() } else { to };
+            }
+            out.show(&hostrix.set_backup_policy(app, &policy).await?, |set| {
+                backups_text(app, set)
+            })
+        }
+    }
+}
+
+/// The policy of an application, how it goes, and its backups.
+fn backups_text(app: &str, known: &AppBackups) -> String {
+    let policy = &known.policy;
+    let mut text = if policy.enabled {
+        let to = if policy.destinations.is_empty() {
+            &known.destinations
+        } else {
+            &policy.destinations
+        };
+        format!(
+            "{}: every {} h to {}; kept: the {} newest, {} day(s), {} week(s), {} month(s)\n",
+            known.health,
+            policy.every_hours,
+            to.join(", "),
+            policy.keep_last,
+            policy.keep_daily,
+            policy.keep_weekly,
+            policy.keep_monthly
+        )
+    } else {
+        format!(
+            "off: only the backups of the whole server hold it (hostrix backups {app} policy)\n"
+        )
+    };
+    if known.running {
+        text.push_str("One is being made.\n");
+    } else if let Some(next) = known.next_at {
+        text.push_str(&format!("The next one: {} (UTC)\n", day_time(next)));
+    }
+    if let Some(error) = &known.error {
+        text.push_str(&format!("The last one: {error}\n"));
+    }
+    if !known.backups.is_empty() {
+        let rows: Vec<Vec<String>> = known
+            .backups
+            .iter()
+            .map(|b| {
+                vec![
+                    day_time(b.taken_at),
+                    format!("{} KiB", b.bytes.div_ceil(1024)),
+                    b.destinations.join(", "),
+                    b.name.clone(),
+                ]
+            })
+            .collect();
+        text.push_str(&table(&["TAKEN (UTC)", "SIZE", "ON", "NAME"], &rows));
+    }
+    text
 }
 
 async fn domains(hostrix: &Client, out: &Out, app: &str, action: Option<DomainAction>) -> Done {

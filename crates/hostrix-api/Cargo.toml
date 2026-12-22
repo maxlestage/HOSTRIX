@@ -13,6 +13,7 @@ hostrix-contracts = { workspace = true }
 hostrix-alerts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-auth = { workspace = true }
+hostrix-backup = { workspace = true }
 hostrix-permissions = { workspace = true }
 hostrix-release = { workspace = true }
 hostrix-rollback = { workspace = true }
@@ -41,6 +42,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+hostrix-snapshot = { workspace = true }
 async-trait = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-runtime = { workspace = true }

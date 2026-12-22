@@ -18,7 +18,41 @@ struct Served {
     address: String,
     stores: Stores,
     logs: hostrix_logs::LogStore,
+    storage: hostrix_storage::Storage,
     _dir: tempfile::TempDir,
+}
+
+/// The backups of the applications, sent to the folder `near` of `dir`,
+/// and the volumes they are of.
+fn app_backups(
+    dir: &std::path::Path,
+    stores: &Stores,
+    clock: SharedClock,
+) -> (hostrix_backup::AppBackups, hostrix_storage::Storage) {
+    let storage = hostrix_storage::Storage::new(dir.join("volumes"), 1 << 30);
+    let near: Arc<dyn hostrix_backup::BackupTarget> =
+        Arc::new(hostrix_backup::DirectoryTarget::new(dir.join("near")));
+    let server = hostrix_backup::Backups::new(
+        hostrix_snapshot::Snapshots::new(
+            dir.join("snapshots"),
+            storage.clone(),
+            Arc::new(hostrix_snapshot::NoFreezer),
+        ),
+        vec![near.clone()],
+        hostrix_backup::BackupKey::from_bytes([9; 32]),
+        dir.join("work"),
+        1,
+        hostrix_events::EventBus::new(16, 16),
+        clock,
+    );
+    let near = hostrix_backup::Destination {
+        name: "near".into(),
+        target: near,
+    };
+    (
+        hostrix_backup::AppBackups::new(&server, vec![near], stores.clone()),
+        storage,
+    )
 }
 
 async fn served() -> Served {
@@ -60,6 +94,8 @@ async fn served() -> Served {
         )
         .unwrap(),
     );
+    let (own, storage) = app_backups(dir.path(), &stores, clock.clone());
+    state.backups = Some(own);
     let bus = hostrix_events::EventBus::new(16, 16);
     let instances = hostrix_runtime::Instances::new(
         hostrix_runtime::MemoryRuntime::new(),
@@ -81,6 +117,7 @@ async fn served() -> Served {
         address,
         stores,
         logs,
+        storage,
         _dir: dir,
     }
 }
@@ -310,6 +347,36 @@ async fn applications_are_made_deployed_read_and_deleted() {
     let no_source = refused(hostrix.deploy("shop", "production", None).await);
     assert!(matches!(no_source.status, 400 | 409 | 503), "{no_source:?}");
     assert!(hostrix.deployments("shop", None).await.is_ok());
+
+    // Backed up as it says, once it has a volume.
+    let own = hostrix.app_backups("shop").await.unwrap();
+    assert_eq!(
+        (own.health.as_str(), own.destinations.as_slice()),
+        ("off", ["near".to_owned()].as_slice())
+    );
+    assert_eq!(refused(hostrix.back_up_app("shop").await).status, 409);
+    let volume = served.storage.ensure(app_id, "data").unwrap();
+    std::fs::write(volume.join("orders"), "order 1").unwrap();
+    let policy = BackupPolicy {
+        enabled: true,
+        every_hours: 6,
+        destinations: vec!["near".into()],
+        ..own.policy
+    };
+    let set = hostrix.set_backup_policy("shop", &policy).await.unwrap();
+    assert_eq!((set.health.as_str(), &set.policy), ("waiting", &policy));
+    assert!(set.next_at.is_some());
+    assert!(hostrix.back_up_app("shop").await.unwrap().running);
+    let made = loop {
+        let now = hostrix.app_backups("shop").await.unwrap();
+        if !now.running && !now.backups.is_empty() {
+            break now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!((made.health.as_str(), made.error), ("fine", None));
+    assert_eq!(made.backups[0].destinations, ["near"]);
+    assert!(made.backups[0].bytes > 0);
 
     // What it wrote.
     served

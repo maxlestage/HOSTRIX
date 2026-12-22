@@ -17,6 +17,7 @@ serde_json = { workspace = true }
 [dev-dependencies]
 hostrix-api = { workspace = true }
 hostrix-auth = { workspace = true }
+hostrix-backup = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
@@ -26,6 +27,8 @@ hostrix-logs = { workspace = true }
 hostrix-monitor = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-runtime = { workspace = true }
+hostrix-snapshot = { workspace = true }
+hostrix-storage = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 

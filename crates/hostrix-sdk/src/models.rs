@@ -370,6 +370,61 @@ pub struct Restarting {
     pub version: u32,
 }
 
+/// How an application is backed up by itself, besides the backups of the
+/// whole server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupPolicy {
+    /// Whether it is followed.
+    pub enabled: bool,
+    /// Hours between two backups.
+    pub every_hours: u32,
+    /// Short retention: the newest kept, whatever their age.
+    pub keep_last: u32,
+    /// Long retention: the last one of each of this many days.
+    pub keep_daily: u32,
+    /// The last one of each of this many weeks.
+    pub keep_weekly: u32,
+    /// The last one of each of this many months.
+    pub keep_monthly: u32,
+    /// The names of the destinations; none: every one.
+    #[serde(default)]
+    pub destinations: Vec<String>,
+}
+
+/// A backup of the volumes of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppBackup {
+    /// Its name.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: DateTime<Utc>,
+    /// How long it took, in seconds.
+    pub took_secs: u64,
+    /// Its bytes, encrypted.
+    pub bytes: u64,
+    /// The destinations that hold it.
+    pub destinations: Vec<String>,
+}
+
+/// `GET /v1/apps/:id/backups`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppBackups {
+    /// `off`, `empty`, `waiting`, `fine`, `partial`, `late` or `failed`.
+    pub health: String,
+    /// Its policy.
+    pub policy: BackupPolicy,
+    /// The destinations of the server, which a policy may name.
+    pub destinations: Vec<String>,
+    /// When the next one is due.
+    pub next_at: Option<DateTime<Utc>>,
+    /// Whether one is being made.
+    pub running: bool,
+    /// Why the last attempt failed, or what it did not reach.
+    pub error: Option<String>,
+    /// Its backups, the newest first.
+    pub backups: Vec<AppBackup>,
+}
+
 /// How much an environment is given: what is `None` is left as it is when
 /// asked, and as `hostrix.toml` says when answered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,7 +8,8 @@ Une sauvegarde contient la base et tous les volumes, chiffrés avec la clé de
 `data_dir/secrets/backup.key` (**gardez-en une copie ailleurs** : sans elle, une
 sauvegarde est illisible). Elle est envoyée à chaque destination de
 `[backups]` (un dossier, un bucket compatible S3), toutes les `every_hours` ;
-les `keep` plus récentes sont gardées. Chaque sauvegarde programmée est
+les `keep` plus récentes sont gardées, ainsi que la dernière de chacun des
+`keep_daily` jours, `keep_weekly` semaines et `keep_monthly` mois. Chaque sauvegarde programmée est
 restaurée à part juste après sa création, pour prouver qu'elle peut l'être (un
 exercice).
 
@@ -50,6 +51,35 @@ depuis son commit (son dépôt doit être joignable), et les certificats sont
 Par ailleurs, la base garde ses propres instantanés (`[database] backup`) ; un
 dossier de base vide est restauré depuis eux au démarrage.
 `hostrixd --restore <dossier>` en restaure un à la main.
+
+### Les sauvegardes d'une application
+
+Les sauvegardes du serveur contiennent toutes les applications. Celle qui écrit
+beaucoup, ou dont les données comptent davantage, peut avoir sa propre
+politique : la fréquence, ce qui est gardé, et où.
+
+```sh
+hostrix backups shop                       # sa politique, comment ça va, ses sauvegardes
+hostrix backups shop policy --every 6 --last 8 --daily 7 --weekly 4 --monthly 12
+hostrix backups shop policy --to offsite   # ces destinations seulement ; `all` pour toutes
+hostrix backups shop now                   # une maintenant
+hostrix backups shop off                   # de nouveau les seules sauvegardes du serveur
+```
+
+- La rétention **courte** garde les plus récentes (`--last`), quel que soit leur
+  âge ; la **longue** garde la dernière de chaque jour, semaine (dès le lundi)
+  et mois, en UTC. Elles s'additionnent ; seules comptent les périodes qui ont
+  une sauvegarde : un serveur arrêté un mois ne perd aucune des anciennes.
+- Une telle sauvegarde ne contient que les **volumes** de l'application, figés
+  pendant leur archivage, chiffrés avec la même clé. Ce que la base de HOSTRIX
+  dit d'elle (ses secrets, ses réglages) est dans les sauvegardes du serveur.
+- Les destinations sont celles de `[backups]`, par leur nom (`folder`, `bucket`
+  et `[[backups.destinations]]`). Les deux sortes de sauvegardes ne se
+  suppriment jamais l'une l'autre.
+- Celle qui échoue est retentée dans l'heure. L'état du serveur dit quand elle
+  est en retard, échouée, ou absente d'une destination.
+- Les sauvegardes d'une application supprimée restent sur les destinations,
+  jusqu'à ce que quelqu'un les y supprime.
 
 ## Données endommagées
 
@@ -132,7 +162,7 @@ reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
   | `disk` | Le disque des données | 90 % | 95 % |
   | `proxy` | Ses ports répondent ; chaque domaine mène à une instance vivante | | Sinon |
   | `certificate` | Sa fin ; ses fichiers sont sur le serveur | 21 jours, échec, absent | 7 jours |
-  | `backup` | Son âge, son dernier essai de restauration | Aucune configurée | En retard, échouée, ne se restaure pas |
+  | `backup` | Son âge, son dernier essai de restauration ; pour chaque application qui a sa politique, sa dernière sauvegarde | Aucune configurée | En retard, échouée, ne se restaure pas |
   | `corruption` | La base, le journal d'audit, les artefacts en service, relus chaque jour | | Abîmé |
   | `node` | Chaque nœud du cluster | De retour après un incident | Perdu |
 - `GET /v1/metrics` : le serveur, processeur, mémoire, disque, réseau.

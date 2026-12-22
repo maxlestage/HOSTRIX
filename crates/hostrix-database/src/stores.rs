@@ -121,6 +121,11 @@ impl Stores {
         InstancePeakStore(self)
     }
 
+    /// How the applications are backed up by themselves, and their backups.
+    pub fn backups(&self) -> AppBackupStore<'_> {
+        AppBackupStore(self)
+    }
+
     /// The devices people sign in from.
     pub fn devices(&self) -> DeviceStore<'_> {
         DeviceStore(self)
@@ -603,6 +608,14 @@ impl AppStore<'_> {
                         .await?;
                     InstancePeak::delete_many()
                         .filter(InstancePeak::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    BackupPolicy::delete_many()
+                        .filter(BackupPolicy::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AppBackup::delete_many()
+                        .filter(AppBackup::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -2970,9 +2983,11 @@ impl SecretRecordStore<'_> {
     }
 }
 
+mod backups;
 mod links;
 mod organizations;
 mod usage;
+pub use backups::{AppBackupStore, Held};
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
 pub use usage::{AppUsageStore, InstancePeakStore};

@@ -24,8 +24,10 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-hostrix-proxy = { workspace = true }
 hostrix-events = { workspace = true }
+hostrix-proxy = { workspace = true }
+hostrix-snapshot = { workspace = true }
+hostrix-storage = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 

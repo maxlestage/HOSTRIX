@@ -128,6 +128,7 @@ async fn journey(ports: u16, healing: &str) -> Journey {
             deployer: deployer.clone(),
             certifier: None,
             repositories,
+            app_backups: None,
             restore: repair::RestoreRequest {
                 marker: restore_marker(&config),
                 snapshots: None,

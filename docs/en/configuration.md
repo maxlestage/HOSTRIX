@@ -154,9 +154,11 @@ See [Operations](operations.md#backups).
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `every_hours` | `24` | How often |
-| `keep` | `7` | Backups kept on each destination |
+| `keep` | `7` | Backups kept on each destination: the newest |
+| `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | Besides them, the last one of each of this many days, weeks and months |
 | `dir` | none | A directory destination (another disk) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | none | An S3-compatible destination (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
+| `[[backups.destinations]]` | none | More destinations: a `name`, and either `dir` or `s3.…` as above. `dir` and `s3` of `[backups]` are named `folder` and `bucket` |
 | `passphrase` | none | Seals the keys of the server beside each backup: the backups and it bring a new server back (better `HOSTRIX_BACKUPS__PASSPHRASE`; 12 characters or more) |
 
 ## `[alerts]`

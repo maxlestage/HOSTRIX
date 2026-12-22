@@ -8,7 +8,8 @@ A backup holds the database and every volume, encrypted with the key in
 `data_dir/secrets/backup.key` (**keep a copy of it elsewhere**: without it, a
 backup cannot be read). It is sent to every destination of `[backups]` (a
 directory, an S3-compatible bucket), every `every_hours`; the newest `keep` are
-kept. Each scheduled backup is restored on the side right after it is made, to
+kept, and the last one of each of the `keep_daily` days, `keep_weekly` weeks and
+`keep_monthly` months. Each scheduled backup is restored on the side right after it is made, to
 prove it can be (a drill).
 
 ```sh
@@ -46,6 +47,34 @@ repository must be reachable), and the certificates are issued again.
 Besides, the database keeps its own snapshots (`[database] backup`); an empty
 database directory is restored from them at startup. `hostrixd --restore <dir>`
 restores one by hand.
+
+### The backups of one application
+
+The backups of the server hold every application. One that writes much, or
+whose data matters more, may have a policy of its own: how often, what is kept,
+and where.
+
+```sh
+hostrix backups shop                       # its policy, how it goes, its backups
+hostrix backups shop policy --every 6 --last 8 --daily 7 --weekly 4 --monthly 12
+hostrix backups shop policy --to offsite   # these destinations only; `all` for every one
+hostrix backups shop now                   # one now
+hostrix backups shop off                   # only the backups of the server again
+```
+
+- The **short** retention keeps the newest (`--last`), whatever their age; the
+  **long** one keeps the last of each day, week (from Monday) and month, in UTC.
+  They add up; only the periods that have a backup count, so a server stopped
+  for a month loses none of the older ones.
+- Such a backup holds the **volumes** of the application alone, frozen while
+  they are archived, encrypted with the same key. What the database of HOSTRIX
+  says of it (its secrets, its settings) is in the backups of the server.
+- The destinations are those of `[backups]`, by name (`folder`, `bucket`, and
+  `[[backups.destinations]]`). The two kinds of backups never delete each other.
+- One that fails is tried again within the hour. The state of the server says
+  when it is late, failed, or missing from a destination.
+- The backups of a deleted application stay on the destinations, until someone
+  deletes them there.
 
 ## Damaged data
 
@@ -125,7 +154,7 @@ receives (the file being filled is sent again as it grows).
   | `disk` | The disk of the data | 90 % | 95 % |
   | `proxy` | Its ports answer; each domain leads to a live instance | | Otherwise |
   | `certificate` | Its end; its files are on the server | 21 days, failed, missing | 7 days |
-  | `backup` | Its age, its last restore drill | None configured | Late, failed, does not restore |
+  | `backup` | Its age, its last restore drill; for each application with its own policy, its last backup | None configured | Late, failed, does not restore |
   | `corruption` | The database, the audit log, the artifacts running, read again every day | | Damaged |
   | `node` | Each node of the cluster | Back after an incident | Lost |
 - `GET /v1/metrics`: the server, processor, memory, disk, network.

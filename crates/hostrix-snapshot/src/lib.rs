@@ -13,6 +13,9 @@
 //!   SHA-256 of each archive. A folder without it is an unfinished
 //!   snapshot, never listed, removed at the next one.
 //!
+//! The snapshot of one application ([`Snapshots::take_app`]) holds its
+//! volumes alone.
+//!
 //! [`Snapshots`] takes, lists, prunes (keeping the newest) and restores
 //! the volumes of a snapshot, its archives checked first.
 
@@ -136,7 +139,8 @@ pub struct Manifest {
     pub id: SnapshotId,
     /// When it was taken.
     pub taken_at: DateTime<Utc>,
-    /// The position of the database copy in its log.
+    /// The position of the database copy in its log; 0 in the snapshot of
+    /// one application, which holds none.
     pub database_lsn: u64,
     /// The volumes.
     pub volumes: Vec<VolumeEntry>,
@@ -203,6 +207,8 @@ pub struct Snapshots {
     dir: PathBuf,
     storage: Storage,
     freezer: Arc<dyn Freezer>,
+    /// One at a time: an application is not frozen twice at once.
+    busy: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for Snapshots {
@@ -221,7 +227,22 @@ impl Snapshots {
             dir: dir.into(),
             storage,
             freezer,
+            busy: Arc::default(),
         }
+    }
+
+    /// Snapshots of the same volumes, kept in `dir`; never at work at the
+    /// same time as these.
+    pub fn kept_in(&self, dir: impl Into<PathBuf>) -> Self {
+        Snapshots {
+            dir: dir.into(),
+            ..self.clone()
+        }
+    }
+
+    /// The volumes they are of.
+    pub fn storage(&self) -> &Storage {
+        &self.storage
     }
 
     /// The folder of `id`.
@@ -231,11 +252,26 @@ impl Snapshots {
 
     /// Takes a snapshot of `database` and of every volume.
     pub async fn take(&self, database: &Database) -> HostrixResult<Manifest> {
+        self.take_of(None, Some(database)).await
+    }
+
+    /// Takes a snapshot of the volumes of `app` alone, without the
+    /// database.
+    pub async fn take_app(&self, app: AppId) -> HostrixResult<Manifest> {
+        self.take_of(Some(app), None).await
+    }
+
+    async fn take_of(
+        &self,
+        app: Option<AppId>,
+        database: Option<&Database>,
+    ) -> HostrixResult<Manifest> {
+        let _alone = self.busy.lock().await;
         self.clean_unfinished();
         let id = SnapshotId::new();
         let folder = self.path(id);
         std::fs::create_dir_all(folder.join("volumes"))?;
-        let outcome = self.fill(id, &folder, database).await;
+        let outcome = self.fill(id, &folder, app, database).await;
         if outcome.is_err() {
             let _ = std::fs::remove_dir_all(&folder);
         }
@@ -246,17 +282,17 @@ impl Snapshots {
         &self,
         id: SnapshotId,
         folder: &Path,
-        database: &Database,
+        only: Option<AppId>,
+        database: Option<&Database>,
     ) -> HostrixResult<Manifest> {
         let taken_at = Utc::now();
         let mut volumes = Vec::new();
-        for app in self.apps_with_volumes()? {
-            let names: Vec<String> = self
-                .storage
-                .usage(app)?
-                .into_iter()
-                .map(|v| v.name)
-                .collect();
+        let apps = match only {
+            Some(app) => vec![app],
+            None => self.apps_with_volumes()?,
+        };
+        for app in apps {
+            let names = self.storage.names(app);
             let into = folder.join("volumes").join(app.to_string());
             std::fs::create_dir_all(&into)?;
             self.freezer.freeze(app).await?;
@@ -290,7 +326,10 @@ impl Snapshots {
                 });
             }
         }
-        let database_lsn = database.copy_to_dir(&folder.join("database")).await?;
+        let database_lsn = match database {
+            Some(database) => database.copy_to_dir(&folder.join("database")).await?,
+            None => 0,
+        };
         let mut manifest = Manifest {
             id,
             taken_at,
@@ -405,6 +444,7 @@ impl Snapshots {
         id: SnapshotId,
         app: Option<AppId>,
     ) -> HostrixResult<usize> {
+        let _alone = self.busy.lock().await;
         let manifest = self.verify(id)?;
         let chosen: Vec<&VolumeEntry> = manifest
             .volumes
