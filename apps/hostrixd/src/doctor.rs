@@ -2,8 +2,8 @@
 //!
 //! It answers "why does it not work?" before anyone reads a journal: the
 //! configuration, who may read what, the ports, systemd, Docker, the disk,
-//! the database, the certificates, the backups, the agent and the nodes,
-//! and the versions. It works with hostrixd stopped as well as running, and
+//! the database, the certificates, the backups, the plugins, the agent and
+//! the nodes, and the versions. It works with hostrixd stopped as well as running, and
 //! changes nothing.
 //!
 //! - [`examine`] makes the [`Report`] from the configuration, what the
@@ -13,6 +13,7 @@
 //!   are, never what they contain, and every value of the configuration
 //!   that is a secret is struck out of it before it leaves ([`secrets_of`]).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -49,7 +50,7 @@ impl Verdict {
 pub struct Finding {
     /// What part of the server: `configuration`, `permissions`, `ports`,
     /// `systemd`, `docker`, `storage`, `database`, `certificates`,
-    /// `backups`, `agents`, `versions`.
+    /// `backups`, `plugins`, `agents`, `versions`.
     pub area: &'static str,
     /// What exactly.
     pub what: String,
@@ -245,6 +246,11 @@ pub fn secrets_of(config: &HostrixConfig) -> Vec<String> {
             keep(secret.expose());
         }
     }
+    for given in config.plugins.given.values() {
+        for secret in given.secrets.values() {
+            keep(secret.expose());
+        }
+    }
     secrets
 }
 
@@ -312,6 +318,8 @@ pub struct Subject<'a> {
     pub github_key: Result<(), String>,
     /// The database.
     pub base: &'a Base,
+    /// The plugins installed ([`installed_plugins`]); why they do not read.
+    pub plugins: Result<BTreeSet<String>, String>,
     /// Now.
     pub now: DateTime<Utc>,
 }
@@ -332,6 +340,7 @@ pub fn examine(subject: &Subject<'_>, host: &dyn Host) -> Report {
     database(&mut notes, subject.base);
     certificates(&mut notes, subject.base, subject.now);
     backups(&mut notes, config, host, subject.now);
+    plugins(&mut notes, subject, host);
     agents(&mut notes, config, subject.base, host, subject.now);
     versions(&mut notes, host);
 
@@ -966,6 +975,125 @@ fn backup_folder(
     }
 }
 
+/// Whether the kernel refuses the namespaces of a sandbox to who has no
+/// profile, as Ubuntu does.
+const RESTRICTED: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+fn plugins(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
+    const AREA: &str = "plugins";
+    let config = subject.config;
+    let on = config.plugins.enabled;
+    let how_many = subject.plugins.as_ref().map_or(0, BTreeSet::len);
+    notes.say(
+        AREA,
+        "external plugins",
+        Verdict::Ok,
+        if on {
+            format!("on ([plugins] enabled), {how_many} installed")
+        } else {
+            "off ([plugins] enabled = false): none runs".to_owned()
+        },
+    );
+    if on {
+        // Never without their sandbox: no setting goes around it.
+        match host.run("bwrap", &["--version"]) {
+            Some((true, version)) => notes.say(AREA, "sandbox", Verdict::Ok, version),
+            Some((false, _)) => notes.advise(
+                AREA,
+                "sandbox",
+                Verdict::Problem,
+                "bwrap does not answer: no plugin runs".into(),
+                "bwrap --version says why; apt install --reinstall bubblewrap",
+            ),
+            None => notes.advise(
+                AREA,
+                "sandbox",
+                Verdict::Problem,
+                "bubblewrap is not installed: no plugin runs".into(),
+                "apt install bubblewrap, then restart hostrixd",
+            ),
+        }
+    }
+    // The sandbox of the builds is made of the same namespaces.
+    if (on || config.builds.sandbox)
+        && host
+            .run("cat", &[RESTRICTED])
+            .is_some_and(|(read, said)| read && said == "1")
+    {
+        notes.advise(
+            AREA,
+            "namespaces",
+            Verdict::Warning,
+            "AppArmor may refuse bubblewrap the namespaces it needs, for the plugins and for \
+             the builds (kernel.apparmor_restrict_unprivileged_userns is 1)"
+                .into(),
+            "give /usr/bin/bwrap a profile that allows `userns` in /etc/apparmor.d, or set \
+             kernel.apparmor_restrict_unprivileged_userns = 0 in /etc/sysctl.d; GET /v1/plugins \
+             says whether the sandbox works",
+        );
+    }
+    if let Err(why) = &subject.plugins {
+        notes.advise(
+            AREA,
+            "installed",
+            Verdict::Problem,
+            format!("what was approved and revoked does not read: {why}"),
+            "no plugin runs until it does: run the doctor as root or as the user of hostrixd; \
+             damaged, move the file aside, restart hostrixd, then install and revoke again",
+        );
+    }
+    for (plugin, channel) in crate::plugins::used(config) {
+        let what = format!("channel {channel}");
+        if !on {
+            notes.advise(
+                AREA,
+                &what,
+                Verdict::Warning,
+                format!(
+                    "goes through the plugin {plugin}, and the plugins are off: it sends nothing"
+                ),
+                "set [plugins] enabled = true and restart hostrixd, or remove the channel",
+            );
+        } else if subject.plugins.as_ref().is_ok_and(|p| !p.contains(&plugin)) {
+            notes.advise(
+                AREA,
+                &what,
+                Verdict::Problem,
+                format!(
+                    "goes through the plugin {plugin}, which is not installed: it sends nothing"
+                ),
+                "put its package in the folder plugins/incoming of the data, then approve it: \
+                 hostrix plugins install",
+            );
+        } else if subject.plugins.is_ok() {
+            notes.say(
+                AREA,
+                &what,
+                Verdict::Ok,
+                format!("goes through the plugin {plugin}, installed"),
+            );
+        }
+    }
+}
+
+/// The plugins installed, read where hostrixd keeps them and as it left
+/// them: opening them would make their folders.
+pub fn installed_plugins(config: &HostrixConfig) -> Result<BTreeSet<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Kept {
+        installed: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let file = config.paths.plugins().join("state.json");
+    let said = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+    match std::fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(|kept: Kept| kept.installed.into_keys().collect())
+            .map_err(|error| said(&error)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(error) => Err(said(&error)),
+    }
+}
+
 fn agents(
     notes: &mut Notes,
     config: &HostrixConfig,
@@ -1420,6 +1548,7 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
                 file: Some(Path::new("/etc/hostrix/hostrix.toml")),
                 github_key: Ok(()),
                 base,
+                plugins: Ok(BTreeSet::new()),
                 now: now(),
             },
             host,
@@ -1473,6 +1602,7 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
                 "database",
                 "certificates",
                 "backups",
+                "plugins",
                 "agents",
                 "versions"
             ]
@@ -1591,6 +1721,7 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
                 file: Some(Path::new("/etc/hostrix/hostrix.toml")),
                 github_key: Err("the key /etc/hostrix/github.pem cannot be read".into()),
                 base: &base,
+                plugins: Ok(BTreeSet::new()),
                 now: now(),
             },
             &host,
@@ -1774,6 +1905,7 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
                 file: None,
                 github_key: Ok(()),
                 base: &Base::Missing,
+                plugins: Ok(BTreeSet::new()),
                 now: now(),
             },
             &host,
@@ -1864,6 +1996,108 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
     }
 
     #[test]
+    fn the_plugins_are_said_with_what_keeps_them_from_running() {
+        let with = |enabled: bool, installed: Result<&[&str], &str>, host: &Simulated| {
+            let config = config(&format!(
+                r#"
+[paths]
+data_dir = "/var/lib/hostrix"
+[plugins]
+enabled = {enabled}
+[[plugins.publishers]]
+name = "acme"
+keys = ["{}"]
+plugins = ["pager"]
+[[alerts.channels]]
+name = "phone"
+kind = "plugin"
+plugin = "pager"
+"#,
+                "0123".repeat(16)
+            ));
+            examine(
+                &Subject {
+                    config: &config,
+                    file: None,
+                    github_key: Ok(()),
+                    base: &Base::Missing,
+                    plugins: installed
+                        .map(|names| names.iter().map(|n| (*n).to_owned()).collect())
+                        .map_err(str::to_owned),
+                    now: now(),
+                },
+                host,
+            )
+        };
+        let mut host = in_order();
+        let off = with(false, Ok(&["pager"]), &host);
+        assert_eq!(
+            found(&off, "plugins", "external plugins").verdict,
+            Verdict::Ok
+        );
+        let channel = found(&off, "plugins", "channel phone");
+        assert_eq!(channel.verdict, Verdict::Warning);
+        assert!(channel.message.contains("the plugins are off"));
+        assert!(!off.findings.iter().any(|f| f.what == "sandbox"));
+
+        // On, and nothing to isolate them with.
+        let bare = with(true, Ok(&[]), &host);
+        for what in ["sandbox", "channel phone"] {
+            let finding = found(&bare, "plugins", what);
+            assert_eq!(finding.verdict, Verdict::Problem, "{}", finding.message);
+            assert!(finding.advice.is_some());
+        }
+        host.says("bwrap --version", true, "bubblewrap 0.9.0");
+        host.says(&format!("cat {RESTRICTED}"), true, "1");
+        let restricted = with(true, Ok(&["pager"]), &host);
+        assert_eq!(
+            found(&restricted, "plugins", "sandbox").message,
+            "bubblewrap 0.9.0"
+        );
+        assert_eq!(
+            found(&restricted, "plugins", "channel phone").verdict,
+            Verdict::Ok
+        );
+        let namespaces = found(&restricted, "plugins", "namespaces");
+        assert_eq!(namespaces.verdict, Verdict::Warning);
+        assert!(namespaces.advice.as_ref().unwrap().contains("userns"));
+        host.says(&format!("cat {RESTRICTED}"), true, "0");
+        let allowed = with(true, Ok(&["pager"]), &host);
+        assert!(!allowed.findings.iter().any(|f| f.what == "namespaces"));
+
+        // What was decided does not read: it is not taken for nothing.
+        let damaged = with(true, Err("state.json: expected value"), &host);
+        assert_eq!(
+            found(&damaged, "plugins", "installed").verdict,
+            Verdict::Problem
+        );
+        assert!(!damaged.findings.iter().any(|f| f.what == "channel phone"));
+    }
+
+    #[test]
+    fn the_plugins_installed_are_read_as_hostrixd_left_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = HostrixConfig::from_toml_str(&format!(
+            "[paths]\ndata_dir = {:?}\n",
+            dir.path().display().to_string()
+        ))
+        .unwrap();
+        assert_eq!(installed_plugins(&config), Ok(BTreeSet::new()));
+        assert!(!config.paths.plugins().exists(), "nothing is made");
+        std::fs::create_dir_all(config.paths.plugins()).unwrap();
+        let file = config.paths.plugins().join("state.json");
+        std::fs::write(
+            &file,
+            r#"{"format":1,"installed":{"pager":{"version":"1.0.0"}},"highest":{},"revoked":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(installed_plugins(&config), Ok(["pager".to_owned()].into()));
+        std::fs::write(&file, "{").unwrap();
+        let why = installed_plugins(&config).unwrap_err();
+        assert!(why.contains("state.json"), "{why}");
+    }
+
+    #[test]
     fn the_report_holds_no_secret() {
         // Made here, so that nothing that looks like a key is in a file.
         let key = "0123".repeat(16);
@@ -1899,18 +2133,25 @@ name = "hook"
 kind = "webhook"
 url = "https://example.com/in"
 secret = "signing-secret-1"
+[plugins.given.pushover]
+settings = {{ priority = "1" }}
+secrets = {{ token = "plugin-token-1" }}
 "#
         ));
         let secrets = secrets_of(&config);
-        assert_eq!(secrets.len(), 9, "{secrets:?}");
+        assert_eq!(secrets.len(), 10, "{secrets:?}");
+        assert!(secrets.iter().any(|s| s == "plugin-token-1"));
         // Even when an error of the server repeats one.
         let base = Base::Unreadable(format!("the key {key} is refused"));
         let report = examine(
             &Subject {
                 config: &config,
                 file: Some(Path::new("/etc/hostrix/hostrix.toml")),
-                github_key: Err("whsec-of-github and smtp-pass-word were in an error".into()),
+                github_key: Err(
+                    "whsec-of-github, smtp-pass-word and plugin-token-1 were in an error".into(),
+                ),
                 base: &base,
+                plugins: Ok(BTreeSet::new()),
                 now: now(),
             },
             &in_order(),
@@ -1930,7 +2171,7 @@ secret = "signing-secret-1"
             said.contains("cannot be opened: the key *** is refused"),
             "{said}"
         );
-        assert!(said.contains("*** and *** were in an error"), "{said}");
+        assert!(said.contains("***, *** and *** were in an error"), "{said}");
         // What is not a secret is said: where, not what.
         assert!(
             said.contains("sent to the bucket hostrix-backups"),

@@ -19,7 +19,7 @@ hostrix doctor
 
 ## L'obtenir
 
-L'archive de release contient `hostrix` pour Linux x86_64, à côté de
+L'archive de release contient `hostrix` pour Linux (x86_64 ou ARM64), à côté de
 `hostrixd` : copiez-le là où votre shell le trouve (`/usr/local/bin`). Sur un
 autre système, construisez-le depuis le dépôt :
 `cargo install --path apps/hostrix-cli`.
@@ -74,6 +74,11 @@ le serveur ; `--server` l'emporte sur eux.
 | `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
 | `status`, `incidents [--app] [--open]`, `nodes` | L'état du serveur, ce qui s'est mal passé, le cluster |
 | `updates` | La version de HOSTRIX qui tourne, et comment s'est passée sa dernière mise à jour : la sauvegarde, chaque nœud |
+| `plugins` | Les plugins externes : ceux installés, ceux qui attendent sur le serveur, ce qui est intégré |
+| `plugins install <nom> [--accept <empreinte>]` | Dit qui a signé un paquet et ce qu'il pourra faire ; avec son empreinte, l'approuve et l'installe |
+| `plugins enable\|disable <nom>`, `plugins remove <nom> --confirm <nom>` | En laisse tourner un, l'arrête, le supprime |
+| `plugins revoke <quoi> --reason <pourquoi> --confirm <quoi>` | Une clé, un plugin ou une version qui n'y tournera plus jamais |
+| `plugin key\|pack\|read\|try` | Pour écrire un plugin, sur votre ordinateur : voir [Plugins](operations.md#en-écrire-un) |
 | `report [--days] [--format markdown\|csv]` | Le rapport de la période |
 | `doctor` | Si cet ordinateur peut parler au serveur : le fichier des jetons, TLS, les versions des deux, le compte, la durée qui reste au jeton, l'état |
 | `api <MÉTHODE> <chemin> [--data JSON] [-q nom=valeur]` | N'importe quelle route de l'[API](api.md) |

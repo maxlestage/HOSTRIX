@@ -33,8 +33,12 @@ use tokio::sync::Semaphore;
 /// Why what was cut short failed.
 pub const INTERRUPTED: &str = "interrupted by a restart of the server";
 
-/// How many applications start again at once.
-pub const PARALLEL: usize = 4;
+/// How many applications start again at once: two for each processor, since
+/// one that starts mostly waits (4 to 32).
+fn at_once() -> usize {
+    let processors = std::thread::available_parallelism().map_or(2, usize::from);
+    (processors * 2).clamp(4, 32)
+}
 
 /// An application started again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +137,7 @@ pub async fn recover(deployer: &Deployer) -> HostrixResult<Report> {
     }
 
     // 3. Every application, several at once.
-    let permits = Arc::new(Semaphore::new(PARALLEL));
+    let permits = Arc::new(Semaphore::new(at_once()));
     let mut running = tokio::task::JoinSet::new();
     for app in apps {
         let deployer = deployer.clone();

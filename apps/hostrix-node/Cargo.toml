@@ -15,8 +15,10 @@ path = "src/main.rs"
 [dependencies]
 clap = { workspace = true }
 hostrix-agent-protocol = { workspace = true }
+hostrix-artifacts = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
+hostrix-dependency = { workspace = true }
 hostrix-deploy = { workspace = true }
 hostrix-metrics = { workspace = true }
 hostrix-nodes = { workspace = true }
@@ -33,6 +35,10 @@ async-trait = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 hostrix-database = { workspace = true }
+hostrix-native = { workspace = true }
+hostrix-process = { workspace = true }
+hostrix-runtime = { workspace = true }
+hostrix-supervisor = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

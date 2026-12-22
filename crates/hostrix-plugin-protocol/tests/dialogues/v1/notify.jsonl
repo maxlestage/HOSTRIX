@@ -1,0 +1,5 @@
+{"hostrixd":{"hostrix":1,"op":"notify","settings":{"priority":"1"},"notification":{"at":"2026-12-22T08:30:00Z","severity":"critical","title":"Alert","message":"the disk is 95% full","app":"shop","server":"paris"}}}
+{"plugin":{"op":"https","method":"POST","host":"api.pushover.net","path":"/1/messages.json","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"priority=1&message=the+disk+is+95%25+full"}}
+{"hostrixd":{"op":"answer","status":200,"headers":{"content-type":"application/json"},"body":"{\"status\":1}","cut":false}}
+{"plugin":{"op":"done"}}
+{"ended":null}

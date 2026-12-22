@@ -4,7 +4,7 @@
 
 ## El servidor
 
-- Debian 13 o Ubuntu 26.04 LTS, x86_64, recién instalado.
+- Debian 13 o Ubuntu 26.04 LTS, x86_64 o ARM64, recién instalado.
 - 2 GB de memoria como mínimo (4 GB para construir en contenedores), 20 GB de disco.
 - Puertos 22, 80 y 443 accesibles; un dominio cuyos registros apunten al
   servidor si las aplicaciones han de tener certificados.
@@ -43,6 +43,7 @@ Ajustes, dados como variables antes de `bash`:
 | `/usr/local/bin/hostrixd`, `/usr/local/bin/hostrix-agent` | Los programas |
 | `/usr/share/hostrix/dashboard/` | El panel |
 | `/etc/hostrix/hostrix.toml` | La configuración (`root:hostrix`, `0640`), nunca sobrescrita |
+| `/etc/hostrix/hostrix.env` | Opcional, creado por usted: los secretos de la configuración ([cómo](configuration.md)) |
 | `/var/lib/hostrix/` | Los datos de hostrixd (`hostrix`, `0750`) |
 | `/var/lib/hostrix-agent/` | El estado del agente: bloqueos, versión anterior (`root`, `0700`) |
 | `/etc/systemd/system/hostrixd.service` | hostrixd, como `hostrix`, sin ningún privilegio |
@@ -109,6 +110,24 @@ Lo que muestra y lo que hace:
 - Volver a ejecutar el instalador actualiza los programas, el panel y las
   unidades; la configuración y los datos se conservan.
 - O `hostrix-agent --update`: vea [Operaciones](operations.md#actualizaciones).
+
+### Desde la 0.1.0
+
+Las aplicaciones, los usuarios, los secretos y `hostrix.toml` quedan como están:
+no se ha quitado ningún ajuste. Una sola vez, a mano:
+
+1. **Haga una copia, y consérvela**: `hostrixd --backup-now`, con hostrixd
+   parado. La base de datos gana
+   tablas que la 0.1.0 no conoce, y la 0.1.0 se niega entonces a arrancar con
+   ella: volver atrás exige restaurar esta copia.
+2. Ejecute el instalador de la versión nueva. También reemplaza los servicios,
+   que el entorno aislado de los builds necesita.
+3. Con `[updates] auto = true`, ponga antes `[updates] public_keys`: sin ello la
+   configuración se rechaza. Las actualizaciones van ahora firmadas.
+4. `hostrixd --doctor` dice lo que queda por hacer.
+
+De una versión posterior a la siguiente, la anterior sigue arrancando con la
+base de datos: una actualización que falla vuelve atrás sola.
 
 ## Desinstalación
 

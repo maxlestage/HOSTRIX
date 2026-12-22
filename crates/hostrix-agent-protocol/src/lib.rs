@@ -35,8 +35,21 @@ pub mod tls;
 /// The versions of the protocol this build speaks, the newest last.
 ///
 /// - 1: the Data Plane;
-/// - 2: the updates of the program of a node ([`Command::UpdateOffer`]).
-pub const VERSIONS: &[u16] = &[1, 2];
+/// - 2: the updates of the program of a node ([`Command::UpdateOffer`]);
+/// - 3: the instances of the deployments: artifacts, tunnels and logs
+///   ([`Command::Fetch`], [`Command::Open`], [`Command::Logs`]), what runs
+///   said as it changes, and what it uses ([`Message::Usage`]).
+pub const VERSIONS: &[u16] = &[1, 2, 3];
+
+/// The first version whose nodes take the instances of the deployments.
+pub const TAKES_INSTANCES: u16 = 3;
+
+/// In the paths and the `PATH` of an instance sent to a node: the folder of
+/// the artifacts of that node (`{artifacts}/<app>/<build>`).
+pub const ARTIFACTS: &str = "{artifacts}";
+
+/// The same for the folder of its runtimes (`{runtimes}/node/22.1.0/bin`).
+pub const RUNTIMES: &str = "{runtimes}";
 
 /// The version the hello and its refusal are written in, whatever is spoken
 /// after: a node updated before its Control Plane, or after, is understood.
@@ -65,6 +78,10 @@ pub enum Message {
         versions: Vec<u16>,
         /// The version of its software.
         software: String,
+        /// Its architecture, as `uname -m` names it; the first versions do
+        /// not say it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arch: Option<String>,
     },
     /// The Control Plane takes it, in `version`.
     Welcome {
@@ -99,11 +116,16 @@ pub enum Message {
         /// What it gives back, or why it failed.
         outcome: Outcome,
     },
-    /// What a node runs now, sent at each connection: the Control Plane
-    /// resynchronizes from it.
+    /// What a node runs now, sent at each connection, and each time it
+    /// changes from version 3: the Control Plane resynchronizes from it.
     Inventory {
         /// Its instances.
         instances: Vec<NodeInstance>,
+    },
+    /// What the instances of a node use (version 3).
+    Usage {
+        /// Each instance measured.
+        instances: Vec<InstanceUsage>,
     },
     /// Events a node queued (while alone too), sent again until they are
     /// acknowledged.
@@ -133,6 +155,17 @@ pub struct QueuedEvent {
     pub seq: u64,
     /// What happened.
     pub event: hostrix_contracts::events::Event,
+}
+
+/// What an instance uses.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct InstanceUsage {
+    /// The instance.
+    pub instance: InstanceId,
+    /// CPU, in percent of one CPU.
+    pub cpu_percent: f64,
+    /// Memory, in bytes.
+    pub memory_bytes: u64,
 }
 
 /// What a node has free.
@@ -179,6 +212,10 @@ pub enum Command {
         spec: Box<InstanceSpec>,
         /// How its health is checked.
         watch: HealthWatch,
+        /// Whether the node restarts it by itself when it crashes; else the
+        /// Control Plane does, here or on another node (version 3).
+        #[serde(default = "by_itself")]
+        restart: bool,
     },
     /// Stops an instance on purpose.
     Retire {
@@ -214,6 +251,40 @@ pub enum Command {
     },
     /// All of it was sent: the node checks it, then restarts on it.
     UpdateSwitch,
+    /// Makes an artifact ready on the node (version 3): done at once when it
+    /// has it; else it opens a stream with `ticket`, reads the bundle there
+    /// and checks it. Without a ticket, it only says whether it has it.
+    Fetch {
+        /// The record of the artifact, as its store writes it.
+        record: serde_json::Value,
+        /// What the stream starts with.
+        ticket: Option<String>,
+    },
+    /// Opens a stream to an instance (version 3): the node connects to it,
+    /// then to the Control Plane with `ticket`, and joins the two.
+    Open {
+        /// The instance.
+        instance: InstanceId,
+        /// What the stream starts with.
+        ticket: String,
+    },
+    /// What an instance wrote (version 3), at most [`LOGS_PART`] bytes.
+    Logs {
+        /// The instance.
+        instance: InstanceId,
+        /// Where to read from.
+        offset: u64,
+        /// Whether it is over: the node removes the file once read to its
+        /// end.
+        last: bool,
+    },
+}
+
+/// The most bytes of logs in one answer.
+pub const LOGS_PART: u64 = 256 * 1024;
+
+const fn by_itself() -> bool {
+    true
 }
 
 /// How a command ended.
@@ -231,6 +302,13 @@ pub enum Outcome {
     Instances {
         /// What runs.
         instances: Vec<NodeInstance>,
+    },
+    /// A part of the logs of an instance.
+    Logs {
+        /// Its bytes, in base64.
+        data: String,
+        /// Where the next part starts.
+        next: u64,
     },
     /// Failed.
     Failed {

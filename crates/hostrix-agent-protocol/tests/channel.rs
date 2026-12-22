@@ -77,6 +77,7 @@ async fn node(ca_pem: &str, identity: &Identity, port: u16, says: &str) -> Resul
         },
         versions: vec![1],
         software: "test".into(),
+        arch: None,
     };
     frame::write(&mut stream, &sender.seal(&hello, now()).unwrap())
         .await

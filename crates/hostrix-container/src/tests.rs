@@ -13,6 +13,7 @@ use super::*;
 
 fn spec(image: &str, port: u16) -> InstanceSpec {
     InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),
         release: ReleaseId::new(),

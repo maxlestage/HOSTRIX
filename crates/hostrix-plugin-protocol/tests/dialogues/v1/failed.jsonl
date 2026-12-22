@@ -1,0 +1,5 @@
+{"hostrixd":{"hostrix":1,"op":"notify","settings":{},"notification":{"at":"2026-12-22T08:30:00Z","severity":"warning","title":"Deployment failed","message":"shop: the build failed","app":"shop","server":"paris"}}}
+{"plugin":{"op":"https","method":"POST","host":"api.pushover.net","path":"/1/messages.json","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"message=shop"}}
+{"hostrixd":{"op":"answer","status":400,"headers":{"content-type":"application/json"},"body":"{\"status\":0}","cut":false}}
+{"plugin":{"op":"failed","message":"the token was refused"}}
+{"ended":"failed: the token was refused"}

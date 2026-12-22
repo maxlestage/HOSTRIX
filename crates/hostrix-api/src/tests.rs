@@ -5302,8 +5302,14 @@ async fn an_update_is_prepared_for_the_agent_and_for_who_manages_the_server() {
     let (key, _) = ReleaseKey::generate().unwrap();
     let release = Release {
         version: "9.0.0".into(),
-        archive_sha256: hostrix_update::sha256(b"archive"),
-        node_sha256: hostrix_update::sha256(b"node"),
+        programs: [(
+            hostrix_update::ARCH.to_owned(),
+            hostrix_update::Programs {
+                archive_sha256: hostrix_update::sha256(b"archive"),
+                node_sha256: hostrix_update::sha256(b"node"),
+            },
+        )]
+        .into(),
         protocols: vec![1],
         updates_from: "0.1.0".into(),
     };
@@ -6027,7 +6033,7 @@ mod given_roles {
         assert_eq!(seen["user"]["email"], "ana@example.com");
         assert_eq!(w.get(&path, w.of(Role::Developer)).await.0, 403);
         let (_, owner) = w.get("/v1/me", w.of(Role::Owner)).await;
-        assert_eq!(owner["permissions"].as_array().unwrap().len(), 17);
+        assert_eq!(owner["permissions"].as_array().unwrap().len(), 18);
 
         // Taken back, by her id this time: nothing is hers any more.
         let by_id = format!("/v1/apps/shop/access/{}", w.ana.0);
@@ -6339,7 +6345,7 @@ mod given_roles {
             serde_json::json!(["view_apps", "view_metrics"])
         );
         let permissions = listed["permissions"].as_array().unwrap();
-        assert_eq!(permissions.len(), 17);
+        assert_eq!(permissions.len(), 18);
         let deploy = permissions
             .iter()
             .find(|p| p["permission"] == "deploy")
@@ -8132,5 +8138,357 @@ async fn the_runtimes_and_the_database_of_the_server() {
         let res = client.get(path).header("authorization", guest).await;
         assert_eq!(res.status(), 403, "{path}");
         assert_eq!(client.get(path).await.status(), 401, "{path}");
+    }
+}
+
+mod plugins {
+    use hostrix_config::{GivenSettings, PluginsSettings, PublisherSettings};
+    use hostrix_core::secret::Secret;
+    use hostrix_plugin_protocol::{Package, Severity, Told};
+    use hostrix_plugins::Plugins;
+    use hostrix_plugins::testing::{Act, RecordedWeb, Scripted};
+    use hostrix_update::ReleaseKey;
+    use serde_json::json;
+
+    use super::*;
+
+    const TOKEN: &str = "tok-0001";
+    const PERMISSIONS: [&str; 3] = [
+        "alerts:read",
+        "https:POST:api.pushover.net",
+        "secret:token:api.pushover.net:form:token",
+    ];
+
+    /// A server whose administrator trusts `acme` for `pushover`, its sandbox
+    /// and its web simulated, with someone of every role signed in.
+    struct World {
+        _dir: tempfile::TempDir,
+        client: TestClient,
+        doc: Value,
+        sessions: Vec<(Role, String)>,
+        plugins: Arc<Plugins>,
+        sandbox: Arc<Scripted>,
+        web: Arc<RecordedWeb>,
+        key: ReleaseKey,
+    }
+
+    impl World {
+        async fn new() -> Self {
+            let (dir, mut state, sessions) = state_with_every_role().await;
+            let (key, _) = ReleaseKey::generate().unwrap();
+            let settings = PluginsSettings {
+                enabled: true,
+                publishers: vec![PublisherSettings {
+                    name: "acme".into(),
+                    keys: vec![key.public()],
+                    plugins: vec!["pushover".into()],
+                }],
+                given: [(
+                    "pushover".to_owned(),
+                    GivenSettings {
+                        secrets: [("token".to_owned(), Secret::new(TOKEN.to_owned()))].into(),
+                        ..GivenSettings::default()
+                    },
+                )]
+                .into(),
+                ..PluginsSettings::default()
+            };
+            let (sandbox, web) = (Arc::<Scripted>::default(), Arc::<RecordedWeb>::default());
+            let plugins = Plugins::open(
+                dir.path().join("plugins"),
+                settings,
+                sandbox.clone(),
+                web.clone(),
+                state.stores.clone(),
+            )
+            .await
+            .unwrap();
+            let plugins = Arc::new(plugins);
+            state.plugins = Some(Arc::clone(&plugins));
+            let client = TestClient::new(app(state));
+            World {
+                doc: client.get(openapi::PATH).await.json(),
+                client,
+                _dir: dir,
+                sessions,
+                plugins,
+                sandbox,
+                web,
+                key,
+            }
+        }
+
+        /// Puts the package of a version, signed with `key`, on the server;
+        /// its digest.
+        fn put(&self, version: &str, key: &ReleaseKey) -> String {
+            let manifest = json!({
+                "format": 1, "protocol": 1, "name": "pushover", "version": version,
+                "kind": "channel", "summary": "Alerts on a phone", "run": "main.sh",
+                "permissions": {
+                    "alerts": true,
+                    "https": [{"host": "api.pushover.net", "methods": ["POST"]}],
+                    "secrets": [{"name": "token", "host": "api.pushover.net",
+                                 "in": "form", "at": "token"}]
+                }
+            });
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+            std::fs::write(dir.path().join("main.sh"), "#!/bin/sh\n").unwrap();
+            let (bytes, digest) = Package::pack(dir.path(), key).unwrap();
+            let file = format!("{digest}.hostrix-plugin");
+            std::fs::write(self.plugins.incoming().join(file), bytes).unwrap();
+            digest
+        }
+
+        /// Asks as someone of `role`. An answer that succeeds is what the
+        /// document says; none holds the secret.
+        async fn ask(
+            &self,
+            role: Role,
+            (method, route): (&str, &str),
+            body: Value,
+        ) -> (u16, Value) {
+            let (_, auth) = self.sessions.iter().find(|(r, _)| *r == role).unwrap();
+            let uri = route.replace(":name", "pushover");
+            let mut req = self
+                .client
+                .request(method.parse().unwrap(), &uri)
+                .header("authorization", auth);
+            if !body.is_null() {
+                req = req.json(&body);
+            }
+            let res = req.await;
+            let (status, text) = (res.status().as_u16(), res.text());
+            assert!(!text.contains(TOKEN), "{text}");
+            let answer: Value = serde_json::from_str(&text).unwrap();
+            if status < 400 {
+                documented::conforms(&self.doc, method, route, status, &answer);
+            }
+            (status, answer)
+        }
+
+        async fn list(&self) -> Value {
+            let (status, all) = self.ask(Role::Operator, LIST, Value::Null).await;
+            assert_eq!(status, 200, "{all}");
+            all
+        }
+
+        async fn install(&self, role: Role, digest: &str, permissions: &[&str]) -> (u16, Value) {
+            let body = json!({ "digest": digest, "permissions": permissions });
+            self.ask(role, INSTALL, body).await
+        }
+
+        async fn notify(&self) -> HostrixResult<()> {
+            let told = Told {
+                at: "2026-12-22T08:30:00Z".parse().unwrap(),
+                severity: Severity::Critical,
+                title: "Alert".into(),
+                message: "shop is down".into(),
+                app: Some("shop".into()),
+                server: "paris".into(),
+            };
+            self.plugins.notify("pushover", told).await
+        }
+    }
+
+    const LIST: (&str, &str) = ("GET", "/v1/plugins");
+    const INSTALL: (&str, &str) = ("POST", "/v1/plugins");
+    const ENABLE: (&str, &str) = ("POST", "/v1/plugins/:name/enable");
+    const DISABLE: (&str, &str) = ("POST", "/v1/plugins/:name/disable");
+    const REMOVE: (&str, &str) = ("DELETE", "/v1/plugins/:name");
+    const REVOKE: (&str, &str) = ("POST", "/v1/plugin-revocations");
+
+    fn detail(problem: &Value) -> &str {
+        problem["detail"].as_str().unwrap()
+    }
+
+    #[tokio::test]
+    async fn without_external_plugins_the_adapters_are_still_shown() {
+        let (_dir, client, sessions) = client_with_every_role().await;
+        let doc: Value = client.get(openapi::PATH).await.json();
+        let owner = &sessions[3].1;
+        let res = client
+            .get("/v1/plugins")
+            .header("authorization", owner)
+            .await;
+        assert_eq!(res.status(), 200);
+        let all: Value = res.json();
+        documented::conforms(&doc, "GET", "/v1/plugins", 200, &all);
+        assert_eq!(
+            (&all["enabled"], &all["ready"]),
+            (&json!(false), &json!(false))
+        );
+        let names: Vec<&str> = all["adapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["kind"] == "channel")
+            .map(|a| a["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, hostrix_config::CHANNEL_KINDS);
+        let res = client
+            .post("/v1/plugins")
+            .header("authorization", owner)
+            .json(&json!({ "digest": "0".repeat(64), "permissions": [] }))
+            .await;
+        assert_eq!(res.status(), 503);
+    }
+
+    #[tokio::test]
+    async fn a_plugin_is_approved_run_stopped_and_revoked() {
+        let w = World::new().await;
+        let one = w.put("1.0.0", &w.key);
+        let (stranger, _) = ReleaseKey::generate().unwrap();
+        let foreign = w.put("6.6.6", &stranger);
+
+        // What waits is shown; of what nobody known signed, only that.
+        let all = w.list().await;
+        assert_eq!(all, w.list().await, "two readings are the same");
+        assert_eq!(
+            (&all["enabled"], &all["ready"]),
+            (&json!(true), &json!(true))
+        );
+        assert_eq!(all["plugins"], json!([]));
+        let packages = all["packages"].as_array().unwrap();
+        assert_eq!(packages.len(), 2, "{packages:?}");
+        let known = packages.iter().find(|p| p["digest"] == *one).unwrap();
+        assert_eq!(known["name"], "pushover");
+        assert_eq!(known["publisher"], "acme");
+        assert_eq!(known["permissions"], json!(PERMISSIONS));
+        assert_eq!(known["problem"], Value::Null);
+        let unknown = packages.iter().find(|p| p["digest"].is_null()).unwrap();
+        assert!(unknown["problem"].is_string() && unknown["name"].is_null());
+
+        // Who may let a program from outside run, and what of it.
+        for role in [Role::Operator, Role::Developer, Role::Viewer] {
+            let (status, _) = w.install(role, &one, &PERMISSIONS).await;
+            assert_eq!(status, 403, "{role:?}");
+        }
+        let (status, _) = w.ask(Role::Viewer, LIST, Value::Null).await;
+        assert_eq!(status, 403);
+        let (status, why) = w.install(Role::Admin, &one, &PERMISSIONS[..2]).await;
+        assert_eq!(status, 409, "{why}");
+        assert!(detail(&why).contains(PERMISSIONS[2]), "{why}");
+        // Badly signed is not badly signed in: never a 401.
+        let (status, why) = w.install(Role::Admin, &foreign, &PERMISSIONS).await;
+        assert_eq!(status, 400, "{why}");
+        let (status, why) = w.install(Role::Admin, "../state", &PERMISSIONS).await;
+        assert_eq!(status, 400, "{why}");
+        w.sandbox.on_trial([Act::Exit(3)]);
+        let (status, why) = w.install(Role::Admin, &one, &PERMISSIONS).await;
+        assert_eq!(status, 400, "{why}");
+        w.sandbox.on_trial([Act::done()]);
+        assert_eq!(w.list().await["plugins"], json!([]));
+        assert!(w.notify().await.is_err());
+
+        let (status, plugin) = w.install(Role::Admin, &one, &PERMISSIONS).await;
+        assert_eq!(status, 201, "{plugin}");
+        assert_eq!(plugin["status"], "enabled");
+        assert_eq!(plugin["digest"], *one);
+        w.sandbox.on_notify([
+            Act::post("api.pushover.net", "/1/messages.json", "message=down"),
+            Act::Hear,
+            Act::done(),
+        ]);
+        w.notify().await.unwrap();
+        assert_eq!(w.web.requests().len(), 1);
+        assert!(w.list().await["plugins"][0]["last_run_at"].is_string());
+
+        // An operator stops it, and does not start it again.
+        let (status, plugin) = w.ask(Role::Operator, DISABLE, json!({})).await;
+        assert_eq!((status, &plugin["status"]), (200, &json!("disabled")));
+        assert!(w.notify().await.is_err());
+        assert_eq!(w.web.requests().len(), 1, "nothing left once stopped");
+        assert_eq!(w.ask(Role::Operator, ENABLE, json!({})).await.0, 403);
+        let (status, plugin) = w.ask(Role::Admin, ENABLE, json!({})).await;
+        assert_eq!((status, &plugin["status"]), (200, &json!("enabled")));
+        w.notify().await.unwrap();
+
+        // Going back is said.
+        let two = w.put("1.1.0", &w.key);
+        assert_eq!(w.install(Role::Owner, &two, &PERMISSIONS).await.0, 201);
+        let (status, why) = w.install(Role::Owner, &one, &PERMISSIONS).await;
+        assert_eq!(status, 409, "{why}");
+        let back = json!({ "digest": one, "permissions": PERMISSIONS, "older": true });
+        let (status, plugin) = w.ask(Role::Owner, INSTALL, back).await;
+        assert_eq!((status, &plugin["version"]), (201, &json!("1.0.0")));
+
+        // Revoked: for good.
+        let key = json!({ "what": format!("key:{}", w.key.public()), "reason": "leaked" });
+        assert_eq!(w.ask(Role::Operator, REVOKE, key.clone()).await.0, 403);
+        for wrong in [
+            json!({ "what": "pushover", "reason": "leaked" }),
+            json!({ "what": "plugin:pushover", "reason": " " }),
+        ] {
+            assert_eq!(w.ask(Role::Admin, REVOKE, wrong).await.0, 400);
+        }
+        let (status, revocation) = w.ask(Role::Admin, REVOKE, key).await;
+        assert_eq!((status, &revocation["reason"]), (201, &json!("leaked")));
+        let all = w.list().await;
+        assert_eq!(all["plugins"][0]["status"], "revoked");
+        assert_eq!(all["revocations"], json!([revocation]));
+        assert!(w.notify().await.is_err());
+        assert_eq!(w.web.requests().len(), 2);
+        assert_eq!(w.ask(Role::Owner, ENABLE, json!({})).await.0, 409);
+        assert_eq!(w.install(Role::Owner, &two, &PERMISSIONS).await.0, 409);
+
+        assert_eq!(w.ask(Role::Operator, REMOVE, Value::Null).await.0, 403);
+        let (status, removed) = w.ask(Role::Admin, REMOVE, Value::Null).await;
+        assert_eq!((status, removed), (200, json!({ "removed": "pushover" })));
+        for route in [REMOVE, ENABLE, DISABLE] {
+            assert_eq!(w.ask(Role::Admin, route, json!({})).await.0, 404);
+        }
+
+        // All of it is in the audit log, the newest first.
+        let (_, owner) = &w.sessions[3];
+        let entries: Value = w
+            .client
+            .get("/v1/audit?action=plugin.")
+            .header("authorization", owner)
+            .await
+            .json();
+        let mut actions: Vec<&str> = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        actions.reverse();
+        assert_eq!(
+            actions,
+            [
+                "plugin.try",
+                "plugin.refuse",
+                "plugin.try",
+                "plugin.install",
+                "plugin.disable",
+                "plugin.enable",
+                "plugin.try",
+                "plugin.install",
+                "plugin.try",
+                "plugin.install",
+                "plugin.revoke",
+                "plugin.remove",
+            ]
+        );
+        assert!(!entries.to_string().contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn without_a_sandbox_nothing_is_installed_and_the_reason_is_shown() {
+        let w = World::new().await;
+        let one = w.put("1.0.0", &w.key);
+        w.sandbox
+            .breaks(Some("bubblewrap is missing: apt install bubblewrap"));
+        let (status, why) = w.install(Role::Owner, &one, &PERMISSIONS).await;
+        assert_eq!(status, 503);
+        assert!(detail(&why).contains("apt install bubblewrap"), "{why}");
+        let all = w.list().await;
+        assert_eq!(all["ready"], false);
+        assert_eq!(
+            all["why_not"],
+            "bubblewrap is missing: apt install bubblewrap"
+        );
+        assert!(w.sandbox.launched().is_empty());
     }
 }

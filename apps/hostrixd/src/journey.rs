@@ -55,6 +55,12 @@ struct Journey {
 /// `shop`, whose version `v1` is live at `shop.com`, watched and healed as
 /// `healing` says; the instances take their ports from `ports`.
 async fn journey(ports: u16, healing: &str) -> Journey {
+    journey_on(ports, healing, false).await
+}
+
+/// The same; `on_a_node`: with the node `node-1` in the cluster, where the
+/// instances run.
+async fn journey_on(ports: u16, healing: &str, on_a_node: bool) -> Journey {
     let dir = tempfile::tempdir().unwrap();
     let config = HostrixConfig::from_toml_str(&format!(
         "[paths]\ndata_dir = {:?}\n[proxy]\napp_port_start = {ports}\napp_port_end = {}\n\
@@ -85,6 +91,12 @@ async fn journey(ports: u16, healing: &str) -> Journey {
             .clone()
             .serve(listener, stopped.clone(), Duration::from_secs(1)),
     );
+    let nodes = if on_a_node {
+        let registry = cluster(&config, &stores, &clock, &events, &stopped, ports + 40).await;
+        Some((registry, stopped.clone()))
+    } else {
+        None
+    };
     let (mut deployer, node) = deployer(
         &config,
         &stores,
@@ -98,6 +110,8 @@ async fn journey(ports: u16, healing: &str) -> Journey {
             ),
             proxy: proxy.clone(),
             storage: storage_of(&config),
+            cgroups: None,
+            nodes,
         },
     )
     .unwrap();
@@ -168,7 +182,8 @@ async fn journey(ports: u16, healing: &str) -> Journey {
             "[app]\nstack = \"python\"\nmode = \"native\"\n\
              [run]\ncommand = \"exec python3 server.py\"\n\
              [health]\npath = \"/\"\ninterval_secs = 1\ntimeout_secs = 1\n\
-             unhealthy_threshold = 2\ngrace_secs = 20\n[env]\nCRASH = {:?}\n",
+             unhealthy_threshold = 2\ngrace_secs = 20\n\
+             [placement]\nnodes = {on_a_node}\n[env]\nCRASH = {:?}\n",
             dir.path().join("crash").display().to_string()
         ),
     );
@@ -186,6 +201,79 @@ async fn journey(ports: u16, healing: &str) -> Journey {
     let mut journey = journey;
     journey.goes_live("v1").await;
     journey
+}
+
+/// A cluster of this server and the node `node-1`, connected to it over
+/// mutual TLS, whose instances take their ports from `ports`.
+async fn cluster(
+    config: &HostrixConfig,
+    stores: &Stores,
+    clock: &SharedClock,
+    events: &Arc<EventBus>,
+    stopped: &watch::Receiver<bool>,
+    ports: u16,
+) -> hostrix_nodes::Registry {
+    use hostrix_agent_protocol::{Capacity, tls};
+    use hostrix_nodes::agent::{FixedCapacity, NodeAgent};
+    use hostrix_nodes::outpost::{Dialer, Outpost};
+
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = free.local_addr().unwrap();
+    drop(free);
+    let registry = start_cluster(config, listen, stores, clock, events, stopped.clone())
+        .await
+        .unwrap();
+    let enrollment = registry.register("node-1", None).await.unwrap();
+    let dir = config.paths.data_dir.join("node-1");
+    let journal = Arc::new(hostrix_nodes::journal::Journal::open(&dir.join("state")).unwrap());
+    let machine = hostrix_deploy::node::this_machine(
+        &dir.join("logs"),
+        ports..=ports + 19,
+        None,
+        Arc::clone(&journal) as Arc<dyn hostrix_contracts::events::EventSink>,
+        Arc::clone(clock),
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let agent = NodeAgent {
+        name: enrollment.node.clone(),
+        key: enrollment.protocol_key().unwrap(),
+        node: Arc::new(machine.node),
+        capacity: Arc::new(FixedCapacity(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 4096,
+            disk_mib: 4096,
+            ports: 20,
+        })),
+        clock: Arc::clone(clock),
+        heartbeat: Duration::from_secs(1),
+        software: env!("CARGO_PKG_VERSION").to_owned(),
+        journal,
+        updates: None,
+        outpost: Some(Arc::new(Outpost::new(
+            hostrix_artifacts::ArtifactStore::new(dir.join("artifacts"), Arc::clone(clock)),
+            dir.join("runtimes"),
+            dir.join("logs"),
+            Dialer::new(&listen.to_string(), &enrollment).unwrap(),
+        ))),
+    };
+    let config = tls::client_config(&enrollment.ca_pem, &enrollment.identity()).unwrap();
+    let socket = tokio::net::TcpStream::connect(listen).await.unwrap();
+    let stream = tokio_rustls::TlsConnector::from(config)
+        .connect(tls::control_server_name(), socket)
+        .await
+        .unwrap();
+    tokio::spawn(async move { agent.run(stream).await });
+    let ready = async {
+        while registry.candidates().await.unwrap()[0].capacity.ports == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), ready)
+        .await
+        .unwrap();
+    registry
 }
 
 /// A server with python and nothing else.
@@ -304,6 +392,50 @@ impl Journey {
         }
         drop(self.dir);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_goes_live_on_a_node_of_the_cluster() {
+    let mut j = journey_on(24_600, "", true).await;
+    let there = |j: &Journey| {
+        let alive: Vec<Instance> = j
+            .running()
+            .into_iter()
+            .filter(|i| i.status.state.is_alive())
+            .collect();
+        assert_eq!(alive.len(), 1, "{alive:?}");
+        assert_eq!(alive[0].status.handle.as_deref(), Some("node:node-1"));
+        alive[0].clone()
+    };
+    let first = there(&j);
+    let kept = j.dir.path().join("node-1/state/kept.json");
+    j.until("the node keeps it", 10, || async {
+        std::fs::read_to_string(&kept).is_ok_and(|t| t.contains(&first.id.to_string()))
+    })
+    .await;
+
+    // The next release replaces it there, without the site going down.
+    j.goes_live("v2").await;
+    let second = there(&j);
+    assert_ne!(first.id, second.id);
+    let logs = j.dir.path().join("logs/instances");
+    let said = std::fs::read_to_string(logs.join(format!("{}.log", first.id))).unwrap();
+    assert_eq!(said, "version v1 listens\n", "its logs came with it");
+
+    // It crashes: seen from here, and started again.
+    let crash = j.dir.path().join("crash");
+    std::fs::write(&crash, "").unwrap();
+    j.until("the site is down", 10, || async {
+        j.page().await.is_none()
+    })
+    .await;
+    std::fs::remove_file(&crash).unwrap();
+    j.until("the site answers again", 40, || async {
+        j.page().await.as_deref() == Some("v2")
+    })
+    .await;
+    there(&j);
+    j.ends().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

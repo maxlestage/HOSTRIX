@@ -1,0 +1,7 @@
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"failed","message":"the token was refused"}

@@ -91,6 +91,7 @@ async fn world() -> World {
 
 async fn start(w: &World) -> InstanceId {
     let spec = InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: w.app,
         release: w.release,
@@ -356,6 +357,7 @@ async fn listening(w: &World, status: &'static str) -> (InstanceId, u16) {
         }
     });
     let spec = InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: w.app,
         release: w.release,
@@ -528,6 +530,113 @@ async fn a_lost_node_is_critical_and_one_held_out_is_said() {
     assert_eq!(found(&report, "node lost").fault, Fault::Node);
     assert_eq!(level_of(&report, "node back"), Level::Warning);
     assert_eq!(level_of(&report, "node drained"), Level::Ok);
+}
+
+/// Plugins that are as they are told.
+struct Plugged(Mutex<Vec<PluginSeen>>);
+
+impl PluginSource for Plugged {
+    fn plugins(&self) -> Vec<PluginSeen> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+fn plugin(name: &str, held: Option<&str>, failing: Option<&str>) -> PluginSeen {
+    PluginSeen {
+        name: name.into(),
+        held: held.map(Into::into),
+        failing: failing.map(Into::into),
+        said: "1.0.0, enabled".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_that_fails_and_one_held_are_told_apart() {
+    let w = world().await;
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    let none = monitor.check().await.unwrap();
+    assert!(!none.checks.iter().any(|c| c.subject.starts_with("plugin ")));
+
+    let mut stopped = plugin("stopped", None, None);
+    stopped.said = "1.0.0, disabled".into();
+    let monitor = monitor.with_plugins(Arc::new(Plugged(Mutex::new(vec![
+        plugin("fine", None, None),
+        stopped,
+        plugin("down", None, Some("the plugin down stopped (exit code 1)")),
+        plugin("held", Some("its key is revoked"), None),
+        plugin("both", Some("its key is revoked"), Some("exit code 1")),
+    ]))));
+    let report = monitor.check().await.unwrap();
+    let of = |name: &str| {
+        let c = found(&report, &format!("plugin {name}"));
+        assert_eq!((c.fault, c.app), (Fault::Process, None), "{name}");
+        (c.level, c.symptom, c.message.as_str())
+    };
+    assert_eq!(of("fine"), (Level::Ok, None, "1.0.0, enabled"));
+    // As the person who disabled it wants it.
+    assert_eq!(of("stopped"), (Level::Ok, None, "1.0.0, disabled"));
+    assert_eq!(
+        of("down"),
+        (
+            Level::Warning,
+            Some(Symptom::PluginDown),
+            "the plugin down stopped (exit code 1)"
+        )
+    );
+    let held = (
+        Level::Warning,
+        Some(Symptom::PluginHeld),
+        "does not run until a person decides: its key is revoked",
+    );
+    assert_eq!(of("held"), held);
+    assert_eq!(of("both"), held);
+}
+
+#[tokio::test]
+async fn a_plugin_that_keeps_failing_is_said_once() {
+    // The alert may go through the very plugin that fails: said at each
+    // check, it would make it run, and fail, without end.
+    let w = world().await;
+    let source = Arc::new(Plugged(Mutex::default()));
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    )
+    .with_plugins(source.clone());
+    let said = || {
+        let events = w.bus.history(&Filter::all().kind("alert")).into_iter();
+        events
+            .filter_map(|e| match &e.kind {
+                EventKind::Alert { severity, message } if message.starts_with("plugin ") => {
+                    Some((*severity, message.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for turn in 1..=3 {
+        // Another reason each time, as an error that tells the time would.
+        let why = format!("failed {turn} time(s)");
+        *source.0.lock().unwrap() = vec![plugin("pager", None, Some(&why))];
+        monitor.watch().await.unwrap();
+    }
+    let failed = (
+        Severity::Warning,
+        "plugin pager: failed 1 time(s)".to_owned(),
+    );
+    assert_eq!(said(), std::slice::from_ref(&failed));
+    *source.0.lock().unwrap() = vec![plugin("pager", None, None)];
+    monitor.watch().await.unwrap();
+    monitor.watch().await.unwrap();
+    let fine = (Severity::Info, "plugin pager: 1.0.0, enabled".to_owned());
+    assert_eq!(said(), [failed, fine]);
 }
 
 #[tokio::test]

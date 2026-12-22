@@ -25,6 +25,7 @@ fn hello() -> Message {
         },
         versions: vec![1, 2],
         software: "0.1.0".into(),
+        arch: Some("aarch64".into()),
     }
 }
 

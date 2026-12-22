@@ -19,6 +19,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::node::HealthWatch;
 use hostrix_contracts::ports::{LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
@@ -256,11 +257,15 @@ impl Instances {
     /// does, the verdict of the health checks (running or unhealthy) stays.
     pub async fn refresh(&self, id: InstanceId) -> HostrixResult<Instance> {
         let current = self.get(id)?;
-        let status = self.runtime(current.mode)?.status(id).await?;
-        let kept = matches!(
-            current.status.state,
-            InstanceState::Running | InstanceState::Unhealthy | InstanceState::Stopping
-        );
+        let runtime = self.runtime(current.mode)?;
+        let status = runtime.status(id).await?;
+        // On another machine, the health is checked there: its verdict is
+        // the one of the status.
+        let kept = !runtime.elsewhere(id)
+            && matches!(
+                current.status.state,
+                InstanceState::Running | InstanceState::Unhealthy | InstanceState::Stopping
+            );
         let status = if is_alive(status.state) && kept {
             InstanceStatus {
                 state: current.status.state,
@@ -271,6 +276,35 @@ impl Instances {
             status
         };
         self.record(id, status)
+    }
+
+    /// Whether the instance `id` runs on another machine.
+    pub fn elsewhere(&self, id: InstanceId) -> bool {
+        self.get(id)
+            .and_then(|i| Ok(self.runtime(i.mode)?.elsewhere(id)))
+            .unwrap_or(false)
+    }
+
+    /// Waits until the instance `id`, on another machine, is healthy there.
+    pub async fn wait_healthy_there(
+        &self,
+        id: InstanceId,
+        watch: &HealthWatch,
+    ) -> HostrixResult<()> {
+        let runtime = Arc::clone(self.runtime(self.get(id)?.mode)?);
+        runtime.wait_healthy(id, watch).await
+    }
+
+    /// Has the health of the instance of `spec`, on another machine,
+    /// checked there from now on.
+    pub fn keep_there(&self, spec: &InstanceSpec, watch: &HealthWatch) -> HostrixResult<()> {
+        self.runtime(spec.artifact.mode)?.keep(spec, watch);
+        Ok(())
+    }
+
+    /// What the instance `id` uses, when it runs on another machine.
+    pub fn usage(&self, id: InstanceId) -> Option<(f64, u64)> {
+        self.runtime(self.get(id).ok()?.mode).ok()?.usage(id)
     }
 
     /// Records the verdict of a health check: `Running` or `Unhealthy`.

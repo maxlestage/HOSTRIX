@@ -134,8 +134,15 @@ impl DataPlane for LocalNode {
                 }
             }
         };
+        let healthy = async {
+            if self.instances.elsewhere(instance) {
+                self.instances.wait_healthy_there(instance, watch).await
+            } else {
+                wait_until_healthy(&policy, port, &context).await.map(drop)
+            }
+        };
         tokio::select! {
-            healthy = wait_until_healthy(&policy, port, &context) => {
+            healthy = healthy => {
                 healthy?;
             }
             () = stopped => {
@@ -150,17 +157,29 @@ impl DataPlane for LocalNode {
     }
 
     fn keep(&self, spec: InstanceSpec, watch: HealthWatch) {
-        let (policy, context) = policy(&watch);
-        hostrix_health::watch(
-            self.instances.clone(),
-            spec.instance,
-            spec.port,
-            policy,
-            context,
-        );
+        if self.instances.elsewhere(spec.instance) {
+            if let Err(error) = self.instances.keep_there(&spec, &watch) {
+                tracing::warn!(instance = %spec.instance, %error, "not kept where it runs");
+            }
+        } else {
+            self.watch(spec.instance, spec.port, watch);
+        }
         // From now on, a crash is restarted.
         if let Some(supervisor) = &self.supervisor {
             supervisor.watch(spec);
+        }
+    }
+
+    fn watch(&self, instance: InstanceId, port: u16, watch: HealthWatch) {
+        let (policy, context) = policy(&watch);
+        hostrix_health::watch(self.instances.clone(), instance, port, policy, context);
+    }
+
+    async fn refresh(&self) {
+        for instance in self.instances.all() {
+            if hostrix_runtime::is_alive(instance.status.state) {
+                let _ = self.instances.refresh(instance.id).await;
+            }
         }
     }
 

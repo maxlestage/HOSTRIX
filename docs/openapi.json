@@ -2796,6 +2796,287 @@
         ],
         "type": "object"
       },
+      "Plugin": {
+        "properties": {
+          "approved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "approved_by": {
+            "description": "An identifier starting with `usr_`.",
+            "type": "string"
+          },
+          "digest": {
+            "description": "What identifies its package.",
+            "type": "string"
+          },
+          "key": {
+            "description": "With which public key.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What it does: a channel of the alerts.",
+            "enum": [
+              "channel"
+            ],
+            "type": "string"
+          },
+          "last_error": {
+            "description": "Why that run failed, when it did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_run_at": {
+            "description": "Since hostrixd started.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "description": "What was approved: `alerts:read`, `https:<method>:<host>`, `secret:<name>:<host>:<place>`, `system:read`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problem": {
+            "description": "Why it does not run, when it does not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "description": "Who signed it (`[[plugins.publishers]]`).",
+            "type": "string"
+          },
+          "status": {
+            "description": "Only an `enabled` one runs. `incomplete`: the configuration lacks something it needs; `changed`: what it may do is no longer what was approved; `damaged`: its package is not what was signed.",
+            "enum": [
+              "enabled",
+              "disabled",
+              "incomplete",
+              "changed",
+              "damaged",
+              "revoked"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "description": "Empty when its package does not read.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "kind",
+          "summary",
+          "publisher",
+          "key",
+          "digest",
+          "permissions",
+          "status",
+          "problem",
+          "approved_by",
+          "approved_at",
+          "last_run_at",
+          "last_error"
+        ],
+        "type": "object"
+      },
+      "PluginRevocation": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "description": "An identifier starting with `usr_`.",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "what": {
+            "description": "`key:<64 hexadecimal digits>`, `plugin:<name>` or `version:<name>@<N.N.N>`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "reason",
+          "by",
+          "at"
+        ],
+        "type": "object"
+      },
+      "Plugins": {
+        "properties": {
+          "adapters": {
+            "description": "What is built in, by kind.",
+            "items": {
+              "properties": {
+                "about": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "`channel`, `destination`, `issuer of certificates`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "about"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "description": "Whether the configuration lets external plugins run (`[plugins] enabled`).",
+            "type": "boolean"
+          },
+          "packages": {
+            "description": "The packages of `<data_dir>/plugins/incoming`, by file: the first 50.",
+            "items": {
+              "properties": {
+                "digest": {
+                  "description": "What identifies it: 64 hexadecimal digits, to approve it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "file": {
+                  "type": "string"
+                },
+                "installed": {
+                  "description": "Whether it is the one installed.",
+                  "type": "boolean"
+                },
+                "key": {
+                  "description": "The public key it is signed with.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "description": "Null, as all that follows, when no known key signed it: nothing it says is repeated.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "new_permissions": {
+                  "description": "Those the version installed does not have.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "permissions": {
+                  "description": "All it asks for, like `https:POST:api.pushover.net`.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "problem": {
+                  "description": "Why it cannot be installed as it is.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "publisher": {
+                  "description": "Whose key that is, when it is trusted for this plugin.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "file",
+                "name",
+                "version",
+                "digest",
+                "summary",
+                "key",
+                "publisher",
+                "permissions",
+                "new_permissions",
+                "installed",
+                "problem"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "plugins": {
+            "description": "Those installed, by name.",
+            "items": {
+              "$ref": "#/components/schemas/Plugin"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "description": "Whether they can run on this server.",
+            "type": "boolean"
+          },
+          "revocations": {
+            "items": {
+              "$ref": "#/components/schemas/PluginRevocation"
+            },
+            "type": "array"
+          },
+          "why_not": {
+            "description": "Why not, and what to do.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "ready",
+          "why_not",
+          "adapters",
+          "plugins",
+          "packages",
+          "revocations"
+        ],
+        "type": "object"
+      },
       "Preview": {
         "properties": {
           "environment": {
@@ -4257,7 +4538,7 @@
                   "type": "string"
                 },
                 "subject": {
-                  "description": "app <name>, requests <name>, memory <name>, artifact <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity",
+                  "description": "app <name>, requests <name>, memory <name>, artifact <name>, certificate <domain>, node <name>, plugin <name>, proxy, backups, disk, memory, processors, integrity",
                   "type": "string"
                 },
                 "symptom": {
@@ -18793,6 +19074,637 @@
         ]
       }
     },
+    "/v1/plugin-revocations": {
+      "post": {
+        "description": "Final: what runs of it stops at once, and it is never installed nor enabled again on this server. To stop a plugin for a while, disable it. Audited.",
+        "operationId": "revokePlugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "description": "Why, for who reads it later.",
+                    "type": "string"
+                  },
+                  "what": {
+                    "description": "`key:<64 hexadecimal digits>`, `plugin:<name>` or `version:<name>@<N.N.N>`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "what",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginRevocation"
+                }
+              }
+            },
+            "description": "Revoked"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not run external plugins, or cannot now: why"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Revokes a key, a plugin or a version",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_plugins",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/plugins": {
+      "get": {
+        "description": "Whether external plugins run here and why not, those installed and where each is, the packages waiting to be approved with what they ask for, and what is revoked. Without any external plugin, the adapters alone.",
+        "operationId": "listPlugins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plugins"
+                }
+              }
+            },
+            "description": "The plugins"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The adapters built in and the external plugins",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "A package put on the server in `<data_dir>/plugins/incoming` (none is sent here), signed by a publisher the configuration trusts for this name. `permissions` approves what it asks for: all of it and nothing else. It is tried first, in its sandbox and without the network. 400 when no package has this digest, when it does not open, or when the trial fails; 409 when its publisher is not trusted for it, it is revoked, what is approved is not what it asks for, the configuration lacks something it needs, or it is a step back without `older`. Audited, before the trial and once installed.",
+        "operationId": "installPlugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "digest": {
+                    "description": "Of `packages`, in `GET /v1/plugins`.",
+                    "type": "string"
+                  },
+                  "older": {
+                    "description": "Accepts a version older than one installed before.",
+                    "type": "boolean"
+                  },
+                  "permissions": {
+                    "description": "Those of the package, as they were read.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "digest",
+                  "permissions"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plugin"
+                }
+              }
+            },
+            "description": "Installed, and enabled"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It may not be installed, and why"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not run external plugins, or cannot now: why"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Installs a plugin",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_plugins",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/plugins/{name}": {
+      "delete": {
+        "description": "Stopped at once, its package deleted. The versions that were installed are remembered: an older one still needs `older`. Audited.",
+        "operationId": "removePlugin",
+        "parameters": [
+          {
+            "description": "The plugin, like `pushover`",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not run external plugins, or cannot now: why"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Removes a plugin",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_plugins",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/plugins/{name}/disable": {
+      "post": {
+        "description": "At once, in the middle of what it does, until it is enabled again. 503 with `not kept after a restart` when it is stopped but the disk refused to keep it. Audited.",
+        "operationId": "disablePlugin",
+        "parameters": [
+          {
+            "description": "The plugin, like `pushover`",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plugin"
+                }
+              }
+            },
+            "description": "The plugin"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not run external plugins, or cannot now: why"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Stops a plugin",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/plugins/{name}/enable": {
+      "post": {
+        "description": "409 when something else than a person holds it: it is revoked, its package or what it may do changed, the configuration lacks something it needs. Audited.",
+        "operationId": "enablePlugin",
+        "parameters": [
+          {
+            "description": "The plugin, like `pushover`",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plugin"
+                }
+              }
+            },
+            "description": "The plugin"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It cannot run, and why"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not run external plugins, or cannot now: why"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a plugin run again",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_plugins",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/recovery": {
       "get": {
         "description": "The server (for who sees the whole installation) and each application the caller may see, each with its objectives (RPO, the hours of data that may be lost; RTO, the minutes a restore may take) and what is measured: the age of the newest backup holding its data, now and at worst over the last `days`; how long its last restore took, a control restore included.",
@@ -20957,6 +21869,10 @@
     {
       "description": "The nodes of the cluster",
       "name": "nodes"
+    },
+    {
+      "description": "The external plugins: approved, run apart, stopped",
+      "name": "plugins"
     }
   ]
 }

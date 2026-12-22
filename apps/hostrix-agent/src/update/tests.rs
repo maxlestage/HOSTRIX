@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use hostrix_update::{DirReleases, ReleaseKey};
+use hostrix_update::{ARCH, DirReleases, ReleaseKey};
 
 use super::*;
 
@@ -75,7 +75,7 @@ fn publish(dir: &Path, version: &str, holds: &str, takes_config: bool) {
     let archive = tar.into_inner().unwrap().finish().unwrap();
     let name = format!("{ARCHIVE}.tar.gz");
     std::fs::write(dir.join(&name), &archive).unwrap();
-    let release = Release::describe(version, &archive, &[1]).unwrap();
+    let release = Release::describe(version, &[(ARCH, &archive)], &[1]).unwrap();
     describe(dir, &release, Some(&key()));
     std::fs::write(dir.join("VERSION"), format!("{version}\n")).unwrap();
 }
@@ -337,7 +337,7 @@ async fn a_release_nobody_known_signed_is_not_installed() {
     let s = setup();
     publish(&s.releases, "0.2.0", "0.2.0", true);
     let archive = std::fs::read(s.releases.join(format!("{ARCHIVE}.tar.gz"))).unwrap();
-    let release = Release::describe("0.2.0", &archive, &[1]).unwrap();
+    let release = Release::describe("0.2.0", &[(ARCH, &archive)], &[1]).unwrap();
     let why = async |updater: &Updater| updater.update(true).await.unwrap_err().to_string();
     describe(&s.releases, &release, None);
     assert!(why(&s.updater).await.contains("RELEASE.sig"));

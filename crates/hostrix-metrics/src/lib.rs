@@ -816,6 +816,13 @@ impl Metrics {
             // What each instance took by itself: (release, CPU, memory).
             let mut each = Vec::new();
             for instance in &instances {
+                // On another machine, which measures it.
+                if let Some((cpu_percent, memory_bytes)) = self.instances.usage(instance.id) {
+                    sample.cpu_percent += cpu_percent;
+                    sample.memory_bytes += memory_bytes;
+                    each.push((instance.release, cpu_percent, memory_bytes));
+                    continue;
+                }
                 let Some(handle) = instance.status.handle.as_deref() else {
                     continue;
                 };

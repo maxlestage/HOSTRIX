@@ -697,12 +697,19 @@ mod install {
             net.serve(
                 &format!("{base}/SHA256SUMS"),
                 format!(
-                    "{}  rythme-linux-x86_64.tar.gz\n{}  rythme-macos-arm64.tar.gz\n",
+                    "{0}  rythme-linux-x86_64.tar.gz\n{0}  rythme-linux-arm64.tar.gz\n\
+                     {1}  rythme-macos-arm64.tar.gz\n",
                     sha256(&tarball),
                     "0".repeat(64)
                 ),
             );
-            net.serve(&format!("{base}/rythme-linux-x86_64.tar.gz"), tarball);
+            // For any machine these tests run on.
+            for arch in ["x86_64", "arm64"] {
+                net.serve(
+                    &format!("{base}/rythme-linux-{arch}.tar.gz"),
+                    tarball.clone(),
+                );
+            }
         }
         net
     }
@@ -929,12 +936,17 @@ mod install {
         let tarball = program("rythme", said);
         net.serve(
             "https://bucket.example/releases/latest/SHA256SUMS",
-            format!("{}  rythme-linux-x86_64.tar.gz\n", sha256(&tarball)),
+            format!(
+                "{0}  rythme-linux-x86_64.tar.gz\n{0}  rythme-linux-arm64.tar.gz\n",
+                sha256(&tarball)
+            ),
         );
-        net.serve(
-            "https://bucket.example/releases/latest/rythme-linux-x86_64.tar.gz",
-            tarball,
-        );
+        for arch in ["x86_64", "arm64"] {
+            net.serve(
+                &format!("https://bucket.example/releases/latest/rythme-linux-{arch}.tar.gz"),
+                tarball.clone(),
+            );
+        }
     }
 
     #[tokio::test]

@@ -3,7 +3,8 @@
 Each version of HOSTRIX has its section here. HOSTRIX is private (`LICENSE`):
 its versions are not published. To make one: raise `version` in `Cargo.toml`
 (`[workspace.package]`) and add its section below, `## X.Y.Z — date`. The CI
-builds and tests its archive (`hostrix-linux-x86_64.tar.gz`: `hostrixd`,
+builds and tests its archives (`hostrix-linux-x86_64.tar.gz` and
+`hostrix-linux-aarch64.tar.gz`: `hostrixd`,
 `hostrix-agent`, the dashboard, the example configuration, the systemd units,
 with its `SHA256SUMS` and `VERSION`) and keeps it as an artifact of the run;
 it publishes it as a GitHub release of this repository only when the
@@ -12,6 +13,41 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Plugins: a channel of alerts can be a program written by others. Its package
+  is signed by a publisher named in the configuration, what it may do is read
+  then approved by an administrator, and it runs in a sandbox with no network:
+  hostrixd makes its requests, only to the hosts approved, and adds the secrets
+  it never sees. A key, a plugin or a version can be revoked, and all of it is
+  audited. `hostrix plugins` installs them, `hostrix plugin` helps to write one
+  (`examples/plugins/ntfy`). None runs until `[plugins] enabled = true`.
+- A version is published only when it meets its conditions
+  (`tools/release_check.ry`): newer, its notes and its tasks complete, the last
+  night green, its files signed, no secret found in the repository.
+- The documentation has three more subjects, in each language: the architecture,
+  several servers, and how to come from 0.1.0.
+- Applications run on the nodes of a cluster: `[placement] nodes = true` in
+  their `hostrix.toml`, with labels if needed. What was built is sent and
+  checked, the instances are spread, watched and measured there, the proxy
+  reaches them through the connections the nodes open. They move when their node
+  is lost, at the same address. Containers stay on the server.
+- The HTTP health check reads the whole answer: an application that writes it in
+  several parts no longer finds its connection cut, nor says so in its logs.
+- A stop of hostrixd longer than the timeout of the heartbeats no longer holds
+  every node out of placement when it starts again.
+- `/etc/hostrix/hostrix.env`: the secrets of the configuration, kept out of
+  `hostrix.toml`. The service, the agent, `--doctor` and the updates read it.
+- A push is never forgotten: past a thousand events waiting (some hundreds of
+  repositories pushed at once), those a deployment was to be made of could be
+  lost without a word. What has work to do now gets every event.
+- After a restart of the server, the applications start again two for each
+  processor at once, instead of four.
+- Load tests: a hundred, then a thousand applications on one server, their
+  measures against limits, every night (`tools/load.py`,
+  `tools/load_report.ry`).
+- HOSTRIX runs on Linux ARM64 too: `hostrix-linux-aarch64.tar.gz`, built and
+  tested on a machine of that architecture, with the same filter of system
+  calls around the builds. One signed `RELEASE` covers both archives. A cluster
+  has only one architecture: a node of another one is refused.
 - **Security**: the sandbox of the builds no longer shows the sockets of the
   system. The command of a build could reach that of Docker, which is as good
   as root, even with the network cut.

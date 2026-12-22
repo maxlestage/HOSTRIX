@@ -88,6 +88,11 @@ fn millis(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// The most read of the answer to a check, after its status.
+const REST: u64 = 1024 * 1024;
+/// How long it may take.
+const REST_TIME: Duration = Duration::from_secs(1);
+
 async fn http(path: &str, port: u16) -> Result<(), String> {
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
@@ -104,6 +109,13 @@ async fn http(path: &str, port: u16) -> Result<(), String> {
         .read(&mut head)
         .await
         .map_err(|e| format!("no answer: {e}"))?;
+    // The verdict is known; the rest is read aside, since an application cut
+    // while it writes its answer may say so in its logs, at each check.
+    tokio::spawn(async move {
+        let (mut rest, mut nowhere) = (stream.take(REST), tokio::io::sink());
+        let reading = tokio::io::copy(&mut rest, &mut nowhere);
+        let _ = tokio::time::timeout(REST_TIME, reading).await;
+    });
     let line = String::from_utf8_lossy(&head[..read]);
     let status: u16 = line
         .split_whitespace()

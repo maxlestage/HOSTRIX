@@ -191,6 +191,9 @@ pub struct InstanceSpec {
     /// files (`/run/secrets/NAME`), never in its image.
     #[serde(default)]
     pub secrets: std::collections::BTreeSet<String>,
+    /// Where it runs, in a cluster.
+    #[serde(default)]
+    pub placement: Placement,
 }
 
 /// Its variables are printed, the values of its secrets are not.
@@ -591,6 +594,17 @@ pub struct Routing {
     pub sticky: bool,
 }
 
+/// Where the instances of an application run, in a cluster.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Placement {
+    /// Whether they go on the nodes of the cluster; on the server of
+    /// hostrixd otherwise, and when no node can take them.
+    pub nodes: bool,
+    /// The labels a node must have to take them.
+    pub labels: BTreeMap<String, String>,
+}
+
 /// A change of the routes of the proxy, made at once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouteChange {
@@ -658,6 +672,7 @@ mod tests {
     #[test]
     fn an_instance_printed_never_shows_its_secrets() {
         let spec = InstanceSpec {
+            placement: Default::default(),
             instance: InstanceId::new(),
             app: AppId::new(),
             release: ReleaseId::new(),

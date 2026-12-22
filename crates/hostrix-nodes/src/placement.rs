@@ -79,7 +79,7 @@ impl std::fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 /// Why `node` cannot take one more instance of `request`, if it cannot.
-fn unfit(node: &Candidate, left: &Capacity, request: &Request) -> Option<String> {
+pub(crate) fn unfit(node: &Candidate, left: &Capacity, request: &Request) -> Option<String> {
     if node.state != "online" {
         return Some(format!("{}: {}", node.name, node.state));
     }

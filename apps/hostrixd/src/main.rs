@@ -23,6 +23,7 @@ mod certify;
 mod doctor;
 #[cfg(all(test, unix))]
 mod journey;
+mod plugins;
 mod repair;
 
 use clap::Parser;
@@ -35,6 +36,7 @@ use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
 use hostrix_github::{AppKey, CheckReporter, DeploymentTarget, Deployments, GitHubApp};
+use hostrix_plugins::{CERTIFICATES, CHANNELS, DESTINATIONS};
 use hostrix_repository::{CachePolicy, RepositoryCache};
 use hostrix_scheduler::Scheduler;
 use hostrix_tasks::{MemoryTaskStore, TaskQueue};
@@ -113,9 +115,10 @@ struct Cli {
     reset_two_factor: Option<String>,
     /// Examines the server and says what is wrong, then exits: the
     /// configuration, who may read what, the ports, systemd, Docker, the
-    /// disk, the database, the certificates, the backups, the agent and the
-    /// nodes, the versions. Changes nothing, holds no secret; hostrixd may
-    /// run or be stopped. Exits with 0 without a problem, 1 with one.
+    /// disk, the database, the certificates, the backups, the plugins, the
+    /// agent and the nodes, the versions. Changes nothing, holds no secret;
+    /// hostrixd may run or be stopped. Exits with 0 without a problem, 1
+    /// with one.
     #[arg(long)]
     doctor: bool,
     /// With --doctor: the report as JSON.
@@ -266,6 +269,7 @@ fn doctor_command(config: &HostrixConfig, file: Option<&Path>, json: bool) -> Ex
             file,
             github_key: github_key(config).map(|_| ()).map_err(|e| e.to_string()),
             base: &base,
+            plugins: doctor::installed_plugins(config),
             now: chrono::Utc::now(),
         },
         &machine,
@@ -546,6 +550,11 @@ struct Parts {
     secrets: hostrix_secrets::Vault,
     proxy: hostrix_proxy::HttpProxy,
     storage: hostrix_storage::Storage,
+    /// Where the builds are limited ([`cgroups`]).
+    cgroups: Option<PathBuf>,
+    /// The nodes of the cluster, when there is one, and what stops the
+    /// server.
+    nodes: Option<(hostrix_nodes::Registry, watch::Receiver<bool>)>,
 }
 
 /// The internal network of the applications; kept apart when the
@@ -631,23 +640,50 @@ fn deployer(
         secrets,
         proxy,
         storage,
+        cgroups,
+        nodes,
     } = parts;
     let paths = &config.paths;
+    let logs = paths.logs().join("instances");
+    let artifacts = hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
+        .with_retention(retention(&config.deployments));
+    // Each application a service of its own, made by hostrix-agent.
+    let mut native = (config.deployments.native_isolation == "systemd").then(|| {
+        Arc::new(hostrix_native::systemd::SystemdRuntime::new(
+            Arc::new(hostrix_native::broker::AgentUnits::new(
+                hostrix_native::broker::SOCKET,
+            )),
+            Arc::clone(&clock),
+        )) as Arc<dyn hostrix_contracts::ports::Runtime>
+    });
+    // In a cluster, the applications that ask for the nodes run there.
+    if let Some((registry, stopped)) = nodes {
+        let here = native.unwrap_or_else(|| {
+            Arc::new(hostrix_native::NativeRuntime::new(
+                logs.clone(),
+                Arc::clone(&clock),
+            ))
+        });
+        let cluster = hostrix_nodes::cluster::ClusterRuntime::new(
+            here,
+            registry,
+            hostrix_nodes::cluster::Sources {
+                artifacts: artifacts.clone(),
+                runtimes: paths.runtimes(),
+                logs: logs.clone(),
+                scratch: paths.builds().join("bundles"),
+            },
+        );
+        tokio::spawn(cluster.clone().follow(stopped));
+        native = Some(Arc::new(cluster));
+    }
     let hostrix_deploy::node::ThisMachine { node, engine } = hostrix_deploy::node::this_machine(
-        &paths.logs().join("instances"),
+        &logs,
         config.proxy.app_port_start..=config.proxy.app_port_end,
         Some(storage),
         events.clone(),
         Arc::clone(&clock),
-        // Each application a service of its own, made by hostrix-agent.
-        (config.deployments.native_isolation == "systemd").then(|| {
-            Arc::new(hostrix_native::systemd::SystemdRuntime::new(
-                Arc::new(hostrix_native::broker::AgentUnits::new(
-                    hostrix_native::broker::SOCKET,
-                )),
-                Arc::clone(&clock),
-            )) as Arc<dyn hostrix_contracts::ports::Runtime>
-        }),
+        native,
         hostrix_deploy::node::ContainerSettings {
             secrets_dir: Some(paths.data_dir.join("run/secrets")),
             apart: config.network.between_apps == "restricted",
@@ -663,7 +699,7 @@ fn deployer(
         build_cache: Some(hostrix_buildpacks::BuildCache::new(
             paths.builds().join("incremental"),
         )),
-        confiner: confiner(config)?,
+        confiner: confiner(config, cgroups)?,
     };
     let deployer = hostrix_deploy::Deployer {
         stores: stores.clone(),
@@ -674,8 +710,7 @@ fn deployer(
         },
         toolbox,
         workspaces: paths.builds().join("workspaces"),
-        artifacts: hostrix_artifacts::ArtifactStore::new(paths.artifacts(), Arc::clone(&clock))
-            .with_retention(retention(&config.deployments)),
+        artifacts,
         node: Arc::new(node.clone()),
         events: events.clone(),
         clock,
@@ -832,27 +867,39 @@ fn installer(
 /// Where the runtimes are installed, and from where: nowhere when
 /// `[runtimes] install` is off, and then it only says what is there.
 fn runtimes(config: &HostrixConfig) -> HostrixResult<hostrix_dependency::Installer> {
-    use hostrix_dependency::Runtime;
-    use hostrix_dependency::install::{BucketReleases, GoReleases, HttpFetch, NodeReleases};
-    let installer =
-        hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?));
-    if !config.runtimes.install {
-        return Ok(installer);
+    let root = config.paths.runtimes();
+    if config.runtimes.install {
+        hostrix_dependency::Installer::published(root, &config.runtimes.rythme_facile_url)
+    } else {
+        let fetch = hostrix_dependency::install::HttpFetch::new()?;
+        Ok(hostrix_dependency::Installer::new(root, Arc::new(fetch)))
     }
-    let bucket = &config.runtimes.rythme_facile_url;
-    Ok(installer
-        .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
-        // Its lists of checksums are trusted only signed by its releasers.
-        .with_keyring(
-            Runtime::Node,
-            hostrix_dependency::signature::Keyring::node()?,
-        )
-        .with_source(Runtime::Go, Arc::new(GoReleases::default()))
-        .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
-        .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))))
 }
 
-fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {
+/// The cgroup systemd delegated to the service (`Delegate=`), where the
+/// builds and the plugins are limited; none when systemd did not start
+/// hostrixd. To be asked for once: hostrixd moves to a cgroup of its own.
+fn cgroups() -> Option<PathBuf> {
+    std::env::var_os("INVOCATION_ID")?;
+    match hostrix_build_isolation::Delegated::detect() {
+        Ok(delegated) => {
+            tracing::info!(cgroup = %delegated.root().display(), "builds limited in their cgroups");
+            Some(delegated.root().to_owned())
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "builds not limited in processor, memory and processes; no external plugin runs"
+            );
+            None
+        }
+    }
+}
+
+fn confiner(
+    config: &HostrixConfig,
+    cgroups: Option<PathBuf>,
+) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {
     let network = match config.builds.network.as_str() {
         "none" => hostrix_build_isolation::Network::None,
         _ => hostrix_build_isolation::Network::Open,
@@ -890,57 +937,40 @@ fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_buil
     };
     let mut jailer = hostrix_build_isolation::Jailer::new(jail)
         .with_disk_limit(u64::from(config.builds.disk_mib));
-    // The limits of processor, memory and processes: in the cgroup systemd
-    // delegated to the service (Delegate=yes), when started by systemd.
-    if std::env::var_os("INVOCATION_ID").is_some() {
-        match hostrix_build_isolation::Delegated::detect() {
-            Ok(delegated) => {
-                tracing::info!(cgroup = %delegated.root().display(), "builds limited in their cgroups");
-                jailer = jailer.with_cgroups(
-                    delegated.root(),
-                    hostrix_build_isolation::Limits {
-                        cpu_millis: config.builds.cpu_millis,
-                        memory_mib: Some(config.builds.memory_mib),
-                        pids: 4096,
-                        timeout: std::time::Duration::from_secs(u64::from(
-                            config.builds.timeout_secs,
-                        )),
-                    },
-                );
-            }
-            Err(error) => {
-                tracing::warn!(%error, "builds not limited in processor, memory and processes");
-            }
-        }
+    // The limits of processor, memory and processes.
+    if let Some(root) = cgroups {
+        jailer = jailer.with_cgroups(
+            root,
+            hostrix_build_isolation::Limits {
+                cpu_millis: config.builds.cpu_millis,
+                memory_mib: Some(config.builds.memory_mib),
+                pids: 4096,
+                timeout: std::time::Duration::from_secs(u64::from(config.builds.timeout_secs)),
+            },
+        );
     }
     Ok(Some(Arc::new(jailer)))
 }
 
+/// What an adapter is built from, on the command line too: without the
+/// plugins, a backup restores whatever became of them.
+fn without_plugins(config: &HostrixConfig) -> hostrix_plugins::Context<'_> {
+    hostrix_plugins::Context {
+        config,
+        plugins: None,
+    }
+}
+
 /// Where the backups go, each place by its name.
 fn backup_destinations(config: &HostrixConfig) -> HostrixResult<Vec<hostrix_backup::Destination>> {
-    let mut destinations = Vec::new();
-    for said in config.backups.every_destination() {
-        if let Some(dir) = &said.dir {
-            destinations.push(hostrix_backup::Destination {
-                name: said.name.clone(),
-                target: Arc::new(hostrix_backup::DirectoryTarget::new(dir)),
-            });
-        }
-        if let Some(s3) = &said.s3 {
-            destinations.push(hostrix_backup::Destination {
-                name: said.name.clone(),
-                target: Arc::new(hostrix_backup::S3Target::new(
-                    &s3.endpoint,
-                    &s3.bucket,
-                    &s3.prefix,
-                    &s3.region,
-                    &s3.access_key_id,
-                    s3.secret_access_key.clone(),
-                )?),
-            });
-        }
-    }
-    Ok(destinations)
+    let destinations = config.backups.every_destination();
+    let built = destinations.iter().map(|said| {
+        Ok(hostrix_backup::Destination {
+            name: said.name.clone(),
+            target: DESTINATIONS.build(said.kind(), said, &without_plugins(config))?,
+        })
+    });
+    built.collect()
 }
 
 /// The same places, for the backups of the whole server: all of them.
@@ -1183,54 +1213,22 @@ fn write_private(file: &std::path::Path, content: &[u8]) -> HostrixResult<()> {
 }
 
 /// The channels and the rules of the alerts, from the configuration.
-fn alerter(config: &HostrixConfig) -> HostrixResult<hostrix_alerts::Alerter> {
-    use hostrix_alerts::{
-        Channel, EmailChannel, Rule, SmtpSecurity, WebhookChannel, WebhookFormat,
-    };
+fn alerter(
+    config: &HostrixConfig,
+    plugins: Arc<hostrix_plugins::Plugins>,
+) -> HostrixResult<hostrix_alerts::Alerter> {
+    use hostrix_alerts::Rule;
     use hostrix_contracts::events::Severity;
     let a = &config.alerts;
-    let smtp = a.smtp.as_ref().map(|s| hostrix_alerts::Smtp {
-        host: s.host.clone(),
-        port: s.port,
-        security: match s.security.as_str() {
-            "tls" => SmtpSecurity::Tls,
-            "none" => SmtpSecurity::None,
-            _ => SmtpSecurity::Starttls,
-        },
-        login: s.username.clone().zip(s.password.clone()),
-        from: s.from.clone(),
-    });
-    let mut channels: Vec<Arc<dyn Channel>> = Vec::new();
-    for c in &a.channels {
-        let url = c.url.clone().unwrap_or_default();
-        let channel: Arc<dyn Channel> = match c.kind.as_str() {
-            "email" => {
-                let smtp = smtp
-                    .as_ref()
-                    .ok_or_else(|| HostrixError::Config("e-mails need [alerts.smtp]".into()))?;
-                Arc::new(EmailChannel::new(&c.name, smtp, &c.to)?)
-            }
-            "slack" => Arc::new(WebhookChannel::new(
-                &c.name,
-                &url,
-                WebhookFormat::Slack,
-                None,
-            )?),
-            "discord" => Arc::new(WebhookChannel::new(
-                &c.name,
-                &url,
-                WebhookFormat::Discord,
-                None,
-            )?),
-            _ => Arc::new(WebhookChannel::new(
-                &c.name,
-                &url,
-                WebhookFormat::Json,
-                c.secret.clone(),
-            )?),
-        };
-        channels.push(channel);
-    }
+    let context = hostrix_plugins::Context {
+        config,
+        plugins: Some(plugins),
+    };
+    let channels = a
+        .channels
+        .iter()
+        .map(|c| CHANNELS.build(&c.kind, c, &context))
+        .collect::<HostrixResult<Vec<_>>>()?;
     let rules = a
         .rules
         .iter()
@@ -1583,7 +1581,7 @@ async fn watch_storage(
     mut stop: watch::Receiver<bool>,
 ) {
     use hostrix_contracts::events::{Event, EventKind, Severity};
-    let mut deleted = events.subscribe(hostrix_events::Filter::all().kind("app_deleted"));
+    let mut deleted = events.every(hostrix_events::Filter::all().kind("app_deleted"));
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     enum Next {
         Check,
@@ -1875,6 +1873,13 @@ async fn run(
         Err(error) => tracing::warn!(%error, "the secrets given are not hidden in the logs yet"),
     }
     api_state.secrets = Some(secrets.clone());
+    // Where the builds and the plugins are limited.
+    let cgroups = cgroups();
+    // The external plugins. Without what isolates them none runs, and
+    // hostrixd does all the rest.
+    let plugins = plugins::open(&config, cgroups.clone(), stores.clone()).await?;
+    api_state.plugins = Some(Arc::clone(&plugins));
+    let following_plugins = tokio::spawn(Arc::clone(&plugins).follow(stopped.clone()));
     // The persistent volumes: folders of the server, given to the user of
     // the containers (10001).
     let storage = storage_of(&config);
@@ -1899,27 +1904,20 @@ async fn run(
     // Certificates from Let's Encrypt, once an address is given for it; or
     // from the authority of the server (`certificates = "local"`).
     let ssl = config.paths.data_dir.join("ssl");
-    let certificates = if config.proxy.certificates == "local" {
-        let authority = hostrix_ssl::LocalIssuer::open(&ssl)?;
-        tracing::info!(
-            root = %ssl.join("local-authority.pem").display(),
-            "certificates from the local authority: trust its root"
-        );
-        Some(hostrix_ssl::Certificates::new(
-            hostrix_ssl::CertificateStore::new(ssl.join("certificates")),
-            Arc::new(authority),
-        ))
+    let local = config.proxy.certificates == "local";
+    let certificates = if local || config.proxy.acme_email.is_some() {
+        let context = without_plugins(&config);
+        let issuer = CERTIFICATES.build(&config.proxy.certificates, &config.proxy, &context)?;
+        if local {
+            tracing::info!(
+                root = %ssl.join("local-authority.pem").display(),
+                "certificates from the local authority: trust its root"
+            );
+        }
+        let store = hostrix_ssl::CertificateStore::new(ssl.join("certificates"));
+        Some(hostrix_ssl::Certificates::new(store, issuer))
     } else {
-        config.proxy.acme_email.as_ref().map(|email| {
-            hostrix_ssl::Certificates::new(
-                hostrix_ssl::CertificateStore::new(ssl.join("certificates")),
-                Arc::new(hostrix_ssl::AcmeIssuer::new(
-                    hostrix_ssl::LETS_ENCRYPT,
-                    Some(email.clone()),
-                    ssl.join("account.json"),
-                )),
-            )
-        })
+        None
     };
     // The reverse proxy in front of the applications, on the HTTP port,
     // and on the HTTPS port once there are certificates.
@@ -1983,6 +1981,10 @@ async fn run(
             (_, Err(error)) => tracing::warn!(%error, "HTTPS cannot be set up"),
         }
     }
+    if let Some(listen) = config.cluster.listen {
+        api_state.nodes =
+            Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
+    }
     // Pushes marked to deploy become running applications.
     let (mut deployer, node) = deployer(
         &config,
@@ -1994,6 +1996,11 @@ async fn run(
             secrets,
             proxy: proxy.clone(),
             storage: storage.clone(),
+            cgroups,
+            nodes: api_state
+                .nodes
+                .clone()
+                .map(|nodes| (nodes, stopped.clone())),
         },
     )?;
     // The backups of the whole server, when a destination is configured.
@@ -2164,6 +2171,10 @@ async fn run(
     if let Some(metrics) = &metrics {
         monitor = monitor.with_metrics(Arc::clone(metrics));
     }
+    monitor = monitor.with_plugins(Arc::new(plugins::Watched::new(
+        Arc::clone(&plugins),
+        &config,
+    )));
     // The alerts people added: a measure that stays at a level for a while.
     monitor = monitor.with_rules(
         config
@@ -2198,7 +2209,7 @@ async fn run(
     api_state.monitor = Some(Arc::clone(&monitor));
     // Who is told what happens.
     if !config.alerts.channels.is_empty() {
-        let alerter = Arc::new(alerter(&config)?.with_stores(stores.clone()));
+        let alerter = Arc::new(alerter(&config, Arc::clone(&plugins))?.with_stores(stores.clone()));
         Arc::clone(&alerter).follow(&events, stopped.clone());
         api_state.alerts = Some(alerter);
     }
@@ -2368,10 +2379,6 @@ async fn run(
         });
     }
     tokio::spawn(deployer.follow(&events));
-    if let Some(listen) = config.cluster.listen {
-        api_state.nodes =
-            Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
-    }
     // What hostrix-agent asks before it replaces hostrixd.
     let mut rollout = hostrix_nodes::rollout::Rollout::new(
         hostrix_update::releases(&config.updates.url)?,
@@ -2451,6 +2458,8 @@ async fn run(
     if let Some(exporting) = exporting {
         let _ = exporting.await;
     }
+    // What the plugins did today is written before the last entry.
+    let _ = following_plugins.await;
     stores
         .audit()
         .record(

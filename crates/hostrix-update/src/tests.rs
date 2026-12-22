@@ -33,8 +33,8 @@ fn versions_are_compared_as_numbers() {
 
 #[test]
 fn a_release_says_who_may_go_to_it() {
-    let mut release = Release::describe("0.3.0", &packed("node"), &[1, 2]).unwrap();
-    assert_eq!(release.node_sha256, sha256(b"node"));
+    let mut release = Release::describe("0.3.0", &[(ARCH, &packed("node"))], &[1, 2]).unwrap();
+    assert_eq!(release.here().unwrap().node_sha256, sha256(b"node"));
     assert_eq!(release.refuses("0.2.0"), None);
     assert!(release.refuses("0.3.0").unwrap().contains("not newer"));
     release.updates_from = "0.2.5".into();
@@ -47,6 +47,11 @@ fn a_release_says_who_may_go_to_it() {
     assert_eq!(release.refuses("0.2.5"), None);
     assert!(release.speaks_with(&[2, 3]) && !release.speaks_with(&[3]));
     assert!(release.holds(b"something else").is_err());
+    // Built for other machines only.
+    let elsewhere = Release::describe("0.3.0", &[("riscv64", &packed("node"))], &[1]).unwrap();
+    let why = elsewhere.refuses("0.2.0").unwrap();
+    assert!(why.contains(&format!("not built for {ARCH}")), "{why}");
+    assert!(elsewhere.holds(&packed("node")).is_err());
     let error = program(&packed("node"), "hostrixd").unwrap_err();
     assert!(error.to_string().contains("holds no hostrixd"));
 }
@@ -56,7 +61,7 @@ fn only_what_a_known_key_signed_is_taken() {
     let (key, secret) = ReleaseKey::generate().unwrap();
     assert_eq!(ReleaseKey::parse(&secret).unwrap().public(), key.public());
     assert!(!format!("{key:?}").contains(&secret));
-    let release = Release::describe("0.3.0", &packed("node"), &[1]).unwrap();
+    let release = Release::describe("0.3.0", &[(ARCH, &packed("node"))], &[1]).unwrap();
     let signed = key.sign(&serde_json::to_string(&release).unwrap());
     let known = Keys::parse(&[key.public()]).unwrap();
     assert_eq!(signed.verify(&known).unwrap(), release);
@@ -92,7 +97,7 @@ async fn a_release_is_fetched_and_checked() {
     let dir = tempfile::tempdir().unwrap();
     let from = releases(&format!("file://{}", dir.path().display())).unwrap();
     let bytes = packed("node");
-    let release = Release::describe("0.3.0", &bytes, &[1]).unwrap();
+    let release = Release::describe("0.3.0", &[(ARCH, &bytes)], &[1]).unwrap();
     let (key, _) = ReleaseKey::generate().unwrap();
     let keys = Keys::parse(&[key.public()]).unwrap();
     let signed = key.sign(&serde_json::to_string(&release).unwrap());

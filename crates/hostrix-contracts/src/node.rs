@@ -4,9 +4,9 @@
 //! scheduler) decides; the Data Plane, a node, runs: it reserves the ports,
 //! starts and stops the instances, checks their health and restarts them when
 //! they crash. The Control Plane asks a node only through [`DataPlane`], with
-//! the types of this crate, so a node can be this machine
-//! (`hostrix_deploy::node::LocalNode`, the single-node mode) or, later, a
-//! remote one behind the agent protocol (roadmap 24.x).
+//! the types of this crate. In a cluster, the instances of an application
+//! placed on the nodes run there behind the same interface:
+//! `hostrix_nodes::cluster` is the runtime that starts them.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -106,6 +106,15 @@ pub trait DataPlane: Send + Sync {
     /// Keeps a live instance: its health checked all along, and restarted if
     /// it crashes.
     fn keep(&self, spec: InstanceSpec, watch: HealthWatch);
+
+    /// Checks the health of a live instance all along, as [`DataPlane::keep`]
+    /// does, but does not restart it: who asks does.
+    fn watch(&self, instance: InstanceId, port: u16, watch: HealthWatch) {
+        let _ = (instance, port, watch);
+    }
+
+    /// Looks again at each live instance: one that ended is known to have.
+    async fn refresh(&self) {}
 
     /// Stops an instance for good: no longer kept, its port free again.
     async fn retire(&self, instance: InstanceId, grace: Duration);

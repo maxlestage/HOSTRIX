@@ -245,6 +245,32 @@ root sur le serveur peut changer les deux. La copie envoyée ailleurs est celle
 qui lui échappe : envoyez-la vers un bucket qui garde les versions de ce qu'il
 reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
 
+## Ce que porte un serveur
+
+Mesuré sur un serveur de 4 processeurs et 16 Gio (`tools/load.py` : un vrai
+hostrixd, de petites applications natives, tous les commits poussés d'un coup) :
+
+| | 100 applications | 1 000 applications |
+| --- | ---: | ---: |
+| Toutes construites et déployées | 8 s | 76 s |
+| Requêtes par seconde à travers le proxy | 34 000 | 37 000 |
+| Requêtes perdues pendant qu'une sur dix est redéployée | 0 | 0 |
+| Mémoire de hostrixd, au plus | 450 Mio | 700 Mio |
+| Toutes répondent après un redémarrage de hostrixd | 6 s | moins d'une minute |
+
+- Ce que prennent vos applications s'y ajoute : leur mémoire est en général la
+  première limite, puis leurs constructions.
+- Après un redémarrage, les applications repartent plusieurs à la fois, deux
+  par processeur : une application lente à démarrer ne retient pas les autres.
+- Au-delà de 900 instances environ, élargissez `[proxy] app_port_start` et
+  `app_port_end`, ainsi que `[network] service_port_start` et
+  `service_port_end` (1 000 ports chacun par défaut) : une version remplacée
+  garde son port jusqu'à ce que la nouvelle serve.
+- La CI le lance chaque nuit avec cent applications, face à des limites
+  (`tools/lib/load.ry`). Sur une machine à vous, jamais celle qui sert :
+  `tools/load.py --apps 1000 --out load.json`, puis
+  `rythme tools/load_report.ry load.json`.
+
 ## Surveillance et alertes
 
 - `GET /v1/status` (et le tableau de bord) : tout ce qui peut aller mal, vérifié
@@ -359,7 +385,7 @@ la suppression de leur application.
 | `developer` | Comme viewer, et créer, configurer et déployer des applications, leurs domaines et secrets ; créer des jetons d'API |
 | `operator` | Comme viewer, et déployer, redémarrer, dimensionner, gérer les domaines, et faire tourner le serveur (nœuds, alertes, nettoyages) ; ni les réglages des applications ni leurs secrets |
 | `security` | Comme viewer, et gérer les secrets, voir les utilisateurs et les verrouiller, lire le journal d'audit |
-| `admin` | Tout sauf les propriétaires : aussi supprimer des applications, gérer les utilisateurs, les organisations et qui a accès à quoi |
+| `admin` | Tout sauf les propriétaires : aussi supprimer des applications, gérer les utilisateurs, les organisations, les plugins et qui a accès à quoi |
 | `owner` | Tout, propriétaires compris |
 
 `GET /v1/roles` liste chaque rôle avec ses permissions, et chaque permission avec
@@ -482,6 +508,127 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   refusés (seccomp), le réseau coupé si `[builds] network = "none"`.
 - hostrixd tourne sans aucun privilège ; la base et les secrets sont chiffrés ;
   l'API ne répond que sur `127.0.0.1` par défaut.
+
+## Plugins
+
+Un plugin externe est un programme écrit par quelqu'un d'autre, qui porte les
+alertes là où HOSTRIX ne sait pas aller. (E-mail, Slack, Discord et webhooks
+sont intégrés : `hostrix plugins` liste tout ce qui l'est.) On lui fait
+confiance le moins possible :
+
+- **signé** : seulement par les éditeurs nommés dans `[[plugins.publishers]]`,
+  chacun pour les plugins qui y sont nommés. On n'en ajoute que dans ce
+  fichier ;
+- **approuvé** : un administrateur lit ce qu'il demande, et approuve cela. Une
+  version qui demande plus doit être approuvée de nouveau ;
+- **enfermé** : chaque alerte le lance à neuf, dans un bac à sable (bubblewrap)
+  sans réseau ni aucun fichier du serveur, sa mémoire, son processeur et son
+  temps limités, rien n'étant gardé d'une fois à l'autre. Sans bac à sable, il
+  ne tourne pas ;
+- **sans les secrets** : il demande ses requêtes HTTPS à hostrixd, qui les fait,
+  seulement vers les hôtes approuvés, et y met lui-même les secrets.
+
+### En installer un
+
+1. Dans `hostrix.toml`, puis redémarrez hostrixd :
+
+   ```toml
+   [plugins]
+   enabled = true
+
+   [[plugins.publishers]]
+   name = "acme"
+   keys = ["<la clé publique que l'éditeur publie>"]
+   plugins = ["ntfy"]
+
+   [plugins.given.ntfy]
+   settings = { topic = "alertes" }
+   hosts = { server = "ntfy.example.org" }
+
+   [[alerts.channels]]
+   name = "telephone"
+   kind = "plugin"
+   plugin = "ntfy"
+   ```
+
+   et le secret dans `/etc/hostrix/hostrix.env` :
+   `HOSTRIX_PLUGINS__GIVEN__NTFY__SECRETS__TOKEN=…`
+2. Le paquet, sur le serveur :
+
+   ```sh
+   sudo install -o hostrix -g hostrix -m 0600 ntfy-1.0.0.hostrix-plugin \
+     /var/lib/hostrix/plugins/incoming/
+   ```
+3. Depuis votre ordinateur, lisez ce qu'il pourra faire, puis approuvez-le :
+
+   ```sh
+   hostrix plugins install ntfy                      # n'installe encore rien
+   hostrix plugins install ntfy --accept <empreinte>
+   ```
+
+Une nouvelle version suit le même chemin ; la précédente tourne jusqu'à son
+approbation. `admin` et `owner` installent, activent, suppriment et révoquent ;
+`operator` peut aussi en arrêter un (`hostrix plugins disable`). Tout est dans
+le journal d'audit.
+
+| État | Ce que cela veut dire | Que faire |
+| --- | --- | --- |
+| `enabled` | Il tourne | |
+| `disabled` | Quelqu'un l'a arrêté | `hostrix plugins enable` |
+| `incomplete` | Il manque un réglage, un secret ou un hôte dans `[plugins.given]` | L'ajouter, redémarrer hostrixd |
+| `changed` | Ce qu'il peut faire n'est plus ce qui a été approuvé, ou son éditeur n'a plus la confiance | Le relire et l'approuver de nouveau |
+| `damaged` | Son paquet a disparu, ou n'est pas celui qui a été signé | Le supprimer, le réinstaller |
+| `revoked` | Sa clé, son nom ou sa version est révoqué | Le supprimer |
+
+Une clé qui a fuité : `hostrix plugins revoke key:<clé publique> --reason "…"
+--confirm key:<clé publique>`, tout de suite, puis retirez-la de `publishers` :
+un serveur reconstruit depuis une sauvegarde n'a aucun plugin approuvé, ni
+aucune révocation.
+
+### Ce que donne une approbation
+
+- **Ce que le plugin lit va aux hôtes approuvés** : titres, messages, noms
+  d'applications, extraits d'erreurs.
+- Un hôte approuvé reçoit le secret et peut le renvoyer : HOSTRIX le cache dans
+  ce que lit le plugin, mais pas s'il revient écrit autrement.
+- Un plugin peut dire qu'il a fini sans rien avoir envoyé : gardez un canal
+  intégré pour ce qui est critique.
+- Certains systèmes refusent à bubblewrap ses espaces de noms (AppArmor, sur
+  Ubuntu) : `hostrix plugins` et `hostrixd --doctor` disent alors pourquoi
+  aucun plugin ne tourne.
+
+### En écrire un
+
+Dans n'importe quel langage : un dossier avec `plugin.json` et ses fichiers. Un
+exemple complet, en Python, est dans
+[`examples/plugins/ntfy`](../../examples/plugins/ntfy).
+
+```sh
+hostrix plugin key acme.key                        # une fois ; gardez-la secrète
+hostrix plugin try ntfy --setting topic=alertes    # ici, sans son bac à sable
+PLUGIN_KEY=$(cat acme.key) hostrix plugin pack ntfy
+hostrix plugin read ntfy-1.0.0.hostrix-plugin --key <clé publique>
+```
+
+Il lit une ligne de JSON sur son entrée et en écrit une pour chaque chose qu'il
+demande :
+
+| Qui | Ligne | Sens |
+| --- | --- | --- |
+| hostrixd | `{"hostrix":1,"op":"trial","settings":{…}}` | À l'installation : répondre `done`, ne rien demander |
+| hostrixd | `{"hostrix":1,"op":"notify","settings":{…},"notification":{"at","severity","title","message","app","server"}}` | Une alerte ; `severity` : `info`, `warning` ou `critical` |
+| plugin | `{"op":"https","method","host","path","headers","body"}` | Une requête vers un hôte de son manifeste, écrit comme là |
+| hostrixd | `{"op":"answer","status","headers","body","cut"}` ou `{"op":"answer","error":{"code","message"}}` | Ce qu'elle a donné |
+| plugin | `{"op":"done"}` ou `{"op":"failed","message"}` | La fin |
+
+- Permissions : `alerts` (nécessaire à un canal), `https` (hôtes et méthodes),
+  `secrets` (pour quel hôte, et où : `header`, `path`, `json` ou `form`), et
+  `system` pour un programme qui a besoin de `/usr`, comme Python. Un programme
+  lié statiquement n'a besoin de rien.
+- Limites : 16 fichiers et 64 Mio, 5 requêtes de 10 s et 128 Kio, HTTPS sur le
+  port 443, un demi-processeur, 128 processus. Il n'écrit que dans `/tmp`
+  (16 Mio).
+- Un hôte écrit `$server` est donné par qui l'installe.
 
 ## Pare-feu
 
@@ -634,6 +781,10 @@ lancé par celui qui est installé ; si le Control Plane ne l'accueille pas dans
 nouveau. Un nœud inscrit avant que `public_keys` soit donné a besoin de
 `HOSTRIX_NODE_RELEASE_KEYS=<clé>` dans `/etc/hostrix/node.env`.
 
+Un cluster n'a qu'une architecture : ce que ce serveur compile est ce que les
+nœuds lancent. Un nœud d'une autre (ARM64 à côté de x86_64) est refusé, avec la
+raison.
+
 Avec `[updates] auto = true`, l'agent fait tout cela toutes les
 `check_every_hours` ; il faut alors `public_keys`. À la main, sans aucune clé,
 `--allow-unsigned` installe une version que personne n'a signée, et laisse les
@@ -654,7 +805,9 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 
 La clé privée signe, et reste loin des serveurs ; ils ne connaissent que la
 publique. `scripts/package.sh` écrit `RELEASE`, et le signe quand `RELEASE_KEY`
-contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Pour changer
+contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Un seul
+`RELEASE` décrit les archives des deux architectures : `--describe-release` prend
+toutes celles du dossier. Pour changer
 de clé, mettez les deux clés publiques sur les serveurs, signez avec la nouvelle,
 puis retirez l'ancienne.
 
@@ -662,10 +815,15 @@ puis retirez l'ancienne.
 
 HOSTRIX est privé (`LICENSE`) : ses versions ne sont pas publiées.
 `hostrixd --version` et `hostrix-agent --version` disent laquelle tourne. La CI
-construit et teste l'archive de chaque version (`hostrix-linux-x86_64.tar.gz`,
+construit et teste les archives de chaque version (`hostrix-linux-x86_64.tar.gz` et
+`hostrix-linux-aarch64.tar.gz`, chacune sur une machine de son architecture ;
 son `SHA256SUMS` et `VERSION`, ses notes dans `CHANGELOG.md`) et la garde comme
 artefact de son exécution. Elle ne la publie comme release du dépôt privé que
 si la variable du dépôt `PUBLISH_RELEASES` vaut `true`.
+Elle doit alors remplir les conditions de `tools/release_check.ry` : plus récente
+que la dernière, ses notes complètes, toutes les tâches de sa version faites dans
+`ROADMAP.md`, la dernière nuit au vert, ses fichiers signés. Le résumé de chaque
+exécution dit celles qui manquent.
 
 Pour installer une archive précise, donnez-la à l'installateur (`HOSTRIX_ARCHIVE=/chemin/hostrix-linux-x86_64.tar.gz`) ;
 pour mettre à jour depuis un dossier à vous, `[updates] url = "file:///srv/hostrix-releases"`.

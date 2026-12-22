@@ -115,6 +115,14 @@ fn protocol_frames_never_panic_nor_open_without_the_key() {
 }
 
 #[test]
+fn plugins_never_panic_nor_open_without_a_signature() {
+    let mut opened = 0;
+    run("plugin", 20_000, |data| opened += usize::from(plugin(data)));
+    // The inputs went past the signature, to the files and the permissions.
+    assert!(opened > 100, "{opened}");
+}
+
+#[test]
 fn webhooks_never_panic_nor_accept_a_wrong_signature() {
     run("webhook", 20_000, webhook);
 }

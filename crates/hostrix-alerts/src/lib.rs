@@ -587,7 +587,7 @@ impl Alerter {
         bus: &Arc<EventBus>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
-        let mut events = bus.subscribe(
+        let mut events = bus.every(
             Filter::all()
                 .kind("alert")
                 .kind("deployment_failed")

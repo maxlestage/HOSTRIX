@@ -9,7 +9,11 @@ file works. The commented example is
 
 - Any setting can also be given as a variable: `HOSTRIX_<SECTION>__<KEY>`,
   two underscores between section and key (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
-  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Secrets are better given this way.
+  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Secrets are better given
+  this way.
+- `hostrix.env`, beside `hostrix.toml`, takes the same settings, one a line: it
+  is the place of the secrets. The variables of the process win over it. To
+  make it: `sudo install -m 0640 -g hostrix /dev/null /etc/hostrix/hostrix.env`.
 - An unknown key is an error, and every problem is reported at once:
   `hostrixd --check-config` (exit code 2 when something is wrong).
 - `hostrixd --print-config` prints the configuration in effect, secrets hidden.
@@ -172,9 +176,23 @@ See [Operations](operations.md#backups).
 | `server_name` | `hostrix` | Named in every alert |
 | `cooldown_minutes` | `15` | The same alert is not sent again within this time |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | none | The mail server for e-mail channels (`starttls`, `tls` or `none`) |
-| `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` or `url`, `secret` for signed webhooks |
+| `[[alerts.channels]]` | none | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` or `plugin` (the name of an installed [plugin](#plugins)), `secret` for signed webhooks |
 | `[[alerts.rules]]` | none | `min_severity` and `channels`; without rules, warnings and critical alerts go everywhere |
 | `[[alerts.thresholds]]` | none | Alerts of your own over a duration: `name`, `on` (`server` by default, `apps`, or the name of an application), `metric`, `above`, `for_minutes` (1 to 1440), `severity` (`warning` by default, or `critical`); see [Operations](operations.md) |
+
+## `[plugins]`
+
+Channels of alerts written by others: see [Plugins](operations.md#plugins).
+What is changed here counts once hostrixd restarts.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Whether external plugins run; `false` stops them all |
+| `timeout_secs` | `20` | How long one run may take (5 to 60) |
+| `memory_mib` | `128` | The memory of one run, the files of the plugin aside (32 to 1024) |
+| `private_hosts` | none | The names that may lead to a private address (a ntfy at home): refused everywhere else |
+| `[[plugins.publishers]]` | none | Who is trusted: `name`, `keys` (public keys, two while one changes), `plugins` (the only names they may sign) |
+| `[plugins.given.<plugin>]` | none | What a plugin is given: `settings` (it reads them: never a secret), `secrets` (it never sees them; better as `HOSTRIX_PLUGINS__GIVEN__<PLUGIN>__SECRETS__<NAME>`), `hosts` (what `$server` is in its manifest) |
 
 ## `[repositories]`
 
@@ -184,6 +202,8 @@ See [Operations](operations.md#backups).
 | `max_cache_mib` | `10240` | Past this size, the least recently used go first |
 
 ## `[cluster]`
+
+How to add a node, and which applications go there: [Several servers](servers.md).
 
 The nodes of the cluster connect to the Control Plane with mutual TLS: each
 is registered (`POST /v1/nodes`), gets its certificate and its keys once, and
@@ -203,12 +223,10 @@ most 10,000, an alert says how many were lost beyond). Connected again, it
 says what it runs and sends its events, each published once and dropped once
 acknowledged.
 
-Placement checks everything before a node is asked anything: the secrets the
-release needs are set, the instances of an application with volumes go to the
-node that keeps them, a node carries every label asked
+An instance goes only to a node that carries every label asked
 (`PUT /v1/nodes/:name/labels`), has the memory, CPU and ports, is online and
-not held out; otherwise each instance goes to the node with the most memory
-left. `POST /v1/nodes/:name/drain` holds a node out, `…/reintegrate` takes it
+not held out; among those, to the one that runs the fewest of its application,
+then has the most memory left. `POST /v1/nodes/:name/drain` holds a node out, `…/reintegrate` takes it
 back; a node lost then heard from again stays held out until reintegrated.
 `POST /v1/apps/:id/placement` says where instances would go, or every reason
 they could not.

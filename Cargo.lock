@@ -953,9 +953,9 @@ dependencies = [
 
 [[package]]
 name = "croner"
-version = "5.1.0"
+version = "5.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ce2669da8c43cfc155b0dd009b7e179e9b38ced20406300f5fe109e7f62d0c1"
+checksum = "4b4433a7d26c27ea90f2314a2086bee02498f918365739d13d29dbb903534bb9"
 dependencies = [
  "chrono",
  "jiff",
@@ -3277,6 +3277,8 @@ dependencies = [
  "hostrix-network",
  "hostrix-nodes",
  "hostrix-permissions",
+ "hostrix-plugin-protocol",
+ "hostrix-plugins",
  "hostrix-proxy",
  "hostrix-release",
  "hostrix-rollback",
@@ -3417,11 +3419,13 @@ dependencies = [
 name = "hostrix-cli"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "clap",
  "clap_complete",
  "hostrix-api",
  "hostrix-backup",
+ "hostrix-config",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
@@ -3429,10 +3433,13 @@ dependencies = [
  "hostrix-events",
  "hostrix-logs",
  "hostrix-monitor",
+ "hostrix-plugin-protocol",
+ "hostrix-plugins",
  "hostrix-runtime",
  "hostrix-sdk",
  "hostrix-snapshot",
  "hostrix-storage",
+ "hostrix-update",
  "serde",
  "serde_json",
  "tempfile",
@@ -3644,6 +3651,7 @@ dependencies = [
 name = "hostrix-fuzz"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "hostrix-agent-protocol",
  "hostrix-api",
  "hostrix-auth",
@@ -3651,6 +3659,8 @@ dependencies = [
  "hostrix-database",
  "hostrix-detector",
  "hostrix-manifest",
+ "hostrix-plugin-protocol",
+ "hostrix-update",
  "hostrix-webhooks",
  "paquets",
  "serde_json",
@@ -3864,13 +3874,19 @@ dependencies = [
  "clap",
  "flate2",
  "hostrix-agent-protocol",
+ "hostrix-artifacts",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-dependency",
  "hostrix-deploy",
  "hostrix-metrics",
+ "hostrix-native",
  "hostrix-nodes",
+ "hostrix-process",
+ "hostrix-runtime",
  "hostrix-storage",
+ "hostrix-supervisor",
  "hostrix-update",
  "serde_json",
  "tar",
@@ -3892,9 +3908,12 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac",
  "hostrix-agent-protocol",
+ "hostrix-artifacts",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-dependency",
+ "hostrix-runtime",
  "hostrix-update",
  "serde",
  "serde_json",
@@ -3916,6 +3935,47 @@ dependencies = [
  "hostrix-database",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hostrix-plugin-protocol"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hostrix-core",
+ "hostrix-update",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hostrix-plugins"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hostrix-alerts",
+ "hostrix-backup",
+ "hostrix-build-isolation",
+ "hostrix-config",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-plugin-protocol",
+ "hostrix-ssl",
+ "hostrix-update",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4266,6 +4326,7 @@ dependencies = [
  "chrono",
  "clap",
  "command-fds",
+ "hostrix-agent-protocol",
  "hostrix-alerts",
  "hostrix-api",
  "hostrix-artifacts",
@@ -4292,6 +4353,8 @@ dependencies = [
  "hostrix-native",
  "hostrix-network",
  "hostrix-nodes",
+ "hostrix-plugin-protocol",
+ "hostrix-plugins",
  "hostrix-process",
  "hostrix-proxy",
  "hostrix-proxy-ha",
@@ -4314,6 +4377,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "toml",
  "tracing",
  "tracing-subscriber",

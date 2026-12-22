@@ -59,6 +59,14 @@ fn app_backups(
 }
 
 async fn served() -> Served {
+    served_with(|_, state| std::future::ready(state)).await
+}
+
+/// The same, its state changed by `with`, given its folder.
+async fn served_with<F>(with: impl FnOnce(PathBuf, ApiState) -> F) -> Served
+where
+    F: std::future::Future<Output = ApiState>,
+{
     let dir = tempfile::tempdir().unwrap();
     let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
     options.sync = false;
@@ -100,6 +108,7 @@ async fn served() -> Served {
         bus,
         clock,
     )));
+    let state = with(dir.path().to_owned(), state).await;
     let server = hostrix_api::bind(hostrix_api::app(state), "127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
@@ -733,4 +742,243 @@ async fn what_cannot_be_done_is_said_with_its_exit_code() {
     let broken = run(args(&["apps"])).await;
     assert_eq!(broken.code, 2);
     assert!(broken.err.contains("config.toml"), "{}", broken.err);
+}
+
+/// A plugin in `dir`: a shell script that sends one request for an alert.
+fn plugin(dir: &Path, version: &str, https: bool) {
+    let mut permissions = serde_json::json!({ "alerts": true });
+    if https {
+        permissions["https"] =
+            serde_json::json!([{ "host": "api.example.com", "methods": ["POST"] }]);
+    }
+    let manifest = serde_json::json!({
+        "format": 1, "protocol": 1, "name": "horn", "version": version, "kind": "channel",
+        "summary": "Alerts, loudly", "run": "horn.sh", "permissions": permissions,
+        "settings": [{ "name": "tone", "about": "high or low", "required": true }]
+    });
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.join("horn.sh"),
+        r#"#!/bin/sh
+read -r call
+case "$call" in
+  *'"op":"trial"'*) echo '{"op":"done"}'; exit ;;
+esac
+echo '{"op":"https","method":"POST","host":"api.example.com","path":"/horn","body":"loud"}'
+read -r answer
+case "$answer" in
+  *'"status":200'*) echo '{"op":"done"}' ;;
+  *) echo '{"op":"failed","message":"no horn"}' ;;
+esac
+"#,
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_is_written_then_approved_then_revoked() {
+    use hostrix_config::{GivenSettings, PluginsSettings, PublisherSettings};
+    use hostrix_plugins::Plugins;
+    use hostrix_plugins::testing::{RecordedWeb, Scripted};
+
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("config.toml");
+    let at = |name: &str| work.path().join(name).display().to_string();
+    let run = async |args: &[&str], key: Option<&str>| {
+        let mut command = hostrix(&file);
+        command.args(args).current_dir(work.path());
+        if let Some(key) = key {
+            command.env("PLUGIN_KEY", key);
+        }
+        ran(command, None).await
+    };
+
+    // The author, with no server at all.
+    let made = run(&["--json", "plugin", "key", "author.key"], None).await;
+    assert_eq!(made.code, 0, "{}", made.err);
+    let public = serde_json::from_str::<Value>(&made.out).unwrap()["public"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let secret = std::fs::read_to_string(at("author.key")).unwrap();
+    assert!(!made.out.contains(secret.trim()) && !made.err.contains(secret.trim()));
+    let mode = std::fs::metadata(at("author.key")).unwrap().permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    let twice = run(&["plugin", "key", "author.key"], None).await;
+    assert_eq!(twice.code, 2, "a key is never written over");
+    assert_eq!(std::fs::read_to_string(at("author.key")).unwrap(), secret);
+
+    plugin(&work.path().join("horn"), "1.0.0", true);
+    let untold = run(&["plugin", "try", "horn"], None).await;
+    assert_eq!(untold.code, 2);
+    assert!(untold.err.contains("--setting tone="), "{}", untold.err);
+    let tried = run(&["plugin", "try", "horn", "--setting", "tone=low"], None).await;
+    assert_eq!(tried.code, 0, "{}", tried.err);
+    for said in [
+        "WITHOUT the sandbox",
+        "POST https://api.example.com/horn",
+        "nothing was sent",
+    ] {
+        assert!(tried.err.contains(said), "{said}: {}", tried.err);
+    }
+    // A request that plugin.json does not declare.
+    plugin(&work.path().join("sly"), "1.0.0", false);
+    let sly = run(&["plugin", "try", "sly", "--setting", "tone=low"], None).await;
+    assert_eq!(sly.code, 1);
+    assert!(sly.err.contains("does not declare"), "{}", sly.err);
+
+    assert_eq!(run(&["plugin", "pack", "horn"], None).await.code, 2);
+    let bad = run(&["plugin", "pack", "horn"], Some("not a key")).await;
+    assert_eq!(bad.code, 2);
+    assert!(!bad.err.contains("not a key"), "{}", bad.err);
+    let packed = run(&["plugin", "pack", "horn"], Some(&secret)).await;
+    assert_eq!(packed.code, 0, "{}", packed.err);
+    let package = "horn-1.0.0.hostrix-plugin";
+    let read = run(&["plugin", "read", package], None).await;
+    assert!(read.out.contains("NOT checked"), "{}", read.out);
+    let read = run(&["plugin", "read", package, "--key", &public], None).await;
+    assert_eq!(read.code, 0, "{}", read.err);
+    assert!(
+        read.out
+            .contains("make POST requests to api.example.com, by HOSTRIX"),
+        "{}",
+        read.out
+    );
+    let other = "11".repeat(32);
+    let read = run(&["plugin", "read", package, "--key", &other], None).await;
+    assert_eq!(read.code, 5);
+
+    // The server of who trusts them.
+    let settings = PluginsSettings {
+        enabled: true,
+        publishers: vec![PublisherSettings {
+            name: "acme".into(),
+            keys: vec![public.clone()],
+            plugins: vec!["horn".into()],
+        }],
+        given: [(
+            "horn".to_owned(),
+            GivenSettings {
+                settings: [("tone".to_owned(), "low".to_owned())].into(),
+                ..GivenSettings::default()
+            },
+        )]
+        .into(),
+        ..PluginsSettings::default()
+    };
+    let served = served_with(async |dir, mut state| {
+        let plugins = Plugins::open(
+            dir.join("plugins"),
+            settings,
+            Arc::<Scripted>::default(),
+            Arc::<RecordedWeb>::default(),
+            state.stores.clone(),
+        );
+        state.plugins = Some(Arc::new(plugins.await.unwrap()));
+        state
+    })
+    .await;
+    let incoming = served.dir.path().join("plugins/incoming");
+    std::fs::copy(at(package), incoming.join(package)).unwrap();
+    let mut login = hostrix(&file);
+    login
+        .args(["login", &served.address, "--email", "owner@example.com"])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    assert_eq!(ran(login, None).await.code, 0);
+
+    let all = run(&["plugins"], None).await;
+    assert_eq!(all.code, 0, "{}", all.err);
+    assert!(
+        all.out.contains(package) && all.out.contains("webhook"),
+        "{}",
+        all.out
+    );
+    assert_eq!(run(&["plugins", "install", "bell"], None).await.code, 4);
+    let asked = run(&["plugins", "install", "horn"], None).await;
+    assert_eq!(asked.code, 2, "nothing is installed without a digest read");
+    assert!(
+        asked.out.contains("signed by acme") && asked.out.contains(&public),
+        "{}",
+        asked.out
+    );
+    let digest = asked.err.trim().rsplit(' ').next().unwrap().to_owned();
+    assert_eq!(digest.len(), 64, "{}", asked.err);
+    let wrong = run(&["plugins", "install", "horn", "--accept", &other], None).await;
+    assert_eq!(wrong.code, 4, "{}", wrong.err);
+    let done = run(&["plugins", "install", "horn", "--accept", &digest], None).await;
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(done.out, "horn 1.0.0 is installed: enabled\n");
+
+    // A version that asks for more says so.
+    plugin(&work.path().join("horn"), "1.1.0", true);
+    let manifest = at("horn/plugin.json");
+    let more = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace(r#"["POST"]"#, r#"["GET","POST"]"#);
+    std::fs::write(&manifest, more).unwrap();
+    assert_eq!(
+        run(&["plugin", "pack", "horn"], Some(&secret)).await.code,
+        0
+    );
+    let next = "horn-1.1.0.hostrix-plugin";
+    std::fs::copy(at(next), incoming.join(next)).unwrap();
+    let asked = run(&["plugins", "install", "horn"], None).await;
+    assert!(asked.out.contains("instead of 1.0.0"), "{}", asked.out);
+    let new: Vec<&str> = asked.out.lines().filter(|l| l.contains("NEW")).collect();
+    assert_eq!(new.len(), 1, "{}", asked.out);
+    assert!(new[0].contains("GET"), "{}", asked.out);
+
+    let off = run(&["plugins", "disable", "horn"], None).await;
+    assert_eq!(off.out, "horn 1.0.0: disabled\n", "{}", off.err);
+    let on = run(&["plugins", "enable", "horn"], None).await;
+    assert_eq!(on.out, "horn 1.0.0: enabled\n", "{}", on.err);
+    let what = "version:horn@1.0.0";
+    let revoke = async |confirm: &str| {
+        run(
+            &[
+                "plugins",
+                "revoke",
+                what,
+                "--reason",
+                "leaks",
+                "--confirm",
+                confirm,
+            ],
+            None,
+        )
+        .await
+    };
+    assert_eq!(revoke("horn").await.code, 2);
+    assert_eq!(revoke(what).await.code, 0);
+    let all = run(&["plugins"], None).await;
+    assert!(
+        all.out.contains("revoked") && all.out.contains("leaks"),
+        "{}",
+        all.out
+    );
+    assert_eq!(run(&["plugins", "enable", "horn"], None).await.code, 5);
+    let kept = run(&["plugins", "remove", "horn", "--confirm", "bell"], None).await;
+    assert_eq!(kept.code, 2);
+    let gone = run(&["plugins", "remove", "horn", "--confirm", "horn"], None).await;
+    assert_eq!(gone.code, 0, "{}", gone.err);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_example_plugin_works() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/ntfy");
+    let work = tempfile::tempdir().unwrap();
+    let mut command = hostrix(&work.path().join("config.toml"));
+    command
+        .args(["plugin", "try", dir.to_str().unwrap()])
+        .args(["--setting", "topic=alerts"]);
+    let tried = ran(command, None).await;
+    assert_eq!(tried.code, 0, "{}", tried.err);
+    for said in [
+        "POST https://$server/",
+        r#""topic": "alerts""#,
+        "would add the secret `token`",
+    ] {
+        assert!(tried.err.contains(said), "{said}: {}", tried.err);
+    }
 }

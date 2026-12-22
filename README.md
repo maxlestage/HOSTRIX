@@ -1,7 +1,7 @@
 # Hostrix
 
-Hostrix is a platform for building, running, deploying and operating
-applications across managed and self-hosted nodes. This repository contains the
+HOSTRIX turns one Linux server into a platform for your applications: push to
+GitHub, it builds, deploys, routes, secures and watches them. This repository contains the
 platform in Rust, a Cargo workspace of small, single-responsibility crates and
 its binaries, and what is around it in
 [Rythme 4](https://github.com/maxlestage/Rythme): the site and the tools
@@ -13,101 +13,32 @@ Release notes, version by version: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Layout
 
-```
-hostrix/
-├── Cargo.toml            # workspace manifest
-├── Cargo.lock            # generated, committed
-├── rust-toolchain.toml   # pins the stable toolchain
-│
-├── crates/               # library crates (49, docs/architecture/crates.md)
-│   ├── hostrix-core/         # errors, identifiers, clock, secrets
-│   ├── hostrix-contracts/    # model, events, interfaces between the layers
-│   ├── hostrix-config/       # configuration loading & hot-reload
-│   ├── hostrix-events/       # typed event bus / pub-sub
-│   ├── hostrix-tasks/        # task model & execution state
-│   ├── hostrix-scheduler/    # cron / interval scheduling
-│   ├── hostrix-api/          # REST/HTTP API surface
-│   ├── hostrix-auth/         # authentication
-│   ├── hostrix-permissions/  # authorization & capabilities
-│   │
-│   ├── hostrix-github/       # GitHub API client
-│   ├── hostrix-git/          # git operations
-│   ├── hostrix-repository/   # repository abstraction
-│   ├── hostrix-webhooks/     # webhook ingestion & dispatch
-│   │
-│   ├── hostrix-detector/     # language/runtime detection
-│   ├── hostrix-manifest/     # manifest parsing
-│   ├── hostrix-dependency/   # dependency resolution
-│   ├── hostrix-build/        # build orchestration
-│   ├── hostrix-build-isolation/
-│   ├── hostrix-buildpacks/   # buildpack support
-│   ├── hostrix-artifacts/    # artifact storage
-│   │
-│   ├── hostrix-runtime/      # runtime lifecycle
-│   ├── hostrix-native/       # native runtime
-│   ├── hostrix-container/    # container runtime
-│   ├── hostrix-process/      # process supervision
-│   ├── hostrix-supervisor/   # restart policies
-│   │
-│   ├── hostrix-deploy/       # deployment pipeline
-│   ├── hostrix-release/      # releases & promotion
-│   ├── hostrix-rollback/     # rollback
-│   ├── hostrix-health/       # health checks
-│   │
-│   ├── hostrix-proxy/        # reverse proxy
-│   ├── hostrix-proxy-ha/     # HA failover
-│   ├── hostrix-domains/      # domain management
-│   ├── hostrix-ssl/          # TLS / SSL
-│   ├── hostrix-network/      # networking & ports
-│   ├── hostrix-firewall/     # nftables firewall, SSH protection
-│   │
-│   ├── hostrix-storage/      # storage abstraction
-│   ├── hostrix-database/     # database & migrations
-│   ├── hostrix-secrets/      # secret storage
-│   ├── hostrix-snapshot/     # snapshots
-│   ├── hostrix-backup/       # backup orchestration
-│   ├── hostrix-recovery/     # recovery & restore
-│   │
-│   ├── hostrix-logs/         # log collection
-│   ├── hostrix-monitor/      # monitoring
-│   ├── hostrix-metrics/      # metrics
-│   ├── hostrix-alerts/       # alerting
-│   │
-│   ├── hostrix-dashboard/    # dashboard data model
-│   ├── hostrix-sdk/          # client SDK
-│   ├── hostrix-mobile-core/  # what the mobile clients share
-│   └── hostrix-testkit/      # testing utilities
-│
-├── apps/
-│   ├── hostrixd/             # management daemon (binary)
-│   └── hostrix-agent/        # the root agent: firewall, updates (binary)
-│
-├── site/                     # the presentation site, in Rythme 4
-├── tools/                    # the tools of the repository, in Rythme 4
-├── migrations/               # database migrations
-├── templates/                # deployable templates
-├── tests/                    # workspace / integration tests
-├── docs/                     # documentation (see docs/ARCHITECTURE.md)
-├── packaging/
-│   ├── hostrixd.service      # systemd service (user hostrix, no privilege)
-│   ├── hostrixd.socket       # ports 80 and 443, kept open across restarts
-│   └── hostrix-agent.service # systemd service (root: firewall, updates)
-└── scripts/
-    ├── install-rythme.sh     # Rythme and Facile, in the versions used here
-    ├── install.sh            # one-command installer (Debian 13, Ubuntu 26.04)
-    ├── package.sh            # the archive install.sh installs
-    └── test-install.sh       # install.sh in Debian and Ubuntu containers
-```
+| Where | What |
+| --- | --- |
+| `crates/` | The library crates, each with one responsibility: [the list, by layer](docs/architecture/crates.md) |
+| `apps/hostrixd` | The platform: API, dashboard, proxy, builds, deployments |
+| `apps/hostrix-agent` | The part that runs as root: firewall, services of the applications, updates |
+| `apps/hostrix-node` | Another machine of a cluster ([what it does today](docs/en/servers.md)) |
+| `apps/hostrix-cli` | `hostrix`, the command line |
+| `site/` | The presentation site, in Rythme 4 |
+| `tools/` | The tools of the repository, in Rythme 4 and Python |
+| `examples/plugins/` | A plugin to start from |
+| `templates/` | The projects ready to deploy |
+| `fuzz/` | The fuzz targets |
+| `migrations/` | How the database changes |
+| `packaging/` | The systemd units |
+| `scripts/` | The installer, the packaging, their tests |
+| `docs/` | The documentation |
 
 ## Documentation
 
 In English, [docs/en](docs/en/README.md); en français, [docs/fr](docs/fr/README.md);
 en español, [docs/es](docs/es/README.md): installation, configuration,
-applications, operations, API.
+applications, architecture, several servers, operations, API, command line.
 
 ## Installing on a server
 
-On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64), as root:
+On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64 or ARM64), as root:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \

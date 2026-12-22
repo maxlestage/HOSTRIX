@@ -25,6 +25,9 @@
 //! - **Resynchronized**: connected again, a node says what it runs
 //!   (`Inventory`) and sends the events it queued while alone, each
 //!   published once and acknowledged (`Ack`).
+//! - **Given the instances of the deployments** ([`cluster`]): those of the
+//!   applications that ask for the nodes, their artifacts and their traffic
+//!   carried by streams ([`streams`]) the nodes open.
 //! - **Updated** ([`rollout`]): given the program of a new release, one
 //!   after the other, before the Control Plane itself.
 //! - **Revoked** ([`Registry::revoke`]): its certificates go in the
@@ -129,10 +132,32 @@ pub struct Registry {
     seen_events: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// The keys of the releases, given to each node at its registration.
     release_keys: hostrix_update::Keys,
+    /// What each node said last.
+    seen: Arc<std::sync::Mutex<std::collections::HashMap<String, Seen>>>,
+    /// When this registry was opened: nothing was heard before.
+    opened: (hostrix_core::clock::Timestamp, tokio::time::Instant),
+    /// The streams asked for.
+    awaited: Arc<streams::Awaited>,
     /// The connections of the nodes, to send them commands.
     links: Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio::sync::mpsc::Sender<Outgoing>>>,
     >,
+}
+
+/// What a node said last, on any of its connections.
+#[derive(Debug, Clone)]
+struct Seen {
+    /// The version of the protocol it speaks.
+    version: u16,
+    /// When it was last heard.
+    heard: tokio::time::Instant,
+    /// It is updated, and expected back by then.
+    expected: Option<tokio::time::Instant>,
+    /// What it runs, and when it said it.
+    inventory: Vec<hostrix_contracts::node::NodeInstance>,
+    inventory_at: tokio::time::Instant,
+    /// What its instances use.
+    usage: std::collections::HashMap<hostrix_core::id::InstanceId, (f64, u64)>,
 }
 
 /// A command on its way to a node, and where its outcome goes.
@@ -197,6 +222,9 @@ impl Registry {
         let ca = ClusterCa::open(dir)?;
         let control = ca.control_identity()?;
         Ok(Registry {
+            seen: Arc::default(),
+            opened: (clock.now(), tokio::time::Instant::now()),
+            awaited: Arc::default(),
             stores,
             control: Arc::new(control),
             ca: Arc::new(ca),
@@ -226,6 +254,73 @@ impl Registry {
         mac.update(b"hostrix node protocol key\n");
         mac.update(name.as_bytes());
         mac.finalize().into_bytes().into()
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Seen>> {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Changes what is known of `node`, heard now.
+    fn heard(&self, node: &str, change: impl FnOnce(&mut Seen)) {
+        if let Some(seen) = self.seen().get_mut(node) {
+            seen.heard = tokio::time::Instant::now();
+            change(seen);
+        }
+    }
+
+    /// Whether `node` is connected and takes the instances of the
+    /// deployments (a node of an older version does not).
+    pub fn takes_instances(&self, node: &str) -> bool {
+        self.connected(node)
+            && self
+                .seen()
+                .get(node)
+                .is_some_and(|s| s.version >= hostrix_agent_protocol::TAKES_INSTANCES)
+    }
+
+    /// Whether what runs on `node` is to run elsewhere: revoked, or not
+    /// heard from for the timeout, unless it is being updated.
+    pub fn gone(&self, node: &str) -> bool {
+        let now = tokio::time::Instant::now();
+        match self.seen().get(node) {
+            Some(seen) => {
+                now.duration_since(seen.heard) >= self.timeout
+                    && seen.expected.is_none_or(|by| now >= by)
+            }
+            None => now.duration_since(self.opened.1) >= self.timeout,
+        }
+    }
+
+    /// `node` starts again on another program: not gone before `within`.
+    pub(crate) fn expect_back(&self, node: &str, within: Duration) {
+        if let Some(seen) = self.seen().get_mut(node) {
+            seen.expected = Some(tokio::time::Instant::now() + within);
+        }
+    }
+
+    /// What `node` said it runs, and when.
+    pub(crate) fn inventory_of(
+        &self,
+        node: &str,
+    ) -> Option<(
+        Vec<hostrix_contracts::node::NodeInstance>,
+        tokio::time::Instant,
+    )> {
+        self.seen()
+            .get(node)
+            .map(|s| (s.inventory.clone(), s.inventory_at))
+    }
+
+    /// What `instance`, on `node`, uses: its CPU in percent of one, its
+    /// memory in bytes.
+    pub(crate) fn usage_of(
+        &self,
+        node: &str,
+        instance: hostrix_core::id::InstanceId,
+    ) -> Option<(f64, u64)> {
+        self.seen().get(node)?.usage.get(&instance).copied()
     }
 
     fn now_ms(&self) -> i64 {
@@ -270,6 +365,11 @@ impl Registry {
         self.ca.revoke(name)?;
         node.state = "revoked".to_owned();
         self.stores.nodes().save(&node).await?;
+        // What it ran is to run elsewhere.
+        if let Some(seen) = self.seen().get_mut(name) {
+            seen.heard = self.opened.1;
+            seen.expected = None;
+        }
         self.publish(name, "revoked");
         Ok(node)
     }
@@ -378,7 +478,11 @@ impl Registry {
             - chrono::Duration::from_std(self.timeout).unwrap_or(chrono::Duration::MAX);
         let mut lost = Vec::new();
         for mut node in self.stores.nodes().list().await? {
-            if node.state == "online" && node.last_seen_at.is_none_or(|at| at < limit) {
+            // While hostrixd was stopped, no node could be heard.
+            let heard = node
+                .last_seen_at
+                .map_or(self.opened.0, |at| at.max(self.opened.0));
+            if node.state == "online" && heard < limit {
                 node.state = "lost".to_owned();
                 self.stores.nodes().save(&node).await?;
                 tracing::warn!(node = %node.name, "node lost");
@@ -394,6 +498,7 @@ impl Registry {
     pub async fn accept(&self, listener: tokio::net::TcpListener) -> HostrixResult<()> {
         loop {
             let (socket, address) = listener.accept().await?;
+            let _ = socket.set_nodelay(true);
             let registry = self.clone();
             tokio::spawn(async move {
                 let outcome = async {
@@ -401,10 +506,16 @@ impl Registry {
                     let stream = acceptor.accept(socket).await.map_err(|e| {
                         HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
                     })?;
-                    let node = {
+                    let (node, session) = {
                         let (_, connection) = stream.get_ref();
-                        tls::peer_node(connection.peer_certificates().unwrap_or_default())?
+                        (
+                            tls::peer_node(connection.peer_certificates().unwrap_or_default())?,
+                            connection.alpn_protocol() != Some(tls::STREAM),
+                        )
                     };
+                    if !session {
+                        return registry.arrived(&node, stream).await;
+                    }
                     registry.serve(&node, stream).await
                 }
                 .await;
@@ -458,11 +569,15 @@ impl Registry {
                     tls::bound(&envelope, node)?;
                     match receiver.open(&envelope, self.now_ms())? {
                         Message::Hello {
-                            versions, software, ..
-                        } => match self.hello(node, &versions, &software).await {
+                            versions,
+                            software,
+                            arch,
+                            ..
+                        } => match self.hello(node, &versions, &software, arch.as_deref()).await {
                             Ok(version) => {
                                 welcomed = true;
                                 sender.speak(version);
+                                self.welcomed(node, version);
                                 self.links
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -490,6 +605,15 @@ impl Registry {
                             self.inventory(node, &instances).await?;
                             None
                         }
+                        Message::Usage { instances } if welcomed => {
+                            self.heard(node, |seen| {
+                                seen.usage = instances
+                                    .iter()
+                                    .map(|u| (u.instance, (u.cpu_percent, u.memory_bytes)))
+                                    .collect();
+                            });
+                            None
+                        }
                         Message::Events { events } if welcomed => Some(Message::Ack {
                             upto: self.republish(node, events),
                         }),
@@ -501,6 +625,7 @@ impl Registry {
                         }
                         Message::Heartbeat { .. }
                         | Message::Inventory { .. }
+                        | Message::Usage { .. }
                         | Message::Events { .. }
                         | Message::Done { .. } => {
                             break Err(HostrixError::Unauthenticated(format!(
@@ -528,6 +653,23 @@ impl Registry {
         ended
     }
 
+    /// `node` is welcomed, speaking `version`: what it runs comes next.
+    fn welcomed(&self, node: &str, version: u16) {
+        let now = tokio::time::Instant::now();
+        let mut seen = self.seen();
+        let known = seen.entry(node.to_owned()).or_insert_with(|| Seen {
+            version,
+            heard: now,
+            expected: None,
+            inventory: Vec::new(),
+            inventory_at: self.opened.1,
+            usage: Default::default(),
+        });
+        known.version = version;
+        known.heard = now;
+        known.expected = None;
+    }
+
     /// Whether the node `name` is connected now.
     pub fn connected(&self, name: &str) -> bool {
         self.links
@@ -535,6 +677,17 @@ impl Registry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name)
             .is_some_and(|l| !l.is_closed())
+    }
+
+    /// The nodes connected now.
+    pub(crate) fn connected_nodes(&self) -> Vec<String> {
+        self.links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(_, link)| !link.is_closed())
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Asks `command` of the node `name` and waits for its outcome, at most
@@ -568,7 +721,13 @@ impl Registry {
     }
 
     /// The hello of `node`: the version agreed, or why it is refused.
-    async fn hello(&self, node: &str, versions: &[u16], software: &str) -> Result<u16, String> {
+    async fn hello(
+        &self,
+        node: &str,
+        versions: &[u16],
+        software: &str,
+        arch: Option<&str>,
+    ) -> Result<u16, String> {
         let mut record = self
             .stores
             .nodes()
@@ -577,6 +736,15 @@ impl Registry {
             .map_err(|_| format!("{node} is not registered"))?;
         if record.state == "revoked" {
             return Err(format!("{node} is revoked"));
+        }
+        // What is built on this server is what runs there.
+        if let Some(arch) = arch.filter(|arch| *arch != hostrix_update::ARCH) {
+            let arch: String = arch.chars().take(32).collect();
+            return Err(format!(
+                "{node} is a machine of another architecture ({arch:?} there, {} here): \
+                 a cluster has only one",
+                hostrix_update::ARCH
+            ));
         }
         let version = negotiate(VERSIONS, versions).ok_or_else(|| {
             format!("no version in common: {versions:?} there, {VERSIONS:?} here")
@@ -616,7 +784,11 @@ impl Registry {
             .count();
         record.instances = i64::try_from(alive).unwrap_or(i64::MAX);
         self.stores.nodes().save(&record).await?;
-        tracing::info!(
+        self.heard(node, |seen| {
+            seen.inventory = instances.to_vec();
+            seen.inventory_at = seen.heard;
+        });
+        tracing::debug!(
             node,
             instances = instances.len(),
             alive,
@@ -673,6 +845,7 @@ impl Registry {
         record.instances = i64::from(instances);
         record.last_seen_at = Some(self.clock.now());
         self.stores.nodes().save(&record).await?;
+        self.heard(node, |_| {});
         if back {
             self.back_after_incident(node).await?;
         }
@@ -681,10 +854,13 @@ impl Registry {
 }
 
 pub mod agent;
+pub mod cluster;
 pub mod journal;
+pub mod outpost;
 pub mod placement;
 pub mod rollout;
 pub mod software;
+pub mod streams;
 
 #[cfg(test)]
 mod tests;

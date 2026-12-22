@@ -267,6 +267,12 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `PUT /v1/nodes/:name/labels` | manage_settings |
 | `GET /v1/updates` | manage_settings |
 | `POST /v1/updates` | manage_settings |
+| `GET /v1/plugins` | manage_settings |
+| `POST /v1/plugins` | manage_plugins |
+| `POST /v1/plugins/:name/enable` | manage_plugins |
+| `POST /v1/plugins/:name/disable` | manage_settings |
+| `DELETE /v1/plugins/:name` | manage_plugins |
+| `POST /v1/plugin-revocations` | manage_plugins |
 | `POST /v1/apps/:id/placement` | deploy |
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |

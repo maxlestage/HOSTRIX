@@ -505,3 +505,29 @@ fn migrations_are_told_where_hostrix_does_not_look() {
         .to_string();
     assert!(error.contains("migrations.paths"), "{error}");
 }
+
+#[test]
+fn an_application_asks_for_the_nodes_of_a_cluster() {
+    let analysis = hostrix_detector::analyze(tempfile::tempdir().unwrap().path(), None).unwrap();
+    let asks = |mode: &str| {
+        let manifest = Manifest::parse(&format!(
+            "[app]\nstack = \"python\"\nmode = \"{mode}\"\n[run]\ncommand = \"python3 app.py\"\n\
+             [placement]\nnodes = true\nlabels = {{ region = \"eu\" }}\n"
+        ))
+        .unwrap();
+        crate::plan::plan(Some(&manifest), &analysis).unwrap()
+    };
+    let native = asks("native");
+    assert!(native.placement.nodes);
+    assert_eq!(native.placement.labels["region"], "eu");
+    let warned = |plan: &Plan| plan.warnings.iter().any(|w| w.contains("placement.nodes"));
+    assert!(!warned(&native));
+    assert!(warned(&asks("container")));
+
+    assert!(!Manifest::default().placement.nodes, "only when asked");
+    let error = Manifest::parse("[placement]\nlabels = { region = \"eu\" }\n").unwrap_err();
+    assert!(
+        error.to_string().contains("placement.nodes = true"),
+        "{error}"
+    );
+}

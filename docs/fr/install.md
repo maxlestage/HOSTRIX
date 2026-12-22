@@ -4,7 +4,7 @@
 
 ## Le serveur
 
-- Debian 13 ou Ubuntu 26.04 LTS, x86_64, fraîchement installé.
+- Debian 13 ou Ubuntu 26.04 LTS, x86_64 ou ARM64, fraîchement installé.
 - 2 Go de mémoire au moins (4 Go pour construire en conteneurs), 20 Go de disque.
 - Ports 22, 80 et 443 joignables ; un domaine dont les enregistrements pointent
   vers le serveur si les applications doivent avoir des certificats.
@@ -43,6 +43,7 @@ Réglages, donnés en variables avant `bash` :
 | `/usr/local/bin/hostrixd`, `/usr/local/bin/hostrix-agent` | Les programmes |
 | `/usr/share/hostrix/dashboard/` | Le tableau de bord |
 | `/etc/hostrix/hostrix.toml` | La configuration (`root:hostrix`, `0640`), jamais écrasée |
+| `/etc/hostrix/hostrix.env` | Facultatif, créé par vous : les secrets de la configuration ([comment](configuration.md)) |
 | `/var/lib/hostrix/` | Les données de hostrixd (`hostrix`, `0750`) |
 | `/var/lib/hostrix-agent/` | L'état de l'agent : bannissements, version précédente (`root`, `0700`) |
 | `/etc/systemd/system/hostrixd.service` | hostrixd, en `hostrix`, sans aucun privilège |
@@ -109,6 +110,24 @@ Ce qu'il montre et ce qu'il fait :
 - Relancer l'installateur met à niveau les programmes, le tableau de bord et les
   unités ; la configuration et les données restent.
 - Ou `hostrix-agent --update` : voir [Exploitation](operations.md#mises-à-jour).
+
+### Depuis la 0.1.0
+
+Les applications, les utilisateurs, les secrets et `hostrix.toml` restent comme
+ils sont : aucun réglage n'a été retiré. Une seule fois, à la main :
+
+1. **Sauvegardez, et gardez cette sauvegarde** : `hostrixd --backup-now`, hostrixd
+   arrêté. La base
+   gagne des tables que la 0.1.0 ne connaît pas, et la 0.1.0 refuse alors de
+   démarrer dessus : y revenir demande de restaurer cette sauvegarde.
+2. Lancez l'installateur de la nouvelle version. Il remplace aussi les services,
+   ce dont le bac à sable des builds a besoin.
+3. Avec `[updates] auto = true`, réglez d'abord `[updates] public_keys` : sans
+   cela, la configuration est refusée. Les mises à jour sont désormais signées.
+4. `hostrixd --doctor` dit ce qui reste à faire.
+
+D'une version suivante à l'autre, la précédente démarre toujours sur la base :
+une mise à jour qui échoue revient en arrière toute seule.
 
 ## Désinstallation
 

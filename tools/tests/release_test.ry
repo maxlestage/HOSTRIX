@@ -1,0 +1,36 @@
+use ../lib/release
+
+plan = "## Version 1.0 — One\n\n### Phase 1 · A\n- [x] 1.1 Done\n\n## Version 2.0 — Two\n\n### Phase 2 · B\n- [x] 2.1 Done\n- [ ] 2.2 Not yet\n- [ ] 2.3 ⏸ Set aside\n"
+notes_of_all = "# Release notes\n\n## 2.0.0 — 2027-01-02\n\n- Two.\n\n## 1.0.0 — 2027-01-01\n\n- One.\n"
+good = {changelog: notes_of_all roadmap: plan published: "v0.10.0" nightly: "success" signed: true}
+
+fn missing(version facts) = release.conditions(version facts).map(fn(c) = c.missing).filter(fn(m) = m != "")
+
+test "a version that has everything may be published"
+  assert_eq(missing("1.0.0" good) [])
+  assert(release.is_ready(release.conditions("1.0.0" good)))
+  assert_eq(missing("1.0.0" {..good published: ""}) [])
+end
+
+test "its tasks are all done, those set aside too"
+  assert_eq(missing("2.0.0" good) ["to do: 2.2, 2.3"])
+end
+
+test "a version goes up, by its numbers"
+  assert_eq(missing("1.0.0" {..good published: "v1.0.0"}) ["v1.0.0 is published already"])
+  assert_eq(missing("1.0.0" {..good published: "v1.10.0"}) ["v1.10.0 is published already"])
+end
+
+test "notes left under Unreleased are seen"
+  waiting = replace(notes_of_all "# Release notes\n" "# Release notes\n\n## Unreleased\n\n- Something.\n")
+  assert_eq(missing("1.0.0" {..good changelog: waiting}) ["notes are still under \"## Unreleased\""])
+  assert_eq(len(missing("1.1.0" good)) 1)
+end
+
+test "the night and the signature count, unknown is not good"
+  assert_eq(missing("1.0.0" {..good nightly: "failure"}) ["it ended with: failure"])
+  assert_eq(missing("1.0.0" {..good nightly: ""}) ["it ended with: nothing known"])
+  told = release.conditions("1.0.0" {..good signed: false})
+  assert(not release.is_ready(told))
+  assert(contains(release.report("1.0.0" told) "- [ ] its signature"))
+end

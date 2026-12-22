@@ -1,0 +1,43 @@
+{
+ "format": 1,
+ "protocol": 1,
+ "name": "pushover",
+ "version": "1.0.0",
+ "kind": "channel",
+ "summary": "Alerts on a phone",
+ "run": "main.py",
+ "permissions": {
+  "alerts": true,
+  "https": [
+   {
+    "host": "api.pushover.net",
+    "methods": [
+     "POST"
+    ]
+   }
+  ],
+  "secrets": [
+   {
+    "name": "token",
+    "host": "api.pushover.net",
+    "in": "form",
+    "at": "token"
+   }
+  ],
+  "system": true
+ },
+ "settings": [
+  {
+   "name": "priority",
+   "about": "From -2 to 2",
+   "required": false
+  }
+ ],
+ "files": [
+  {
+   "path": "main.py",
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ ]
+}

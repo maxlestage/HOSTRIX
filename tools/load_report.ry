@@ -1,0 +1,21 @@
+# Says whether what the load test measured is accepted: a table in Markdown, and
+# a failure when something is past its limit (tools/lib/load.ry).
+#
+#   rythme tools/load_report.ry load.json...
+use lib/load
+
+files = args()
+if is_empty(files) then fail("rythme tools/load_report.ry load.json...")
+wrong = 0
+
+for file in files do
+  measures = read_file(file) |> and_then(parse_json) |> unwrap
+  print(load.report(measures))
+  print("")
+  wrong += count(load.verdicts(measures) fn(v) = not v.good)
+end
+
+if wrong > 0 then
+  print_error("{wrong} measure(s) past the limits")
+  exit(1)
+end

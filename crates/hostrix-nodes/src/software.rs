@@ -133,7 +133,7 @@ impl Software {
         let release = self.kept(&choice.version)?;
         let program = self.dir.join(&choice.version).join(NODE_PROGRAM);
         let bytes = std::fs::read(&program).ok()?;
-        if hostrix_update::sha256(&bytes) != release.node_sha256 {
+        if hostrix_update::sha256(&bytes) != release.here().ok()?.node_sha256 {
             tracing::error!(version = %release.version, "the program of the update was changed: not run");
             return None;
         }
@@ -282,7 +282,7 @@ impl Software {
             hasher,
             ..
         } = incoming;
-        if hex(&hasher.finalize()) != release.node_sha256 {
+        if hex(&hasher.finalize()) != release.here()?.node_sha256 {
             return Err(HostrixError::invalid(format!(
                 "{NODE_PROGRAM} does not match its {MANIFEST}: not installed"
             )));

@@ -57,6 +57,10 @@ fn the_matrix_of_the_documentation() {
             [false, false, false, false, true, false, true, true],
         ),
         (
+            ManagePlugins,
+            [false, false, false, false, false, false, true, true],
+        ),
+        (
             ManageOrganizations,
             [false, false, false, false, false, false, true, true],
         ),
@@ -94,6 +98,30 @@ fn every_permission_is_an_action_on_a_resource() {
     // An owner may do everything, a guest nothing.
     assert_eq!(permissions_of(Role::Owner), Permission::ALL);
     assert!(permissions_of(Role::Guest).is_empty());
+}
+
+#[test]
+fn an_operator_stops_a_plugin_but_does_not_let_one_run() {
+    // Stopping one is a setting of the server; letting one run is not.
+    assert!(check(Role::Operator, Permission::ManageSettings).is_ok());
+    let refused = check(Role::Operator, Permission::ManagePlugins).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+    let said = refused.to_string();
+    assert!(said.contains("manage_plugins"), "{said}");
+    assert!(said.contains("(these do: admin, owner)"), "{said}");
+    let plugins = Permission::ManagePlugins;
+    assert_eq!(
+        (plugins.resource(), plugins.action(), plugins.reach()),
+        (Resource::Plugins, Action::Manage, Reach::Installation)
+    );
+    assert_eq!(serde_json::to_value(Resource::Plugins).unwrap(), "plugins");
+    // An admin of one application is no admin of the server.
+    let shop = AppId::new();
+    let ana = Access::new(Role::Operator, vec![grant(Role::Admin, Scope::App(shop))]);
+    for place in [Place::app(shop), Place::INSTALLATION] {
+        assert!(ana.check(plugins, &place).is_err(), "{place:?}");
+    }
+    assert!(!ana.permissions_at(&Place::app(shop)).contains(&plugins));
 }
 
 #[test]

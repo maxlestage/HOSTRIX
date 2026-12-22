@@ -10,7 +10,12 @@ archivo vacío funciona. El ejemplo comentado es
 - Cualquier ajuste puede darse también como variable:
   `HOSTRIX_<SECCIÓN>__<CLAVE>`, dos guiones bajos entre sección y clave
   (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
-  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Los secretos se dan mejor así.
+  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Los secretos se dan mejor
+  así.
+- `hostrix.env`, junto a `hostrix.toml`, admite los mismos ajustes, uno por
+  línea: es el lugar de los secretos. Las variables del proceso tienen prioridad
+  sobre él. Para crearlo:
+  `sudo install -m 0640 -g hostrix /dev/null /etc/hostrix/hostrix.env`.
 - Una clave desconocida es un error, y todos los problemas se indican a la vez:
   `hostrixd --check-config` (código de salida 2 si algo va mal).
 - `hostrixd --print-config` muestra la configuración vigente, con los secretos
@@ -175,9 +180,23 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `server_name` | `hostrix` | Nombrado en cada alerta |
 | `cooldown_minutes` | `15` | La misma alerta no se vuelve a enviar dentro de este plazo |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | ninguno | El servidor de correo de los canales de e-mail (`starttls`, `tls` o `none`) |
-| `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` o `url`, `secret` para los webhooks firmados |
+| `[[alerts.channels]]` | ninguno | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` o `plugin` (el nombre de un [plugin](#plugins) instalado), `secret` para los webhooks firmados |
 | `[[alerts.rules]]` | ninguna | `min_severity` y `channels`; sin reglas, avisos y alertas críticas van a todos |
 | `[[alerts.thresholds]]` | ninguna | Sus propias alertas sobre una duración: `name`, `on` (`server` por defecto, `apps`, o el nombre de una aplicación), `metric`, `above`, `for_minutes` (1 a 1440), `severity` (`warning` por defecto, o `critical`); vea [Operaciones](operations.md) |
+
+## `[plugins]`
+
+Canales de alertas escritos por otros: ver [Plugins](operations.md#plugins).
+Lo que se cambia aquí cuenta al reiniciar hostrixd.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enabled` | `false` | Si los plugins externos funcionan; `false` los para todos |
+| `timeout_secs` | `20` | Lo que puede durar una ejecución (5 a 60) |
+| `memory_mib` | `128` | La memoria de una ejecución, sin contar los archivos del plugin (32 a 1024) |
+| `private_hosts` | ninguno | Los nombres que pueden llevar a una dirección privada (un ntfy en casa): rechazada en los demás |
+| `[[plugins.publishers]]` | ninguno | En quién se confía: `name`, `keys` (claves públicas, dos durante un cambio), `plugins` (los únicos nombres que puede firmar) |
+| `[plugins.given.<plugin>]` | ninguno | Lo que recibe un plugin: `settings` (los lee: nunca un secreto), `secrets` (nunca los ve; mejor con `HOSTRIX_PLUGINS__GIVEN__<PLUGIN>__SECRETS__<NOMBRE>`), `hosts` (lo que es `$server` en su manifiesto) |
 
 ## `[repositories]`
 
@@ -187,6 +206,8 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `max_cache_mib` | `10240` | Por encima de este tamaño, los usados hace más tiempo se van primero |
 
 ## `[cluster]`
+
+Cómo añadir un nodo, y qué aplicaciones van ahí: [Varios servidores](servers.md).
 
 Los nodos del clúster se conectan al Control Plane con TLS mutuo: cada uno
 se registra (`POST /v1/nodes`), recibe una vez su certificado y sus claves, y
@@ -206,12 +227,10 @@ secretos) y se relanzan si se reinicia; sus eventos se ponen en cola allí
 Reconectado, dice lo que ejecuta y envía sus eventos, cada uno publicado una
 vez y retirado una vez confirmado.
 
-La colocación lo comprueba todo antes de pedirle nada a un nodo: los secretos
-de la versión existen, las instancias de una aplicación con volúmenes van al
-nodo que los guarda, un nodo lleva cada etiqueta pedida
+Una instancia solo va a un nodo que lleva cada etiqueta pedida
 (`PUT /v1/nodes/:name/labels`), tiene la memoria, la CPU y los puertos, está en
-línea y no está apartado; si no, cada instancia va al nodo con más memoria
-libre. `POST /v1/nodes/:name/drain` aparta un nodo, `…/reintegrate` lo
+línea y no está apartado; entre ellos, al que tiene menos de su aplicación, y
+luego más memoria libre. `POST /v1/nodes/:name/drain` aparta un nodo, `…/reintegrate` lo
 recupera; un nodo perdido y luego de vuelta queda apartado hasta su
 reintegración. `POST /v1/apps/:id/placement` dice adónde irían las instancias,
 o todas las razones por las que no pueden.

@@ -2,15 +2,15 @@
 # written in Rythme with Facile, published on GitHub Pages). Everything can be
 # driven from a phone.
 #
-# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, the documentation
-#   (`cargo doc`, every rustdoc warning an error), `cargo test` (the
-#   architecture too: the layers of docs/architecture/crates.md respected, no
-#   cycle between the crates; apps/hostrixd/tests/crates.rs), then the
-#   release binaries (hostrixd, hostrix-agent, hostrix-node, hostrix) for Linux
-#   x86_64, and the dashboard (Egui compiled to WebAssembly,
-#   scripts/build-dashboard.sh), then
-#   the archive of scripts/package.sh, installed by scripts/install.sh in
-#   Debian 13 and Ubuntu 26.04 containers (scripts/test-install.sh);
+# - rust, on an x86_64 machine and on an ARM64 one: `cargo fmt --check`,
+#   `cargo clippy -D warnings`, the documentation (`cargo doc`, every rustdoc
+#   warning an error), `cargo test` (the architecture too: the layers of
+#   docs/architecture/crates.md respected, no cycle between the crates;
+#   apps/hostrixd/tests/crates.rs), then the release binaries (hostrixd,
+#   hostrix-agent, hostrix-node, hostrix), the dashboard (Egui compiled to
+#   WebAssembly, scripts/build-dashboard.sh), and the archive of
+#   scripts/package.sh, installed by scripts/install.sh in Debian 13 and
+#   Ubuntu 26.04 containers (scripts/test-install.sh);
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
 # - secrets: no key, token or password in the files (ripsecrets; a known false
@@ -19,10 +19,10 @@
 #   hostrix-agent, hostrix-node and hostrix (CycloneDX, scripts/sbom.sh), kept with
 #   the archive;
 # - fuzz: the manifests, the webhooks, the API, the files read for the
-#   needs of a project and the frames of the agent protocol given anything,
-#   a minute each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the
-#   seeds of crates/hostrix-fuzz; an input that breaks one is kept as an
-#   artifact;
+#   needs of a project, the frames of the agent protocol and the packages and
+#   messages of the plugins given anything, a minute each, by cargo-fuzz
+#   (libFuzzer, nightly Rust; fuzz/), from the seeds of crates/hostrix-fuzz;
+#   an input that breaks one is kept as an artifact;
 # - test: what is written in Rythme (.rythme-version, scripts/install-rythme.sh):
 #   the tools of tools/ (`rythme check`, `rythme fmt --check`, `rythme test`),
 #   then the site: `facile check`, `rythme fmt --check`, `facile test`, the
@@ -38,7 +38,8 @@
 #   master, a version not yet published (the version of Cargo.toml) becomes
 #   the GitHub release vX.Y.Z of this repository: the archive built by the
 #   rust job of this run, its SHA256SUMS, VERSION and RELEASE, the notes of
-#   CHANGELOG.md (scripts/publish-release.sh).
+#   CHANGELOG.md (scripts/publish-release.sh). It must meet the conditions of
+#   tools/release_check.ry; the summary of each run says those it lacks.
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
 # "GitHub Actions". The site is then at https://OWNER.github.io/REPO/.
@@ -89,8 +90,19 @@ jobs:
           fi
 
   rust:
-    name: Rust (fmt, clippy, tests, binaries)
-    runs-on: ubuntu-latest
+    name: Rust, ${{ matrix.arch }} (fmt, clippy, tests, binaries)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain (rust-toolchain.toml)
@@ -106,7 +118,8 @@ jobs:
         run: sudo apt-get install -y -qq nftables bubblewrap || { sudo apt-get update -qq && sudo apt-get install -y -qq nftables bubblewrap; }
       - name: User namespaces (the failure tests give hostrixd a small disk of its own)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - run: cargo test --workspace --locked
+      # Every failure at once, not only those of the first crate.
+      - run: cargo test --workspace --locked --no-fail-fast
         env:
           NFT_REQUIRED: "1"
           FAILURES_REQUIRED: "1"
@@ -134,6 +147,17 @@ jobs:
         run: |
           rythme tools/release_notes.ry > /dev/null
           ./scripts/test-release.sh
+      - name: What this version still lacks to be published (told, never a failure)
+        if: matrix.arch == 'x86_64' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=master&status=completed&per_page=1"
+          NIGHTLY=$(gh api "$runs" --jq '.workflow_runs[0].conclusion // empty') || NIGHTLY=
+          PUBLISHED=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || PUBLISHED=
+          if [ -f dist/RELEASE.sig ]; then SIGNED=yes; else SIGNED=no; fi
+          export NIGHTLY PUBLISHED SIGNED
+          rythme tools/release_check.ry >> "$GITHUB_STEP_SUMMARY" || true
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-cyclonedx@0.5.10
@@ -141,9 +165,9 @@ jobs:
         run: ./scripts/sbom.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: hostrix-linux-x86_64
+          name: hostrix-linux-${{ matrix.arch }}
           path: |
-            dist/hostrix-linux-x86_64.tar.gz
+            dist/hostrix-linux-${{ matrix.arch }}.tar.gz
             dist/SHA256SUMS
             dist/VERSION
             dist/RELEASE
@@ -179,7 +203,7 @@ jobs:
         run: ripsecrets
 
   fuzz:
-    name: Fuzzing (manifests, webhooks, API, needs, protocol)
+    name: Fuzzing (manifests, webhooks, API, needs, protocol, plugins)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -194,7 +218,7 @@ jobs:
       - name: A minute each, from the seeds
         working-directory: fuzz
         run: |
-          for target in manifest webhook api needs protocol; do
+          for target in manifest webhook api needs protocol plugin; do
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
             # The target said: a cargo-fuzz built for musl would take musl.
@@ -315,12 +339,13 @@ jobs:
 
   release:
     name: Publish the release (a new version only)
-    needs: [rust, dependencies, fuzz, test, merge]
+    needs: [rust, dependencies, secrets, fuzz, test, merge]
     # Only when asked (PUBLISH_RELEASES): HOSTRIX is private. Then once merged
     # into master (a branch), or on master itself; never for a pull request.
     if: >-
       always() && vars.PUBLISH_RELEASES == 'true' && needs.rust.result == 'success' &&
-      needs.dependencies.result == 'success' && needs.fuzz.result == 'success' &&
+      needs.dependencies.result == 'success' && needs.secrets.result == 'success' &&
+      needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped') &&
       ((github.event_name == 'push' && github.ref_name != 'master' && needs.merge.result == 'success') ||
        (github.ref_name == 'master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')))
@@ -333,10 +358,21 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - name: The files built by the rust job of this run
+      - name: The files built by the rust jobs of this run, described and signed together
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostrix-linux-x86_64 --dir dist
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in x86_64 aarch64; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "hostrix-linux-$arch" --dir "/tmp/$arch"
+            cp "/tmp/$arch/hostrix-linux-$arch.tar.gz" dist/
+            cat "/tmp/$arch/SHA256SUMS" >> dist/SHA256SUMS
+            cp "/tmp/$arch/VERSION" dist/
+          done
+          tar -xzf dist/hostrix-linux-x86_64.tar.gz -C /tmp
+          /tmp/hostrix-linux-x86_64/hostrix-agent --describe-release dist
       - uses: ./.github/actions/rythme
       - name: The release of this version, unless published already
         env:

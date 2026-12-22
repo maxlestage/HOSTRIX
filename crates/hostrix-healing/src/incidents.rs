@@ -89,9 +89,12 @@ fn word<T: Serialize>(value: T) -> String {
 /// not something nobody set up or that waits for a person.
 fn is_incident(check: &Check) -> bool {
     check.level > Level::Ok
-        && check
-            .symptom
-            .is_some_and(|s| !matches!(s, Symptom::BackupNone | Symptom::NodeHeld))
+        && check.symptom.is_some_and(|s| {
+            !matches!(
+                s,
+                Symptom::BackupNone | Symptom::NodeHeld | Symptom::PluginHeld
+            )
+        })
 }
 
 impl Recorder {
@@ -401,7 +404,7 @@ impl Recorder {
         bus: Arc<EventBus>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
-        let mut crashes = bus.subscribe(Filter::all().kind("crash_loop"));
+        let mut crashes = bus.every(Filter::all().kind("crash_loop"));
         enum Next {
             Report,
             Crash(Option<Arc<Event>>),

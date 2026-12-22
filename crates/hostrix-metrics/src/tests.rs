@@ -41,6 +41,7 @@ impl Probe for Fake {
 
 fn spec(app: AppId, port: u16, mode: ExecutionMode, location: &str, command: &str) -> InstanceSpec {
     InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app,
         release: ReleaseId::new(),

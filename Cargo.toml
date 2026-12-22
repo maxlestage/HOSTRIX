@@ -53,6 +53,8 @@ hostrix-network = { path = "crates/hostrix-network" }
 hostrix-nodes = { path = "crates/hostrix-nodes" }
 hostrix-update = { path = "crates/hostrix-update" }
 hostrix-permissions = { path = "crates/hostrix-permissions" }
+hostrix-plugin-protocol = { path = "crates/hostrix-plugin-protocol" }
+hostrix-plugins = { path = "crates/hostrix-plugins" }
 hostrix-process = { path = "crates/hostrix-process" }
 hostrix-proxy = { path = "crates/hostrix-proxy" }
 hostrix-proxy-ha = { path = "crates/hostrix-proxy-ha" }
@@ -131,7 +133,6 @@ async-trait = "0.1.92"
 
 # Errors
 thiserror = "2.0.21"
-anyhow = "1.0.105"
 
 # Identifiers and time
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
@@ -143,7 +144,7 @@ nuage = { git = "https://github.com/maxlestage/Nuage", rev = "2d6ec35b506f77bc50
 memoire-orm = { git = "https://github.com/maxlestage/Memoire", rev = "d084b91", default-features = false, features = ["memory", "nuage-wire", "chrono", "uuid", "json"] }
 
 # Schedules
-croner = "5.1.0"
+croner = "5.1.1"
 
 # Observability
 tracing = "0.1.45"
