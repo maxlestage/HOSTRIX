@@ -35,7 +35,7 @@
 #   when the repository variable PUBLISH_RELEASES is "true": once merged into
 #   master, a version not yet published (the version of Cargo.toml) becomes
 #   the GitHub release vX.Y.Z of this repository: the archive built by the
-#   rust job of this run, its SHA256SUMS and VERSION, the notes of
+#   rust job of this run, its SHA256SUMS, VERSION and RELEASE, the notes of
 #   CHANGELOG.md (scripts/publish-release.sh).
 #
 # Once, on github.com: Settings → Pages → Build and deployment → Source:
@@ -126,10 +126,13 @@ jobs:
           version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
           ./scripts/build-dashboard.sh
+      - name: The files of a release (signed when the secret RELEASE_KEY holds the key)
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: ./scripts/package.sh
       - name: Installer (shellcheck, Debian 13, Ubuntu 26.04)
         run: |
           shellcheck scripts/*.sh
-          ./scripts/package.sh
           ./scripts/test-install.sh
       - name: Release notes and publication (a simulated GitHub)
         run: |
@@ -147,6 +150,8 @@ jobs:
             dist/hostrix-linux-x86_64.tar.gz
             dist/SHA256SUMS
             dist/VERSION
+            dist/RELEASE
+            dist/RELEASE.sig
             dist/hostrixd.cdx.json
             dist/hostrix-agent.cdx.json
             dist/hostrix-node.cdx.json

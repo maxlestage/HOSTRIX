@@ -379,6 +379,7 @@ mod agent {
                 crate::journal::Journal::open(&world._dir.path().join(format!("journal-{name}")))
                     .unwrap(),
             ),
+            updates: None,
         }
     }
 
@@ -716,6 +717,7 @@ mod alone {
             heartbeat: Duration::from_millis(30),
             software: "test".into(),
             journal,
+            updates: None,
         }
     }
 
@@ -851,5 +853,339 @@ mod alone {
         }];
         assert_eq!(world.registry.republish("lyon-1", resent), 2);
         assert_eq!(world.seen.1.lock().unwrap().len(), before);
+    }
+}
+
+/// The program of a node replaced, and what comes before the Control Plane.
+mod updates {
+    use std::path::Path;
+
+    use base64::Engine as _;
+    use hostrix_agent_protocol::{Command, VERSIONS};
+    use hostrix_update::{ARCHIVE, Keys, MANIFEST, NODE_PROGRAM, Release, ReleaseKey, SIGNATURE};
+
+    use super::*;
+    use crate::rollout::{Phase, Precaution, Preparation, Rollout, StepState};
+    use crate::software::Software;
+
+    /// A program that says it is hostrix-node `version`.
+    fn program(version: &str) -> Vec<u8> {
+        format!("#!/bin/sh\necho hostrix-node {version}\n").into_bytes()
+    }
+
+    fn archive(version: &str) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let bytes = program(version);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append_data(
+            &mut header,
+            format!("{ARCHIVE}/{NODE_PROGRAM}"),
+            bytes.as_slice(),
+        )
+        .unwrap();
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    fn release(version: &str) -> Release {
+        Release::describe(version, &archive(version), VERSIONS).unwrap()
+    }
+
+    fn offer(key: &ReleaseKey, release: &Release) -> Command {
+        let signed = key.sign(&serde_json::to_string(release).unwrap());
+        Command::UpdateOffer {
+            manifest: signed.manifest,
+            signature: signed.signature,
+        }
+    }
+
+    fn part(offset: u64, bytes: &[u8]) -> Command {
+        Command::UpdateChunk {
+            offset,
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    async fn refused(software: &Software, command: Command, why: &str) {
+        match software.take(command).await {
+            Outcome::Failed { error } => assert!(error.contains(why), "{error}"),
+            other => panic!("{other:?}, not `{why}`"),
+        }
+    }
+
+    /// Gives `version` to `software`, whole.
+    async fn give(software: &Software, key: &ReleaseKey, version: &str) {
+        assert_eq!(
+            software.take(offer(key, &release(version))).await,
+            Outcome::Ok
+        );
+        let bytes = program(version);
+        let (first, second) = bytes.split_at(10);
+        assert_eq!(software.take(part(0, first)).await, Outcome::Ok);
+        assert_eq!(software.take(part(10, second)).await, Outcome::Ok);
+        assert_eq!(software.take(Command::UpdateSwitch).await, Outcome::Ok);
+    }
+
+    #[tokio::test]
+    async fn a_node_takes_only_a_newer_program_that_is_signed_and_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = ReleaseKey::generate().unwrap();
+        let keys = Keys::parse(&[key.public()]).unwrap();
+        let at = |version: &str| Software::new(dir.path(), keys.clone(), version);
+        let node = at("1.0.0");
+        assert_eq!(node.chosen(), None);
+
+        let none = Software::new(dir.path(), Keys::default(), "1.0.0");
+        refused(&none, offer(&key, &release("1.1.0")), "knows no key").await;
+        let (other, _) = ReleaseKey::generate().unwrap();
+        refused(&node, offer(&other, &release("1.1.0")), "no key known here").await;
+        refused(&node, offer(&key, &release("0.9.0")), "not newer").await;
+        let mut far = release("3.0.0");
+        far.updates_from = "2.0.0".into();
+        refused(&node, offer(&key, &far), "install 2.0.0 first").await;
+        refused(&node, part(0, b"x"), "no update was offered").await;
+        refused(&node, Command::UpdateSwitch, "no update was offered").await;
+
+        // Not in order, then not what was signed: all of it is dropped.
+        node.take(offer(&key, &release("1.1.0"))).await;
+        refused(&node, part(5, b"x"), "0 was awaited").await;
+        refused(&node, Command::UpdateSwitch, "no update was offered").await;
+        node.take(offer(&key, &release("1.1.0"))).await;
+        node.take(part(0, b"something else")).await;
+        refused(&node, Command::UpdateSwitch, "does not match").await;
+        // Signed, yet not the version it says.
+        let mut lying = release("1.1.0");
+        lying.node_sha256 = hostrix_update::sha256(&program("1.0.9"));
+        node.take(offer(&key, &lying)).await;
+        node.take(part(0, &program("1.0.9"))).await;
+        refused(&node, Command::UpdateSwitch, "is not version 1.1.0").await;
+        assert_eq!(node.chosen(), None, "nothing in place");
+    }
+
+    #[tokio::test]
+    async fn the_program_of_an_update_is_kept_once_welcomed_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = ReleaseKey::generate().unwrap();
+        let keys = Keys::parse(&[key.public()]).unwrap();
+        let at = |version: &str| Software::new(dir.path(), keys.clone(), version);
+        let installed = at("1.0.0");
+        give(&installed, &key, "1.1.0").await;
+        let new = installed.chosen().unwrap();
+        assert_eq!(new, dir.path().join("1.1.0").join(NODE_PROGRAM));
+        assert!(!installed.on_trial());
+        assert!(at("1.1.0").on_trial());
+        assert_eq!(at("1.1.0").chosen(), None, "it is the one that runs");
+        at("1.1.0").confirm();
+        assert!(!at("1.1.0").on_trial());
+        for _ in 0..5 {
+            assert_eq!(installed.chosen().as_ref(), Some(&new), "kept");
+        }
+
+        // The next one never starts: after three times, the one before.
+        give(&at("1.1.0"), &key, "1.2.0").await;
+        for _ in 0..3 {
+            assert!(installed.chosen().unwrap().ends_with("1.2.0/hostrix-node"));
+        }
+        assert_eq!(installed.chosen().as_ref(), Some(&new));
+        // Asked again, it is tried again; not welcomed in time, gone.
+        give(&at("1.1.0"), &key, "1.2.0").await;
+        assert!(installed.chosen().unwrap().ends_with("1.2.0/hostrix-node"));
+        at("1.2.0").refuse();
+        assert_eq!(installed.chosen().as_ref(), Some(&new));
+        at("1.1.0").refuse();
+        assert_eq!(installed.chosen().as_ref(), Some(&new), "kept is kept");
+        // The installed program caught up: it runs itself.
+        assert_eq!(at("1.1.0").chosen(), None);
+        assert_eq!(at("2.0.0").chosen(), None);
+
+        // Changed since by something else on the machine: not run.
+        std::fs::write(&new, program("1.1.0 changed")).unwrap();
+        assert_eq!(installed.chosen(), None);
+        std::fs::write(&new, program("1.1.0")).unwrap();
+        assert!(installed.chosen().is_some());
+        let (thief, _) = ReleaseKey::generate().unwrap();
+        let signed = thief.sign(&serde_json::to_string(&release("1.1.0")).unwrap());
+        std::fs::write(dir.path().join("1.1.0").join(SIGNATURE), signed.signature).unwrap();
+        assert_eq!(installed.chosen(), None);
+    }
+
+    /// Backs up, or not; how many times.
+    #[derive(Debug, Default)]
+    struct Backup {
+        taken: std::sync::atomic::AtomicUsize,
+        fails: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl Precaution for Backup {
+        async fn take(&self) -> HostrixResult<String> {
+            if self.fails {
+                return Err(HostrixError::Unavailable("the bucket is full".into()));
+            }
+            self.taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok("hostrix-1.hxb".into())
+        }
+    }
+
+    impl Backup {
+        fn taken(&self) -> usize {
+            self.taken.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    fn publish(dir: &Path, key: Option<&ReleaseKey>, release: &Release) {
+        std::fs::create_dir_all(dir).unwrap();
+        let text = serde_json::to_string(release).unwrap();
+        std::fs::write(dir.join(MANIFEST), &text).unwrap();
+        let _ = std::fs::remove_file(dir.join(SIGNATURE));
+        if let Some(key) = key {
+            std::fs::write(dir.join(SIGNATURE), key.sign(&text).signature).unwrap();
+        }
+        std::fs::write(
+            dir.join(format!("{ARCHIVE}.tar.gz")),
+            archive(&release.version),
+        )
+        .unwrap();
+    }
+
+    async fn ended(rollout: &Rollout, version: &str) -> Preparation {
+        rollout.begin(version, false).unwrap();
+        for _ in 0..200 {
+            let now = rollout.preparation().unwrap();
+            if now.ended_at.is_some() {
+                return now;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never ended: {rollout:?}");
+    }
+
+    #[tokio::test]
+    async fn what_does_not_go_together_stops_the_update_before_anything_changes() {
+        let world = world().await;
+        let from = world._dir.path().join("releases");
+        let (key, _) = ReleaseKey::generate().unwrap();
+        let backup = Arc::new(Backup::default());
+        let rollout = |keys: Keys, backup: Arc<Backup>| {
+            Rollout::new(
+                Arc::new(hostrix_update::DirReleases(from.clone())),
+                keys,
+                "1.0.0",
+                backup,
+                Arc::new(world.clock.clone()),
+            )
+            .with_nodes(world.registry.clone(), Duration::from_secs(2))
+        };
+        let keys = Keys::parse(&[key.public()]).unwrap();
+        let signed = rollout(keys.clone(), backup.clone());
+        let error = signed.begin("1.0.0", false).unwrap_err().to_string();
+        assert!(error.contains("not newer"), "{error}");
+        assert!(signed.begin("../..", false).is_err());
+
+        // Not signed, not the version asked, too far, a backup refused.
+        let why = async |rollout: &Rollout, version: &str| {
+            let now = ended(rollout, version).await;
+            assert_eq!(now.phase, Phase::Failed);
+            now.error.unwrap()
+        };
+        publish(&from, None, &release("1.1.0"));
+        assert!(why(&signed, "1.1.0").await.contains("RELEASE.sig"));
+        publish(&from, Some(&key), &release("1.1.0"));
+        assert!(
+            why(&signed, "1.2.0")
+                .await
+                .contains("latest release is 1.1.0")
+        );
+        let mut far = release("3.0.0");
+        far.updates_from = "2.0.0".into();
+        publish(&from, Some(&key), &far);
+        assert!(why(&signed, "3.0.0").await.contains("install 2.0.0 first"));
+        publish(&from, Some(&key), &release("1.1.0"));
+        let failing = rollout(
+            keys.clone(),
+            Arc::new(Backup {
+                fails: true,
+                ..Backup::default()
+            }),
+        );
+        assert!(why(&failing, "1.1.0").await.contains("bucket is full"));
+        assert_eq!(backup.taken(), 0);
+
+        // Nodes away: left when still spoken with, or in the way.
+        for (name, software, protocol) in [
+            ("away", Some("1.0.0"), Some(1)),
+            ("done", Some("1.1.0"), Some(2)),
+            ("gone", Some("0.1.0"), Some(9)),
+            ("new", None, None),
+        ] {
+            world.registry.register(name, None).await.unwrap();
+            let mut node = world.stores.nodes().get(name).await.unwrap();
+            node.software = software.map(str::to_owned);
+            node.protocol = protocol;
+            world.stores.nodes().save(&node).await.unwrap();
+        }
+        let blocked = why(&signed, "1.1.0").await;
+        assert!(
+            blocked.contains("gone (0.1.0) would no longer be spoken with by 1.1.0"),
+            "{blocked}"
+        );
+        assert_eq!(backup.taken(), 0, "nothing changed");
+        world.registry.revoke("gone").await.unwrap();
+        let now = ended(&signed, "1.1.0").await;
+        assert_eq!((now.phase, now.signed), (Phase::Ready, true), "{now:?}");
+        assert_eq!(now.backup.as_deref(), Some("hostrix-1.hxb"));
+        assert_eq!(backup.taken(), 1);
+        let seen: Vec<_> = now
+            .nodes
+            .iter()
+            .map(|s| (s.node.as_str(), s.state))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("away", StepState::Left),
+                ("done", StepState::Updated),
+                ("new", StepState::Left)
+            ]
+        );
+        let note = now.nodes[0].note.as_deref().unwrap();
+        assert!(note.contains("not connected: still at 1.0.0"), "{note}");
+
+        // Without any key, one nobody signed goes only when that is asked.
+        publish(&from, None, &release("1.1.0"));
+        let open = rollout(Keys::default(), backup.clone());
+        assert!(why(&open, "1.1.0").await.contains("RELEASE.sig"));
+        open.begin("1.1.0", true).unwrap();
+        let twice = open.begin("1.1.0", true).unwrap_err().to_string();
+        assert!(twice.contains("already being prepared"), "{twice}");
+    }
+
+    #[tokio::test]
+    async fn a_node_that_does_not_know_updates_says_so() {
+        let world = world().await;
+        world.registry.register("old", None).await.unwrap();
+        let (mut node, _served) = connect(&world, "old");
+        node.say(&hello("old", vec![1])).await;
+        assert_eq!(node.hear().await, Some(Message::Welcome { version: 1 }));
+        // A newer one, seen first by a Control Plane that only speaks 1.
+        assert_eq!(negotiate(&[1], VERSIONS), Some(1));
+        let (key, _) = ReleaseKey::generate().unwrap();
+        let from = world._dir.path().join("releases");
+        publish(&from, Some(&key), &release("1.1.0"));
+        let rollout = Rollout::new(
+            Arc::new(hostrix_update::DirReleases(from)),
+            Keys::parse(&[key.public()]).unwrap(),
+            "1.0.0",
+            Arc::new(Backup::default()),
+            Arc::new(world.clock.clone()),
+        )
+        .with_nodes(world.registry.clone(), Duration::from_secs(2));
+        let now = ended(&rollout, "1.1.0").await;
+        assert_eq!(now.phase, Phase::Ready, "{now:?}");
+        let note = now.nodes[0].note.as_deref().unwrap();
+        assert!(note.contains("too old to update by itself"), "{note}");
     }
 }

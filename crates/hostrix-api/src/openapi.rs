@@ -1165,7 +1165,36 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "cert_pem": { "type": "string" },
                 "key_pem": { "type": "string", "writeOnly": true, "description": "Given once." },
                 "protocol_key": { "type": "string", "description": "64 hexadecimal digits, given once." },
-                "control_name": { "type": "string", "description": "The name of the Control Plane in its certificate." }
+                "control_name": { "type": "string", "description": "The name of the Control Plane in its certificate." },
+                "release_keys": { "type": "array", "items": { "type": "string" }, "description": "The public keys the releases of HOSTRIX are signed with (`[updates] public_keys`), when there are." }
+            }),
+        ),
+    )
+    .schema(
+        "Updates",
+        object(
+            &["version", "signed", "preparation"],
+            json!({
+                "version": { "type": "string", "description": "The version that runs." },
+                "signed": { "type": "boolean", "description": "Whether a release must be signed by a key known here (`[updates] public_keys`)." },
+                "preparation": { "oneOf": [{ "type": "null" }, object(
+                    &["version", "phase", "signed", "backup", "nodes", "error", "started_at", "ended_at"],
+                    json!({
+                        "version": { "type": "string", "description": "The version it goes to." },
+                        "phase": { "type": "string", "enum": ["checking", "backing_up", "nodes", "ready", "failed"] },
+                        "signed": { "type": "boolean", "description": "Whether its signature was checked." },
+                        "backup": { "type": ["string", "null"], "description": "The backup made first." },
+                        "nodes": { "type": "array", "items": object(&["node", "from", "state", "note"], json!({
+                            "node": { "type": "string" },
+                            "from": { "type": ["string", "null"], "description": "The version it ran." },
+                            "state": { "type": "string", "enum": ["waiting", "updating", "updated", "left", "failed"] },
+                            "note": { "type": ["string", "null"], "description": "Why it is left, or failed." }
+                        })) },
+                        "error": { "type": ["string", "null"], "description": "Why it stopped: the server stays as it is." },
+                        "started_at": { "type": "string", "format": "date-time" },
+                        "ended_at": { "type": ["string", "null"], "format": "date-time" }
+                    }),
+                )] }
             }),
         ),
     )
@@ -3274,6 +3303,38 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
+        ("GET", "/v1/updates") => ok(
+            op.summary("The updates of HOSTRIX itself")
+                .description(
+                    "The version that runs, and the last update prepared: the backup made first, \
+                     each node of the cluster, why it stopped. `hostrix-agent` replaces the \
+                     programs of this server once it is `ready`.",
+                )
+                .tag("nodes")
+                .operation_id("getUpdates")
+                .response_json(503, "This server does not prepare its updates", schema("Problem")),
+            "Where it is",
+            schema("Updates"),
+        ),
+        ("POST", "/v1/updates") => invalid(
+            op.summary("Prepares an update of HOSTRIX")
+                .description(
+                    "What `hostrix-agent --update` asks before it replaces anything: the latest \
+                     release is checked (its signature, whether this version and each node go to \
+                     it), the server is backed up, then the nodes are updated one after the other; \
+                     the first that does not come back stops it. Follow it with `GET /v1/updates`. \
+                     409 when one is already being prepared, or it is not newer. Audited.",
+                )
+                .tag("nodes")
+                .operation_id("prepareUpdate")
+                .body(body(&["version"], json!({
+                    "version": { "type": "string", "description": "The version awaited: that of the latest release." },
+                    "unsigned": { "type": "boolean", "description": "Takes a release nobody signed, when no key is known here. The nodes never do." }
+                })))
+                .response_json(202, "Begun", schema("Updates"))
+                .response_json(409, "Not newer, or one is under way", schema("Problem"))
+                .response_json(503, "This server does not prepare its updates", schema("Problem")),
+        ),
         ("GET", "/v1/nodes") => ok(
             op.summary("The nodes of the cluster")
                 .description(

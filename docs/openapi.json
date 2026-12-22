@@ -1508,6 +1508,13 @@
           "protocol_key": {
             "description": "64 hexadecimal digits, given once.",
             "type": "string"
+          },
+          "release_keys": {
+            "description": "The public keys the releases of HOSTRIX are signed with (`[updates] public_keys`), when there are.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -4549,6 +4556,130 @@
           "p99_ms",
           "under_way",
           "upgraded"
+        ],
+        "type": "object"
+      },
+      "Updates": {
+        "properties": {
+          "preparation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "backup": {
+                    "description": "The backup made first.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ended_at": {
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "error": {
+                    "description": "Why it stopped: the server stays as it is.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "nodes": {
+                    "items": {
+                      "properties": {
+                        "from": {
+                          "description": "The version it ran.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "node": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "description": "Why it is left, or failed.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "state": {
+                          "enum": [
+                            "waiting",
+                            "updating",
+                            "updated",
+                            "left",
+                            "failed"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "node",
+                        "from",
+                        "state",
+                        "note"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "phase": {
+                    "enum": [
+                      "checking",
+                      "backing_up",
+                      "nodes",
+                      "ready",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "signed": {
+                    "description": "Whether its signature was checked.",
+                    "type": "boolean"
+                  },
+                  "started_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "The version it goes to.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "phase",
+                  "signed",
+                  "backup",
+                  "nodes",
+                  "error",
+                  "started_at",
+                  "ended_at"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "signed": {
+            "description": "Whether a release must be signed by a key known here (`[updates] public_keys`).",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The version that runs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "signed",
+          "preparation"
         ],
         "type": "object"
       },
@@ -19806,6 +19937,207 @@
           "developer",
           "operator",
           "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/updates": {
+      "get": {
+        "description": "The version that runs, and the last update prepared: the backup made first, each node of the cluster, why it stopped. `hostrix-agent` replaces the programs of this server once it is `ready`.",
+        "operationId": "getUpdates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Updates"
+                }
+              }
+            },
+            "description": "Where it is"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not prepare its updates"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The updates of HOSTRIX itself",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "What `hostrix-agent --update` asks before it replaces anything: the latest release is checked (its signature, whether this version and each node go to it), the server is backed up, then the nodes are updated one after the other; the first that does not come back stops it. Follow it with `GET /v1/updates`. 409 when one is already being prepared, or it is not newer. Audited.",
+        "operationId": "prepareUpdate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "unsigned": {
+                    "description": "Takes a release nobody signed, when no key is known here. The nodes never do.",
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "description": "The version awaited: that of the latest release.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Updates"
+                }
+              }
+            },
+            "description": "Begun"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not newer, or one is under way"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server does not prepare its updates"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Prepares an update of HOSTRIX",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
           "admin",
           "owner"
         ]

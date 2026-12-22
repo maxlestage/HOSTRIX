@@ -73,7 +73,12 @@ async fn a_registered_node_joins_and_beats() {
         "never online"
     );
     let seen = stores.nodes().get("test-node").await.unwrap();
-    assert_eq!(seen.protocol, Some(1));
+    assert_eq!(
+        seen.protocol,
+        hostrix_agent_protocol::VERSIONS
+            .last()
+            .map(|v| i64::from(*v))
+    );
     assert_eq!(seen.software.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     // A heartbeat said what the machine has free.
     let mut measured = false;

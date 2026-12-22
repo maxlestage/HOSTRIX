@@ -43,6 +43,11 @@ grep -q "^CapabilityBoundingSet=CAP_NET_ADMIN" /etc/systemd/system/hostrix-agent
 # A newer release is seen (here, in a folder).
 mkdir -p /tmp/releases && echo 9.9.9 > /tmp/releases/VERSION
 clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent --check-update | grep -q "HOSTRIX 9.9.9 is out"
+# Nothing nobody signed is installed without being asked.
+if clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent --update > /tmp/unsigned.log 2>&1; then
+  echo "an unsigned release was installed" >&2; exit 1
+fi
+grep -q -- "--allow-unsigned" /tmp/unsigned.log
 [ "$(getent passwd hostrix | cut -d: -f7)" = /usr/sbin/nologin ]
 
 # hostrixd answers as hostrix.

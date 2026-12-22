@@ -5254,6 +5254,139 @@ async fn templates_are_listed_and_read() {
 }
 
 #[tokio::test]
+async fn an_update_is_prepared_for_the_agent_and_for_who_manages_the_server() {
+    use hostrix_nodes::rollout::{Precaution, Rollout};
+    use hostrix_update::{ARCHIVE, DirReleases, Keys, Release, ReleaseKey};
+    use serde_json::json;
+    struct Backup;
+    #[async_trait::async_trait]
+    impl Precaution for Backup {
+        async fn take(&self) -> HostrixResult<String> {
+            Ok("hostrix-1.hxb".into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let vera = state
+        .auth
+        .create_user("vera@example.com", "Vera", Role::Viewer, PASSWORD)
+        .await;
+    vera.unwrap();
+    let mut tokens = Vec::new();
+    for email in ["max@example.com", "vera@example.com"] {
+        let session = state
+            .auth
+            .sign_in(hostrix_auth::SignIn::new(email, PASSWORD))
+            .await
+            .unwrap();
+        tokens.push(format!("Bearer {}", session.token.expose()));
+    }
+    let without = TestClient::new(app(ApiState::new(stores.clone())));
+    let res = without
+        .get("/v1/updates")
+        .header("authorization", &tokens[0])
+        .await;
+    assert_eq!(res.status(), 503);
+
+    // A release, signed; the archive is only read for the nodes.
+    let (key, _) = ReleaseKey::generate().unwrap();
+    let release = Release {
+        version: "9.0.0".into(),
+        archive_sha256: hostrix_update::sha256(b"archive"),
+        node_sha256: hostrix_update::sha256(b"node"),
+        protocols: vec![1],
+        updates_from: "0.1.0".into(),
+    };
+    let signed = key.sign(&serde_json::to_string(&release).unwrap());
+    let from = dir.path().join("releases");
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::write(from.join("RELEASE"), signed.manifest).unwrap();
+    std::fs::write(from.join("RELEASE.sig"), signed.signature).unwrap();
+    std::fs::write(from.join(format!("{ARCHIVE}.tar.gz")), b"archive").unwrap();
+    let rollout = Rollout::new(
+        Arc::new(DirReleases(from)),
+        Keys::parse(&[key.public()]).unwrap(),
+        "1.0.0",
+        Arc::new(Backup),
+        Arc::new(ManualClock::default()),
+    );
+    let file = dir.path().join("agent.token");
+    std::fs::write(&file, "left from before").unwrap();
+    state.updates = Some(crate::updates::Updates::open(rollout, &file).unwrap());
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+    let agent = std::fs::read_to_string(&file).unwrap();
+    let agent = format!("Bearer {}", agent.trim());
+
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(crate::openapi::PATH).await.json();
+    let show = async |token: &str| {
+        client
+            .get("/v1/updates")
+            .header("authorization", token)
+            .await
+    };
+    let ask = async |token: &str, version: &str| {
+        client
+            .post("/v1/updates")
+            .header("authorization", token)
+            .json(&json!({ "version": version }))
+            .await
+    };
+    assert_eq!(client.get("/v1/updates").await.status(), 401);
+    assert_eq!(show("Bearer left from before").await.status(), 401);
+    assert_eq!(show(&tokens[1]).await.status(), 403);
+    assert_eq!(ask(&tokens[1], "9.0.0").await.status(), 403);
+    let before: Value = show(&tokens[0]).await.json();
+    documented::conforms(&doc, "GET", "/v1/updates", 200, &before);
+    assert_eq!(
+        before,
+        json!({ "version": "1.0.0", "signed": true, "preparation": null })
+    );
+    assert_eq!(ask(&agent, "0.9.0").await.status(), 409);
+    assert_eq!(ask(&agent, "../..").await.status(), 400);
+
+    let res = ask(&agent, "9.0.0").await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    documented::conforms(&doc, "POST", "/v1/updates", 202, &res.json());
+    let mut now = Value::Null;
+    for _ in 0..200 {
+        now = show(&agent).await.json();
+        if !now["preparation"]["ended_at"].is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    documented::conforms(&doc, "GET", "/v1/updates", 200, &now);
+    assert_eq!(now["preparation"]["phase"], "ready", "{now}");
+    assert_eq!(now["preparation"]["backup"], "hostrix-1.hxb");
+    // The agent is known here only, and what it asked is kept.
+    let res = client.get("/v1/me").header("authorization", &agent).await;
+    assert_eq!(res.status(), 401);
+    let entries: Value = client
+        .get("/v1/audit")
+        .header("authorization", &tokens[0])
+        .await
+        .json();
+    let text = entries.to_string();
+    assert!(
+        text.contains("update.prepare") && text.contains("agent"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn nodes_are_registered_listed_and_revoked() {
     let dir = tempfile::tempdir().unwrap();
     let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));

@@ -25,6 +25,8 @@
 //! - **Resynchronized**: connected again, a node says what it runs
 //!   (`Inventory`) and sends the events it queued while alone, each
 //!   published once and acknowledged (`Ack`).
+//! - **Updated** ([`rollout`]): given the program of a new release, one
+//!   after the other, before the Control Plane itself.
 //! - **Revoked** ([`Registry::revoke`]): its certificates go in the
 //!   revocation list; it is refused at its next connection.
 
@@ -34,7 +36,9 @@ use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
 use hostrix_agent_protocol::tls::{self, ClusterCa, Identity};
-use hostrix_agent_protocol::{Message, Outcome, Receiver, Sender, VERSIONS, frame, negotiate};
+use hostrix_agent_protocol::{
+    HELLO, Message, Outcome, Receiver, Sender, VERSIONS, frame, negotiate,
+};
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
@@ -63,6 +67,10 @@ pub struct Enrollment {
     pub protocol_key: String,
     /// The name of the Control Plane in its certificate.
     pub control_name: String,
+    /// The public keys the releases of HOSTRIX are signed with: the node
+    /// takes an update signed by one of them, and no other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_keys: Vec<String>,
 }
 
 impl Enrollment {
@@ -119,6 +127,8 @@ pub struct Registry {
     /// The highest event number taken from each node: an event sent again
     /// (its acknowledgement lost) is not published twice.
     seen_events: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// The keys of the releases, given to each node at its registration.
+    release_keys: hostrix_update::Keys,
     /// The connections of the nodes, to send them commands.
     links: Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio::sync::mpsc::Sender<Outgoing>>>,
@@ -195,8 +205,17 @@ impl Registry {
             events,
             timeout,
             seen_events: Arc::default(),
+            release_keys: hostrix_update::Keys::default(),
             links: Arc::default(),
         })
+    }
+
+    /// The keys the releases of HOSTRIX are signed with, given to the nodes
+    /// registered from now on.
+    #[must_use]
+    pub fn with_release_keys(mut self, keys: hostrix_update::Keys) -> Self {
+        self.release_keys = keys;
+        self
     }
 
     /// The protocol key of the node `name` (and of the Control Plane
@@ -241,6 +260,7 @@ impl Registry {
             key_pem: identity.key_pem,
             protocol_key: hex(&self.key_of(name)),
             control_name: tls::CONTROL_NAME.to_owned(),
+            release_keys: self.release_keys.texts(),
         })
     }
 
@@ -405,7 +425,7 @@ impl Registry {
         let (mut reader, mut writer) = tokio::io::split(stream);
         let key = self.key_of(node);
         let mut receiver = Receiver::new(key, node);
-        let mut sender = Sender::new(key, CONTROL, VERSIONS[VERSIONS.len() - 1])?;
+        let mut sender = Sender::new(key, CONTROL, HELLO)?;
         let mut welcomed = false;
         let (incoming_tx, mut incoming) = tokio::sync::mpsc::channel(64);
         let _reading = agent::AbortOnDrop(tokio::spawn(async move {
@@ -663,6 +683,8 @@ impl Registry {
 pub mod agent;
 pub mod journal;
 pub mod placement;
+pub mod rollout;
+pub mod software;
 
 #[cfg(test)]
 mod tests;

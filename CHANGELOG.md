@@ -12,6 +12,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- An update of HOSTRIX is signed (Ed25519, `[updates] public_keys`), and done in
+  order: what does not go together is refused first, the server is backed up,
+  the nodes of the cluster are updated one after the other, then this server. A
+  node goes back to its program when the new one does not work, and the update
+  stops there. `hostrix updates` and `GET /v1/updates` say how it went.
+  **Before updating**: `[updates] auto = true` now needs `public_keys`, and a
+  release nobody signed needs `--allow-unsigned`.
 - What may be lost (RPO) and how long a restore may take (RTO) are objectives,
   of the server (`[backups] rpo_hours`, `rto_minutes`) and of each application
   (`hostrix recovery <app> --rpo --rto`). They are measured on the backups and

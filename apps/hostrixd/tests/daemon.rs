@@ -202,6 +202,26 @@ fn starts_then_stops_cleanly_on_sigterm() {
     );
     let info = http_get(&api, "/v1/info").unwrap();
     assert!(info.contains(r#""name":"HOSTRIX""#), "{info}");
+    // hostrix-agent is known by the file only root and hostrixd read.
+    let key = dir.path().join("agent.token");
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&key).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+    let key = std::fs::read_to_string(&key).unwrap();
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(&api).unwrap();
+    write!(
+        stream,
+        "GET /v1/updates HTTP/1.1\r\nhost: {api}\r\nauthorization: Bearer {}\r\nconnection: close\r\n\r\n",
+        key.trim()
+    )
+    .unwrap();
+    let mut updates = String::new();
+    stream.read_to_string(&mut updates).unwrap();
+    assert!(updates.starts_with("HTTP/1.1 200"), "{updates}");
+    assert!(updates.contains(r#""preparation":null"#), "{updates}");
+    let refused = http_get(&api, "/v1/updates").unwrap();
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
     // The reverse proxy listens on its port, and knows no application yet.
     let proxied = http_get("127.0.0.1:24310", "/").unwrap();
     assert!(proxied.starts_with("HTTP/1.1 404"), "{proxied}");

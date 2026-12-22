@@ -560,21 +560,68 @@ connection made in the first instant can be refused once.
 
 ```sh
 hostrix-agent --check-update            # is a newer release out?
-hostrix-agent --update                  # installs it
+hostrix-agent --update                  # backs up, updates the nodes, installs it
+hostrix updates                         # from anywhere: how the last one went
 ```
 
-The agent reads the `VERSION` of the latest release (`[updates] url`),
-downloads its archive and checks it against `SHA256SUMS`, unpacks it aside,
-runs the new programs first (their version, the configuration read by the new
-hostrixd), keeps what is installed in `/var/lib/hostrix-agent/previous`,
-replaces the files by renaming, and restarts hostrixd. Ports 80 and 443 stay
-open meanwhile (`hostrixd.socket`): a client waits a moment, none is refused.
-If the new hostrixd does not answer with its new version within
-`health_timeout_secs`, the previous version is put back. With
-`[updates] auto = true`, the agent does this every `check_every_hours`.
+An update goes in this order; whatever fails before the last step leaves the
+server as it is:
+
+1. **What it is.** The agent reads the `VERSION` of the latest release
+   (`[updates] url`), then `RELEASE` and its **signature**, `RELEASE.sig`,
+   checked with `[updates] public_keys`; the archive is checked against it. A
+   version this one does not go to directly is refused, naming the one to
+   install first.
+2. **The new programs are tried** aside: their version, the configuration read
+   by the new hostrixd.
+3. **The server is backed up**, to the destinations of `[backups]`; without
+   one, in a snapshot kept on the server.
+4. **The nodes of the cluster are updated, one after the other**: held out of
+   placement, given the program over their own connection, awaited with their
+   instances, then taken back. The first that does not come back within
+   `node_timeout_secs` stops the update. The instances of a node restart with
+   it: those of an application spread on several nodes answer meanwhile.
+5. **This server**: what is installed is kept in
+   `/var/lib/hostrix-agent/previous`, the files replaced by renaming, hostrixd
+   restarted. Ports 80 and 443 stay open meanwhile (`hostrixd.socket`): a
+   client waits a moment, none is refused. If the new hostrixd does not answer
+   with its new version within `health_timeout_secs`, the previous version is
+   put back.
+
+**What does not go together is blocked before anything changes**: a node the
+new version would no longer speak with (away, or too old to update by itself)
+must be updated by hand or revoked first. One that is away but still spoken
+with is left as it is, and said; the next update takes it.
+
+**A node** checks the signature itself, with the keys given in its enrollment
+(or `--release-keys`): the Control Plane cannot make it run anything else. The
+new program is kept in `<data-dir>/software` and started by the one installed;
+if the Control Plane does not welcome it within `--trial-secs` (240), or if it
+does not start three times, the one before runs again. A node enrolled before
+`public_keys` was set needs `HOSTRIX_NODE_RELEASE_KEYS=<key>` in
+`/etc/hostrix/node.env`.
+
+With `[updates] auto = true`, the agent does all this every
+`check_every_hours`; that needs `public_keys`. By hand, without any key,
+`--allow-unsigned` installs a release nobody signed, and leaves the nodes; when
+hostrixd no longer runs, `--alone` skips the backup and the nodes.
+
 Going back stays possible after the database was migrated: the changes of a
 new version only add (tables, columns), and the previous one runs beside
 them; what removes comes in a later version (`migrations/README.md`).
+
+### The key of the releases
+
+```sh
+hostrix-agent --new-release-key release.key   # prints the public key
+RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
+```
+
+The private key signs, and stays away from the servers; they only know the
+public one. `scripts/package.sh` writes `RELEASE`, and signs it when `RELEASE_KEY`
+holds the key; the CI does with the repository secret of that name. To change
+the key, put both public keys on the servers, sign with the new one, then
+remove the old.
 
 ## Versions
 

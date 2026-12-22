@@ -18,12 +18,13 @@ async-trait = { workspace = true }
 flate2 = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 tar = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-firewall = { workspace = true }
 hostrix-native = { workspace = true }
+hostrix-agent-protocol = { workspace = true }
+hostrix-update = { workspace = true }
 
 clap = { workspace = true }
 tokio = { workspace = true }

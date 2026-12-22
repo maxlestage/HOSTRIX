@@ -591,23 +591,72 @@ connexion ouverte au tout premier instant peut être refusée une fois.
 
 ```sh
 hostrix-agent --check-update            # une version plus récente est-elle sortie ?
-hostrix-agent --update                  # l'installe
+hostrix-agent --update                  # sauvegarde, met à jour les nœuds, l'installe
+hostrix updates                         # de partout : comment s'est passée la dernière
 ```
 
-L'agent lit la `VERSION` de la dernière version (`[updates] url`), télécharge
-son archive et la vérifie avec `SHA256SUMS`, la dépaquette à part, lance
-d'abord les nouveaux programmes (leur version, la configuration lue par le
-nouveau hostrixd), garde ce qui est installé dans
-`/var/lib/hostrix-agent/previous`, remplace les fichiers par renommage, et
-redémarre hostrixd. Les ports 80 et 443 restent ouverts pendant ce temps
-(`hostrixd.socket`) : un client attend un instant, aucun n'est refusé. Si le
-nouveau hostrixd ne répond pas avec sa nouvelle version dans
-`health_timeout_secs`, la version précédente est remise. Avec
-`[updates] auto = true`, l'agent le fait toutes les `check_every_hours`.
+Une mise à jour suit cet ordre ; ce qui échoue avant la dernière étape laisse le
+serveur tel qu'il est :
+
+1. **Ce qu'elle est.** L'agent lit la `VERSION` de la dernière version
+   (`[updates] url`), puis `RELEASE` et sa **signature**, `RELEASE.sig`, vérifiée
+   avec `[updates] public_keys` ; l'archive est vérifiée avec `RELEASE`. Une
+   version vers laquelle celle-ci ne va pas directement est refusée, en nommant
+   celle à installer d'abord.
+2. **Les nouveaux programmes sont essayés** à part : leur version, la
+   configuration lue par le nouveau hostrixd.
+3. **Le serveur est sauvegardé**, vers les destinations de `[backups]` ; sans
+   destination, dans un instantané gardé sur le serveur.
+4. **Les nœuds du cluster sont mis à jour, un par un** : écarté du placement,
+   chacun reçoit le programme par sa propre connexion, est attendu avec ses
+   instances, puis repris. Le premier qui ne revient pas dans
+   `node_timeout_secs` arrête la mise à jour. Les instances d'un nœud
+   redémarrent avec lui : celles d'une application répartie sur plusieurs nœuds
+   répondent pendant ce temps.
+5. **Ce serveur** : ce qui est installé est gardé dans
+   `/var/lib/hostrix-agent/previous`, les fichiers remplacés par renommage,
+   hostrixd redémarré. Les ports 80 et 443 restent ouverts pendant ce temps
+   (`hostrixd.socket`) : un client attend un instant, aucun n'est refusé. Si le
+   nouveau hostrixd ne répond pas avec sa nouvelle version dans
+   `health_timeout_secs`, la version précédente est remise.
+
+**Ce qui ne va pas ensemble est bloqué avant tout changement** : un nœud avec
+lequel la nouvelle version ne parlerait plus (absent, ou trop ancien pour se
+mettre à jour seul) doit d'abord être mis à jour à la main ou révoqué. Un nœud
+absent avec lequel elle parle encore est laissé tel quel, et c'est dit ; la mise
+à jour suivante le prendra.
+
+**Un nœud** vérifie lui-même la signature, avec les clés données dans son
+inscription (ou `--release-keys`) : le Control Plane ne peut rien lui faire
+exécuter d'autre. Le nouveau programme est gardé dans `<data-dir>/software` et
+lancé par celui qui est installé ; si le Control Plane ne l'accueille pas dans
+`--trial-secs` (240), ou s'il ne démarre pas trois fois, le précédent tourne de
+nouveau. Un nœud inscrit avant que `public_keys` soit donné a besoin de
+`HOSTRIX_NODE_RELEASE_KEYS=<clé>` dans `/etc/hostrix/node.env`.
+
+Avec `[updates] auto = true`, l'agent fait tout cela toutes les
+`check_every_hours` ; il faut alors `public_keys`. À la main, sans aucune clé,
+`--allow-unsigned` installe une version que personne n'a signée, et laisse les
+nœuds ; quand hostrixd ne tourne plus, `--alone` saute la sauvegarde et les
+nœuds.
+
 Le retour arrière reste possible après une migration de la base : les
 changements d'une nouvelle version ne font qu'ajouter (tables, colonnes), et la
 précédente tourne à côté ; ce qui retire vient dans une version ultérieure
 (`migrations/README.md`).
+
+### La clé des versions
+
+```sh
+hostrix-agent --new-release-key release.key   # affiche la clé publique
+RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
+```
+
+La clé privée signe, et reste loin des serveurs ; ils ne connaissent que la
+publique. `scripts/package.sh` écrit `RELEASE`, et le signe quand `RELEASE_KEY`
+contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Pour changer
+de clé, mettez les deux clés publiques sur les serveurs, signez avec la nouvelle,
+puis retirez l'ancienne.
 
 ## Versions
 

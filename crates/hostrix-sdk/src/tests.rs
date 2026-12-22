@@ -914,6 +914,7 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<DomainChecked>(&doc, "DomainChecked", &named("DomainChecked"));
     reads::<DomainVerification>(&doc, "DomainVerification", &named("DomainVerification"));
     reads::<Status>(&doc, "Status", &named("Status"));
+    reads::<Updates>(&doc, "Updates", &named("Updates"));
     reads::<Incident>(&doc, "Incident", &named("Incident"));
     reads::<Node>(&doc, "Node", &named("Node"));
     reads::<Enrollment>(&doc, "Enrollment", &named("Enrollment"));
@@ -953,6 +954,7 @@ fn every_model_reads_what_the_reference_promises() {
             "DomainChecked",
         ),
         ("get", "/v1/status", "200", "Status"),
+        ("get", "/v1/updates", "200", "Updates"),
         ("post", "/v1/nodes", "201", "Enrollment"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
         ("post", "/v1/nodes/{name}/drain", "200", "Node"),

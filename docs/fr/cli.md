@@ -73,6 +73,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `backups <app> restorable`, `backups <app> restore <nom> --confirm <app>` | Les sauvegardes dont elle peut être restaurée ; ses volumes ramenés, ou un seul (`--volume`), ce qu'ils remplacent étant d'abord sauvegardé |
 | `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
 | `status`, `incidents [--app] [--open]`, `nodes` | L'état du serveur, ce qui s'est mal passé, le cluster |
+| `updates` | La version de HOSTRIX qui tourne, et comment s'est passée sa dernière mise à jour : la sauvegarde, chaque nœud |
 | `report [--days] [--format markdown\|csv]` | Le rapport de la période |
 | `doctor` | Si cet ordinateur peut parler au serveur : le fichier des jetons, TLS, les versions des deux, le compte, la durée qui reste au jeton, l'état |
 | `api <MÉTHODE> <chemin> [--data JSON] [-q nom=valeur]` | N'importe quelle route de l'[API](api.md) |

@@ -48,7 +48,7 @@ use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
     LogLine, LogQuery, Me, NewApp, Node, Recovery, RecoveryOverview, Release, Restarting,
-    Restorable, RollingBack, Scale, SignedIn, Status, Token,
+    Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -580,6 +580,12 @@ impl Client {
             Some(&serde_json::json!({ "backup": backup, "volume": volume, "confirm": name })),
         )
         .await
+    }
+
+    /// The version of HOSTRIX that runs, and its last update prepared: the
+    /// backup made first, each node of the cluster.
+    pub async fn updates(&self) -> Result<Updates> {
+        self.get(&["v1", "updates"], &[]).await
     }
 
     /// What would be lost of the server and of each application, and how

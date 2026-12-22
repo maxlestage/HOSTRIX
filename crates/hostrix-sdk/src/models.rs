@@ -462,6 +462,51 @@ pub struct Restorable {
     pub destinations: Vec<String>,
 }
 
+/// What happens to a node while an update is prepared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateStep {
+    /// The node.
+    pub node: String,
+    /// The version it ran.
+    pub from: Option<String>,
+    /// `waiting`, `updating`, `updated`, `left` or `failed`.
+    pub state: String,
+    /// Why it is left, or failed.
+    pub note: Option<String>,
+}
+
+/// An update of HOSTRIX being prepared, or the last one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePreparation {
+    /// The version it goes to.
+    pub version: String,
+    /// `checking`, `backing_up`, `nodes`, `ready` or `failed`.
+    pub phase: String,
+    /// Whether its signature was checked.
+    pub signed: bool,
+    /// The backup made first.
+    pub backup: Option<String>,
+    /// The nodes of the cluster.
+    pub nodes: Vec<UpdateStep>,
+    /// Why it stopped.
+    pub error: Option<String>,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+/// `GET /v1/updates`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Updates {
+    /// The version that runs.
+    pub version: String,
+    /// Whether a release must be signed by a key known there.
+    pub signed: bool,
+    /// The last update prepared.
+    pub preparation: Option<UpdatePreparation>,
+}
+
 /// The newest backup that holds the data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastPoint {

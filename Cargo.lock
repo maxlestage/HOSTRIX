@@ -3187,14 +3187,15 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "hostrix-agent-protocol",
  "hostrix-config",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-firewall",
  "hostrix-native",
+ "hostrix-update",
  "reqwest",
  "serde_json",
- "sha2",
  "tar",
  "tempfile",
  "tokio",
@@ -3255,6 +3256,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "futures-util",
+ "getrandom 0.4.4",
  "hostrix-alerts",
  "hostrix-auth",
  "hostrix-backup",
@@ -3283,10 +3285,12 @@ dependencies = [
  "hostrix-storage",
  "hostrix-templates",
  "hostrix-traces",
+ "hostrix-update",
  "hostrix-webhooks",
  "paquets",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -3855,7 +3859,9 @@ dependencies = [
 name = "hostrix-node"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "clap",
+ "flate2",
  "hostrix-agent-protocol",
  "hostrix-contracts",
  "hostrix-core",
@@ -3864,7 +3870,9 @@ dependencies = [
  "hostrix-metrics",
  "hostrix-nodes",
  "hostrix-storage",
+ "hostrix-update",
  "serde_json",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -3877,16 +3885,20 @@ name = "hostrix-nodes"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "chrono",
+ "flate2",
  "getrandom 0.4.4",
  "hmac",
  "hostrix-agent-protocol",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
+ "hostrix-update",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -4217,6 +4229,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-update"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "flate2",
+ "hostrix-contracts",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "hostrix-webhooks"
 version = "0.1.0"
 dependencies = [
@@ -4277,6 +4306,7 @@ dependencies = [
  "hostrix-tasks",
  "hostrix-templates",
  "hostrix-traces",
+ "hostrix-update",
  "hostrix-webhooks",
  "listenfd",
  "serde",

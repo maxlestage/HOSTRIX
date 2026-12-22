@@ -95,6 +95,7 @@ pub mod secrets;
 pub mod status;
 pub mod templates;
 pub mod traces;
+pub mod updates;
 pub mod users;
 pub mod versions;
 pub mod volumes;
@@ -672,6 +673,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "GET",
+        "/v1/updates",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/updates",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "POST",
         "/v1/apps/:id/placement",
         Access::Needs(Permission::Deploy),
@@ -835,6 +846,8 @@ pub struct ApiState {
     pub backups: Option<hostrix_backup::AppBackups>,
     /// The nodes of the cluster, when the server has one.
     pub nodes: Option<hostrix_nodes::Registry>,
+    /// What prepares the updates of HOSTRIX itself.
+    pub updates: Option<updates::Updates>,
     /// The logs of the applications.
     pub logs: Option<hostrix_logs::LogStore>,
     /// The canary releases under way (those of the deployer).
@@ -882,6 +895,7 @@ impl ApiState {
             storage: None,
             backups: None,
             nodes: None,
+            updates: None,
             logs: None,
             metrics: None,
             runtimes: None,
@@ -1236,6 +1250,7 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    updates::routes(&mut app);
     network::routes(&mut app);
     logs::routes(&mut app);
     live::routes(&mut app);

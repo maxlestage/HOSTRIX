@@ -766,6 +766,28 @@ impl hostrix_deploy::Safeguard for BackupFirst {
     }
 }
 
+/// What is done before an update of HOSTRIX: the backup of the server, or,
+/// without a destination, a snapshot kept on it.
+enum BeforeUpdate {
+    Backup(Arc<BackupFirst>),
+    Snapshot(hostrix_snapshot::Snapshots, Arc<Database>),
+}
+
+#[async_trait::async_trait]
+impl hostrix_nodes::rollout::Precaution for BeforeUpdate {
+    async fn take(&self) -> HostrixResult<String> {
+        use hostrix_deploy::Safeguard as _;
+        match self {
+            BeforeUpdate::Backup(backups) => backups.save("before the update of HOSTRIX").await,
+            BeforeUpdate::Snapshot(snapshots, database) => {
+                tracing::warn!("no backup destination: a snapshot is kept on this server only");
+                let taken = snapshots.take(database).await?;
+                Ok(format!("the snapshot {} on this server", taken.id))
+            }
+        }
+    }
+}
+
 /// The disk and the memory of the server, read by sysinfo.
 #[derive(Debug)]
 struct HostRoom {
@@ -1983,11 +2005,19 @@ async fn run(
         events.clone(),
         Arc::clone(&clock),
     );
+    let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
+        Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
+        None => Arc::new(hostrix_snapshot::NoFreezer),
+    };
+    let mut before_update = BeforeUpdate::Snapshot(
+        hostrix_snapshot::Snapshots::new(
+            config.paths.data_dir.join("snapshots"),
+            storage.clone(),
+            Arc::clone(&freezer),
+        ),
+        Arc::clone(&database),
+    );
     if config.backups.is_configured() {
-        let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
-            Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
-            None => Arc::new(hostrix_snapshot::NoFreezer),
-        };
         let every = std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600);
         let backups = backups(
             &config,
@@ -2025,10 +2055,13 @@ async fn run(
         // The copy of the audit log goes where the backups go.
         audit_copy = audit_copy.sent_with(backups.clone());
         // A change of runtime is preceded by a backup.
-        deployer.safeguard = Some(Arc::new(BackupFirst {
+        let first = Arc::new(BackupFirst {
             backups: backups.clone(),
             database: Arc::clone(&database),
-        }));
+        });
+        deployer.safeguard = Some(first.clone());
+        // So is an update of HOSTRIX itself.
+        before_update = BeforeUpdate::Backup(first);
         tokio::spawn(backups.run_every(Arc::clone(&database), every, stopped.clone()));
     }
     let audit_copy = Arc::new(audit_copy);
@@ -2339,6 +2372,24 @@ async fn run(
         api_state.nodes =
             Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
     }
+    // What hostrix-agent asks before it replaces hostrixd.
+    let mut rollout = hostrix_nodes::rollout::Rollout::new(
+        hostrix_update::releases(&config.updates.url)?,
+        hostrix_update::Keys::parse(&config.updates.public_keys)?,
+        hostrix_core::version(),
+        Arc::new(before_update),
+        Arc::clone(&clock),
+    );
+    if let Some(registry) = &api_state.nodes {
+        rollout = rollout.with_nodes(
+            registry.clone(),
+            std::time::Duration::from_secs(config.updates.node_timeout_secs),
+        );
+    }
+    api_state.updates = Some(hostrix_api::updates::Updates::open(
+        rollout,
+        &config.paths.data_dir.join(hostrix_update::AGENT_TOKEN),
+    )?);
     api_state.github = github;
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
@@ -2500,7 +2551,8 @@ async fn start_cluster(
         Arc::clone(clock),
         Arc::clone(events) as Arc<dyn hostrix_contracts::events::EventSink>,
         std::time::Duration::from_secs(u64::from(config.cluster.heartbeat_timeout_secs)),
-    )?;
+    )?
+    .with_release_keys(hostrix_update::Keys::parse(&config.updates.public_keys)?);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
     let accepting = registry.clone();

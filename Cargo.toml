@@ -51,6 +51,7 @@ hostrix-monitor = { path = "crates/hostrix-monitor" }
 hostrix-native = { path = "crates/hostrix-native" }
 hostrix-network = { path = "crates/hostrix-network" }
 hostrix-nodes = { path = "crates/hostrix-nodes" }
+hostrix-update = { path = "crates/hostrix-update" }
 hostrix-permissions = { path = "crates/hostrix-permissions" }
 hostrix-process = { path = "crates/hostrix-process" }
 hostrix-proxy = { path = "crates/hostrix-proxy" }
@@ -84,6 +85,7 @@ http = "1.6.0"
 bytes = "1.12.2"
 async-compression = { version = "0.4.54", features = ["tokio", "gzip"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
+aws-lc-rs = "1.20.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 instant-acme = "0.8.6"

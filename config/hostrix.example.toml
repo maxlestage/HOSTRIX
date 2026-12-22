@@ -137,14 +137,20 @@ max_ban_secs = 604800
 confirm_secs = 0
 
 [updates]
-# hostrix-agent updates HOSTRIX: the latest release downloaded, checked
-# against its SHA256SUMS, tried, then installed; hostrixd restarted without a
+# hostrix-agent updates HOSTRIX: the latest release, its signature checked
+# (public_keys), what it does not go with refused, the server backed up, the
+# nodes of the cluster updated one by one, then hostrixd restarted without a
 # client refused (the ports stay open), and put back if it does not answer
 # within health_timeout_secs. By hand: hostrix-agent --update
 auto = false
 url = "https://github.com/maxlestage/HOSTRIX/releases/latest/download"
 check_every_hours = 24
 health_timeout_secs = 60
+# The keys the releases are signed with (hostrix-agent --new-release-key
+# makes one); needed by auto and by the nodes.
+public_keys = []
+# How long each node has to come back with its instances.
+node_timeout_secs = 300
 
 [storage]
 # What all the persistent volumes of one application may hold (MiB); an alert

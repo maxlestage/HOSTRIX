@@ -118,9 +118,11 @@ Used by hostrix-agent. See [Operations](operations.md#updates).
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `auto` | `false` | Update by itself |
-| `url` | the latest GitHub release | Where `VERSION`, the archive and `SHA256SUMS` are (or `file:///dir`) |
+| `url` | the latest GitHub release | Where `VERSION`, `RELEASE`, its signature and the archive are (or `file:///dir`) |
 | `check_every_hours` | `24` | How often to look |
 | `health_timeout_secs` | `60` | Time for the new hostrixd to answer before it is put back |
+| `public_keys` | `[]` | The keys the releases are signed with (64 hexadecimal digits each); needed by `auto` and by the updates of the nodes, given to each node at its registration |
+| `node_timeout_secs` | `300` | How long each node has to come back on its new program with its instances (at least 30) |
 
 ## `[storage]`
 

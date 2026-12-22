@@ -2,7 +2,10 @@
 # Packs HOSTRIX for scripts/install.sh: dist/hostrix-linux-x86_64.tar.gz
 # (hostrixd, hostrix-agent, hostrix-node for the machines of a cluster, hostrix
 # the command line, the
-# dashboard, the example configuration, the systemd units), dist/SHA256SUMS and dist/VERSION: the files of a release.
+# dashboard, the example configuration, the systemd units), dist/SHA256SUMS,
+# dist/VERSION and dist/RELEASE (what the release is, read by the updates), signed
+# in dist/RELEASE.sig when RELEASE_KEY holds the key of the releases
+# (hostrix-agent --new-release-key): the files of a release.
 #
 # Needs the release binaries (cargo build --release -p hostrixd -p
 # hostrix-agent -p hostrix-node -p hostrix-cli) and the dashboard (scripts/build-dashboard.sh).
@@ -27,4 +30,5 @@ tar -C "$work" -czf "dist/$name.tar.gz" "$name"
 (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
 # What hostrix-agent --update reads first.
 echo "$version" > dist/VERSION
+target/release/hostrix-agent --describe-release dist
 echo "packed dist/$name.tar.gz ($version, $(du -h "dist/$name.tar.gz" | cut -f1))"

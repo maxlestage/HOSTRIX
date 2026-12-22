@@ -30,7 +30,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use hostrix_sdk::models::{
-    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Scale,
+    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Scale, Updates,
 };
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
@@ -341,6 +341,10 @@ enum Command {
     },
     /// The nodes of the cluster.
     Nodes,
+    /// The version of HOSTRIX that runs, and how its last update went.
+    ///
+    /// It is installed on the server, by root: hostrix-agent --update.
+    Updates,
     /// The report of the last days: usage and incidents.
     Report {
         /// How many days back.
@@ -1106,6 +1110,7 @@ async fn served(session: &Session, command: Command) -> Done {
         }
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
+        Command::Updates => out.show(&hostrix.updates().await?, updates_text),
         Command::Recovery {
             app,
             rpo,
@@ -1479,6 +1484,45 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
     text
 }
 
+fn updates_text(updates: &Updates) -> String {
+    let mut text = format!("HOSTRIX {}", updates.version);
+    if !updates.signed {
+        text.push_str("\nno key of the releases is known ([updates] public_keys)");
+    }
+    let Some(last) = &updates.preparation else {
+        return text;
+    };
+    text.push_str(&format!(
+        "\nupdate to {}: {}{}",
+        last.version,
+        last.phase,
+        last.error
+            .as_ref()
+            .map(|why| format!(": {why}"))
+            .unwrap_or_default()
+    ));
+    if let Some(backup) = &last.backup {
+        text.push_str(&format!("\nbacked up first: {backup}"));
+    }
+    if !last.nodes.is_empty() {
+        let rows: Vec<Vec<String>> = last
+            .nodes
+            .iter()
+            .map(|step| {
+                vec![
+                    step.node.clone(),
+                    step.from.clone().unwrap_or_else(|| "-".into()),
+                    step.state.clone(),
+                    step.note.clone().unwrap_or_default(),
+                ]
+            })
+            .collect();
+        text.push('\n');
+        text.push_str(&table(&["NODE", "FROM", "STATE", "WHY"], &rows));
+    }
+    text
+}
+
 async fn recovery(
     hostrix: &Client,
     out: &Out,
@@ -1757,6 +1801,38 @@ mod tests {
     #[test]
     fn the_command_line_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn an_update_says_what_it_did_and_where_it_stopped() {
+        let mut updates: Updates = serde_json::from_value(serde_json::json!({
+            "version": "1.0.0", "signed": false, "preparation": null
+        }))
+        .unwrap();
+        let text = updates_text(&updates);
+        assert!(text.starts_with("HOSTRIX 1.0.0\nno key"), "{text}");
+        updates.signed = true;
+        updates.preparation = serde_json::from_value(serde_json::json!({
+            "version": "1.1.0", "phase": "failed", "signed": true,
+            "backup": "hostrix-1.hxb",
+            "nodes": [
+                { "node": "paris-1", "from": "1.0.0", "state": "updated", "note": null },
+                { "node": "paris-2", "from": null, "state": "failed", "note": "not back" }
+            ],
+            "error": "paris-2 is not back",
+            "started_at": "2026-12-22T10:00:00Z", "ended_at": "2026-12-22T10:05:00Z"
+        }))
+        .unwrap();
+        let text = updates_text(&updates);
+        for part in [
+            "update to 1.1.0: failed: paris-2 is not back",
+            "backed up first: hostrix-1.hxb",
+            "paris-1",
+            "not back",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("no key"), "{text}");
     }
 
     #[test]

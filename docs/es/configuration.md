@@ -120,9 +120,11 @@ Usado por hostrix-agent. Vea [Operaciones](operations.md#actualizaciones).
 | Clave | Por defecto | Significado |
 | --- | --- | --- |
 | `auto` | `false` | Actualizarse solo |
-| `url` | la última versión en GitHub | Dónde están `VERSION`, el archivo y `SHA256SUMS` (o `file:///carpeta`) |
+| `url` | la última versión en GitHub | Dónde están `VERSION`, `RELEASE`, su firma y el archivo (o `file:///carpeta`) |
 | `check_every_hours` | `24` | Cada cuánto mirar |
 | `health_timeout_secs` | `60` | Tiempo del nuevo hostrixd para responder antes de volver atrás |
+| `public_keys` | `[]` | Las claves que firman las versiones (64 cifras hexadecimales cada una); necesarias para `auto` y para actualizar los nodos, dadas a cada nodo en su inscripción |
+| `node_timeout_secs` | `300` | Tiempo de cada nodo para volver con su nuevo programa y sus instancias (al menos 30) |
 
 ## `[storage]`
 

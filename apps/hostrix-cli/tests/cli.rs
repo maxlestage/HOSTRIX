@@ -501,6 +501,8 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let status: Value = serde_json::from_str(&ok!("status", "--json").out).unwrap();
     assert_eq!(status["level"], "warning");
     assert_eq!(ok!("incidents", "--open").out, "No incident.\n");
+    let updates = run(&["updates"]).await;
+    assert_eq!(updates.code, 6, "this server does not prepare any");
     let nodes = run(&["nodes"]).await;
     assert_eq!(nodes.code, 6, "a server without a cluster cannot answer");
     assert!(

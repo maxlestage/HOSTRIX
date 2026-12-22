@@ -118,9 +118,11 @@ Utilisé par hostrix-agent. Voir [Exploitation](operations.md#mises-à-jour).
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `auto` | `false` | Se mettre à jour tout seul |
-| `url` | la dernière version sur GitHub | Où se trouvent `VERSION`, l'archive et `SHA256SUMS` (ou `file:///dossier`) |
+| `url` | la dernière version sur GitHub | Où se trouvent `VERSION`, `RELEASE`, sa signature et l'archive (ou `file:///dossier`) |
 | `check_every_hours` | `24` | Fréquence de vérification |
 | `health_timeout_secs` | `60` | Temps laissé au nouveau hostrixd pour répondre avant d'être remis en arrière |
+| `public_keys` | `[]` | Les clés qui signent les versions (64 chiffres hexadécimaux chacune) ; nécessaires à `auto` et à la mise à jour des nœuds, données à chaque nœud à son inscription |
+| `node_timeout_secs` | `300` | Temps laissé à chaque nœud pour revenir sur son nouveau programme avec ses instances (au moins 30) |
 
 ## `[storage]`
 

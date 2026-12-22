@@ -575,21 +575,68 @@ puede rechazarse una vez.
 
 ```sh
 hostrix-agent --check-update            # ¿hay una versión más reciente?
-hostrix-agent --update                  # la instala
+hostrix-agent --update                  # copia, actualiza los nodos, la instala
+hostrix updates                         # desde cualquier lugar: cómo fue la última
 ```
 
-El agente lee la `VERSION` de la última versión (`[updates] url`), descarga su
-archivo y lo comprueba con `SHA256SUMS`, lo desempaqueta aparte, ejecuta primero
-los nuevos programas (su versión, la configuración leída por el nuevo
-hostrixd), guarda lo instalado en `/var/lib/hostrix-agent/previous`, sustituye
-los archivos renombrándolos, y reinicia hostrixd. Los puertos 80 y 443 siguen
-abiertos mientras tanto (`hostrixd.socket`): un cliente espera un momento,
-ninguno es rechazado. Si el nuevo hostrixd no responde con su nueva versión en
-`health_timeout_secs`, se vuelve a poner la versión anterior. Con
-`[updates] auto = true`, el agente lo hace cada `check_every_hours`.
+Una actualización sigue este orden; lo que falla antes del último paso deja el
+servidor como está:
+
+1. **Lo que es.** El agente lee la `VERSION` de la última versión
+   (`[updates] url`), luego `RELEASE` y su **firma**, `RELEASE.sig`, comprobada
+   con `[updates] public_keys`; el archivo se comprueba con `RELEASE`. Una
+   versión a la que esta no va directamente se rechaza, diciendo cuál instalar
+   antes.
+2. **Los nuevos programas se prueban** aparte: su versión, la configuración
+   leída por el nuevo hostrixd.
+3. **Se hace una copia del servidor**, hacia los destinos de `[backups]`; sin
+   destino, en una instantánea guardada en el servidor.
+4. **Los nodos del clúster se actualizan, uno tras otro**: apartado de la
+   colocación, cada uno recibe el programa por su propia conexión, se le espera
+   con sus instancias, y vuelve. El primero que no vuelve en
+   `node_timeout_secs` detiene la actualización. Las instancias de un nodo se
+   reinician con él: las de una aplicación repartida en varios nodos responden
+   mientras tanto.
+5. **Este servidor**: lo instalado se guarda en
+   `/var/lib/hostrix-agent/previous`, los archivos se sustituyen
+   renombrándolos, hostrixd se reinicia. Los puertos 80 y 443 siguen abiertos
+   mientras tanto (`hostrixd.socket`): un cliente espera un momento, ninguno es
+   rechazado. Si el nuevo hostrixd no responde con su nueva versión en
+   `health_timeout_secs`, se vuelve a poner la versión anterior.
+
+**Lo que no va junto se bloquea antes de cambiar nada**: un nodo con el que la
+nueva versión ya no hablaría (ausente, o demasiado antiguo para actualizarse
+solo) debe actualizarse a mano o revocarse antes. Uno ausente con el que aún
+habla se deja como está, y se dice; la próxima actualización lo tomará.
+
+**Un nodo** comprueba él mismo la firma, con las claves dadas en su inscripción
+(o `--release-keys`): el Control Plane no puede hacerle ejecutar otra cosa. El
+nuevo programa se guarda en `<data-dir>/software` y lo lanza el instalado; si el
+Control Plane no lo acoge en `--trial-secs` (240), o si no arranca tres veces,
+el anterior vuelve a funcionar. Un nodo inscrito antes de dar `public_keys`
+necesita `HOSTRIX_NODE_RELEASE_KEYS=<clave>` en `/etc/hostrix/node.env`.
+
+Con `[updates] auto = true`, el agente hace todo esto cada
+`check_every_hours`; para ello hace falta `public_keys`. A mano, sin ninguna
+clave, `--allow-unsigned` instala una versión que nadie firmó, y deja los nodos;
+cuando hostrixd ya no funciona, `--alone` omite la copia y los nodos.
+
 Volver atrás sigue siendo posible tras migrar la base: los cambios de una
 versión nueva solo añaden (tablas, columnas), y la anterior funciona junto a
 ellos; lo que retira llega en una versión posterior (`migrations/README.md`).
+
+### La clave de las versiones
+
+```sh
+hostrix-agent --new-release-key release.key   # muestra la clave pública
+RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
+```
+
+La clave privada firma, y queda lejos de los servidores; ellos solo conocen la
+pública. `scripts/package.sh` escribe `RELEASE`, y lo firma cuando `RELEASE_KEY`
+contiene la clave; la CI lo hace con el secreto del repositorio de ese nombre.
+Para cambiar de clave, ponga las dos claves públicas en los servidores, firme
+con la nueva y retire la antigua.
 
 ## Versiones
 

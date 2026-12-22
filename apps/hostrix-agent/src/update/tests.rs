@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use hostrix_update::{DirReleases, ReleaseKey};
+
 use super::*;
 
 /// A program that says its version, and takes the configuration or not.
@@ -49,7 +51,7 @@ fn set_executable(file: &Path) {
 }
 
 /// A release `version` published in `dir`: VERSION, the archive and its
-/// SHA256SUMS. `holds`: the version written in the archive.
+/// its RELEASE, signed by `key`. `holds`: the version written in the archive.
 fn publish(dir: &Path, version: &str, holds: &str, takes_config: bool) {
     std::fs::create_dir_all(dir).unwrap();
     let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -62,7 +64,7 @@ fn publish(dir: &Path, version: &str, holds: &str, takes_config: bool) {
         tar.append_data(&mut header, format!("{ARCHIVE}/{path}"), text.as_bytes())
             .unwrap();
     };
-    for name in PROGRAMS {
+    for name in PROGRAMS.into_iter().chain(["hostrix-node"]) {
         add(name, program(name, holds, takes_config), 0o755);
     }
     add("dashboard/index.html", format!("dashboard {holds}"), 0o644);
@@ -73,12 +75,25 @@ fn publish(dir: &Path, version: &str, holds: &str, takes_config: bool) {
     let archive = tar.into_inner().unwrap().finish().unwrap();
     let name = format!("{ARCHIVE}.tar.gz");
     std::fs::write(dir.join(&name), &archive).unwrap();
-    std::fs::write(
-        dir.join("SHA256SUMS"),
-        format!("{}  {name}\n", hex(&Sha256::digest(&archive))),
-    )
-    .unwrap();
+    let release = Release::describe(version, &archive, &[1]).unwrap();
+    describe(dir, &release, Some(&key()));
     std::fs::write(dir.join("VERSION"), format!("{version}\n")).unwrap();
+}
+
+/// Writes what a release is, signed or not.
+fn describe(dir: &Path, release: &Release, key: Option<&ReleaseKey>) {
+    let text = serde_json::to_string(release).unwrap();
+    std::fs::write(dir.join("RELEASE"), &text).unwrap();
+    let signature = dir.join("RELEASE.sig");
+    let _ = std::fs::remove_file(&signature);
+    if let Some(key) = key {
+        std::fs::write(signature, key.sign(&text).signature).unwrap();
+    }
+}
+
+/// The key of the releases of these tests.
+fn key() -> ReleaseKey {
+    ReleaseKey::parse(&"0b".repeat(32)).unwrap()
 }
 
 /// systemd simulated: `hostrixd` answers with the version of the program
@@ -87,6 +102,8 @@ fn publish(dir: &Path, version: &str, holds: &str, takes_config: bool) {
 struct Simulated {
     bin: PathBuf,
     dead: Mutex<BTreeSet<String>>,
+    /// Why `hostrixd` does not prepare the server, when it does not.
+    unprepared: Mutex<Option<String>>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -95,6 +112,7 @@ impl Simulated {
         Arc::new(Simulated {
             bin: layout.bin.clone(),
             dead: Mutex::default(),
+            unprepared: Mutex::default(),
             calls: Mutex::default(),
         })
     }
@@ -118,6 +136,17 @@ impl Services for Simulated {
             .unwrap()
             .push(format!("restart{how} {unit}"));
         Ok(())
+    }
+
+    async fn prepare(&self, version: &str, _: bool) -> HostrixResult<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("prepare {version}"));
+        match self.unprepared.lock().unwrap().clone() {
+            Some(why) => Err(HostrixError::Conflict(why)),
+            None => Ok("backed up".into()),
+        }
     }
 
     async fn running_version(&self) -> Option<String> {
@@ -153,6 +182,7 @@ fn setup() -> Setup {
         "0.1.0",
         &config,
     )
+    .with_keys(Keys::parse(&[key().public()]).unwrap())
     .with_health_timeout(Duration::from_millis(600));
     Setup {
         _dir: dir,
@@ -179,16 +209,6 @@ fn still_old(layout: &Layout) {
     );
 }
 
-#[test]
-fn versions_are_compared_as_numbers() {
-    assert!(is_newer("0.2.0", "0.1.0"));
-    assert!(is_newer("0.10.0", "0.9.9"));
-    assert!(is_newer("v1.0.0", "0.99.0"));
-    assert!(is_newer("1.0.1", "1.0.0-rc.1"));
-    assert!(!is_newer("0.1.0", "0.1.0"));
-    assert!(!is_newer("0.1.0", "0.2.0"));
-}
-
 #[tokio::test]
 async fn nothing_newer_nothing_done() {
     let s = setup();
@@ -213,12 +233,14 @@ async fn a_newer_release_is_installed_and_hostrixd_restarted() {
         s.updater.update(true).await.unwrap(),
         Outcome::Updated {
             from: "0.1.0".to_owned(),
-            to: "0.2.0".to_owned()
+            to: "0.2.0".to_owned(),
+            before: Some("backed up".to_owned())
         }
     );
     assert_eq!(
         s.services.calls(),
         [
+            "prepare 0.2.0",
             "daemon-reload",
             "restart hostrixd",
             "restart --no-block hostrix-agent"
@@ -269,6 +291,7 @@ async fn a_release_that_does_not_answer_is_rolled_back() {
     assert_eq!(
         s.services.calls(),
         [
+            "prepare 0.2.0",
             "daemon-reload",
             "restart hostrixd",
             "daemon-reload",
@@ -288,7 +311,7 @@ async fn an_altered_or_wrong_release_changes_nothing() {
     bytes.push(0);
     std::fs::write(&archive, bytes).unwrap();
     let error = s.updater.update(true).await.unwrap_err().to_string();
-    assert!(error.contains("does not match its SHA256SUMS"), "{error}");
+    assert!(error.contains("does not match its RELEASE"), "{error}");
     still_old(&s.layout);
 
     // Not the version announced.
@@ -307,6 +330,182 @@ async fn an_altered_or_wrong_release_changes_nothing() {
     still_old(&s.layout);
 
     assert!(s.services.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_release_nobody_known_signed_is_not_installed() {
+    let s = setup();
+    publish(&s.releases, "0.2.0", "0.2.0", true);
+    let archive = std::fs::read(s.releases.join(format!("{ARCHIVE}.tar.gz"))).unwrap();
+    let release = Release::describe("0.2.0", &archive, &[1]).unwrap();
+    let why = async |updater: &Updater| updater.update(true).await.unwrap_err().to_string();
+    describe(&s.releases, &release, None);
+    assert!(why(&s.updater).await.contains("RELEASE.sig"));
+    let (other, _) = ReleaseKey::generate().unwrap();
+    describe(&s.releases, &release, Some(&other));
+    assert!(why(&s.updater).await.contains("no key known here"));
+    // Too far to go to directly, though signed.
+    let mut far = release.clone();
+    far.updates_from = "0.1.5".into();
+    describe(&s.releases, &far, Some(&key()));
+    assert!(why(&s.updater).await.contains("install 0.1.5 first"));
+
+    // Without any key: only when that is asked.
+    describe(&s.releases, &release, None);
+    let open = s.updater.with_keys(Keys::default());
+    let error = why(&open).await;
+    assert!(error.contains("--allow-unsigned"), "{error}");
+    still_old(&s.layout);
+    assert!(s.services.calls().is_empty());
+    let open = open.asked(true, false);
+    assert!(matches!(
+        open.update(false).await.unwrap(),
+        Outcome::Updated { .. }
+    ));
+}
+
+#[tokio::test]
+async fn nothing_is_replaced_until_the_server_is_prepared() {
+    let s = setup();
+    publish(&s.releases, "0.2.0", "0.2.0", true);
+    *s.services.unprepared.lock().unwrap() = Some("node-b did not take 0.2.0".into());
+    let error = s.updater.update(true).await.unwrap_err().to_string();
+    assert!(error.contains("node-b did not take 0.2.0"), "{error}");
+    still_old(&s.layout);
+    assert_eq!(s.services.calls(), ["prepare 0.2.0"]);
+
+    // hostrixd no longer runs: without it, when that is asked.
+    let alone = s.updater.asked(false, true);
+    let Outcome::Updated { before, .. } = alone.update(false).await.unwrap() else {
+        panic!("not updated");
+    };
+    assert_eq!(before, None);
+    assert_eq!(
+        s.services.calls(),
+        ["prepare 0.2.0", "daemon-reload", "restart hostrixd"]
+    );
+}
+
+/// The API of `hostrixd`, stood in for: each connection answered with the
+/// next of `answers`; what was asked.
+async fn stand_in(
+    answers: Vec<(u16, serde_json::Value)>,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<Vec<String>>) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = tokio::spawn(async move {
+        let mut asked = Vec::new();
+        for (status, body) in answers {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0u8; 8192];
+            let mut length = 0;
+            // The head, then what it announces of a body.
+            loop {
+                length += socket.read(&mut request[length..]).await.unwrap();
+                let text = String::from_utf8_lossy(&request[..length]).into_owned();
+                let Some((head, sent)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let awaited = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")?
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0usize);
+                if sent.len() >= awaited {
+                    asked.push(text);
+                    break;
+                }
+            }
+            let body = body.to_string();
+            let answer = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+        asked
+    });
+    (address, served)
+}
+
+#[tokio::test]
+async fn hostrixd_is_asked_to_prepare_the_server_and_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("agent.token");
+    let at = |phase: &str| {
+        serde_json::json!({ "preparation": {
+            "version": "0.2.0", "phase": phase, "backup": "hostrix-1.hxb",
+            "error": if phase == "failed" { Some("the bucket is full") } else { None },
+            "nodes": [
+                { "node": "a", "from": "0.1.0", "state": "updated", "note": null },
+                { "node": "b", "from": "0.1.0", "state": "left", "note": "it is not connected" }
+            ]
+        }})
+    };
+    let (address, _) = stand_in(Vec::new()).await;
+    let error = Systemd::new(address, &token)
+        .unwrap()
+        .prepare("0.2.0", false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("--alone"), "{error}");
+
+    std::fs::write(&token, "secret\n").unwrap();
+    let (address, served) = stand_in(vec![
+        (202, at("checking")),
+        (200, at("backing_up")),
+        (200, at("ready")),
+    ])
+    .await;
+    let done = Systemd::new(address, &token)
+        .unwrap()
+        .prepare("0.2.0", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        done,
+        "backed up (hostrix-1.hxb), 1 node(s) up to date; b left: it is not connected"
+    );
+    let asked = served.await.unwrap();
+    assert!(asked[0].starts_with("POST /v1/updates "), "{asked:?}");
+    assert!(asked[0].contains("\"version\":\"0.2.0\""), "{asked:?}");
+    assert!(asked.iter().all(|a| a.contains("Bearer secret")));
+
+    for (answers, why) in [
+        (
+            vec![(202, at("checking")), (200, at("failed"))],
+            "bucket is full",
+        ),
+        (
+            vec![(
+                409,
+                serde_json::json!({ "detail": "already being prepared" }),
+            )],
+            "already being prepared",
+        ),
+        (
+            vec![
+                (202, at("checking")),
+                (200, serde_json::json!({ "preparation": null })),
+            ],
+            "restarted while",
+        ),
+    ] {
+        let (address, _) = stand_in(answers).await;
+        let error = Systemd::new(address, &token)
+            .unwrap()
+            .prepare("0.2.0", false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(why), "{error}");
+    }
 }
 
 #[tokio::test]
