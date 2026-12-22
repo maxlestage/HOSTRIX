@@ -34,7 +34,7 @@ fn view(etat) = do
     div({class: "t-bar"} [span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "t-title"} pr.titre)])
     div({class: "t-body"} [
       div({class: "t-line t-cmd"} [span({class: "t-prompt"} "$ ") span(take(pr.commande etat.lettres)) span({class: if etat.etapes == 0 then "t-caret" else "t-caret off"} [])])
-      ..premieres.enumerate.map { |[i nom]| ligne(depart + i nom) }
+      ..premieres.enumerate.map(fn([i nom]) = ligne(depart + i nom))
       div({class: "t-progress"} [div({class: "t-progress-bar" style: {"--p": "{etat.etapes * 100 // len(pr.etapes)}%"}} [])])
       div({class: if etat.fini then "t-line t-done on" else "t-line t-done"} [span("➜ ") span(pr.fin)])
     ])

@@ -16,9 +16,7 @@ fn _simple(lang chemin titre intro contenu reglages) = mise_en_page.document(lan
   div({class: "wrap narrow prose"} contenu)
 ])
 
-fn _sections(sections) = sections.enumerate.map { |[i [titre texte]]|
-  section({class: "card prose-card rv" style: {"--d": i % 3}} [h2([span({class: "prose-n"} "0{i + 1}") titre]) p(texte)])
-}
+fn _sections(sections) = sections.enumerate.map(fn([i [titre texte]]) = section({class: "card prose-card rv" style: {"--d": i % 3}} [h2([span({class: "prose-n"} "0{i + 1}") titre]) p(texte)]))
 
 fn mentions(lang) = do
   t = textes.textes(lang)

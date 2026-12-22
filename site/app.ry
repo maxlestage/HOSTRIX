@@ -20,12 +20,12 @@ fn robots(req) = "User-agent: *\nAllow: /\nSitemap: {textes.site_url}/sitemap.xm
 chemins = ["/" "/roadmap" "/legal" "/privacy"]
 
 fn _url(lang chemin) = do
-  liens = textes.langues.map { |l| "    <xhtml:link rel=\"alternate\" hreflang=\"{l}\" href=\"{textes.site_url}{textes.lien(l chemin)}\"/>" }.join("\n")
+  liens = textes.langues.map(fn(l) = "    <xhtml:link rel=\"alternate\" hreflang=\"{l}\" href=\"{textes.site_url}{textes.lien(l chemin)}\"/>").join("\n")
   "  <url>\n    <loc>{textes.site_url}{textes.lien(lang chemin)}</loc>\n{liens}\n  </url>"
 end
 
 fn sitemap(req) = do
-  urls = chemins.flat_map { |c| textes.langues.map { |l| _url(l c) } }.join("\n")
+  urls = chemins.flat_map(fn(c) = textes.langues.map(fn(l) = _url(l c))).join("\n")
   "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n{urls}\n</urlset>\n"
     |> with_header("content-type" "application/xml; charset=utf-8")
 end

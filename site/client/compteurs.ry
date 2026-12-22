@@ -16,11 +16,9 @@ fn valeur(cible pas) = do
   cible - cible * reste * reste * reste // (pas_total * pas_total * pas_total)
 end
 
-fn view(etat) = div({class: "stats"} etat.stats.enumerate.map { |[i [cible suffixe texte]]|
-  div({class: "stat" style: {"--i": i}} [
-    strong([span({class: "stat-n"} text(valeur(cible etat.pas))) suffixe])
-    span([texte])
-  ])
-})
+fn view(etat) = div({class: "stats"} etat.stats.enumerate.map(fn([i [cible suffixe texte]]) = div({class: "stat" style: {"--i": i}} [
+  strong([span({class: "stat-n"} text(valeur(cible etat.pas))) suffixe])
+  span([texte])
+])))
 
 component = {name: "compteurs" init update view}

@@ -37,7 +37,7 @@ fn view(etat) = do
       div({class: if etat.bascule then "zd-proxy right" else "zd-proxy"} [span({class: "zd-flow"} []) span({class: "zd-label"} "proxy")])
       instance("green" if en_cours then nouvelle else etat.version en_cours and etat.etape >= 2 etat.bascule pr)
     ])
-    ol({class: "zd-steps"} pr.etapes.enumerate.map { |[i nom]| li({class: "zd-step {statut(etat i)}"} [span({class: "zd-dot"} []) span(nom)]) })
+    ol({class: "zd-steps"} pr.etapes.enumerate.map(fn([i nom]) = li({class: "zd-step {statut(etat i)}"} [span({class: "zd-dot"} []) span(nom)])))
     div({class: "zd-bar"} [div({class: "zd-fill" style: {"--p": "{max(0 etat.etape) * 100 // total}%"}} [])])
     div({class: "zd-foot"} [
       button({class: "btn btn-primary" type: "button" on_click: Lancer disabled: en_cours} [if etat.etape >= total then pr.encore else pr.bouton])

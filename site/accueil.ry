@@ -17,7 +17,7 @@ fn _intro(eyebrow titre lead classe) = div({class: "intro {classe}"} [
   if lead == "" then fragment([]) else p({class: "section-lead rv" style: {"--d": 2}} [lead])
 ])
 
-fn _mots(texte) = split(texte " ").enumerate.map { |[i mot]| span({class: "word" style: {"--i": i}} [span(mot)]) }
+fn _mots(texte) = split(texte " ").enumerate.map(fn([i mot]) = span({class: "word" style: {"--i": i}} [span(mot)]))
 
 fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
   div({class: "hero-grid" "aria-hidden": "true"} [])
@@ -49,12 +49,12 @@ fn heros(t lang) = section({class: "hero" "aria-labelledby": "titre-heros"} [
 ])
 
 fn _defile(elements classe) = div({class: "marquee {classe}"} [
-  div({class: "marquee-track"} [..elements ..elements.map { |e| span({class: "marquee-copy" "aria-hidden": "true"} [e]) }])
+  div({class: "marquee-track"} [..elements ..elements.map(fn(e) = span({class: "marquee-copy" "aria-hidden": "true"} [e]))])
 ])
 
 fn alternatives(t) = section({class: "alt" "aria-label": t.alternatives_titre} [
   p({class: "alt-title"} t.alternatives_titre)
-  _defile(textes.alternatives.map { |n| span({class: "marquee-item"} [n]) } "")
+  _defile(textes.alternatives.map(fn(n) = span({class: "marquee-item"} [n])) "")
 ])
 
 fn concept(t) = section({class: "section" id: "concept"} [
@@ -65,21 +65,19 @@ fn concept(t) = section({class: "section" id: "concept"} [
       div({class: "core-orbit o1"} [span([]) span([]) span([])])
       div({class: "core-orbit o2"} [span([]) span([]) span([]) span([])])
     ])
-    ul({class: "chips chips-wave"} t.composants.enumerate.map { |[i c]| li({class: "chip rv" style: {"--d": i % 5 "--i": i}} [icones.coche c]) })
+    ul({class: "chips chips-wave"} t.composants.enumerate.map(fn([i c]) = li({class: "chip rv" style: {"--d": i % 5 "--i": i}} [icones.coche c])))
   ])
 ])
 
 fn philosophie(t) = section({class: "section" id: "philosophie"} [
   div({class: "wrap"} [
     _intro(t.philo_eyebrow t.philo_titre "" "center")
-    div({class: "grid grid-3"} t.principes.enumerate.map { |[i [ic titre texte]]|
-      article({class: "card card-glow rv" style: {"--d": i % 3}} [
-        span({class: "card-num"} "0{i + 1}")
-        div({class: "icon"} icones.par_nom(ic))
-        h3(titre)
-        p(texte)
-      ])
-    })
+    div({class: "grid grid-3"} t.principes.enumerate.map(fn([i [ic titre texte]]) = article({class: "card card-glow rv" style: {"--d": i % 3}} [
+      span({class: "card-num"} "0{i + 1}")
+      div({class: "icon"} icones.par_nom(ic))
+      h3(titre)
+      p(texte)
+    ])))
   ])
 ])
 
@@ -89,25 +87,21 @@ fn _phase(i) = if i < 3 then 0 else if i < 6 then 1 else if i < 10 then 2 else i
 fn pipeline(t) = section({class: "section" id: "pipeline"} [
   div({class: "wrap"} [
     _intro(t.pipeline_eyebrow t.pipeline_titre t.pipeline_lead "center")
-    div({class: "phases rv"} t.phases.enumerate.map { |[i nom]| span({class: "phase p{i}"} [span({class: "phase-n"} text(i + 1)) nom]) })
-    ol({class: "timeline"} t.etapes.enumerate.map { |[i nom]|
-      li({class: "tl-step rv p{_phase(i)}" style: {"--d": i % 3}} [
-        span({class: "tl-dot"} pad_left(text(i + 1) 2 "0"))
-        div({class: "tl-card"} [small(t.phases[_phase(i)]) strong(nom)])
-      ])
-    })
+    div({class: "phases rv"} t.phases.enumerate.map(fn([i nom]) = span({class: "phase p{i}"} [span({class: "phase-n"} text(i + 1)) nom])))
+    ol({class: "timeline"} t.etapes.enumerate.map(fn([i nom]) = li({class: "tl-step rv p{_phase(i)}" style: {"--d": i % 3}} [
+      span({class: "tl-dot"} pad_left(text(i + 1) 2 "0"))
+      div({class: "tl-card"} [small(t.phases[_phase(i)]) strong(nom)])
+    ])))
   ])
 ])
 
 fn architecture(t) = section({class: "section" id: "architecture"} [
   div({class: "wrap"} [
     _intro(t.archi_eyebrow t.archi_titre t.archi_lead "center")
-    div({class: "layers"} t.couches.enumerate.map { |[i [nom composants]]|
-      div({class: "layer rv l{i}" style: {"--i": i "--d": i % 3}} [
-        div({class: "layer-head"} [span({class: "layer-n"} "{i + 1}") strong(nom)])
-        ul({class: "layer-items"} composants.map { |c| li(c) })
-      ])
-    })
+    div({class: "layers"} t.couches.enumerate.map(fn([i [nom composants]]) = div({class: "layer rv l{i}" style: {"--i": i "--d": i % 3}} [
+      div({class: "layer-head"} [span({class: "layer-n"} "{i + 1}") strong(nom)])
+      ul({class: "layer-items"} composants.map(fn(c) = li(c)))
+    ])))
     div({class: "binaries rv"} [
       div({class: "bin"} [icones.serveur div([strong("hostrixd") p(t.demon_texte)])])
       div({class: "bin-link" "aria-hidden": "true"} [span([]) span([]) span([])])
@@ -119,26 +113,22 @@ fn architecture(t) = section({class: "section" id: "architecture"} [
 fn modules(t) = section({class: "section" id: "modules"} [
   div({class: "wrap"} [
     _intro(t.modules_eyebrow t.modules_titre t.modules_lead "")
-    div({class: "grid grid-3 modules"} t.modules.enumerate.map { |[i [ic titre texte]]|
-      article({class: "card module rv" style: {"--d": i % 3}} [
-        div({class: "module-icon"} icones.par_nom(ic))
-        h3(titre)
-        p(texte)
-      ])
-    })
+    div({class: "grid grid-3 modules"} t.modules.enumerate.map(fn([i [ic titre texte]]) = article({class: "card module rv" style: {"--d": i % 3}} [
+      div({class: "module-icon"} icones.par_nom(ic))
+      h3(titre)
+      p(texte)
+    ])))
   ])
 ])
 
 fn technologies(t) = section({class: "section" id: "technologies"} [
   div({class: "wrap"} [
     _intro(t.tech_eyebrow t.tech_titre t.tech_lead "center")
-    div({class: "techs"} textes.technologies.enumerate.map { |[i [nom manifeste couleur]]|
-      div({class: "tech rv" style: {"--c": couleur "--i": i "--d": i % 4}} [
-        span({class: "tech-mark"} take(nom 2))
-        strong(nom)
-        code(manifeste)
-      ])
-    })
+    div({class: "techs"} textes.technologies.enumerate.map(fn([i [nom manifeste couleur]]) = div({class: "tech rv" style: {"--c": couleur "--i": i "--d": i % 4}} [
+      span({class: "tech-mark"} take(nom 2))
+      strong(nom)
+      code(manifeste)
+    ])))
   ])
 ])
 
@@ -174,10 +164,10 @@ fn dashboard(t) = section({class: "section" id: "dashboard"} [
     div({class: "window rv"} [
       div({class: "window-bar"} [span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "t-dot"} []) span({class: "window-url"} "https://hostrix.local/overview")])
       div({class: "window-body"} [
-        aside({class: "side" "aria-hidden": "true"} [div({class: "side-track"} [..t.dash_pages.map { |n| span(n) } ..t.dash_pages.map { |n| span(n) }])])
+        aside({class: "side" "aria-hidden": "true"} [div({class: "side-track"} [..t.dash_pages.map(fn(n) = span(n)) ..t.dash_pages.map(fn(n) = span(n))])])
         div({class: "dash-main"} [
           div({class: "dash-head"} [strong("Overview") span({class: "tag"} [span({class: "pulse"} []) "live"])])
-          ul({class: "apps"} t.dash_apps.enumerate.map { |[i [nom statut]]| li({style: {"--i": i}} [span({class: "app-dot s{i}"} []) strong(nom) span({class: "app-status"} statut)]) })
+          ul({class: "apps"} t.dash_apps.enumerate.map(fn([i [nom statut]]) = li({style: {"--i": i}} [span({class: "app-dot s{i}"} []) strong(nom) span({class: "app-status"} statut)])))
           island(monitoring.component t.mon_props)
         ])
       ])
@@ -192,16 +182,16 @@ fn securite(t) = section({class: "section" id: "securite"} [
       span({class: "ring r1"} []) span({class: "ring r2"} []) span({class: "ring r3"} []) span({class: "ring r4"} [])
       div({class: "shield"} icones.bouclier)
     ])
-    _defile(take(t.protections 8).map { |n| span({class: "marquee-item chip"} [icones.coche n]) } "")
-    _defile(drop(t.protections 8).map { |n| span({class: "marquee-item chip"} [icones.coche n]) } "reverse")
+    _defile(take(t.protections 8).map(fn(n) = span({class: "marquee-item chip"} [icones.coche n])) "")
+    _defile(drop(t.protections 8).map(fn(n) = span({class: "marquee-item chip"} [icones.coche n])) "reverse")
     div({class: "secu-grid"} [
       div({class: "card rv"} [
         h3(t.interdits_titre)
-        ul({class: "deny"} t.interdits.enumerate.map { |[i n]| li({style: {"--i": i}} [icones.croix n]) })
+        ul({class: "deny"} t.interdits.enumerate.map(fn([i n]) = li({style: {"--i": i}} [icones.croix n])))
       ])
       div({class: "card rv" style: {"--d": 1}} [
         h3(t.roles_titre)
-        ul({class: "roles"} t.roles.enumerate.map { |[i [nom texte]]| li({style: {"--i": i}} [strong(nom) span(texte)]) })
+        ul({class: "roles"} t.roles.enumerate.map(fn([i [nom texte]]) = li({style: {"--i": i}} [strong(nom) span(texte)])))
       ])
     ])
   ])
@@ -212,14 +202,12 @@ fn sauvegardes(t) = section({class: "section" id: "sauvegardes"} [
     _intro(t.backup_eyebrow t.backup_titre t.backup_lead "")
     div({class: "backup-grid"} [
       div({class: "card rv"} [
-        div({class: "retention"} t.retention.enumerate.map { |[i [nom duree largeur]]|
-          div({class: "ret-row" style: {"--w": "{largeur}%" "--i": i}} [span({class: "ret-name"} nom) div({class: "ret-track"} [span({class: "ret-bar"} [])]) span({class: "ret-val"} duree)])
-        })
+        div({class: "retention"} t.retention.enumerate.map(fn([i [nom duree largeur]]) = div({class: "ret-row" style: {"--w": "{largeur}%" "--i": i}} [span({class: "ret-name"} nom) div({class: "ret-track"} [span({class: "ret-bar"} [])]) span({class: "ret-val"} duree)])))
         div({class: "r2"} [icones.nuage span("Cloudflare R2 · S3 · XChaCha20-Poly1305")])
       ])
       div({class: "card rv" style: {"--d": 1}} [
         h3(t.restauration_titre)
-        ol({class: "restore"} t.restauration.enumerate.map { |[i n]| li({style: {"--i": i}} [span({class: "restore-n"} text(i + 1)) span(n)]) })
+        ol({class: "restore"} t.restauration.enumerate.map(fn([i n]) = li({style: {"--i": i}} [span({class: "restore-n"} text(i + 1)) span(n)])))
       ])
     ])
   ])
@@ -228,37 +216,31 @@ fn sauvegardes(t) = section({class: "section" id: "sauvegardes"} [
 fn feuille_de_route(t lang) = section({class: "section" id: "feuille-de-route"} [
   div({class: "wrap"} [
     _intro(t.roadmap_eyebrow t.roadmap_titre t.roadmap_lead "center")
-    ol({class: "road"} t.jalons.enumerate.map { |[i [v texte fait]]|
-      li({class: if fait then "road-item rv road-done" else "road-item rv road-final" style: {"--i": i "--d": i % 3}} [
-        span({class: "road-v"} v)
-        span({class: "road-t"} texte)
-        span({class: "road-s"} if fait then [icones.coche t.road_fait] else [t.road_attente])
-      ])
-    })
+    ol({class: "road"} t.jalons.enumerate.map(fn([i [v texte fait]]) = li({class: if fait then "road-item rv road-done" else "road-item rv road-final" style: {"--i": i "--d": i % 3}} [
+      span({class: "road-v"} v)
+      span({class: "road-t"} texte)
+      span({class: "road-s"} if fait then [icones.coche t.road_fait] else [t.road_attente])
+    ])))
     h("details" {class: "phases-list rv"} [
       h("summary" [t.phases_titre span({class: "plus"} [])])
-      ol(t.phases_liste.enumerate.map { |[i n]| li([span({class: "phase-num"} pad_left(text(i + 1) 2 "0")) span(n)]) })
+      ol(t.phases_liste.enumerate.map(fn([i n]) = li([span({class: "phase-num"} pad_left(text(i + 1) 2 "0")) span(n)])))
     ])
     div({class: "cta cta-center rv"} [a({class: "btn btn-primary btn-shine" href: textes.lien(lang "/roadmap")} [t.rm_voir icones.fleche])])
-    div({class: "after rv"} [h3(t.apres_titre) ul({class: "chips"} t.apres.map { |n| li({class: "chip"} [icones.fusee n]) })])
+    div({class: "after rv"} [h3(t.apres_titre) ul({class: "chips"} t.apres.map(fn(n) = li({class: "chip"} [icones.fusee n])))])
   ])
 ])
 
 fn ecosysteme(t) = section({class: "section" id: "ecosysteme"} [
   div({class: "wrap"} [
     _intro(t.eco_eyebrow t.eco_titre t.eco_lead "center")
-    div({class: "eco"} t.eco.enumerate.map { |[i [nom texte]]|
-      div({class: "eco-card rv" style: {"--i": i "--d": i % 3}} [strong(nom) p(texte)])
-    })
+    div({class: "eco"} t.eco.enumerate.map(fn([i [nom texte]]) = div({class: "eco-card rv" style: {"--i": i "--d": i % 3}} [strong(nom) p(texte)])))
   ])
 ])
 
 fn faq(t) = section({class: "section" id: "faq"} [
   div({class: "wrap narrow"} [
     _intro(t.faq_eyebrow t.faq_titre "" "center")
-    div({class: "faq"} t.faq.enumerate.map { |[i [q r]]|
-      h("details" {class: "faq-item rv" style: {"--d": i % 3}} [h("summary" [span(q) span({class: "plus"} [])]) p(r)])
-    })
+    div({class: "faq"} t.faq.enumerate.map(fn([i [q r]]) = h("details" {class: "faq-item rv" style: {"--d": i % 3}} [h("summary" [span(q) span({class: "plus"} [])]) p(r)])))
   ])
 ])
 
