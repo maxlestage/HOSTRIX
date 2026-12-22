@@ -63,6 +63,8 @@ pub struct HostrixConfig {
     pub storage: StorageSettings,
     /// What is kept of what the applications use.
     pub metrics: MetricsSettings,
+    /// How the requests are followed through the proxy.
+    pub tracing: TracingSettings,
     /// The backups of the whole server (database and volumes).
     pub backups: BackupsSettings,
     /// Who is told what happens, and how.
@@ -528,6 +530,39 @@ pub struct MetricsSettings {
 impl Default for MetricsSettings {
     fn default() -> Self {
         Self { keep_days: 90 }
+    }
+}
+
+/// How the requests are followed through the proxy: the trace each one is
+/// in, what is recorded of it, and where it is sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TracingSettings {
+    /// Of a hundred traces the proxy starts, how many are recorded: 0 to
+    /// 100. A request that comes with a trace says itself whether it is.
+    pub sample_percent: u8,
+    /// Whether a request that comes with a trace (`traceparent`) stays in
+    /// it. Off, every request starts a trace of its own: for a server whose
+    /// visitors should not decide what is recorded.
+    pub continue_incoming: bool,
+    /// The spans kept in memory, the newest: 100 to 1000000.
+    pub keep: usize,
+    /// The OpenTelemetry collector the spans are sent to (OTLP over HTTP,
+    /// `http://127.0.0.1:4318`); empty: they are not sent.
+    pub otlp_endpoint: String,
+    /// Seconds between two sends: 1 to 300.
+    pub export_every_secs: u64,
+}
+
+impl Default for TracingSettings {
+    fn default() -> Self {
+        Self {
+            sample_percent: 100,
+            continue_incoming: true,
+            keep: 10_000,
+            otlp_endpoint: String::new(),
+            export_every_secs: 5,
+        }
     }
 }
 
@@ -1102,6 +1137,36 @@ impl HostrixConfig {
             out.push(format!(
                 "metrics.keep_days must be from 1 to 730 (it is {})",
                 self.metrics.keep_days
+            ));
+        }
+        let t = &self.tracing;
+        if t.sample_percent > 100 {
+            out.push(format!(
+                "tracing.sample_percent must be from 0 to 100 (it is {})",
+                t.sample_percent
+            ));
+        }
+        if !(100..=1_000_000).contains(&t.keep) {
+            out.push(format!(
+                "tracing.keep must be from 100 to 1000000 (it is {})",
+                t.keep
+            ));
+        }
+        if !(1..=300).contains(&t.export_every_secs) {
+            out.push(format!(
+                "tracing.export_every_secs must be from 1 to 300 (it is {})",
+                t.export_every_secs
+            ));
+        }
+        let endpoint = t.otlp_endpoint.trim();
+        let address = endpoint
+            .strip_prefix("http://")
+            .or_else(|| endpoint.strip_prefix("https://"));
+        if !endpoint.is_empty()
+            && address.is_none_or(|rest| rest.is_empty() || rest.contains(char::is_whitespace))
+        {
+            out.push(format!(
+                "tracing.otlp_endpoint must be an http(s) address, as http://127.0.0.1:4318 (it is `{endpoint}`)"
             ));
         }
         let n = &self.network;
@@ -1744,6 +1809,67 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("is at most 3600"), "{err}");
+    }
+
+    #[test]
+    fn how_requests_are_traced_is_checked() {
+        let tracing = HostrixConfig::default().tracing;
+        assert_eq!(
+            (
+                tracing.sample_percent,
+                tracing.continue_incoming,
+                tracing.keep
+            ),
+            (100, true, 10_000)
+        );
+        assert_eq!(
+            (tracing.otlp_endpoint.as_str(), tracing.export_every_secs),
+            ("", 5)
+        );
+        let config = HostrixConfig::from_toml_str(
+            "[tracing]\nsample_percent = 10\ncontinue_incoming = false\nkeep = 500\notlp_endpoint = \"http://127.0.0.1:4318\"\nexport_every_secs = 30",
+        )
+        .unwrap();
+        assert_eq!(
+            config.tracing,
+            TracingSettings {
+                sample_percent: 10,
+                continue_incoming: false,
+                keep: 500,
+                otlp_endpoint: "http://127.0.0.1:4318".into(),
+                export_every_secs: 30,
+            }
+        );
+        for (wrong, said) in [
+            (
+                "sample_percent = 101",
+                "tracing.sample_percent must be from 0 to 100",
+            ),
+            ("keep = 99", "tracing.keep must be from 100 to 1000000"),
+            ("keep = 1000001", "tracing.keep must be from 100 to 1000000"),
+            (
+                "export_every_secs = 0",
+                "tracing.export_every_secs must be from 1 to 300",
+            ),
+            (
+                "export_every_secs = 301",
+                "tracing.export_every_secs must be from 1 to 300",
+            ),
+            (
+                "otlp_endpoint = \"otel:4317\"",
+                "tracing.otlp_endpoint must be an http(s) address",
+            ),
+            (
+                "otlp_endpoint = \"http://\"",
+                "tracing.otlp_endpoint must be an http(s) address",
+            ),
+        ] {
+            let err = HostrixConfig::from_toml_str(&format!("[tracing]\n{wrong}"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(said), "{wrong}: {err}");
+        }
+        assert!(HostrixConfig::from_toml_str("[tracing]\nsample_percent = 0").is_ok());
     }
 
     #[test]

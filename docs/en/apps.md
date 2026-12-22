@@ -243,6 +243,10 @@ gets nothing) and paths sent elsewhere (the longest prefix wins, `/api` covers
   only the applications it was given to reach
   (`PUT /v1/apps/:id/network/reaches/:other`), and itself.
 
+- With each request, from the proxy: `X-Forwarded-For`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host`, `X-Request-Id`, and `traceparent`, the place of the
+  request in its trace (see [Following a request](#following-a-request-traces)).
+
 ## Environments
 
 Each application has `production`, and as many other environments as wanted
@@ -434,6 +438,120 @@ application that was stopped, with no request, leaves a gap. The averages are
 over the measures taken, that is, while instances ran. Up to five minutes of
 measures are in memory before they are written; they are written when
 HOSTRIX stops, and lost only if it is killed.
+
+### What an environment is given, against what it takes
+
+An instance is given so much memory and CPU, and an environment so many
+instances. HOSTRIX also keeps, hour by hour, what **each instance took by
+itself** in every environment (the highest of one, and the average), for as
+long as the usage above. From it,
+`GET /v1/apps/:id/environments/:env/advice?days=7` says where the environment
+is given more than it needs, what to give it instead, and what that frees on
+the server:
+
+```json
+{
+  "id": "3x1024m/1000c>3x192m/350c",
+  "enough": true,
+  "over_allocated": true,
+  "observed": { "hours": 168, "memory_peak_mib": 141, "memory_avg_mib": 80, "cpu_peak_millis": 260, "cpu_avg_millis": 40, "instances_max": 3 },
+  "current": { "instances": 3, "memory_mib": 1024, "cpu_millis": 1000 },
+  "proposed": { "instances": 3, "memory_mib": 192, "cpu_millis": 350 },
+  "changes": [
+    { "setting": "memory_mib", "finding": "over_allocated", "current": 1024, "proposed": 192,
+      "why": "no instance took more than 141 MiB of the 1024 it may take: 192 keeps a margin of 30 %" }
+  ],
+  "saving": { "memory_mib": 2496, "cpu_millis": 1950 }
+}
+```
+
+The rules are simple, and the same for everyone:
+
+- nothing is advised before **24 hours** were measured over the period
+  (`enough`); `note` says why when nothing is advised;
+- a limit is sized on the **highest** one instance took, plus 30 %, rounded
+  up (to 16 MiB, to 50 thousandths of a CPU), never under 32 MiB or 50
+  thousandths;
+- lowering is advised only when it frees a fifth of the limit or more
+  (`over_allocated`); raising, once the highest reached nine tenths of it
+  (`tight`: the saving is then negative);
+- one instance fewer is advised only when several run, each uses less than
+  a tenth of its CPU on average and less than four tenths at its highest,
+  never under the bounds of the environment, never together with a change of
+  its CPU, and never when it scales by itself (`autoscaled`);
+- what has no limit is left without one.
+
+`saving` counts every instance: it is what the server gets back for other
+applications, in MiB and thousandths of a CPU. HOSTRIX puts no price on it:
+what a MiB costs depends on your server.
+
+**Nothing is applied by itself.** To apply an advice, send back the one you
+read: `POST /v1/apps/:id/environments/:env/advice/apply` with
+`{"advice": "<its id>"}` (who may deploy the environment). HOSTRIX works the
+advice out again; if it is no longer the one named (the environment was
+scaled since, or took more), it answers 409 and changes nothing: read it
+again. Otherwise it is applied as a [scale by hand](#environments): a new
+version of the same build, the one before running until the new one is
+healthy, and an entry in the audit log with the changes and what they free.
+`GET /v1/advice` lists every environment you may see where something is
+advised, with what lowering frees together.
+
+The measures say what an instance took while it was measured (every 15
+seconds): a peak shorter than that can be missed, and a period without its
+busiest day says nothing of that day. Look over a period that holds one
+(`days`, up to 90) before lowering.
+
+### Following a request: traces
+
+Every request the proxy forwards is in a **trace**, as the
+[W3C Trace Context](https://www.w3.org/TR/trace-context/) says it: one
+identifier for everything the request causes, through every service it
+crosses.
+
+- A request that comes with a `traceparent` header stays in its trace; one
+  that comes without starts a trace here.
+- The application receives `traceparent: 00-<trace id>-<span id>-<flags>`,
+  where the span is the proxy's. A tracing library (OpenTelemetry and the
+  others) reads it by itself: what the application calls in turn is in the
+  same trace. `tracestate` is passed on as it came.
+- The answer says its trace in `traceresponse`, next to `X-Request-Id`: the
+  two things to give when asking "what happened to my request?".
+
+What the proxy did of each request recorded is a **span**: method, host,
+path (without what follows `?`), status, time until the answer started, the
+instance that answered. The newest are kept in memory (`[tracing] keep`,
+10000 by default, for the whole server):
+
+- `GET /v1/apps/:id/traces` answers the newest of an application, the newest
+  first; `?failed=true` only those answered 5xx or not answered,
+  `?min_ms=500` the slow ones, `?path=/cart` those of a path;
+- `GET /v1/apps/:id/traces/<trace id>` answers one trace: its requests to
+  the application, and **the lines of its logs that name it**.
+
+A line of the logs is found when it holds the trace id (the second field of
+`traceparent`) or the `X-Request-Id` of the request: HOSTRIX does not guess
+which line belongs to which request, the application says it by writing one
+of the two. Most logging libraries do it once a tracing library is set up;
+by hand, it is one field to add to each line.
+
+**To an OpenTelemetry collector.** With `[tracing] otlp_endpoint`
+(`http://127.0.0.1:4318`), the spans are also sent, every few seconds, in the
+OpenTelemetry protocol (OTLP over HTTP, in JSON, to `/v1/traces`), as server
+spans of the service `hostrix-proxy` with the usual HTTP attributes and
+`hostrix.app`. Point the tracing library of the application at the same
+collector, and each trace shows the proxy and the application together. A
+collector that does not answer loses nothing at first: the spans wait in
+memory, and those that leave it before the collector is back are counted and
+said in the journal.
+
+What to know: `[tracing] sample_percent` is the share of the traces started
+here that are recorded (100 by default); a request that comes with a trace
+says itself whether it is recorded, so on a server whose visitors should not
+decide, set `continue_incoming = false`. The spans in memory do not survive a
+restart; the time of a span stops when the answer starts, not when its body
+is sent; requests between applications over the internal network do not go
+through the proxy and have no span of it. The collector is reached without
+credentials: run one next to HOSTRIX and let it forward.
 
 ## Volumes
 

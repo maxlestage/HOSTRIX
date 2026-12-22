@@ -1232,3 +1232,70 @@ impl AppUsage {
         self.latency = counts.join(",");
     }
 }
+
+/// What the instances of an environment took, one by one, during one hour:
+/// the highest of a single instance, which is what its limits are measured
+/// against, and the sums that give the average of one.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "instance_peaks", unique(environment, hour))]
+pub struct InstancePeak {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The environment.
+    #[memoire(index)]
+    pub environment: EnvironmentId,
+    /// When the hour starts.
+    #[memoire(index)]
+    pub hour: DateTime<Utc>,
+    /// How many times its instances were measured in the hour.
+    pub samples: i64,
+    /// The measures of one instance in the hour: one an instance each
+    /// time.
+    pub instance_samples: i64,
+    /// The most instances at once.
+    pub instances_max: i64,
+    /// The CPU of an instance, in thousandths of a CPU, added over
+    /// [`InstancePeak::instance_samples`].
+    pub cpu_milli_sum: i64,
+    /// The highest of one instance.
+    pub cpu_milli_peak: i64,
+    /// The memory of an instance, in bytes, added the same way.
+    pub memory_sum: i64,
+    /// The highest of one instance.
+    pub memory_peak: i64,
+}
+
+impl InstancePeak {
+    /// Nothing measured of `environment` (of `app`) in the hour starting
+    /// at `hour`.
+    pub fn nothing(app: AppId, environment: EnvironmentId, hour: DateTime<Utc>) -> Self {
+        InstancePeak {
+            id: 0,
+            app,
+            environment,
+            hour,
+            samples: 0,
+            instance_samples: 0,
+            instances_max: 0,
+            cpu_milli_sum: 0,
+            cpu_milli_peak: 0,
+            memory_sum: 0,
+            memory_peak: 0,
+        }
+    }
+
+    /// Adds what `more` measured: sums added, highest values kept.
+    pub fn add(&mut self, more: &InstancePeak) {
+        self.samples += more.samples;
+        self.instance_samples += more.instance_samples;
+        self.instances_max = self.instances_max.max(more.instances_max);
+        self.cpu_milli_sum += more.cpu_milli_sum;
+        self.cpu_milli_peak = self.cpu_milli_peak.max(more.cpu_milli_peak);
+        self.memory_sum += more.memory_sum;
+        self.memory_peak = self.memory_peak.max(more.memory_peak);
+    }
+}

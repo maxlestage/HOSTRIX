@@ -72,6 +72,14 @@ async fn instance(name: &'static str) -> SocketAddr {
                                 )));
                                 return Ok(response);
                             }
+                            "/trace" | "/trace?token=hidden" => {
+                                *response.body_mut() = Full::new(Bytes::from(format!(
+                                    "parent={} state={}",
+                                    header_of("traceparent"),
+                                    header_of("tracestate"),
+                                )));
+                                return Ok(response);
+                            }
                             "/text" | "/small" | "/encoded" | "/no-transform" => {
                                 let size = if path == "/small" { 10 } else { 5000 };
                                 *response.body_mut() = Full::new(Bytes::from("a".repeat(size)));
@@ -1505,6 +1513,179 @@ async fn requests_are_counted_for_their_application() {
     let left = p.traffic().await.unwrap().unwrap();
     assert!(!left.contains_key(&dead_app));
     assert!(left.contains_key(&shop_app) && left.contains_key(&api_app));
+
+    running.stop.send_replace(true);
+    running.served.await.unwrap();
+}
+
+/// Keeps the spans it is given.
+#[derive(Debug, Default)]
+struct Kept(std::sync::Mutex<Vec<hostrix_contracts::trace::Span>>);
+
+impl hostrix_contracts::trace::SpanSink for Kept {
+    fn record(&self, span: hostrix_contracts::trace::Span) {
+        self.0.lock().unwrap().push(span);
+    }
+}
+
+#[tokio::test]
+async fn a_request_is_followed_through_the_proxy() {
+    use hostrix_contracts::trace::TraceContext;
+
+    let one = instance("one").await;
+    let kept = Arc::new(Kept::default());
+    let running = proxy(HttpProxy::new().with_spans(kept.clone())).await;
+    let shop = route("shop.example.com", &[one]);
+    let app = shop.app;
+    running.proxy.set_route(shop).await.unwrap();
+    let spans = || kept.0.lock().unwrap().clone();
+    let read = |body: &str| {
+        let (parent, state) = body
+            .strip_prefix("parent=")
+            .unwrap()
+            .split_once(" state=")
+            .unwrap();
+        (TraceContext::parse(parent).unwrap(), state.to_owned())
+    };
+
+    // No trace: one starts here, recorded, and the application is told.
+    let (status, headers, body) =
+        get(running.addr, "shop.example.com", "/trace?token=hidden").await;
+    assert_eq!(status, 200);
+    let (given, state) = read(&body);
+    assert!(given.sampled);
+    assert_eq!(state, "-", "no state");
+    let answered = TraceContext::parse(headers["traceresponse"].to_str().unwrap()).unwrap();
+    assert_eq!(answered, given, "the answer says its trace");
+    let all = spans();
+    assert_eq!(all.len(), 1);
+    let span = &all[0];
+    assert_eq!(
+        (&span.trace_id, &span.span_id, &span.parent_span_id),
+        (&given.trace_id, &given.span_id, &None)
+    );
+    assert_eq!((span.app, span.method.as_str()), (app, "GET"));
+    assert_eq!(
+        (span.host.as_str(), span.path.as_str(), span.status),
+        ("shop.example.com", "/trace", 200),
+        "what follows `?` is not kept"
+    );
+    assert!(!span.unanswered);
+    assert_eq!(span.upstream.as_deref(), Some(one.to_string().as_str()));
+    assert_eq!(
+        span.request_id.as_deref(),
+        headers["x-request-id"].to_str().ok()
+    );
+    assert!(span.took_micros > 0);
+
+    // A trace it came with goes on: same trace, the proxy between the two.
+    let theirs = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let (_, headers, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/trace",
+        Bytes::new(),
+        &[("traceparent", theirs), ("tracestate", "vendor=1")],
+    )
+    .await;
+    let (given, state) = read(&body);
+    assert_eq!(given.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert_ne!(given.span_id, "00f067aa0ba902b7");
+    assert_eq!(state, "vendor=1");
+    assert!(
+        headers["traceresponse"]
+            .to_str()
+            .unwrap()
+            .starts_with("00-4bf92f3577b34da6a3ce929d0e0e4736-")
+    );
+    let span = spans().pop().unwrap();
+    assert_eq!(span.span_id, given.span_id);
+    assert_eq!(span.parent_span_id.as_deref(), Some("00f067aa0ba902b7"));
+
+    // One that says it is not recorded is passed on, and not recorded.
+    let quiet = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00";
+    let (_, _, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/trace",
+        Bytes::new(),
+        &[("traceparent", quiet)],
+    )
+    .await;
+    let (given, _) = read(&body);
+    assert_eq!(given.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert!(!given.sampled);
+    assert_eq!(spans().len(), 2);
+
+    // What is not a trace starts one, and its state does not follow.
+    let (_, _, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/trace",
+        Bytes::new(),
+        &[("traceparent", "nonsense"), ("tracestate", "vendor=1")],
+    )
+    .await;
+    let (given, state) = read(&body);
+    assert_ne!(given.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert_eq!(state, "-", "no state");
+    assert_eq!(spans().len(), 3);
+
+    // An error and an instance that does not answer are recorded as such.
+    get(running.addr, "shop.example.com", "/broken").await;
+    let span = spans().pop().unwrap();
+    assert_eq!((span.status, span.unanswered), (500, false));
+    let gone = route("gone.example.com", &["127.0.0.1:1".parse().unwrap()]);
+    running.proxy.set_route(gone).await.unwrap();
+    let (status, headers, _) = get(running.addr, "gone.example.com", "/").await;
+    assert_eq!(status, 502);
+    assert!(headers.contains_key("traceresponse"));
+    let span = spans().pop().unwrap();
+    assert_eq!((span.status, span.unanswered), (502, true));
+    assert_eq!(span.upstream, None);
+    // Nothing of what is not an application's.
+    get(running.addr, "nowhere.example.com", "/").await;
+    assert_eq!(spans().len(), 5);
+
+    // Told not to believe the traces that come in: each request its own.
+    running.proxy.set_tracing(Tracing {
+        sample_percent: 100,
+        continue_incoming: false,
+    });
+    let (_, _, body) = send(
+        running.addr,
+        "shop.example.com",
+        "/trace",
+        Bytes::new(),
+        &[("traceparent", theirs), ("tracestate", "vendor=1")],
+    )
+    .await;
+    let (given, state) = read(&body);
+    assert_ne!(given.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert_eq!(state, "-", "no state");
+    assert_eq!(spans().pop().unwrap().parent_span_id, None);
+
+    // Recording none: the trace is still passed on, said not recorded.
+    running.proxy.set_tracing(Tracing {
+        sample_percent: 0,
+        continue_incoming: true,
+    });
+    let before = spans().len();
+    let (_, headers, body) = get(running.addr, "shop.example.com", "/trace").await;
+    let (given, _) = read(&body);
+    assert!(!given.sampled);
+    assert!(headers["traceresponse"].to_str().unwrap().ends_with("-00"));
+    assert_eq!(spans().len(), before);
+    // One that came recorded still is: who started it decided.
+    send(
+        running.addr,
+        "shop.example.com",
+        "/trace",
+        Bytes::new(),
+        &[("traceparent", theirs)],
+    )
+    .await;
+    assert_eq!(spans().len(), before + 1);
 
     running.stop.send_replace(true);
     running.served.await.unwrap();

@@ -257,6 +257,11 @@ ailleurs (le préfixe le plus long gagne, `/api` couvre `/api/…` mais pas
   qu'elle a le droit d'atteindre (`PUT /v1/apps/:id/network/reaches/:other`),
   et elle-même.
 
+- Avec chaque requête, de la part du proxy : `X-Forwarded-For`,
+  `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Request-Id`, et `traceparent`,
+  la place de la requête dans sa trace (voir
+  [Suivre une requête](#suivre-une-requête--les-traces)).
+
 ## Environnements
 
 Chaque application a `production`, et autant d'autres environnements que voulu
@@ -459,6 +464,124 @@ une application arrêtée, sans requête, laisse un trou. Les moyennes portent
 sur les mesures prises, c'est-à-dire pendant que des instances tournaient.
 Jusqu'à cinq minutes de mesures sont en mémoire avant d'être écrites ; elles
 sont écrites à l'arrêt de HOSTRIX, et perdues seulement s'il est tué.
+
+### Ce qu'un environnement reçoit, face à ce qu'il prend
+
+Une instance reçoit tant de mémoire et de processeur, et un environnement
+tant d'instances. HOSTRIX garde aussi, heure par heure, ce que **chaque
+instance a pris à elle seule** dans chaque environnement (le plus haut d'une
+instance, et la moyenne), aussi longtemps que l'usage ci-dessus. À partir de
+là, `GET /v1/apps/:id/environments/:env/advice?days=7` dit où l'environnement
+reçoit plus qu'il ne lui faut, quoi lui donner à la place, et ce que cela
+libère sur le serveur :
+
+```json
+{
+  "id": "3x1024m/1000c>3x192m/350c",
+  "enough": true,
+  "over_allocated": true,
+  "observed": { "hours": 168, "memory_peak_mib": 141, "memory_avg_mib": 80, "cpu_peak_millis": 260, "cpu_avg_millis": 40, "instances_max": 3 },
+  "current": { "instances": 3, "memory_mib": 1024, "cpu_millis": 1000 },
+  "proposed": { "instances": 3, "memory_mib": 192, "cpu_millis": 350 },
+  "changes": [
+    { "setting": "memory_mib", "finding": "over_allocated", "current": 1024, "proposed": 192,
+      "why": "no instance took more than 141 MiB of the 1024 it may take: 192 keeps a margin of 30 %" }
+  ],
+  "saving": { "memory_mib": 2496, "cpu_millis": 1950 }
+}
+```
+
+Les règles sont simples, et les mêmes pour tous :
+
+- rien n'est conseillé avant **24 heures** mesurées sur la période
+  (`enough`) ; `note` dit pourquoi quand rien n'est conseillé ;
+- une limite est calculée sur le **plus haut** qu'une instance a pris, plus
+  30 %, arrondi au-dessus (à 16 Mio, à 50 millièmes de processeur), jamais
+  sous 32 Mio ni 50 millièmes ;
+- une baisse n'est conseillée que si elle libère au moins un cinquième de la
+  limite (`over_allocated`) ; une hausse, dès que le plus haut a atteint neuf
+  dixièmes de la limite (`tight` : l'économie est alors négative) ;
+- une instance de moins n'est conseillée que s'il y en a plusieurs, que
+  chacune utilise en moyenne moins d'un dixième de son processeur et moins de
+  quatre dixièmes au plus haut, jamais sous les bornes de l'environnement,
+  jamais en même temps qu'un changement de son processeur, et jamais quand il
+  s'ajuste tout seul (`autoscaled`) ;
+- ce qui n'a pas de limite reste sans limite.
+
+`saving` compte toutes les instances : c'est ce que le serveur récupère pour
+d'autres applications, en Mio et en millièmes de processeur. HOSTRIX n'y met
+pas de prix : ce que coûte un Mio dépend de votre serveur.
+
+**Rien n'est appliqué tout seul.** Pour appliquer un conseil, renvoyez celui
+que vous avez lu : `POST /v1/apps/:id/environments/:env/advice/apply` avec
+`{"advice": "<son id>"}` (qui peut déployer l'environnement). HOSTRIX
+recalcule le conseil ; s'il n'est plus celui nommé (l'environnement a été
+redimensionné depuis, ou a pris plus), il répond 409 et ne change rien :
+relisez-le. Sinon il est appliqué comme un
+[redimensionnement à la main](#environnements) : une nouvelle version de la
+même construction, la précédente tournant jusqu'à ce que la nouvelle soit
+saine, et une entrée au journal d'audit avec les changements et ce qu'ils
+libèrent. `GET /v1/advice` liste tous les environnements que vous pouvez voir
+où quelque chose est conseillé, avec ce que les baisses libèrent ensemble.
+
+Les mesures disent ce qu'une instance a pris quand elle a été mesurée
+(toutes les 15 secondes) : un pic plus court peut passer inaperçu, et une
+période sans son jour le plus chargé ne dit rien de ce jour. Regardez une
+période qui en contient un (`days`, jusqu'à 90) avant de baisser.
+
+### Suivre une requête : les traces
+
+Chaque requête que le proxy transmet est dans une **trace**, comme le dit
+[W3C Trace Context](https://www.w3.org/TR/trace-context/) : un identifiant
+pour tout ce que la requête provoque, à travers tous les services qu'elle
+traverse.
+
+- Une requête qui arrive avec un en-tête `traceparent` reste dans sa trace ;
+  une requête qui arrive sans en commence une ici.
+- L'application reçoit `traceparent: 00-<id de trace>-<id de span>-<drapeaux>`,
+  où le span est celui du proxy. Une bibliothèque de traçage (OpenTelemetry
+  et les autres) le lit toute seule : ce que l'application appelle à son tour
+  est dans la même trace. `tracestate` est transmis tel qu'il est arrivé.
+- La réponse dit sa trace dans `traceresponse`, à côté de `X-Request-Id` : les
+  deux choses à donner quand on demande « qu'est-il arrivé à ma requête ? ».
+
+Ce que le proxy a fait de chaque requête enregistrée est un **span** :
+méthode, hôte, chemin (sans ce qui suit `?`), statut, temps jusqu'au début de
+la réponse, instance qui a répondu. Les plus récents sont gardés en mémoire
+(`[tracing] keep`, 10000 par défaut, pour tout le serveur) :
+
+- `GET /v1/apps/:id/traces` répond les plus récents d'une application, le
+  plus récent d'abord ; `?failed=true` seulement ceux qui ont reçu un 5xx ou
+  aucune réponse, `?min_ms=500` les lents, `?path=/cart` ceux d'un chemin ;
+- `GET /v1/apps/:id/traces/<id de trace>` répond une trace : ses requêtes
+  vers l'application, et **les lignes de ses journaux qui la nomment**.
+
+Une ligne des journaux est trouvée quand elle contient l'identifiant de trace
+(le deuxième champ de `traceparent`) ou le `X-Request-Id` de la requête :
+HOSTRIX ne devine pas quelle ligne appartient à quelle requête, l'application
+le dit en écrivant l'un des deux. La plupart des bibliothèques de journaux le
+font dès qu'une bibliothèque de traçage est en place ; à la main, c'est un
+champ à ajouter à chaque ligne.
+
+**Vers un collecteur OpenTelemetry.** Avec `[tracing] otlp_endpoint`
+(`http://127.0.0.1:4318`), les spans sont aussi envoyés, toutes les quelques
+secondes, dans le protocole OpenTelemetry (OTLP sur HTTP, en JSON, vers
+`/v1/traces`), comme des spans serveur du service `hostrix-proxy` avec les
+attributs HTTP habituels et `hostrix.app`. Pointez la bibliothèque de traçage
+de l'application vers le même collecteur, et chaque trace montre le proxy et
+l'application ensemble. Un collecteur qui ne répond pas ne fait rien perdre
+d'abord : les spans attendent en mémoire, et ceux qui en sortent avant son
+retour sont comptés et dits dans le journal.
+
+À savoir : `[tracing] sample_percent` est la part des traces commencées ici
+qui sont enregistrées (100 par défaut) ; une requête qui arrive avec une
+trace dit elle-même si elle est enregistrée, donc sur un serveur dont les
+visiteurs ne doivent pas décider, mettez `continue_incoming = false`. Les
+spans en mémoire ne survivent pas à un redémarrage ; le temps d'un span
+s'arrête quand la réponse commence, pas quand son corps est envoyé ; les
+requêtes entre applications par le réseau interne ne passent pas par le proxy
+et n'ont pas de span de sa part. Le collecteur est joint sans identifiants :
+faites-en tourner un à côté de HOSTRIX et laissez-le retransmettre.
 
 ## Volumes
 

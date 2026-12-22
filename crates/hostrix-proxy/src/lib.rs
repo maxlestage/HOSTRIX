@@ -58,6 +58,8 @@ use std::collections::HashMap;
 use hostrix_contracts::model::{AppTraffic, LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::trace::{self, Span, SpanSink, TraceContext};
+use hostrix_core::clock::{Clock as _, SystemClock};
 use hostrix_core::id::AppId;
 use hostrix_ssl::{Challenges, Resolver};
 use http::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -144,6 +146,28 @@ pub struct HttpProxy {
     certificates: Option<Resolver>,
     /// The ports it listens on itself: a route to them would go round.
     own_ports: Arc<std::sync::Mutex<std::collections::BTreeSet<u16>>>,
+    tracing: Arc<std::sync::RwLock<Tracing>>,
+    /// Where the spans of the requests recorded go.
+    spans: Option<Arc<dyn SpanSink>>,
+}
+
+/// How the proxy traces the requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tracing {
+    /// Of a hundred traces it starts, how many are recorded.
+    pub sample_percent: u8,
+    /// Whether a request that comes with a trace (`traceparent`) stays in
+    /// it, recorded or not as it says; otherwise every request starts one.
+    pub continue_incoming: bool,
+}
+
+impl Default for Tracing {
+    fn default() -> Self {
+        Tracing {
+            sample_percent: 100,
+            continue_incoming: true,
+        }
+    }
 }
 
 impl std::fmt::Debug for HttpProxy {
@@ -171,6 +195,14 @@ fn full(bytes: impl Into<Bytes>) -> Body {
 /// Marks an answer the proxy made itself, not an instance.
 #[derive(Debug, Clone, Copy)]
 struct ByProxy;
+
+/// The instance that answered.
+#[derive(Debug, Clone)]
+struct Served(String);
+
+const TRACEPARENT: HeaderName = HeaderName::from_static(trace::TRACEPARENT);
+const TRACESTATE: HeaderName = HeaderName::from_static(trace::TRACESTATE);
+const TRACERESPONSE: HeaderName = HeaderName::from_static(trace::TRACERESPONSE);
 
 fn page(status: StatusCode, text: &str) -> Response<Body> {
     let mut response = Response::new(full(format!("{text}\n")));
@@ -288,7 +320,30 @@ impl HttpProxy {
             traffic: traffic::Traffic::default(),
             certificates: None,
             own_ports: Arc::default(),
+            tracing: Arc::default(),
+            spans: None,
         }
+    }
+
+    /// The same, giving the span of every request recorded to `spans`.
+    pub fn with_spans(mut self, spans: Arc<dyn SpanSink>) -> Self {
+        self.spans = Some(spans);
+        self
+    }
+
+    /// How it traces the requests, from the next one.
+    pub fn set_tracing(&self, tracing: Tracing) {
+        *self
+            .tracing
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = tracing;
+    }
+
+    fn tracing(&self) -> Tracing {
+        *self
+            .tracing
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The same, answering the ACME challenges of `challenges` (on any
@@ -447,7 +502,7 @@ impl HttpProxy {
         self.forward(request, peer).await
     }
 
-    async fn forward(&self, request: Request<Body>, peer: SocketAddr) -> Response<Body> {
+    async fn forward(&self, mut request: Request<Body>, peer: SocketAddr) -> Response<Body> {
         let limits = self.limits();
         if let Some(challenges) = &self.challenges
             && let Some(token) = request.uri().path().strip_prefix(ACME_CHALLENGE)
@@ -518,6 +573,46 @@ impl HttpProxy {
         );
         let under_way = self.traffic.begin(app);
         let started = std::time::Instant::now();
+        // Its trace: the one it came with, or one that starts here. The
+        // application receives the span of the proxy as its parent.
+        let tracing = self.tracing();
+        let came_with = request
+            .headers()
+            .get(&TRACEPARENT)
+            .filter(|_| tracing.continue_incoming)
+            .and_then(|v| v.to_str().ok())
+            .and_then(TraceContext::parse);
+        let context = match &came_with {
+            Some(theirs) => theirs.child(),
+            None => {
+                // What others added for another trace does not follow.
+                request.headers_mut().remove(&TRACESTATE);
+                let mut root = TraceContext::root(false);
+                root.sampled = TraceContext::within(&root.trace_id, tracing.sample_percent);
+                root
+            }
+        };
+        if let Ok(value) = HeaderValue::from_str(&context.to_string()) {
+            request.headers_mut().insert(TRACEPARENT, value);
+        }
+        let recorded = (context.sampled && self.spans.is_some()).then(|| Span {
+            trace_id: context.trace_id.clone(),
+            span_id: context.span_id.clone(),
+            parent_span_id: came_with.as_ref().map(|theirs| theirs.span_id.clone()),
+            app,
+            method: request.method().as_str().to_owned(),
+            host: normalize_host(&host),
+            path: path_and_query
+                .split_once('?')
+                .map_or(path_and_query.as_str(), |(p, _)| p)
+                .to_owned(),
+            status: 0,
+            unanswered: false,
+            started_at: SystemClock.now(),
+            took_micros: 0,
+            upstream: None,
+            request_id: None,
+        });
         let asked = Asked {
             host,
             path_and_query,
@@ -525,15 +620,27 @@ impl HttpProxy {
             limits,
             app,
         };
-        let response = self.routed(&entry, request, asked).await;
+        let mut response = self.routed(&entry, request, asked).await;
+        let took = started.elapsed();
         let unanswered =
             response.status().is_server_error() && response.extensions().get::<ByProxy>().is_some();
-        self.traffic.count(
-            app,
-            response.status().as_u16(),
-            started.elapsed(),
-            unanswered,
-        );
+        self.traffic
+            .count(app, response.status().as_u16(), took, unanswered);
+        if let (Some(mut span), Some(spans)) = (recorded, &self.spans) {
+            span.status = response.status().as_u16();
+            span.unanswered = unanswered;
+            span.took_micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+            span.upstream = response.extensions().get::<Served>().map(|s| s.0.clone());
+            span.request_id = response
+                .headers()
+                .get(&X_REQUEST_ID)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            spans.record(span);
+        }
+        if let Ok(value) = HeaderValue::from_str(&context.to_string()) {
+            response.headers_mut().insert(TRACERESPONSE, value);
+        }
         response.map(|body| {
             Guarded {
                 body,
@@ -668,6 +775,7 @@ impl HttpProxy {
                             response.headers_mut().append(header::SET_COOKIE, value);
                         }
                     }
+                    response.extensions_mut().insert(Served(upstream.clone()));
                     return with_request_id(response, request_id);
                 }
                 Ok(Err(error)) => {

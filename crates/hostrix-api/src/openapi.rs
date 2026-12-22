@@ -757,6 +757,95 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Allocation",
+        object(
+            &["instances", "memory_mib", "cpu_millis"],
+            json!({
+                "instances": { "type": "integer", "description": "How many instances." },
+                "memory_mib": { "type": ["integer", "null"], "description": "The memory of an instance, in MiB; null: no limit." },
+                "cpu_millis": { "type": ["integer", "null"], "description": "Thousandths of a CPU for an instance; null: no limit." }
+            }),
+        ),
+    )
+    .schema(
+        "AdviceChange",
+        object(
+            &["setting", "finding", "current", "proposed", "why"],
+            json!({
+                "setting": { "type": "string", "enum": ["memory_mib", "cpu_millis", "instances"] },
+                "finding": { "type": "string", "enum": ["over_allocated", "tight"], "description": "Given much more than it took (lowering is proposed), or nearly reached (raising is proposed)." },
+                "current": { "type": "integer" },
+                "proposed": { "type": "integer" },
+                "why": { "type": "string", "description": "The reason, for people to read." }
+            }),
+        ),
+    )
+    .schema(
+        "EnvironmentAdvice",
+        object(
+            &[
+                "app", "environment", "days", "since", "until", "autoscaled", "id", "enough", "note", "over_allocated",
+                "observed", "current", "proposed", "changes", "saving",
+            ],
+            json!({
+                "app": { "type": "string" },
+                "environment": { "type": "string" },
+                "days": { "type": "integer" },
+                "since": { "type": "string", "format": "date-time" },
+                "until": { "type": "string", "format": "date-time" },
+                "autoscaled": { "type": "boolean", "description": "Whether it scales by itself: its instances are then left to that." },
+                "id": { "type": "string", "description": "What names this advice when it is applied: what the environment is given and what is proposed, as `3x1024m/1000c>3x192m/350c` (`-`: no limit)." },
+                "enough": { "type": "boolean", "description": "Whether enough hours were measured to advise anything." },
+                "note": { "type": ["string", "null"], "description": "Why nothing is advised, when nothing is." },
+                "over_allocated": { "type": "boolean", "description": "Whether it is given more than it needs somewhere." },
+                "observed": object(
+                    &["hours", "samples", "instances_max", "memory_peak_mib", "memory_avg_mib", "cpu_peak_millis", "cpu_avg_millis"],
+                    json!({
+                        "hours": { "type": "integer", "description": "The hours something was measured in." },
+                        "samples": { "type": "integer" },
+                        "instances_max": { "type": "integer" },
+                        "memory_peak_mib": { "type": "integer", "description": "The highest memory of one instance, rounded up." },
+                        "memory_avg_mib": { "type": "integer", "description": "The memory of an instance, on average." },
+                        "cpu_peak_millis": { "type": "integer", "description": "The highest CPU of one instance, in thousandths of a CPU." },
+                        "cpu_avg_millis": { "type": "integer" }
+                    }),
+                ),
+                "current": schema("Allocation"),
+                "proposed": schema("Allocation"),
+                "changes": { "type": "array", "items": schema("AdviceChange"), "description": "None when it fits." },
+                "saving": object(
+                    &["memory_mib", "cpu_millis"],
+                    json!({
+                        "memory_mib": { "type": "integer", "description": "What the changes free on the server, every instance counted; negative: what they take." },
+                        "cpu_millis": { "type": "integer" }
+                    }),
+                )
+            }),
+        ),
+    )
+    .schema(
+        "AdviceOverview",
+        object(
+            &["days", "advised", "memory_mib", "cpu_millis"],
+            json!({
+                "days": { "type": "integer" },
+                "advised": { "type": "array", "items": schema("EnvironmentAdvice") },
+                "memory_mib": { "type": "integer", "description": "What lowering frees over the environments given too much, in MiB." },
+                "cpu_millis": { "type": "integer", "description": "The same, in thousandths of a CPU." }
+            }),
+        ),
+    )
+    .schema(
+        "AdviceApplied",
+        object(
+            &["advice", "scale"],
+            json!({
+                "advice": { "type": "string", "description": "The advice applied." },
+                "scale": schema("Scale")
+            }),
+        ),
+    )
+    .schema(
         "UsagePoint",
         object(
             &[
@@ -809,6 +898,40 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "p99_ms": { "type": ["integer", "null"], "description": "The same for 99 requests in 100." },
                 "under_way": { "type": "integer", "description": "The requests under way at its end (the most at once, over several samples)." },
                 "upgraded": { "type": "integer", "description": "The upgraded connections (WebSockets) open at its end (the most at once, over several samples)." }
+            }),
+        ),
+    )
+    .schema(
+        "Span",
+        object(
+            &[
+                "trace_id", "span_id", "parent_span_id", "method", "host", "path", "status", "unanswered",
+                "started_at", "took_ms", "upstream", "request_id",
+            ],
+            json!({
+                "trace_id": { "type": "string", "description": "The trace: 32 hexadecimal digits." },
+                "span_id": { "type": "string", "description": "The span of the proxy: what the application received as its parent." },
+                "parent_span_id": { "type": ["string", "null"], "description": "The span of who sent the request, when it came with a trace." },
+                "method": { "type": "string" },
+                "host": { "type": "string" },
+                "path": { "type": "string", "description": "Without what follows `?`." },
+                "status": { "type": "integer" },
+                "unanswered": { "type": "boolean", "description": "No instance answered: the proxy made the answer." },
+                "started_at": { "type": "string", "format": "date-time" },
+                "took_ms": { "type": "number", "description": "Until the answer started." },
+                "upstream": { "type": ["string", "null"], "description": "The instance that answered." },
+                "request_id": { "type": ["string", "null"], "description": "Its `X-Request-Id`." }
+            }),
+        ),
+    )
+    .schema(
+        "Trace",
+        object(
+            &["trace_id", "spans", "logs"],
+            json!({
+                "trace_id": { "type": "string" },
+                "spans": { "type": "array", "items": schema("Span"), "description": "The oldest first." },
+                "logs": { "type": "array", "items": schema("LogLine"), "description": "The lines that name the trace or one of its requests, in order." }
             }),
         ),
     )
@@ -2327,6 +2450,108 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "What the application used",
             schema("AppUsage"),
+        ))),
+        ("GET", "/v1/advice") => invalid(ok(
+            op.summary("Where something is advised, and what it frees")
+                .description(
+                    "Every environment the caller may see the metrics of where a change is advised \
+                     (see the advice of one environment), those given too much first, the most \
+                     memory freed first; `memory_mib` and `cpu_millis` are what lowering frees over \
+                     them together. Environments that fit, that run nothing or that were not \
+                     measured long enough are left out.",
+                )
+                .tag("apps")
+                .operation_id("adviceOverview")
+                .query("days", "How many days back, today included: 1 to 90 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 90 }))
+                .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            "What is advised",
+            schema("AdviceOverview"),
+        )),
+        ("GET", "/v1/apps/:id/environments/:env/advice") => missing(invalid(ok(
+            env_name(app_id(
+                op.summary("What is advised for an environment")
+                    .description(
+                        "What each of its instances took over the last `days` (the highest and the \
+                         average of one, measured every 15 seconds and kept by the hour) against what \
+                         it is given (the limits and the instances of the release running), and the \
+                         changes advised, each with its reason: a limit is sized on the highest one \
+                         instance took plus 30 %, lowered only when that frees a fifth of it, raised \
+                         once the highest reached nine tenths of it; one instance fewer only when \
+                         several are nearly idle, never under its bounds, and never when it scales by \
+                         itself. Nothing is advised before 24 hours were measured (`enough`), and \
+                         `note` says why when nothing is. Nothing is ever applied by itself: see \
+                         `advice/apply`.",
+                    )
+                    .tag("apps")
+                    .operation_id("environmentAdvice")
+                    .query("days", "How many days back, today included: 1 to 90 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 90 }))
+                    .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            )),
+            "What is advised",
+            schema("EnvironmentAdvice"),
+        ))),
+        ("POST", "/v1/apps/:id/environments/:env/advice/apply") => missing(invalid(
+            env_name(app_id(
+                op.summary("Applies the advice read for an environment")
+                    .description(
+                        "`advice` is the `id` of the advice read. It is worked out again, over the same \
+                         `days`, and applied only if it is still that one: otherwise (the environment \
+                         was scaled since, it took more, or nothing is advised any more) it is refused \
+                         (409) and must be read again. Applied as a scale by hand: the release running \
+                         is made again with what is proposed (a new version, the same build) and put in \
+                         service, the one before running until it is healthy. Answered at once (202); \
+                         follow it with the `deployment_*` events. Audited, with the changes and what \
+                         they free.",
+                    )
+                    .tag("apps")
+                    .operation_id("applyEnvironmentAdvice")
+                    .query("days", "How many days back, today included: 1 to 90 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 90 }))
+                    .body(body(&["advice"], json!({
+                        "advice": { "type": "string", "description": "The `id` of the advice read." }
+                    })))
+                    .response_json(202, "Asked for", schema("AdviceApplied"))
+                    .response_json(409, "The advice is no longer the one named, or nothing is advised", schema("Problem"))
+                    .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            )),
+        )),
+        ("GET", "/v1/apps/:id/traces") => missing(invalid(ok(
+            app_id(
+                op.summary("The newest requests recorded for an application")
+                    .description(
+                        "Every request the proxy forwards is in a trace (W3C Trace Context): the \
+                         application receives it in `traceparent`, the answer says it in \
+                         `traceresponse`. The span of each request recorded (`[tracing] \
+                         sample_percent`) is kept in memory, the newest `[tracing] keep` for the \
+                         whole server; a restart starts again from nothing. The newest first, 50 by \
+                         default (500 at most).",
+                    )
+                    .tag("apps")
+                    .operation_id("recentTraces")
+                    .query("limit", "How many, the newest first: 1 to 500 (50 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 500 }))
+                    .query("min_ms", "Those that took this long or more, in milliseconds", json!({ "type": "integer", "minimum": 0 }))
+                    .query("failed", "Only those answered 5xx, or not answered", json!({ "type": "boolean" }))
+                    .query("path", "Those whose path starts with this", json!({ "type": "string" }))
+                    .response_json(503, "The server keeps no traces", schema("Problem")),
+            ),
+            "The requests recorded",
+            list_of("Span"),
+        ))),
+        ("GET", "/v1/apps/:id/traces/:trace") => missing(invalid(ok(
+            app_id(
+                op.summary("One trace: its requests and the lines of the logs that name it")
+                    .description(
+                        "The requests of the trace to this application still kept, the oldest first, \
+                         and the lines of its logs (200 at most) that hold the trace id or the \
+                         `X-Request-Id` of one of its first requests: what the application writes is \
+                         found when it writes one of them. Not found when nothing is kept of it.",
+                    )
+                    .tag("apps")
+                    .operation_id("trace")
+                    .path_param("trace", "The trace id: 32 hexadecimal digits", json!({ "type": "string", "pattern": "^[0-9a-fA-F]{32}$" }))
+                    .response_json(503, "The server keeps no traces", schema("Problem")),
+            ),
+            "The trace",
+            schema("Trace"),
         ))),
         ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
             app_id(

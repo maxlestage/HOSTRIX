@@ -1370,6 +1370,7 @@ async fn watch_storage(
     storage: hostrix_storage::Storage,
     logs: hostrix_logs::LogStore,
     metrics: Option<Arc<hostrix_metrics::Metrics>>,
+    traces: hostrix_traces::Traces,
     events: Arc<EventBus>,
     clock: SharedClock,
     mut stop: watch::Receiver<bool>,
@@ -1401,6 +1402,7 @@ async fn watch_storage(
                 if let Some(metrics) = &metrics {
                     metrics.forget(app);
                 }
+                traces.forget(app);
             }
             Next::Check => match storage.check() {
                 Ok(worse) => {
@@ -1713,6 +1715,14 @@ async fn run(
     // The reverse proxy in front of the applications, on the HTTP port,
     // and on the HTTPS port once there are certificates.
     let mut proxy = hostrix_proxy::HttpProxy::with_limits(hostrix_proxy_ha::limits(&config.proxy));
+    // Every request it forwards is in a trace; the spans recorded are
+    // kept in memory, the newest, and sent to a collector when one is said.
+    let traces = hostrix_traces::Traces::new(config.tracing.keep);
+    proxy = proxy.with_spans(Arc::new(traces.clone()));
+    proxy.set_tracing(hostrix_proxy::Tracing {
+        sample_percent: config.tracing.sample_percent,
+        continue_incoming: config.tracing.continue_incoming,
+    });
     let grace = std::time::Duration::from_secs(10);
     let mut proxying = Vec::new();
     // Without certificates at all, none is known: no route forces HTTPS.
@@ -1837,6 +1847,37 @@ async fn run(
         }
     };
     api_state.metrics = metrics.clone();
+    api_state.traces = Some(traces.clone());
+    // The spans go to the OpenTelemetry collector, when one is said.
+    let exporting = if config.tracing.otlp_endpoint.trim().is_empty() {
+        None
+    } else {
+        let collector = hostrix_traces::HttpCollector::new(&config.tracing.otlp_endpoint)?;
+        tracing::info!(to = collector.url(), "traces exported");
+        let exporter = hostrix_traces::Exporter::new(
+            traces.clone(),
+            Arc::new(collector),
+            &config.alerts.server_name,
+        );
+        // The spans say the names of the applications, as they are now.
+        let (naming, stores) = (exporter.clone(), stores.clone());
+        let mut stop = stopped.clone();
+        tokio::spawn(async move {
+            loop {
+                for app in stores.apps().list().await.unwrap_or_default() {
+                    naming.name(app.id, &app.name);
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                    _ = stop.wait_for(|s| *s) => return,
+                }
+            }
+        });
+        Some(tokio::spawn(exporter.run(
+            std::time::Duration::from_secs(config.tracing.export_every_secs),
+            stopped.clone(),
+        )))
+    };
     api_state.canaries = deployer.canaries.clone();
     api_state.network = deployer.network.clone();
     if let Some(network) = &deployer.network {
@@ -1949,6 +1990,7 @@ async fn run(
         storage.clone(),
         logs.clone(),
         metrics,
+        traces.clone(),
         Arc::clone(&events),
         Arc::clone(&clock),
         stopped.clone(),
@@ -2120,6 +2162,10 @@ async fn run(
     // The hours of use measured since the last writing are written.
     if let Some(measuring) = measuring {
         let _ = measuring.await;
+    }
+    // The spans not sent yet are sent.
+    if let Some(exporting) = exporting {
+        let _ = exporting.await;
     }
     stores
         .audit()

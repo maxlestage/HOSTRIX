@@ -12,6 +12,21 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Distributed tracing: every request the proxy forwards is in a trace (W3C
+  Trace Context). A request that comes with a `traceparent` stays in its
+  trace, the application receives one naming the span of the proxy, and the
+  answer says the trace in `traceresponse`. The spans recorded are kept in
+  memory (`GET /v1/apps/:id/traces`), a trace is answered with the lines of
+  the logs that name it (`GET /v1/apps/:id/traces/:trace`), and they are
+  exported to an OpenTelemetry collector (`[tracing] otlp_endpoint`, OTLP
+  over HTTP).
+- Resource intelligence: HOSTRIX keeps what each instance took by itself,
+  by environment and hour, and says where an environment is given more than
+  it needs (or nearly reaches what it is given), what to give it instead and
+  what that frees on the server (`GET /v1/apps/:id/environments/:env/advice`,
+  `GET /v1/advice` for everything at once). Nothing is applied by itself:
+  `POST …/advice/apply` applies the advice named, as a scale by hand, and
+  refuses when it is no longer the one that was read. Audited.
 - What each application uses is kept over the days: its CPU, memory,
   instances, volumes, network and requests are added up hour by hour in the
   database (`[metrics] keep_days`, 90 by default), survive a restart, and are

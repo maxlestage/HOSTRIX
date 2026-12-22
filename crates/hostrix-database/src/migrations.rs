@@ -29,10 +29,10 @@ use crate::audit::AuditEntry;
 use crate::models::{
     ApiToken, App, AppLink, AppProject, AppUsage, AutoscalePolicy, Build, BuildFingerprint,
     Deployment, Device, Domain, Environment, EnvironmentSettings, GrantRecord, IncidentRecord,
-    Invitation, NeedDecision, NodeRecord, NodeSettings, Organization, Preview, Project,
-    ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds, SecretEvent,
-    SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice, User, VolumeHome,
-    WebhookDelivery,
+    InstancePeak, Invitation, NeedDecision, NodeRecord, NodeSettings, Organization, Preview,
+    Project, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds,
+    SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice,
+    User, VolumeHome, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -183,6 +183,7 @@ pub fn changes() -> Vec<Change> {
             .create_table::<SecretGiven>(),
         Change::expand(23, "app_links").create_table::<AppLink>(),
         Change::expand(24, "app_usage").create_table::<AppUsage>(),
+        Change::expand(25, "instance_peaks").create_table::<InstancePeak>(),
     ]
 }
 

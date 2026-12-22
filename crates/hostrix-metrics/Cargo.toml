@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "HOSTRIX metrics: CPU, memory, disk and network of the server and of each application, and the requests the proxy counted for each, sampled and kept a day, then hour by hour in the database"
+description = "HOSTRIX metrics: CPU, memory, disk and network of the server and of each application, and the requests the proxy counted for each, sampled and kept a day, then hour by hour in the database, with what each environment is given against what its instances took"
 
 [dependencies]
 hostrix-contracts = { workspace = true }
@@ -22,6 +22,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 async-trait = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-native = { workspace = true }
