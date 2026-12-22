@@ -20,6 +20,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 mod certify;
+mod doctor;
 #[cfg(all(test, unix))]
 mod journey;
 mod repair;
@@ -101,6 +102,16 @@ struct Cli {
     /// is still asked, the sessions end. hostrixd must be stopped.
     #[arg(long, value_name = "EMAIL")]
     reset_two_factor: Option<String>,
+    /// Examines the server and says what is wrong, then exits: the
+    /// configuration, who may read what, the ports, systemd, Docker, the
+    /// disk, the database, the certificates, the backups, the agent and the
+    /// nodes, the versions. Changes nothing, holds no secret; hostrixd may
+    /// run or be stopped. Exits with 0 without a problem, 1 with one.
+    #[arg(long)]
+    doctor: bool,
+    /// With --doctor: the report as JSON.
+    #[arg(long, requires = "doctor")]
+    json: bool,
     /// Writes a project ready to deploy into a folder, then stops:
     /// `--template rust-api ./api` (`--template list` lists them).
     #[arg(long, value_names = ["NAME", "FOLDER"], num_args = 1..=2)]
@@ -123,6 +134,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if cli.doctor {
+        return doctor_command(&config, path.as_deref(), cli.json);
+    }
     if cli.check_config {
         // A key that cannot be read is a configuration error too.
         if let Err(e) = github_key(&config) {
@@ -211,6 +225,54 @@ fn main() -> ExitCode {
             tracing::error!(error = %e, "hostrixd stopped on an error");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `--doctor`: the server examined, said on the output.
+fn doctor_command(config: &HostrixConfig, file: Option<&Path>, json: bool) -> ExitCode {
+    use doctor::Host;
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let machine = doctor::Machine;
+    // Its database is not opened under a hostrixd that runs.
+    let busy = machine.listens(config.api.listen.port())
+        || machine
+            .run("systemctl", &["is-active", "hostrixd.service"])
+            .is_some_and(|(_, said)| said == "active");
+    let base = runtime.block_on(doctor::read_base(config, database_options(config), busy));
+    let report = doctor::examine(
+        &doctor::Subject {
+            config,
+            file,
+            github_key: github_key(config).map(|_| ()).map_err(|e| e.to_string()),
+            base: &base,
+            now: chrono::Utc::now(),
+        },
+        &machine,
+    );
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("hostrixd: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        print!("{}", report.text());
+    }
+    if report.verdict == doctor::Verdict::Problem {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
 

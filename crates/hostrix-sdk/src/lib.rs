@@ -1,17 +1,799 @@
-//! # Hostrix hostrix-sdk
+//! The Rust client of the HOSTRIX API.
 //!
-//! Client SDK for Hostrix APIs
+//! ```no_run
+//! # async fn example() -> Result<(), hostrix_sdk::Error> {
+//! use hostrix_sdk::Client;
 //!
-//! Part of the official Hostrix architecture. Module scaffolding; the
-//! implementation is work in progress.
-#![allow(clippy::missing_docs_in_private_items)]
+//! let mut hostrix = Client::new("https://hostrix.example.com")?;
+//! hostrix.sign_in("me@example.com", "my password", None).await?;
+//! for app in hostrix.apps().await? {
+//!     println!("{} ({})", app.name, app.id);
+//! }
+//! hostrix.deploy("shop", "production", None).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! - [`Client`] speaks to one server, as one caller: signed in with a
+//!   password ([`Client::sign_in`]) or holding an API token
+//!   ([`Client::with_token`]);
+//! - every method is one route, answering a value of [`models`];
+//! - what the API refuses comes back as [`Error::Api`], with its status, its
+//!   code (`not_found`, `permission_denied`, `conflict`…), what it said, and
+//!   whether trying again can help;
+//! - a route without a method here is reached with [`Client::request`].
+//!
+//! The token is sent to the server the client was made for and nowhere
+//! else: redirects are not followed. A server reached without TLS is
+//! refused unless it is this machine, or [`Client::insecure`] is used on
+//! purpose. An application is named by its id or its name, wherever one is
+//! asked; a name is always one part of the address, whatever it holds.
+//!
+//! Backups have no route in the API: they are made, listed and restored on
+//! the server (`hostrixd --list-backups`…). How they are is in
+//! [`Client::status`]: `status.of("backup")`.
 
-use hostrix_contracts::prelude::HostrixResult;
+use std::fmt;
+use std::time::Duration;
 
-/// Stable identifier for this crate/module.
-pub const CRATE_NAME: &str = "hostrix-sdk";
+use chrono::{DateTime, Utc};
+use reqwest::{Method, Url};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-/// Human-readable status of the module (useful for health probes).
-pub fn status() -> HostrixResult<&'static str> {
-    Ok(CRATE_NAME)
+pub mod models;
+
+use models::{
+    App, AppChange, AppDetail, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
+    Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery, Me,
+    NewApp, Node, Release, Restarting, RollingBack, Scale, SignedIn, Status, Token,
+};
+
+/// How long an answer is waited for, unless said otherwise.
+const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+
+/// What the API said when it refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The HTTP status.
+    pub status: u16,
+    /// What kind of refusal: `unauthenticated`, `permission_denied`,
+    /// `not_found`, `invalid_input`, `conflict`, `limit_exceeded`,
+    /// `unavailable`…; `unknown` when what answered is not the API.
+    pub code: String,
+    /// In a few words.
+    pub title: String,
+    /// In full.
+    pub detail: Option<String>,
+    /// Whether the same request may pass later.
+    pub retryable: bool,
+    /// The number of the request, to find it in the journal of the server.
+    pub request_id: Option<String>,
 }
+
+/// What went wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// The address is not one the client calls.
+    Address(String),
+    /// The server was not reached, or did not answer in time.
+    Transport(String),
+    /// The API refused.
+    Api(Problem),
+    /// The answer is not what this version of the client reads.
+    Decode(String),
+}
+
+impl Error {
+    /// What the API said, when it is the API that refused.
+    pub fn problem(&self) -> Option<&Problem> {
+        match self {
+            Error::Api(problem) => Some(problem),
+            _ => None,
+        }
+    }
+
+    /// Whether the API said this does not exist (or is not shown to the
+    /// caller).
+    pub fn is_not_found(&self) -> bool {
+        self.problem().is_some_and(|p| p.status == 404)
+    }
+
+    /// Whether the same request may pass later.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Error::Transport(_) => true,
+            Error::Api(problem) => problem.retryable,
+            Error::Address(_) | Error::Decode(_) => false,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Address(why) => write!(f, "the address of the server: {why}"),
+            Error::Transport(why) => write!(f, "the server was not reached: {why}"),
+            Error::Api(problem) => {
+                write!(f, "{} ({} {})", problem.title, problem.status, problem.code)?;
+                if let Some(detail) = &problem.detail {
+                    write!(f, ": {detail}")?;
+                }
+                Ok(())
+            }
+            Error::Decode(why) => write!(f, "the answer of the server is not understood: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// What a call answers.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A client of one HOSTRIX server.
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    base: Url,
+    token: Option<String>,
+}
+
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client")
+            .field("base", &self.base.as_str())
+            .field("token", &self.token.as_ref().map(|_| "***"))
+            .finish_non_exhaustive()
+    }
+}
+
+/// No body, where a request has none.
+const NOTHING: Option<&()> = None;
+
+impl Client {
+    /// A client of the server at `address` (`https://hostrix.example.com`).
+    /// Without TLS (`http://`), only a server on this machine is accepted:
+    /// anywhere else the token would travel in the clear.
+    pub fn new(address: &str) -> Result<Self> {
+        Self::build(address, false)
+    }
+
+    /// The same, accepting `http://` to any server. For a private network
+    /// only: whoever listens on the way reads the token.
+    pub fn insecure(address: &str) -> Result<Self> {
+        Self::build(address, true)
+    }
+
+    fn build(address: &str, any_http: bool) -> Result<Self> {
+        let mut base = Url::parse(address.trim())
+            .map_err(|e| Error::Address(format!("`{address}` is not an address: {e}")))?;
+        let host = base
+            .host_str()
+            .ok_or_else(|| Error::Address(format!("`{address}` names no server")))?
+            .to_owned();
+        match base.scheme() {
+            "https" => {}
+            "http" => {
+                let local = host == "localhost"
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback());
+                if !local && !any_http {
+                    return Err(Error::Address(format!(
+                        "`{address}` is reached without TLS: the token would travel in the \
+                         clear (use https, or Client::insecure on a private network)"
+                    )));
+                }
+            }
+            other => {
+                return Err(Error::Address(format!("`{other}` is not http or https")));
+            }
+        }
+        if !base.username().is_empty() || base.password().is_some() {
+            return Err(Error::Address(
+                "no user or password goes in the address: sign in, or give a token".into(),
+            ));
+        }
+        base.set_query(None);
+        base.set_fragment(None);
+        // Everything is asked under it.
+        if !base.path().ends_with('/') {
+            let path = format!("{}/", base.path());
+            base.set_path(&path);
+        }
+        let http = reqwest::Client::builder()
+            .timeout(ANSWER_WITHIN)
+            // The token goes to this server and nowhere it would send us.
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("hostrix-sdk/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| Error::Transport(e.to_string()))?;
+        Ok(Client {
+            http,
+            base,
+            token: None,
+        })
+    }
+
+    /// The same client, calling with this token: an API token
+    /// (`POST /v1/tokens`) or the token of a session.
+    #[must_use]
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
+    /// The same client, waiting this long for each answer (30 seconds when
+    /// not said).
+    pub fn with_timeout(mut self, within: Duration) -> Result<Self> {
+        self.http = reqwest::Client::builder()
+            .timeout(within)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("hostrix-sdk/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| Error::Transport(e.to_string()))?;
+        Ok(self)
+    }
+
+    /// The address of the server.
+    pub fn address(&self) -> &str {
+        self.base.as_str()
+    }
+
+    /// The token it calls with, to keep it between two runs.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    /// The address of a route, each part of its path written safely: a
+    /// name with a `/` in it stays one part.
+    fn url(&self, path: &[&str], query: &[(&str, String)]) -> Url {
+        let mut url = self.base.clone();
+        if let Ok(mut parts) = url.path_segments_mut() {
+            parts.pop_if_empty().extend(path);
+        }
+        if !query.is_empty() {
+            url.query_pairs_mut()
+                .extend_pairs(query.iter().map(|(name, value)| (*name, value.as_str())));
+        }
+        url
+    }
+
+    /// Sends, and answers the body as text with what kind it is.
+    async fn send<B: Serialize + ?Sized>(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(&str, String)],
+        body: Option<&B>,
+    ) -> Result<String> {
+        // A name that is no name would lead to another route.
+        if let Some(odd) = path.iter().find(|part| matches!(**part, "" | "." | "..")) {
+            return Err(Error::Address(format!("`{odd}` names nothing")));
+        }
+        let mut request = self.http.request(method, self.url(path, query));
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| Error::Transport(e.without_url().to_string()))?;
+        let status = response.status();
+        let request_id = response
+            .headers()
+            .get("x-request-id")
+            .and_then(|id| id.to_str().ok())
+            .map(str::to_owned);
+        let text = response
+            .text()
+            .await
+            .map_err(|e| Error::Transport(e.without_url().to_string()))?;
+        if status.is_success() {
+            return Ok(text);
+        }
+        let said: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let word = |name: &str| said.get(name).and_then(Value::as_str).map(str::to_owned);
+        Err(Error::Api(Problem {
+            status: status.as_u16(),
+            code: word("code").unwrap_or_else(|| "unknown".into()),
+            title: word("title").unwrap_or_else(|| {
+                status
+                    .canonical_reason()
+                    .unwrap_or("the request was refused")
+                    .to_owned()
+            }),
+            detail: word("detail"),
+            retryable: said
+                .get("retryable")
+                .and_then(Value::as_bool)
+                .unwrap_or(status.is_server_error()),
+            request_id,
+        }))
+    }
+
+    async fn call<T: DeserializeOwned, B: Serialize + ?Sized>(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &[(&str, String)],
+        body: Option<&B>,
+    ) -> Result<T> {
+        let text = self.send(method, path, query, body).await?;
+        serde_json::from_str(&text).map_err(|e| Error::Decode(e.to_string()))
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &[&str], query: &[(&str, String)]) -> Result<T> {
+        self.call(Method::GET, path, query, NOTHING).await
+    }
+
+    /// Any route, for what has no method here: `path` is written as in the
+    /// reference (`/v1/apps/shop/secrets`), each `query` pair is added to
+    /// it, `body` is sent as JSON. The answer is read as `T`
+    /// (`serde_json::Value` reads anything; a route that answers nothing
+    /// reads as `Value::Null`).
+    pub async fn request<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<T> {
+        let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
+            .map_err(|_| Error::Address(format!("`{method}` is not a method")))?;
+        let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+        let query: Vec<(&str, String)> = query
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .collect();
+        let text = self.send(method, &parts, &query, body).await?;
+        let text = if text.trim().is_empty() {
+            "null"
+        } else {
+            &text
+        };
+        serde_json::from_str(text).map_err(|e| Error::Decode(e.to_string()))
+    }
+
+    // The server.
+
+    /// Whether the server is up, without signing in.
+    pub async fn health(&self) -> Result<Health> {
+        self.get(&["health"], &[]).await
+    }
+
+    /// Its version and the versions of the API it speaks.
+    pub async fn info(&self) -> Result<Info> {
+        self.get(&["v1", "info"], &[]).await
+    }
+
+    // Who calls.
+
+    /// Signs in with a password, and with the code of the authenticator
+    /// when two-factor authentication is on. The client then calls with the
+    /// session it opened.
+    pub async fn sign_in(
+        &mut self,
+        email: &str,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<SignedIn> {
+        let mut body = serde_json::json!({ "email": email, "password": password });
+        if let Some(code) = code {
+            body["code"] = Value::from(code);
+        }
+        let opened: SignedIn = self
+            .call(Method::POST, &["v1", "auth", "sign-in"], &[], Some(&body))
+            .await?;
+        self.token = Some(opened.token.clone());
+        Ok(opened)
+    }
+
+    /// Ends the session the client calls with, and forgets its token.
+    pub async fn sign_out(&mut self) -> Result<()> {
+        self.send(Method::POST, &["v1", "auth", "sign-out"], &[], NOTHING)
+            .await?;
+        self.token = None;
+        Ok(())
+    }
+
+    /// Who the caller is, and what they may do.
+    pub async fn me(&self) -> Result<Me> {
+        self.get(&["v1", "me"], &[]).await
+    }
+
+    /// The API tokens of the caller.
+    pub async fn tokens(&self) -> Result<Vec<Token>> {
+        self.get(&["v1", "tokens"], &[]).await
+    }
+
+    /// Makes an API token, ending after `valid_for_days` when given. Its
+    /// value is answered only now.
+    pub async fn create_token(
+        &self,
+        name: &str,
+        valid_for_days: Option<u32>,
+    ) -> Result<CreatedToken> {
+        let mut body = serde_json::json!({ "name": name });
+        if let Some(days) = valid_for_days {
+            body["valid_for_days"] = Value::from(days);
+        }
+        self.call(Method::POST, &["v1", "tokens"], &[], Some(&body))
+            .await
+    }
+
+    /// Revokes one of the caller's tokens.
+    pub async fn revoke_token(&self, id: &str) -> Result<()> {
+        self.send(Method::DELETE, &["v1", "tokens", id], &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    // Applications.
+
+    /// The applications the caller may see.
+    pub async fn apps(&self) -> Result<Vec<App>> {
+        self.get(&["v1", "apps"], &[]).await
+    }
+
+    /// One application, with its environments and its domains.
+    pub async fn app(&self, app: &str) -> Result<AppDetail> {
+        self.get(&["v1", "apps", app], &[]).await
+    }
+
+    /// Makes an application.
+    pub async fn create_app(&self, new: &NewApp) -> Result<App> {
+        self.call(Method::POST, &["v1", "apps"], &[], Some(new))
+            .await
+    }
+
+    /// Changes an application.
+    pub async fn update_app(&self, app: &str, change: &AppChange) -> Result<App> {
+        self.call(Method::PATCH, &["v1", "apps", app], &[], Some(change))
+            .await
+    }
+
+    /// Deletes an application, with everything it has. `name` is its name,
+    /// said again: the API deletes nothing without it.
+    pub async fn delete_app(&self, app: &str, name: &str) -> Result<()> {
+        self.send(
+            Method::DELETE,
+            &["v1", "apps", app],
+            &[("confirm", name.to_owned())],
+            NOTHING,
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Starts the instances of its production again, one after the other.
+    pub async fn restart(&self, app: &str) -> Result<Restarting> {
+        self.call(Method::POST, &["v1", "apps", app, "restart"], &[], NOTHING)
+            .await
+    }
+
+    // Deployments.
+
+    /// The environments of an application, with their settings.
+    pub async fn environments(&self, app: &str) -> Result<Vec<EnvironmentDetail>> {
+        self.get(&["v1", "apps", app, "environments"], &[]).await
+    }
+
+    /// Deploys an environment: `commit` (40 hexadecimal characters), or the
+    /// head of its branch. The deployment is queued; follow it with
+    /// [`Client::deployments`].
+    pub async fn deploy(
+        &self,
+        app: &str,
+        environment: &str,
+        commit: Option<&str>,
+    ) -> Result<Deploying> {
+        let body = match commit {
+            Some(commit) => serde_json::json!({ "commit": commit }),
+            None => serde_json::json!({}),
+        };
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "environments", environment, "deploy"],
+            &[],
+            Some(&body),
+        )
+        .await
+    }
+
+    /// The last deployments of an application, the newest first.
+    pub async fn deployments(&self, app: &str, limit: Option<u32>) -> Result<Vec<Deployment>> {
+        self.get(&["v1", "apps", app, "deployments"], &limited(limit))
+            .await
+    }
+
+    /// The releases of its production, the newest first.
+    pub async fn releases(&self, app: &str, limit: Option<u32>) -> Result<Vec<Release>> {
+        self.get(&["v1", "apps", app, "releases"], &limited(limit))
+            .await
+    }
+
+    /// Goes back to the release before the one live, or to `version`.
+    /// `force` goes back even over what would otherwise hold it (a
+    /// migration that cannot be undone).
+    pub async fn rollback(
+        &self,
+        app: &str,
+        version: Option<u32>,
+        force: bool,
+    ) -> Result<RollingBack> {
+        let mut body = serde_json::json!({});
+        if let Some(version) = version {
+            body["version"] = Value::from(version);
+        }
+        if force {
+            body["force"] = Value::from(true);
+        }
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "rollback"],
+            &[],
+            Some(&body),
+        )
+        .await
+    }
+
+    /// Gives an environment more or fewer instances, memory or CPU; what
+    /// is `None` in `scale` stays as it is.
+    pub async fn scale(&self, app: &str, environment: &str, scale: &Scale) -> Result<Scale> {
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "environments", environment, "scale"],
+            &[],
+            Some(scale),
+        )
+        .await
+    }
+
+    // Logs.
+
+    /// The lines an application wrote, the oldest first.
+    pub async fn logs(&self, app: &str, which: &LogQuery) -> Result<Vec<LogLine>> {
+        let mut query = Vec::new();
+        if let Some(text) = &which.contains {
+            query.push(("q", text.clone()));
+        }
+        if let Some(instance) = &which.instance {
+            query.push(("instance", instance.clone()));
+        }
+        if let Some(since) = which.since {
+            query.push(("since", moment(since)));
+        }
+        if let Some(until) = which.until {
+            query.push(("until", moment(until)));
+        }
+        if let Some(after) = which.after {
+            query.push(("after", after.to_string()));
+        }
+        if let Some(limit) = which.limit {
+            query.push(("limit", limit.to_string()));
+        }
+        self.get(&["v1", "apps", app, "logs"], &query).await
+    }
+
+    /// Waits up to `wait_secs` for lines after the line numbered `after`,
+    /// and answers them (none when nothing was written meanwhile). Called
+    /// in a loop with the number of the last line read, it follows the
+    /// logs.
+    pub async fn follow_logs(&self, app: &str, after: u64, wait_secs: u32) -> Result<Vec<LogLine>> {
+        self.get(
+            &["v1", "apps", app, "logs", "follow"],
+            &[
+                ("after", after.to_string()),
+                ("wait", wait_secs.to_string()),
+            ],
+        )
+        .await
+    }
+
+    // Monitoring.
+
+    /// How the server and everything on it are: applications,
+    /// certificates, backups, disk, nodes.
+    pub async fn status(&self) -> Result<Status> {
+        self.get(&["v1", "status"], &[]).await
+    }
+
+    /// What went wrong lately, the newest first.
+    pub async fn incidents(&self, which: &IncidentQuery) -> Result<Vec<Incident>> {
+        let mut query = Vec::new();
+        if let Some(app) = &which.app {
+            query.push(("app", app.clone()));
+        }
+        if which.open {
+            query.push(("open", "true".to_owned()));
+        }
+        if let Some(limit) = which.limit {
+            query.push(("limit", limit.to_string()));
+        }
+        self.get(&["v1", "incidents"], &query).await
+    }
+
+    /// The processor, memory, disk and network of the server over a window
+    /// (`15m`, `1h` or `24h`), as the reference describes them.
+    pub async fn metrics(&self, over: Option<&str>) -> Result<Value> {
+        self.get(&["v1", "metrics"], &window(over)).await
+    }
+
+    /// What the instances of an application use, over a window (`15m`,
+    /// `1h` or `24h`).
+    pub async fn app_metrics(&self, app: &str, over: Option<&str>) -> Result<Value> {
+        self.get(&["v1", "apps", app, "metrics"], &window(over))
+            .await
+    }
+
+    /// The requests of an application as the proxy saw them, over a window
+    /// (`15m`, `1h` or `24h`): rate, errors, time to answer.
+    pub async fn traffic(&self, app: &str, over: Option<&str>) -> Result<Value> {
+        self.get(&["v1", "apps", app, "traffic"], &window(over))
+            .await
+    }
+
+    /// What an application used over the last `days`, by day.
+    pub async fn usage(&self, app: &str, days: Option<u32>) -> Result<Value> {
+        let query: Vec<(&str, String)> = days.iter().map(|d| ("days", d.to_string())).collect();
+        self.get(&["v1", "apps", app, "usage"], &query).await
+    }
+
+    /// The report of the last `days`: what each application used, and the
+    /// incidents.
+    pub async fn report(&self, days: Option<u32>) -> Result<Value> {
+        let query: Vec<(&str, String)> = days.iter().map(|d| ("days", d.to_string())).collect();
+        self.get(&["v1", "report"], &query).await
+    }
+
+    /// The same report as a text to keep: `format` is `markdown` or `csv`;
+    /// with `csv`, `section` is `apps` or `incidents`.
+    pub async fn report_text(
+        &self,
+        days: Option<u32>,
+        format: &str,
+        section: Option<&str>,
+    ) -> Result<String> {
+        let mut query = vec![("format", format.to_owned())];
+        if let Some(days) = days {
+            query.push(("days", days.to_string()));
+        }
+        if let Some(section) = section {
+            query.push(("section", section.to_owned()));
+        }
+        self.send(Method::GET, &["v1", "report"], &query, NOTHING)
+            .await
+    }
+
+    // Domains.
+
+    /// The domains of an application.
+    pub async fn domains(&self, app: &str) -> Result<Vec<Domain>> {
+        self.get(&["v1", "apps", app, "domains"], &[]).await
+    }
+
+    /// Gives an application a domain, leading to `environment` (its
+    /// production when not said). Its DNS is checked at once.
+    pub async fn add_domain(
+        &self,
+        app: &str,
+        hostname: &str,
+        environment: Option<&str>,
+    ) -> Result<DomainChecked> {
+        let mut body = serde_json::json!({ "hostname": hostname });
+        if let Some(environment) = environment {
+            body["environment"] = Value::from(environment);
+        }
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "domains"],
+            &[],
+            Some(&body),
+        )
+        .await
+    }
+
+    /// Checks the DNS of a domain again.
+    pub async fn verify_domain(&self, app: &str, hostname: &str) -> Result<DomainChecked> {
+        self.call(
+            Method::POST,
+            &["v1", "apps", app, "domains", hostname, "verify"],
+            &[],
+            NOTHING,
+        )
+        .await
+    }
+
+    /// Takes a domain away from an application.
+    pub async fn remove_domain(&self, app: &str, hostname: &str) -> Result<()> {
+        self.send(
+            Method::DELETE,
+            &["v1", "apps", app, "domains", hostname],
+            &[],
+            NOTHING,
+        )
+        .await
+        .map(drop)
+    }
+
+    // Nodes.
+
+    /// The nodes of the cluster.
+    pub async fn nodes(&self) -> Result<Vec<Node>> {
+        self.get(&["v1", "nodes"], &[]).await
+    }
+
+    /// Registers a node. What it needs to connect is answered once: save
+    /// it on that machine as `/etc/hostrix/node.json`.
+    pub async fn register_node(&self, name: &str) -> Result<Enrollment> {
+        let body = serde_json::json!({ "name": name });
+        self.call(Method::POST, &["v1", "nodes"], &[], Some(&body))
+            .await
+    }
+
+    /// Sends a node away: its certificate is refused from now on.
+    pub async fn revoke_node(&self, name: &str) -> Result<Node> {
+        self.call(Method::DELETE, &["v1", "nodes", name], &[], NOTHING)
+            .await
+    }
+
+    /// Empties a node: its instances are started elsewhere, nothing new is
+    /// placed on it.
+    pub async fn drain_node(&self, name: &str) -> Result<Node> {
+        self.call(Method::POST, &["v1", "nodes", name, "drain"], &[], NOTHING)
+            .await
+    }
+
+    /// Lets a node held out take instances again.
+    pub async fn reintegrate_node(&self, name: &str) -> Result<Node> {
+        self.call(
+            Method::POST,
+            &["v1", "nodes", name, "reintegrate"],
+            &[],
+            NOTHING,
+        )
+        .await
+    }
+
+    /// Replaces the labels of a node.
+    pub async fn label_node<'a>(
+        &self,
+        name: &str,
+        labels: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<Node> {
+        let labels: serde_json::Map<String, Value> = labels
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), Value::from(value)))
+            .collect();
+        let body = serde_json::json!({ "labels": labels });
+        self.call(
+            Method::PUT,
+            &["v1", "nodes", name, "labels"],
+            &[],
+            Some(&body),
+        )
+        .await
+    }
+}
+
+fn limited(limit: Option<u32>) -> Vec<(&'static str, String)> {
+    limit.iter().map(|l| ("limit", l.to_string())).collect()
+}
+
+fn window(over: Option<&str>) -> Vec<(&'static str, String)> {
+    over.iter().map(|w| ("window", (*w).to_owned())).collect()
+}
+
+fn moment(at: DateTime<Utc>) -> String {
+    at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests;

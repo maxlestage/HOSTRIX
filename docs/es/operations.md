@@ -481,9 +481,39 @@ para actualizar desde una carpeta propia, `[updates] url = "file:///srv/hostrix-
 
 ## Solución de problemas
 
+Empiece por el doctor. Examina el servidor y dice lo que va mal, con lo que
+hay que hacer:
+
+```sh
+hostrixd --doctor            # añada --json para un programa; sale con 1 si hay un problema
+```
+
+| Mira | Y dice |
+| --- | --- |
+| `configuration` | El archivo es válido; contiene secretos y todos pueden leerlo; sin dirección pública; sin canal de alerta; la clave de la GitHub App |
+| `permissions` | A quién pertenece la carpeta de los datos, quién puede escribir en ella; si otros usuarios alcanzan las claves |
+| `systemd` | Su versión; si `hostrixd` y `hostrix-agent` funcionan y arrancan con el servidor |
+| `ports` | La API, HTTP, HTTPS y el clúster: responden cuando hostrixd funciona, están libres cuando está parado, o los ocupa otro programa |
+| `docker` | Si el motor responde en su socket, y si alguna aplicación lo necesita |
+| `storage` | El disco de los datos (aviso desde el 90 % usado, problema desde el 95 %); si se puede escribir en él |
+| `database` | Se abre con su clave y sus páginas están sanas |
+| `certificates` | Los que terminan en 21 días, han terminado, han fallado o faltan |
+| `backups` | Hay un destino configurado; la edad de la última en la carpeta; si las claves se guardan al lado |
+| `agents` | `hostrix-agent` responde; cada nodo del clúster y cuándo dio noticias |
+| `versions` | hostrixd, el núcleo, nftables, git |
+
+Funciona con hostrixd parado, que es cuando más se necesita, y no cambia
+nada: no se crea ninguna carpeta, clave ni base de datos. Mientras hostrixd
+funciona, su base se le deja (no se abre una segunda vez): los certificados y
+los nodos se leen entonces en `GET /v1/status`. El informe no contiene
+**ningún secreto**: dice dónde están las cosas y cómo están, nunca lo que
+contienen, y cada clave, contraseña, frase secreta y dirección de canal de la
+configuración se tacha (`***`), incluso cuando un error repite una. Se puede
+pegar en una petición de ayuda.
+
 | Síntoma | Dónde mirar |
 | --- | --- |
-| hostrixd no arranca | `journalctl -u hostrixd -e`; `hostrixd --check-config` |
+| hostrixd no arranca | `hostrixd --doctor`; `journalctl -u hostrixd -e`; `hostrixd --check-config` |
 | «the database is damaged» | `hostrixd --restore-snapshot`, como indica; vea [Datos dañados](#datos-dañados) |
 | «AUDIT LOG BROKEN» al arrancar | Se modificaron o borraron entradas: restaure una copia, averigüe quién tenía acceso |
 | Un despliegue falla | Sus pasos y registros en el panel; la construcción en `hostrix.toml` |

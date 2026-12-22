@@ -4000,8 +4000,23 @@ dependencies = [
 name = "hostrix-sdk"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "hostrix-api",
+ "hostrix-auth",
  "hostrix-contracts",
  "hostrix-core",
+ "hostrix-database",
+ "hostrix-domains",
+ "hostrix-events",
+ "hostrix-logs",
+ "hostrix-monitor",
+ "hostrix-nodes",
+ "hostrix-runtime",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -4202,6 +4217,7 @@ dependencies = [
  "hostrix-traces",
  "hostrix-webhooks",
  "listenfd",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

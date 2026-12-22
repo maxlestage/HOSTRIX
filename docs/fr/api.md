@@ -50,6 +50,41 @@ est signé avec `Authorization: Bearer`, ou, depuis un navigateur, qui ne peut
 pas envoyer cet en-tête sur un WebSocket, avec `?ticket=` obtenu par
 `POST /v1/events/ticket` (de courte durée, à usage unique).
 
+## Un client Rust
+
+La crate `hostrix-sdk` (dans `crates/hostrix-sdk`) est cette API sous forme
+de fonctions Rust : connexion et jetons, applications, déploiements, releases
+et retours en arrière, journaux, état, incidents et rapports, domaines,
+nœuds.
+
+```rust
+use hostrix_sdk::{Client, models::{LogQuery, NewApp}};
+
+let mut hostrix = Client::new("https://hostrix.example.com")?;
+hostrix.sign_in("you@example.com", "…", None).await?;   // ou .with_token("…")
+let app = hostrix.create_app(&NewApp::named("shop")).await?;
+hostrix.deploy("shop", "production", None).await?;
+for line in hostrix.logs("shop", &LogQuery::default()).await? {
+    println!("{}", line.line);
+}
+```
+
+- Chaque méthode est une route et répond une valeur typée ; un champ que
+  l'API ajoute plus tard est ignoré, donc un client construit aujourd'hui
+  fonctionne avec un serveur plus récent. Les tests de la crate lisent chaque
+  modèle face à `openapi.json`.
+- Un refus est `Error::Api` avec le `status`, le `code`, ce qui a été dit,
+  `retryable` et le numéro de la requête ; un serveur injoignable est
+  `Error::Transport`.
+- Le jeton va au serveur pour lequel le client a été créé et nulle part
+  ailleurs : les redirections ne sont pas suivies, et `http://` est refusé
+  sauf vers cette machine (`Client::insecure` l'accepte sur un réseau privé).
+  Les jetons et les clés privées ne sont pas affichés par `{:?}`.
+- Une route sans méthode s'appelle avec
+  `hostrix.request("GET", "/v1/apps/shop/secrets", &[], None)`.
+- Les sauvegardes n'ont pas de route : elles se gèrent sur le serveur. Leur
+  état est dans `hostrix.status()` (`status.of("backup")`).
+
 ## Routes
 
 Ce que demande chaque route : **public**, **connecté**, ou une permission

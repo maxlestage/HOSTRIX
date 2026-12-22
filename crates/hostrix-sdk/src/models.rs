@@ -1,0 +1,600 @@
+//! What the API answers, as Rust values.
+//!
+//! Each of these reads the answer of one route. A field the API adds later
+//! is ignored, so a client built today keeps working with a newer server.
+//! What is a word among a few (`status`, `level`, `role`…) is kept as the
+//! API writes it, for the same reason. What is a secret (a token, a private
+//! key) never shows when the value is printed with `{:?}`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `GET /health`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Health {
+    /// `ok` or `degraded`.
+    pub status: String,
+    /// How the database is.
+    pub database: String,
+}
+
+/// The versions of the API a server speaks.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ApiVersions {
+    /// The one it answers by default.
+    pub version: String,
+    /// All it answers.
+    pub supported: Vec<String>,
+}
+
+/// `GET /v1/info`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Info {
+    /// The version of hostrixd.
+    pub version: String,
+    /// The versions of its API.
+    pub api: ApiVersions,
+    /// The public address of the dashboard, when it has one.
+    pub public_url: Option<String>,
+    /// Since when it runs.
+    pub started_at: DateTime<Utc>,
+    /// For how long, in seconds.
+    pub uptime_secs: u64,
+}
+
+/// A user.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct User {
+    /// Starts with `usr_`.
+    pub id: String,
+    /// Their e-mail address.
+    pub email: String,
+    /// Their name.
+    pub name: String,
+    /// `guest`, `viewer`, `billing`, `developer`, `operator`, `security`,
+    /// `admin` or `owner`.
+    pub role: String,
+    /// Whether two-factor authentication is on.
+    pub two_factor: bool,
+    /// Whether they are locked out.
+    pub disabled: bool,
+    /// When the account was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A session, opened by signing in.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Session {
+    /// Its identifier.
+    pub id: String,
+    /// When it ends.
+    pub expires_at: DateTime<Utc>,
+}
+
+/// `POST /v1/auth/sign-in`.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct SignedIn {
+    /// The token of the session: the client keeps it.
+    pub token: String,
+    /// The session.
+    pub session: Session,
+    /// Who signed in.
+    pub user: User,
+    /// Whether it is the first time from this device.
+    pub new_device: bool,
+    /// What to send as `device` the next times, to be known again.
+    #[serde(default)]
+    pub device_token: Option<String>,
+}
+
+impl fmt::Debug for SignedIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedIn")
+            .field("token", &"***")
+            .field("session", &self.session)
+            .field("user", &self.user)
+            .field("new_device", &self.new_device)
+            .field("device_token", &self.device_token.as_ref().map(|_| "***"))
+            .finish()
+    }
+}
+
+/// A role given somewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Given {
+    /// The role.
+    pub role: String,
+    /// The organisation it is given on, or of the project.
+    pub organization: Option<String>,
+    /// The project it is given on.
+    pub project: Option<String>,
+    /// The application it is given on, or of the environment.
+    pub app: Option<String>,
+    /// The name of that application.
+    pub app_name: Option<String>,
+    /// The environment it is given on alone.
+    pub environment: Option<String>,
+}
+
+/// `GET /v1/me`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Me {
+    /// Who the caller is.
+    pub user: User,
+    /// `session` or `token`.
+    pub via: String,
+    /// What they may do on the whole installation.
+    pub permissions: Vec<String>,
+    /// The roles they were given on parts of it.
+    pub access: Vec<Given>,
+}
+
+/// An API token, without its value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Token {
+    /// Its identifier.
+    pub id: String,
+    /// The name it was given.
+    pub name: String,
+    /// The first characters of its value, to tell it apart.
+    pub prefix: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// When it ends, if it does.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// When it was last used.
+    pub last_used_at: Option<DateTime<Utc>>,
+}
+
+/// `POST /v1/tokens`: a token just made. Its value is shown only now.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct CreatedToken {
+    /// The token.
+    #[serde(flatten)]
+    pub about: Token,
+    /// Its value.
+    pub token: String,
+}
+
+impl fmt::Debug for CreatedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreatedToken")
+            .field("about", &self.about)
+            .field("token", &"***")
+            .finish()
+    }
+}
+
+/// An application.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct App {
+    /// Starts with `app_`.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The repository it is built from.
+    pub repository: Option<String>,
+    /// The branch it follows.
+    pub branch: String,
+    /// Whether a push deploys it.
+    pub auto_deploy: bool,
+    /// `native` or `container`, when it was chosen.
+    pub mode: Option<String>,
+    /// What it was detected to be.
+    pub stack: Option<String>,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// When it last changed.
+    pub updated_at: DateTime<Utc>,
+    /// Who made it.
+    pub created_by: Option<String>,
+}
+
+/// An environment of an application, in short.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Environment {
+    /// Starts with `env_`.
+    pub id: String,
+    /// `production`, `staging`, a preview…
+    pub name: String,
+    /// The release it runs.
+    pub current_release: Option<String>,
+}
+
+/// `GET /v1/apps/:id`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AppDetail {
+    /// The application.
+    #[serde(flatten)]
+    pub app: App,
+    /// Its organisation, when it is in a project.
+    pub organization: Option<String>,
+    /// Its project.
+    pub project: Option<String>,
+    /// Its environments.
+    pub environments: Vec<Environment>,
+    /// Its domains.
+    pub domains: Vec<Domain>,
+}
+
+/// An application to make.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NewApp {
+    /// Its name: lower-case letters, digits and `-`.
+    pub name: String,
+    /// The repository it is built from (`owner/name`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    /// The branch it follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Whether a push deploys it (yes when not said).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_deploy: Option<bool>,
+    /// The organisation of the project it goes in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    /// The project it goes in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+impl NewApp {
+    /// An application named `name`, the rest as the server decides.
+    pub fn named(name: impl Into<String>) -> Self {
+        NewApp {
+            name: name.into(),
+            ..NewApp::default()
+        }
+    }
+}
+
+/// What to change of an application; what is `None` stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AppChange {
+    /// A new name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Another branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Whether a push deploys it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_deploy: Option<bool>,
+    /// `native` or `container`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// The settings and bounds of an environment (`GET
+/// /v1/apps/:id/environments`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct EnvironmentDetail {
+    /// Starts with `env_`.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The release it runs.
+    pub current_release: Option<String>,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// The fewest and the most instances it may have.
+    pub bounds: Value,
+    /// Its own settings, over those of the application.
+    pub settings: Value,
+}
+
+/// A deployment.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Deployment {
+    /// Its identifier.
+    pub id: String,
+    /// The commit deployed.
+    pub commit: String,
+    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+    pub status: String,
+    /// The step it is at.
+    pub step: i64,
+    /// `push`, `manual`, `rollback` or `recovery`.
+    pub trigger: String,
+    /// The release it made.
+    pub release: Option<String>,
+    /// Why it failed.
+    pub error: Option<String>,
+    /// When it was asked.
+    pub created_at: DateTime<Utc>,
+    /// When it ended.
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+impl Deployment {
+    /// Whether it is over, well or not.
+    pub fn is_over(&self) -> bool {
+        matches!(self.status.as_str(), "succeeded" | "failed" | "cancelled")
+    }
+}
+
+/// A release: a build with its configuration, ready to run.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Release {
+    /// Its identifier.
+    pub id: String,
+    /// Its number in the application.
+    pub version: u32,
+    /// The build it runs.
+    pub build: String,
+    /// Whether it is the one live.
+    pub current: bool,
+    /// Whether it can be gone back to.
+    pub reversible: bool,
+    /// Why it cannot, when it cannot.
+    pub blocked: Option<String>,
+    /// The digest of its artifact.
+    pub digest: Option<String>,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// Its frozen configuration.
+    pub config: Option<Value>,
+}
+
+/// `POST …/deploy`: what was queued.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Deploying {
+    /// The environment.
+    pub environment: String,
+    /// The commit asked for; none: the head of the branch.
+    pub commit: Option<String>,
+}
+
+/// `POST /v1/apps/:id/rollback`: what it goes back to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RollingBack {
+    /// The release.
+    pub release: String,
+    /// Its version.
+    pub to_version: u32,
+    /// Its commit.
+    pub commit: String,
+}
+
+/// `POST /v1/apps/:id/restart`: what is started again.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Restarting {
+    /// The release.
+    pub release: String,
+    /// Its version.
+    pub version: u32,
+}
+
+/// How much an environment is given: what is `None` is left as it is when
+/// asked, and as `hostrix.toml` says when answered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scale {
+    /// How many instances.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instances: Option<u32>,
+    /// The memory of each, in MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<u64>,
+    /// The CPU of each, in thousandths of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millis: Option<u64>,
+}
+
+/// A line an application wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LogLine {
+    /// Its number: give the last one as `after` to read on.
+    pub seq: u64,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// The instance that wrote it.
+    pub instance: Option<String>,
+    /// The line.
+    pub line: String,
+}
+
+/// Which lines to read; nothing set: the last ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogQuery {
+    /// Text the lines contain, case ignored.
+    pub contains: Option<String>,
+    /// The lines of this instance only.
+    pub instance: Option<String>,
+    /// From this time.
+    pub since: Option<DateTime<Utc>>,
+    /// Before this time.
+    pub until: Option<DateTime<Utc>>,
+    /// The first lines after this number.
+    pub after: Option<u64>,
+    /// How many lines.
+    pub limit: Option<u32>,
+}
+
+/// A domain of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Domain {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub hostname: String,
+    /// The environment it leads to.
+    pub environment: String,
+    /// Whether it resolves to the server.
+    pub verified: bool,
+    /// Where its certificate is: `none`, `pending`, `active`, `failed`.
+    pub tls: String,
+    /// When its certificate ends.
+    pub tls_expires_at: Option<DateTime<Utc>>,
+}
+
+/// What the DNS says of a domain.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DomainVerification {
+    /// The domain.
+    pub hostname: String,
+    /// Whether every address it resolves to is the server's.
+    pub verified: bool,
+    /// The addresses of the server.
+    pub expected: Vec<String>,
+    /// The addresses it resolves to.
+    pub found: Vec<String>,
+    /// The record to set, when it is not verified.
+    pub hint: Option<String>,
+}
+
+/// A domain added or checked again.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DomainChecked {
+    /// The domain.
+    pub domain: Domain,
+    /// What its DNS said, when it was asked.
+    pub verification: Option<DomainVerification>,
+}
+
+/// One thing the monitor looks at.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Check {
+    /// What: `app shop`, `disk`, `backup`, `node paris-1`…
+    pub subject: String,
+    /// The application it is about.
+    pub app: Option<String>,
+    /// The kind of trouble: `process`, `http`, `disk`, `backup`, `node`…
+    pub fault: String,
+    /// What exactly is wrong, when something is.
+    pub symptom: Option<String>,
+    /// `ok`, `warning` or `critical`.
+    pub level: String,
+    /// What was found.
+    pub message: String,
+    /// Since when it is at this level.
+    pub since: DateTime<Utc>,
+}
+
+/// `GET /v1/status`: how the server and everything on it are.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Status {
+    /// When it was checked.
+    pub at: DateTime<Utc>,
+    /// The worst level: `ok`, `warning` or `critical`.
+    pub level: String,
+    /// Everything looked at, the worst first.
+    pub checks: Vec<Check>,
+}
+
+impl Status {
+    /// The checks of one kind of trouble: `status.of("backup")` says how
+    /// the backups are, `status.of("node")` how the nodes are.
+    pub fn of<'a>(&'a self, fault: &'a str) -> impl Iterator<Item = &'a Check> {
+        self.checks.iter().filter(move |check| check.fault == fault)
+    }
+
+    /// What is not fine.
+    pub fn troubles(&self) -> impl Iterator<Item = &Check> {
+        self.checks.iter().filter(|check| check.level != "ok")
+    }
+}
+
+/// Something that went wrong, from when it began to when it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Incident {
+    /// Its number.
+    pub id: i64,
+    /// What it was about.
+    pub subject: String,
+    /// The application, if any.
+    pub app: Option<String>,
+    /// The node it was on.
+    pub node: String,
+    /// The kind of trouble.
+    pub fault: String,
+    /// What exactly was wrong.
+    pub symptom: String,
+    /// As bad as it got: `warning` or `critical`.
+    pub level: String,
+    /// What was found.
+    pub message: String,
+    /// How sure the diagnosis was, out of 100.
+    pub confidence: i64,
+    /// How many times it came back.
+    pub times: i64,
+    /// When it began.
+    pub started_at: DateTime<Utc>,
+    /// When it ended; none: it goes on.
+    pub ended_at: Option<DateTime<Utc>>,
+    /// How long it took to end, in seconds.
+    pub lasted_secs: Option<i64>,
+    /// How it ended: `repair`, `deployment`, `by_itself` or `gone`.
+    pub how: Option<String>,
+    /// What the repair said.
+    pub outcome: Option<String>,
+}
+
+/// Which incidents to read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IncidentQuery {
+    /// Those of this application (its id or its name).
+    pub app: Option<String>,
+    /// Only those going on.
+    pub open: bool,
+    /// How many (50 when not said).
+    pub limit: Option<u32>,
+}
+
+/// A node of the cluster.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Node {
+    /// Its name.
+    pub name: String,
+    /// `registered`, `online`, `lost` or `revoked`.
+    pub state: String,
+    /// What it said it has free.
+    pub capacity: Value,
+    /// Its labels.
+    pub labels: BTreeMap<String, String>,
+    /// Why nothing new is placed on it, when held out.
+    pub held: Option<String>,
+    /// How many instances it runs.
+    pub instances: i64,
+    /// The version of its software.
+    pub software: Option<String>,
+    /// The version of the protocol it speaks.
+    pub protocol: Option<i64>,
+    /// When it was registered.
+    pub registered_at: DateTime<Utc>,
+    /// When it was last heard from.
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+/// `POST /v1/nodes`: what a new node needs to connect. Given once: it
+/// holds the private key of the node.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Enrollment {
+    /// The name of the node.
+    pub node: String,
+    /// The name the Control Plane answers to.
+    pub control_name: String,
+    /// The authority of the cluster.
+    pub ca_pem: String,
+    /// The certificate of the node.
+    pub cert_pem: String,
+    /// Its private key.
+    pub key_pem: String,
+    /// The key its messages are signed with.
+    pub protocol_key: String,
+}
+
+impl fmt::Debug for Enrollment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Enrollment")
+            .field("node", &self.node)
+            .field("control_name", &self.control_name)
+            .field("key_pem", &"***")
+            .field("protocol_key", &"***")
+            .finish_non_exhaustive()
+    }
+}
