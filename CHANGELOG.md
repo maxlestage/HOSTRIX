@@ -12,6 +12,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Alerts of your own over a duration (`[[alerts.thresholds]]`): a measure of
+  the server (`cpu_percent`, `memory_percent`, `disk_percent`) or of an
+  application (`cpu_percent`, `memory_mib`, `error_percent`, `p95_ms`) that
+  stays at a level for so many minutes alerts once, and says when it is over.
+  A report of the last days to take away (`GET /v1/report`), as JSON,
+  Markdown or CSV: what each application used, and the incidents.
 - Distributed tracing: every request the proxy forwards is in a trace (W3C
   Trace Context). A request that comes with a `traceparent` stays in its
   trace, the application receives one naming the span of the proxy, and the

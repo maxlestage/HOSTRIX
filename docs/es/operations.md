@@ -138,6 +138,47 @@ que recibe (el archivo en curso se reenvía a medida que crece).
   Slack, Discord, un webhook firmado. `POST /v1/alerts/test` envía una prueba a
   cada canal.
 
+- **Sus propias alertas**, sobre una duración: `[[alerts.thresholds]]` dice
+  una medida que no debe quedarse en un nivel durante un tiempo, en el
+  servidor (`cpu_percent`, `memory_percent`, `disk_percent`), en cada
+  aplicación (`on = "apps"`) o en una sola (`on = "shop"`: `cpu_percent` de un
+  procesador, `memory_mib`, `error_percent`, `p95_ms`):
+
+  ```toml
+  [[alerts.thresholds]]
+  name = "cpu-high"
+  metric = "cpu_percent"
+  above = 90
+  for_minutes = 5
+  severity = "warning"      # o critical
+  ```
+
+  Se comprueba cada minuto con lo demás, sobre las medidas tomadas cada 15
+  segundos: se cumple cuando **cada** medida de los últimos `for_minutes` está
+  en el nivel o por encima, así que un pico nunca alerta. Se dice una vez
+  cuando empieza a cumplirse y una vez cuando deja de hacerlo, a los canales
+  que su gravedad alcanza, aparece en `GET /v1/status` como `rule cpu-high` (o
+  `rule slow: shop`), y abre un incidente. Nada se repara por ella. Nada se
+  dice de una regla hasta que las medidas cubren sus minutos: tras un
+  reinicio, espere ese tiempo.
+- **Un nodo del que ya no se sabe nada** es crítico (`node <nombre>`), se dice
+  como lo demás, y sus instancias se arrancan en otro sitio (vea el clúster).
+- **Un informe para llevar**: `GET /v1/report?days=30` responde, para cada
+  aplicación que usted puede ver, lo que usó en el periodo (horas medidas,
+  procesador, memoria, peticiones, errores, disponibilidad, p95) y sus
+  incidentes, y después los incidentes mismos, los del servidor incluidos para
+  quien lo ve todo. `format=markdown` responde un texto para leer,
+  `format=csv` una tabla para una hoja de cálculo (`section=apps`, o
+  `section=incidents`), ambos como archivo:
+
+  ```sh
+  curl -H "Authorization: Bearer $TOKEN" \
+    "https://hostrix.example.com/v1/report?days=30&format=csv" -o apps.csv
+  ```
+
+  El uso viene de las horas guardadas (`[metrics] keep_days`); los incidentes
+  son los que el monitor registró, guardados un año.
+
 ## Lo que se repara solo
 
 Lo que encuentra la vigilancia se repara dentro de los límites de `[healing]`

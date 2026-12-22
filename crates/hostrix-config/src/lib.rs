@@ -363,6 +363,8 @@ pub struct AlertsSettings {
     pub channels: Vec<ChannelSettings>,
     /// The rules; none: warnings and critical to every channel.
     pub rules: Vec<RuleSettings>,
+    /// Alerts of your own: a measure that stays at a level for a while.
+    pub thresholds: Vec<ThresholdSettings>,
 }
 
 impl Default for AlertsSettings {
@@ -373,6 +375,7 @@ impl Default for AlertsSettings {
             smtp: None,
             channels: Vec::new(),
             rules: Vec::new(),
+            thresholds: Vec::new(),
         }
     }
 }
@@ -439,6 +442,44 @@ pub struct RuleSettings {
     #[serde(default)]
     pub channels: Vec<String>,
 }
+
+/// An alert of your own: a measure that stays at a level for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThresholdSettings {
+    /// Its name, said in the alert: letters, digits and `-`.
+    pub name: String,
+    /// `server` (the default), `apps` (each application) or the name of
+    /// one application.
+    #[serde(default = "on_server")]
+    pub on: String,
+    /// What is measured. Of the server: `cpu_percent`, `memory_percent`,
+    /// `disk_percent`. Of an application: `cpu_percent` (of one CPU),
+    /// `memory_mib`, `error_percent`, `p95_ms`.
+    pub metric: String,
+    /// The level: the alert holds at this or above.
+    pub above: u64,
+    /// For how many minutes it must last: 1 to 1440.
+    pub for_minutes: u32,
+    /// `warning` (the default) or `critical`.
+    #[serde(default = "warning")]
+    pub severity: String,
+}
+
+fn on_server() -> String {
+    "server".to_owned()
+}
+
+fn warning() -> String {
+    "warning".to_owned()
+}
+
+/// The metrics a threshold may be about, of the server and of an
+/// application.
+pub const THRESHOLD_METRICS: ([&str; 3], [&str; 4]) = (
+    ["cpu_percent", "memory_percent", "disk_percent"],
+    ["cpu_percent", "memory_mib", "error_percent", "p95_ms"],
+);
 
 /// The backups of the server: snapshots packed, encrypted with the key in
 /// `paths.data_dir/secrets/backup.key`, sent to a folder and/or a bucket.
@@ -1105,6 +1146,61 @@ impl HostrixConfig {
                 if !a.channels.iter().any(|c| c.name == *name) {
                     out.push(format!("alerts rule: no channel is named `{name}`"));
                 }
+            }
+        }
+        for (i, t) in a.thresholds.iter().enumerate() {
+            let named = format!("alerts threshold `{}`", t.name);
+            if t.name.is_empty()
+                || t.name.len() > 40
+                || !t
+                    .name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                out.push(format!(
+                    "{named}: a name is 1 to 40 letters, digits and `-`"
+                ));
+            }
+            if a.thresholds[..i].iter().any(|other| other.name == t.name) {
+                out.push(format!("{named}: this name is used twice"));
+            }
+            let metrics: &[&str] = if t.on == "server" {
+                &THRESHOLD_METRICS.0
+            } else {
+                &THRESHOLD_METRICS.1
+            };
+            if t.on.is_empty() {
+                out.push(format!(
+                    "{named}: `on` is server, apps or the name of an application"
+                ));
+            } else if !metrics.contains(&t.metric.as_str()) {
+                out.push(format!(
+                    "{named}: `{}` is not measured on `{}` (one of {})",
+                    t.metric,
+                    t.on,
+                    metrics.join(", ")
+                ));
+            }
+            let percent =
+                t.metric.ends_with("_percent") && !(t.on != "server" && t.metric == "cpu_percent");
+            if t.above == 0 || (percent && t.above > 100) {
+                out.push(format!(
+                    "{named}: `above` must be at least 1{} (it is {})",
+                    if percent { " and at most 100" } else { "" },
+                    t.above
+                ));
+            }
+            if !(1..=1440).contains(&t.for_minutes) {
+                out.push(format!(
+                    "{named}: `for_minutes` must be from 1 to 1440 (it is {})",
+                    t.for_minutes
+                ));
+            }
+            if !matches!(t.severity.as_str(), "warning" | "critical") {
+                out.push(format!(
+                    "{named}: `{}` is not warning or critical",
+                    t.severity
+                ));
             }
         }
         let b = &self.backups;
@@ -1809,6 +1905,90 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("is at most 3600"), "{err}");
+    }
+
+    #[test]
+    fn alerts_of_your_own_are_checked() {
+        assert!(HostrixConfig::default().alerts.thresholds.is_empty());
+        let config = HostrixConfig::from_toml_str(
+            "[[alerts.thresholds]]\nname = \"cpu-high\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 5\n[[alerts.thresholds]]\nname = \"shop-slow\"\non = \"shop\"\nmetric = \"p95_ms\"\nabove = 2000\nfor_minutes = 10\nseverity = \"critical\"\n[[alerts.thresholds]]\nname = \"hot\"\non = \"apps\"\nmetric = \"cpu_percent\"\nabove = 350\nfor_minutes = 15",
+        )
+        .unwrap();
+        assert_eq!(
+            config.alerts.thresholds[0],
+            ThresholdSettings {
+                name: "cpu-high".into(),
+                on: "server".into(),
+                metric: "cpu_percent".into(),
+                above: 90,
+                for_minutes: 5,
+                severity: "warning".into(),
+            }
+        );
+        assert_eq!(config.alerts.thresholds[1].on, "shop");
+        assert_eq!(config.alerts.thresholds[1].severity, "critical");
+        assert_eq!(config.alerts.thresholds[2].above, 350, "several CPUs busy");
+        let one = |lines: &str| {
+            HostrixConfig::from_toml_str(&format!("[[alerts.thresholds]]\n{lines}"))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        for (wrong, said) in [
+            (
+                "name = \"a b\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 5",
+                "a name is 1 to 40 letters, digits and `-`",
+            ),
+            (
+                "name = \"a\"\nmetric = \"p95_ms\"\nabove = 90\nfor_minutes = 5",
+                "`p95_ms` is not measured on `server`",
+            ),
+            (
+                "name = \"a\"\non = \"apps\"\nmetric = \"disk_percent\"\nabove = 90\nfor_minutes = 5",
+                "`disk_percent` is not measured on `apps`",
+            ),
+            (
+                "name = \"a\"\non = \"\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 5",
+                "`on` is server, apps or the name of an application",
+            ),
+            (
+                "name = \"a\"\nmetric = \"cpu_percent\"\nabove = 0\nfor_minutes = 5",
+                "`above` must be at least 1 and at most 100",
+            ),
+            (
+                "name = \"a\"\nmetric = \"memory_percent\"\nabove = 101\nfor_minutes = 5",
+                "`above` must be at least 1 and at most 100",
+            ),
+            (
+                "name = \"a\"\non = \"apps\"\nmetric = \"error_percent\"\nabove = 101\nfor_minutes = 5",
+                "`above` must be at least 1 and at most 100",
+            ),
+            (
+                "name = \"a\"\non = \"apps\"\nmetric = \"memory_mib\"\nabove = 0\nfor_minutes = 5",
+                "`above` must be at least 1 (it is 0)",
+            ),
+            (
+                "name = \"a\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 0",
+                "`for_minutes` must be from 1 to 1440",
+            ),
+            (
+                "name = \"a\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 1441",
+                "`for_minutes` must be from 1 to 1440",
+            ),
+            (
+                "name = \"a\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 5\nseverity = \"info\"",
+                "`info` is not warning or critical",
+            ),
+            (
+                "name = \"a\"\nmetric = \"cpu_percent\"\nabove = 90\nfor_minutes = 5\n[[alerts.thresholds]]\nname = \"a\"\nmetric = \"disk_percent\"\nabove = 80\nfor_minutes = 1",
+                "this name is used twice",
+            ),
+        ] {
+            let err = one(wrong).unwrap_err();
+            assert!(
+                err.contains("alerts threshold `") && err.contains(said),
+                "{wrong}: {err}"
+            );
+        }
     }
 
     #[test]

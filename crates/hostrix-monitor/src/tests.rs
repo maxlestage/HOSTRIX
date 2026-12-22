@@ -702,11 +702,20 @@ async fn a_load_is_said_only_once_it_lasts_and_the_disk_at_once() {
         w.bus.clone(),
         w.clock.clone(),
     )
-    .with_metrics(Arc::clone(&metrics));
+    .with_metrics(Arc::clone(&metrics))
+    // A rule a person added, and one that does not hold.
+    .with_rules(vec![
+        rules::Rule::new("busy", "server", "cpu_percent", 90, 5, "critical").unwrap(),
+        rules::Rule::new("swamped", "server", "memory_percent", 99, 5, "warning").unwrap(),
+    ]);
     metrics.sample().await;
     metrics.sample().await;
     let report = monitor.check().await.unwrap();
     assert_eq!(level_of(&report, "disk"), Level::Warning);
+    assert!(
+        !report.checks.iter().any(|c| c.subject.starts_with("rule ")),
+        "nor of a rule over five minutes"
+    );
     assert!(
         !report
             .checks
@@ -724,6 +733,32 @@ async fn a_load_is_said_only_once_it_lasts_and_the_disk_at_once() {
         level_of(&report, "processors"),
         Level::Warning,
         "busy, not broken"
+    );
+    // The rule holds, as serious as the person said; the other does not.
+    let busy = found(&report, "rule busy");
+    assert_eq!((busy.level, busy.fault), (Level::Critical, Fault::Cpu));
+    assert_eq!(busy.symptom, Some(Symptom::RuleHeld));
+    assert_eq!(level_of(&report, "rule swamped"), Level::Ok);
+    // Watching says it once, as any alert.
+    monitor.watch().await.unwrap();
+    monitor.watch().await.unwrap();
+    let said: Vec<String> = w
+        .bus
+        .history(&Filter::all().kind("alert"))
+        .into_iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Alert {
+                severity: Severity::Critical,
+                message,
+            } if message.starts_with("rule busy: ") => Some(message.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "rule busy: the processors stayed at 99 % or more over the last 5 minute(s) (the rule says 90 %)"
+        ]
     );
 }
 

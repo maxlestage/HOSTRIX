@@ -142,6 +142,48 @@ reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
   e-mail, Slack, Discord, un webhook signé. `POST /v1/alerts/test` envoie un
   essai à chaque canal.
 
+- **Vos propres alertes**, sur une durée : `[[alerts.thresholds]]` dit une
+  mesure qui ne doit pas rester à un niveau un certain temps, sur le serveur
+  (`cpu_percent`, `memory_percent`, `disk_percent`), sur chaque application
+  (`on = "apps"`) ou sur une seule (`on = "shop"` : `cpu_percent` d'un
+  processeur, `memory_mib`, `error_percent`, `p95_ms`) :
+
+  ```toml
+  [[alerts.thresholds]]
+  name = "cpu-high"
+  metric = "cpu_percent"
+  above = 90
+  for_minutes = 5
+  severity = "warning"      # ou critical
+  ```
+
+  Elle est vérifiée chaque minute avec le reste, sur les mesures prises toutes
+  les 15 secondes : elle tient quand **chaque** mesure des dernières
+  `for_minutes` est au niveau ou au-dessus, donc un pic n'alerte jamais. Elle
+  est dite une fois quand elle commence à tenir et une fois quand elle ne
+  tient plus, aux canaux que sa gravité atteint, apparaît dans
+  `GET /v1/status` sous `rule cpu-high` (ou `rule slow: shop`), et ouvre un
+  incident. Rien n'est réparé à cause d'elle. Rien n'est dit d'une règle tant
+  que les mesures ne couvrent pas ses minutes : après un redémarrage, attendez
+  ce temps-là.
+- **Un nœud dont on n'a plus de nouvelles** est critique (`node <nom>`), dit
+  comme le reste, et ses instances sont relancées ailleurs (voir le cluster).
+- **Un rapport à emporter** : `GET /v1/report?days=30` répond, pour chaque
+  application que vous pouvez voir, ce qu'elle a utilisé sur la période
+  (heures mesurées, processeur, mémoire, requêtes, erreurs, disponibilité,
+  p95) et ses incidents, puis les incidents eux-mêmes, ceux du serveur compris
+  pour qui voit tout. `format=markdown` répond un texte à lire, `format=csv`
+  un tableau pour un tableur (`section=apps`, ou `section=incidents`), les
+  deux sous forme de fichier :
+
+  ```sh
+  curl -H "Authorization: Bearer $TOKEN" \
+    "https://hostrix.example.com/v1/report?days=30&format=csv" -o apps.csv
+  ```
+
+  L'usage vient des heures gardées (`[metrics] keep_days`) ; les incidents
+  sont ceux que le moniteur a enregistrés, gardés un an.
+
 ## Ce qui se répare seul
 
 Ce que la surveillance trouve est réparé dans les limites de `[healing]`

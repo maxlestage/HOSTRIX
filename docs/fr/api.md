@@ -149,6 +149,7 @@ existe ou non.
 | `GET /v1/apps/:id/metrics` | view_metrics |
 | `GET /v1/apps/:id/traffic` | view_metrics |
 | `GET /v1/apps/:id/usage` | view_metrics |
+| `GET /v1/report` | view_metrics |
 | `GET /v1/advice` | view_metrics |
 | `GET /v1/apps/:id/environments/:env/advice` | view_metrics |
 | `POST /v1/apps/:id/environments/:env/advice/apply` | deploy |

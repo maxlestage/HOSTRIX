@@ -7081,3 +7081,264 @@ async fn a_request_is_found_again_by_its_trace_with_the_lines_that_name_it() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_report_of_the_period_is_taken_away_in_three_forms() {
+    use hostrix_database::models::{AppUsage, IncidentRecord};
+    use hostrix_database::stores::NewApp;
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let blog = stores.apps().create(NewApp::new("blog")).await.unwrap().id;
+    let (ana, hers) = signed_as(&state, "ana@example.com", Role::Guest).await;
+    stores
+        .grants()
+        .give(ana, Role::Viewer, blog, None, None)
+        .await
+        .unwrap();
+    let without = TestClient::new(app(ApiState::new(stores.clone())));
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(ManualClock::default()),
+    );
+    state.metrics = Some(Arc::new(
+        hostrix_metrics::Metrics::new(Box::new(Quiet), instances, None, None, dir.path())
+            .with_history(stores.clone(), 60),
+    ));
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let viewer = &roles[0].1;
+    let guest = &roles[4].1;
+
+    // What shop used an hour ago; nothing kept of blog.
+    let now = chrono::Utc::now();
+    let hour = hostrix_metrics::usage::hour_of(now) - chrono::Duration::hours(1);
+    stores
+        .usage()
+        .add(&AppUsage {
+            samples: 10,
+            instances_sum: 20,
+            instances_max: 2,
+            cpu_milli_sum: 10 * 50_000,
+            cpu_milli_max: 120_000,
+            memory_sum: 10 * (300 << 20),
+            memory_max: 400 << 20,
+            disk_bytes: 5 << 20,
+            requests: 200,
+            errors: 10,
+            unanswered: 2,
+            latency: "200".into(),
+            ..AppUsage::nothing(shop, hour)
+        })
+        .await
+        .unwrap();
+    // Its incident, over; one of the server, going on, whose message would
+    // break a table; one of blog; one long before the period.
+    let incident =
+        |subject: &str, app, level: &str, message: &str, began: i64, ended: Option<i64>| {
+            IncidentRecord {
+                id: 0,
+                subject: subject.into(),
+                app,
+                node: "this server".into(),
+                fault: "process".into(),
+                symptom: "stopped".into(),
+                level: level.into(),
+                message: message.into(),
+                confidence: 90,
+                suggested: "[]".into(),
+                timeline: "[]".into(),
+                metrics: "null".into(),
+                logs: "[]".into(),
+                times: 1,
+                started_at: now - chrono::Duration::minutes(began),
+                ended_at: ended.map(|minutes| now - chrono::Duration::minutes(minutes)),
+                how: ended.map(|_| "repair".into()),
+                outcome: None,
+            }
+        };
+    for one in [
+        incident(
+            "app shop",
+            Some(shop),
+            "critical",
+            "no instance runs",
+            120,
+            Some(60),
+        ),
+        incident(
+            "disk",
+            None,
+            "warning",
+            "=92 % used, \"nearly\" | full",
+            30,
+            None,
+        ),
+        incident(
+            "app blog",
+            Some(blog),
+            "warning",
+            "one instance of 2",
+            10,
+            Some(5),
+        ),
+        incident(
+            "app shop",
+            Some(shop),
+            "critical",
+            "long ago",
+            60 * 24 * 50,
+            Some(60 * 24 * 49),
+        ),
+    ] {
+        stores.incidents().create(one).await.unwrap();
+    }
+
+    let get = |query: &str, as_who: &str| {
+        client
+            .get(&format!("/v1/report{query}"))
+            .header("authorization", as_who)
+    };
+    let res = get("", viewer).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let report: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/report", 200, &report);
+    assert_eq!(
+        (&report["days"], &report["usage_kept"]),
+        (&30.into(), &true.into())
+    );
+    let apps = report["apps"].as_array().unwrap();
+    assert_eq!(apps.len(), 2);
+    let of = |name: &str| apps.iter().find(|a| a["app"] == name).unwrap();
+    let used = &of("shop")["usage"];
+    assert_eq!(
+        (&used["hours"], &used["instances_max"]),
+        (&1.into(), &2.into())
+    );
+    assert_eq!(
+        (&used["cpu_percent_avg"], &used["cpu_percent_max"]),
+        (&50.0.into(), &120.0.into())
+    );
+    assert_eq!(
+        (&used["requests"], &used["errors"]),
+        (&200.into(), &10.into())
+    );
+    assert_eq!(used["availability_percent"], 95.0);
+    assert_eq!(
+        (
+            &of("shop")["incidents"],
+            &of("shop")["critical"],
+            &of("shop")["incident_secs"]
+        ),
+        (&1.into(), &1.into(), &3600.into()),
+        "the one long ago is out"
+    );
+    assert_eq!(of("blog")["usage"], Value::Null);
+    assert_eq!(of("blog")["incidents"], 1);
+    let incidents = report["incidents"].as_array().unwrap();
+    assert_eq!(incidents.len(), 3);
+    assert_eq!(
+        (&incidents[0]["app"], &incidents[0]["secs"]),
+        (&"shop".into(), &3600.into())
+    );
+    assert_eq!(incidents[1]["app"], Value::Null, "of the server");
+    assert_eq!(incidents[1]["ended_at"], Value::Null);
+    assert!((1795..=1805).contains(&incidents[1]["secs"].as_i64().unwrap()));
+    // A day only: the incidents of today, the hour of use if it is of today.
+    let day: Value = get("?days=1", viewer).await.json();
+    assert_eq!(day["days"], 1);
+
+    // As a table: the applications, or the incidents.
+    let res = get("?format=csv", viewer).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.header("content-type"), Some("text/csv; charset=utf-8"));
+    assert!(
+        res.header("content-disposition")
+            .is_some_and(|d| d.contains("attachment") && d.contains("hostrix-apps-")),
+        "{:?}",
+        res.header("content-disposition")
+    );
+    let text = res.text();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("app,hours,instances_max,cpu_percent_avg,"));
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[1], "blog,,,,,,,,,,,,,1,0,300");
+    assert_eq!(
+        lines[2],
+        "shop,1,2,50.0,120.0,300,400,5,200,10,2,95.000,5,1,1,3600"
+    );
+    let text = get("?format=csv&section=incidents", viewer).await.text();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "id,subject,app,level,fault,started_at,ended_at,secs,how,message"
+    );
+    assert_eq!(lines.len(), 4);
+    assert!(
+        lines[1].ends_with(",3600,repair,no instance runs"),
+        "{}",
+        lines[1]
+    );
+    // Quoted, and never a formula.
+    assert!(
+        lines[2].ends_with(",,\"'=92 % used, \"\"nearly\"\" | full\""),
+        "{}",
+        lines[2]
+    );
+
+    // To read.
+    let res = get("?format=markdown&days=7", viewer).await;
+    assert_eq!(
+        res.header("content-type"),
+        Some("text/markdown; charset=utf-8")
+    );
+    let text = res.text();
+    assert!(text.starts_with("# HOSTRIX report\n\nFrom "), "{text}");
+    assert!(text.contains("(7 day(s), UTC)"));
+    assert!(
+        text.contains("| shop | 1 | 50.0 / 120.0 | 300 / 400 | 200 | 10 | 95.000 % | 5 | 1 |"),
+        "{text}"
+    );
+    assert!(text.contains("| blog | - | - | - | - | - | - | - | 1 |"));
+    assert!(
+        text.contains("| 1 h 0 min | critical | app shop | no instance runs | repair |"),
+        "{text}"
+    );
+    assert!(
+        text.contains(", going on | warning | disk | =92 % used, \"nearly\" \\| full | - |"),
+        "{text}"
+    );
+
+    // What is not asked rightly.
+    for wrong in ["?days=0", "?days=731", "?format=pdf", "?section=all"] {
+        assert_eq!(get(wrong, viewer).await.status(), 400, "{wrong}");
+    }
+    // Who sees one application sees its part: not the others, not the server.
+    let theirs: Value = get("", &hers).await.json();
+    assert_eq!(theirs["apps"].as_array().unwrap().len(), 1);
+    assert_eq!(theirs["apps"][0]["app"], "blog");
+    let seen = theirs["incidents"].as_array().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0]["subject"], "app blog");
+    assert_eq!(get("", guest).await.status(), 403);
+
+    // Without the hours of use: said, and the incidents still are.
+    let res = without
+        .get("/v1/report")
+        .header("authorization", viewer)
+        .await;
+    assert_eq!(res.status(), 200);
+    let bare: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/report", 200, &bare);
+    assert_eq!(bare["usage_kept"], false);
+    assert_eq!(bare["apps"][1]["usage"], Value::Null);
+    assert_eq!(bare["incidents"].as_array().unwrap().len(), 3);
+    let text = without
+        .get("/v1/report?format=markdown")
+        .header("authorization", viewer)
+        .await
+        .text();
+    assert!(text.contains("The hours of use are not kept on this server"));
+}

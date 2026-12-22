@@ -161,6 +161,7 @@ fn no_symptom_leads_to_a_loss_without_a_person() {
         Symptom::ArtifactDamaged,
         Symptom::NodeLost,
         Symptom::NodeHeld,
+        Symptom::RuleHeld,
     ];
     let mut toml = String::new();
     for fault in hostrix_config::HEALING_FAULTS {
@@ -726,6 +727,53 @@ async fn an_incident_keeps_what_was_seen_said_and_done() {
         .await
         .unwrap();
     assert_ne!(stores.incidents().open().await.unwrap()[0].id, over.id);
+}
+
+#[tokio::test]
+async fn a_rule_of_a_person_that_holds_is_an_incident_nothing_repairs() {
+    let k = kept().await;
+    let (w, stores) = (&k.w, &k.w.stores);
+    let began = w.clock.now();
+    let held = |level| Check {
+        subject: "rule cpu-high".into(),
+        app: None,
+        level,
+        symptom: (level > Level::Ok).then_some(Symptom::RuleHeld),
+        message: "the processors stayed at 93 % or more over the last 5 minute(s)".into(),
+        ..seen(Fault::Cpu, Symptom::RuleHeld, began)
+    };
+    let diagnosis = diagnose(&held(Level::Warning), None, began).unwrap();
+    assert_eq!((diagnosis.confidence, diagnosis.actions.len()), (0, 0));
+    k.recorder
+        .look(&w.report(vec![held(Level::Warning)]))
+        .await
+        .unwrap();
+    let open = stores.incidents().open().await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(
+        (
+            open[0].subject.as_str(),
+            open[0].fault.as_str(),
+            open[0].symptom.as_str()
+        ),
+        ("rule cpu-high", "cpu", "rule_held")
+    );
+    assert_eq!(
+        (open[0].level.as_str(), open[0].suggested.as_str()),
+        ("warning", "[]")
+    );
+    // It no longer holds: over, by itself.
+    w.clock.advance(Duration::from_secs(420));
+    k.recorder
+        .look(&w.report(vec![held(Level::Ok)]))
+        .await
+        .unwrap();
+    let over = stores.incidents().get(open[0].id).await.unwrap();
+    assert_eq!(
+        (over.ended_at.unwrap() - over.started_at).num_seconds(),
+        420
+    );
+    assert!(stores.repairs().recent(5).await.unwrap().is_empty());
 }
 
 #[tokio::test]

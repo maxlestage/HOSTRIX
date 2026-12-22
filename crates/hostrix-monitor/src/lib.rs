@@ -23,13 +23,16 @@
 //!   twice their interval, failed, or not restorable (critical);
 //! - **corruption**: the database, the audit log and the artifacts running,
 //!   read again every day (critical);
-//! - **each node**: lost (critical), held out after an incident (warning).
+//! - **each node**: lost (critical), held out after an incident (warning);
+//! - **the rules people add** ([`rules`]): a measure of the server or of an
+//!   application that stays at a level for a while.
 //!
 //! [`Monitor::check`] answers the [`Report`]; [`Monitor::run`] publishes an
 //! alert when a subject gets worse (once, not at every check) and says
 //! when it is fine again.
 
 mod faults;
+pub mod rules;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -127,6 +130,8 @@ pub struct Monitor {
     reports: tokio::sync::watch::Sender<Option<Arc<Report>>>,
     /// When it was last read again, and what was damaged.
     damages: Mutex<Option<(DateTime<Utc>, Vec<faults::Damage>)>>,
+    /// The rules people added.
+    rules: Vec<rules::Rule>,
 }
 
 /// The proxy, and where it is meant to listen.
@@ -205,7 +210,14 @@ impl Monitor {
             integrity: None,
             reports: tokio::sync::watch::Sender::new(None),
             damages: Mutex::default(),
+            rules: Vec::new(),
         }
+    }
+
+    /// The same, checking `rules` too (on what the metrics kept).
+    pub fn with_rules(mut self, rules: Vec<rules::Rule>) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// Each report made by watching, as it is made.
@@ -248,7 +260,9 @@ impl Monitor {
     pub async fn check(&self) -> HostrixResult<Report> {
         let now = self.clock.now();
         let mut checks = Vec::new();
-        for app in self.stores.apps().list().await? {
+        let apps = self.stores.apps().list().await?;
+        checks.extend(self.check_rules(&apps));
+        for app in apps {
             checks.extend(self.check_app(&app).await?);
             checks.extend(self.check_traffic(&app));
             for domain in self.stores.domains().of_app(app.id).await? {
@@ -893,6 +907,15 @@ impl Monitor {
             );
         }
         checks
+    }
+
+    /// The rules people added, on what the metrics kept.
+    fn check_rules(&self, apps: &[hostrix_database::models::App]) -> Vec<Check> {
+        let Some(metrics) = &self.metrics else {
+            return Vec::new();
+        };
+        let apps: Vec<(AppId, &str)> = apps.iter().map(|a| (a.id, a.name.as_str())).collect();
+        rules::check(&self.rules, &apps, metrics.as_ref())
     }
 
     /// Checks, then alerts on what got worse, and says what is fine again.

@@ -1917,6 +1917,24 @@ async fn run(
     if let Some(metrics) = &metrics {
         monitor = monitor.with_metrics(Arc::clone(metrics));
     }
+    // The alerts people added: a measure that stays at a level for a while.
+    monitor = monitor.with_rules(
+        config
+            .alerts
+            .thresholds
+            .iter()
+            .map(|t| {
+                hostrix_monitor::rules::Rule::new(
+                    &t.name,
+                    &t.on,
+                    &t.metric,
+                    t.above,
+                    t.for_minutes,
+                    &t.severity,
+                )
+            })
+            .collect::<Result<_, _>>()?,
+    );
     monitor = monitor
         .with_proxy(
             Arc::new(proxy.clone()),

@@ -102,6 +102,8 @@ pub enum Symptom {
     NodeLost,
     /// A node back after an incident waits for a person.
     NodeHeld,
+    /// A rule a person added holds: a measure stayed at its level.
+    RuleHeld,
 }
 
 /// How long a connection, then an answer, may take.
