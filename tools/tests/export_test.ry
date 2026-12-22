@@ -1,0 +1,39 @@
+use ../lib/export
+
+test "the addresses of the site move, those of another one do not"
+  page = "<a href=\"/\"><a href=\"/en#faq\"><img src=\"/static/a.png\"><a href=\"//cdn.example/x\"><a href=\"https://example.com/\"><a href=\"#top\">"
+  assert_eq(export.html("/H" page) "<a href=\"/H/\"><a href=\"/H/en#faq\"><img src=\"/H/static/a.png\"><a href=\"//cdn.example/x\"><a href=\"https://example.com/\"><a href=\"#top\">")
+  assert_eq(export.html("" page) page)
+end
+
+test "the scripts in a page"
+  assert_eq(export.html("/H" "serviceWorker.register(\"/sw.js\")") "serviceWorker.register(\"/H/sw.js\")")
+  assert_eq(export.html("/H" "\"href_matches\":\"/*\"") "\"href_matches\":\"/H/*\"")
+end
+
+test "a style sheet"
+  assert_eq(export.css("/H" "url(/a.woff2) url(\"/b.png\") url('/c.png') url(//cdn/x) url(data:image/png;base64,AA/B)") "url(/H/a.woff2) url(\"/H/b.png\") url('/H/c.png') url(//cdn/x) url(data:image/png;base64,AA/B)")
+end
+
+test "the service worker: only the lists at its top"
+  text = "const PRECACHE = [\"/offline\",\"/static/a.css\"];\nconst OFFLINE = \"/offline\";\nif (path == \"/x\") \{}\n"
+  assert_eq(export.worker("/H" text) "const PRECACHE = [\"/H/offline\",\"/H/static/a.css\"];\nconst OFFLINE = \"/H/offline\";\nif (path == \"/x\") \{}\n")
+  assert_eq(export.precache(text) Some(["/offline" "/static/a.css"]))
+  assert_eq(export.precache("nothing") None)
+end
+
+test "the manifest"
+  m = export.manifest("/H" "\{\"name\":\"x\",\"start_url\":\"/\",\"icons\":[\{\"src\":\"/i.png\",\"sizes\":\"1x1\"}]}") |> unwrap |> parse_json |> unwrap
+  assert_eq([m.name m.start_url m.scope m.id m.icons] ["x" "/H/" "/H/" "/H/" [{src: "/H/i.png" sizes: "1x1"}]])
+  assert(is_err(export.manifest("/H" "not json")))
+end
+
+test "the pages and the files a page names"
+  found = export.named("<a href=\"/en?x=1\"><a href=\"/en#faq\"><a href=\"/\"><link href=\"/static/a.css\"><script src=\"/_facile/r.js\"><a href=\"//cdn/x\"><a href=\"/feed.xml\">")
+  assert_eq(found {pages: ["/en" "/"] files: ["/static/a.css" "/_facile/r.js" "/feed.xml"]})
+end
+
+test "where a page is saved"
+  assert_eq(export.places("/") ["index.html"])
+  assert_eq(export.places("/en/roadmap") ["en/roadmap.html" "en/roadmap/index.html"])
+end

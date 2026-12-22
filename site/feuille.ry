@@ -1,6 +1,6 @@
 # The roadmap page (/roadmap): every version, phase and task of ROADMAP.md,
 # with what is done, what remains and what is set aside. Its data comes from
-# feuille_donnees.ry, made from ROADMAP.md by scripts/roadmap-site.sh.
+# feuille_donnees.ry, made from ROADMAP.md by tools/roadmap.ry.
 
 use textes
 use icones

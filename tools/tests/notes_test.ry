@@ -1,0 +1,17 @@
+use ../lib/notes
+
+changelog = "# Release notes\n\n## 2.0.0 — 2027-01-02\n\n- Two.\n\n## 1.0.0 — 2027-01-01\n\n- One.\n\n- Still one.\n\n## 0.9.0 — 2026-12-31\n\n"
+
+test "the notes of a version are its section"
+  assert_eq(notes.notes_of(changelog "2.0.0") Ok("- Two."))
+  assert_eq(notes.notes_of(changelog "1.0.0") Ok("- One.\n\n- Still one."))
+end
+
+test "a version without notes is refused"
+  for version in ["0.9.0" "1.0" "3.0.0"] do assert(is_err(notes.notes_of(changelog version)) version)
+end
+
+test "the version of the workspace"
+  assert_eq(notes.version_of("[workspace.package]\nversion = \"1.2.3\"\nedition = \"2024\"\n") Ok("1.2.3"))
+  assert(is_err(notes.version_of("[package]\nrust-version = \"1.0\"\n")))
+end

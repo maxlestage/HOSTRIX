@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Publishes the files of scripts/package.sh as the GitHub release vX.Y.Z, with
-# the notes of CHANGELOG.md (scripts/release-notes.sh): run by the CI once a
+# the notes of CHANGELOG.md (tools/release_notes.ry): run by the CI once a
 # branch is merged into master, on the commit that built them.
 #
 # A version already published is left as it is (only a file missing from it is
@@ -12,7 +12,8 @@
 #
 # Settings (environment): DIST (default dist), RELEASE_VERSION (default the
 # version of Cargo.toml), CHANGELOG (default CHANGELOG.md). Needs gh, logged in
-# with the right to write the repository's contents (GH_TOKEN).
+# with the right to write the repository's contents (GH_TOKEN), and rythme
+# (scripts/install-rythme.sh).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 dist=${DIST:-$root/dist}
@@ -43,7 +44,7 @@ grep -q "\"archive_sha256\": *\"$sum\"" "$dist/RELEASE" ||
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-"$root/scripts/release-notes.sh" "$version" "$changelog" > "$work/notes.md"
+rythme "$root/tools/release_notes.ry" "$version" "$changelog" > "$work/notes.md"
 
 if assets=$(gh api "repos/$repository/releases/tags/$tag" --jq '.assets[].name' 2>/dev/null); then
   missing=""

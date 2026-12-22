@@ -1,0 +1,59 @@
+# What changes in the pages and the files of the site when they are served under
+# a path: GitHub Pages serves a project at https://OWNER.github.io/REPO/, so the
+# addresses that start with "/" are moved under /REPO (`base`).
+
+# An address of the site, and not of another one ("//host/…").
+_address = "/(?:[^/\"][^\"]*)?"
+
+## "/x" becomes base + "/x"; the address of another site is left alone.
+fn under(base path) = if starts_with(path "/") and not starts_with(path "//") then base + path else path
+
+## The addresses of a page: its links, its files, its service worker.
+fn html(base text) = text
+  |> replace_all("(\\s(?:href|src|data-src|action|poster)=\")({_address}\")" "$1{base}$2")
+  |> replace_all("(serviceWorker\\.register\\(\")({_address}\")" "$1{base}$2")
+  |> replace_all("(\"href_matches\":\")({_address}\")" "$1{base}$2")
+
+## The addresses of a style sheet: `url(/…)`, between quotes or not.
+fn css(base text) = replace_all(text "(url\\([\"']?)(/[^/)\"'][^)\"']*[\"']?\\))" "$1{base}$2")
+
+## Facile's runtime names its files with constants: `"/_facile/…"`.
+fn js(base text) = replace(text "\"/_facile/" "\"{base}/_facile/")
+
+## The service worker: the lists of addresses at its top.
+fn worker(base text) = join(split(text "\n").map(fn(line) =
+  if matches(line "const (?:PRECACHE|NETWORK_ONLY|ACCOUNT_PAGES|OFFLINE) = .*;") then
+    replace_all(line "(\")({_address}\")" "$1{base}$2")
+  else
+    line
+  end
+) "\n")
+
+## The manifest of the application: where it starts, what it covers, its icons.
+fn manifest(base text)
+  m = parse_json(text)?
+  start = under(base unwrap_or(get(m "start_url") "/"))
+  icons = unwrap_or(get(m "icons") []).map(fn(icon) = put(icon "src" under(base icon.src)))
+  Ok(to_json({..m start_url: start scope: under(base unwrap_or(get(m "scope") "/")) id: start icons: icons}))
+end
+
+## The addresses the service worker keeps for offline use.
+fn precache(worker)
+  [_ list] = captures(worker "(?:^|\n)const PRECACHE = (\\[.*\\]);")?
+  Some(unwrap_or(parse_json(list) []))
+end
+
+## Is it a file, rather than a page?
+fn file?(path) = matches(path "/(?:_facile|static)/.*|.*\\.[A-Za-z0-9]+")
+
+## The addresses a page names, each once: `{pages files}`.
+fn named(text)
+  found = captures_all(text "\\s(href|src|data-src)=\"(/(?:[^/\"#?][^\"#?]*)?)[\"#?]").map(fn([_ attribute path]) = [attribute path])
+  [pages files] = partition(found fn([attribute path]) = attribute == "href" and not file?(path))
+  {pages: unique(pages.map(fn([_ path]) = path)) files: unique(files.map(fn([_ path]) = path))}
+end
+
+## Where a page is saved: /en as en.html and en/index.html, / as index.html.
+## GitHub Pages finds them under the same addresses.
+fn places("/") = ["index.html"]
+fn places(path) = ["{drop(path 1)}.html" "{drop(path 1)}/index.html"]

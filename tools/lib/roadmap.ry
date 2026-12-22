@@ -1,0 +1,60 @@
+# ROADMAP.md, read into its versions, their phases and their tasks, and written
+# as the data of the roadmap page of the site.
+
+## The versions of a roadmap: `[label title phases]`, a phase being
+## `[number title tasks]` and a task `[id done paused text]`.
+fn read_roadmap(markdown)
+  versions = []
+  inside = false
+  for line in lines(markdown) do
+    if starts_with(line "## ") then
+      # Only the sections of the versions hold phases.
+      inside = starts_with(line "## Version ")
+      if inside then versions = push(versions [.._halves(remove_prefix(line "## Version ") " — ") []])
+    else if starts_with(line "### Phase ") and inside then
+      phase = [.._halves(remove_prefix(line "### Phase ") " · ") []]
+      versions = _in_last(versions fn(all) = push(all phase))
+    else if inside then
+      match _task(line)
+        Some(task) -> versions = _in_last(versions fn(all) = _in_last(all fn(tasks) = push(tasks task)))
+        None -> ()
+      end
+    end
+  end
+  versions
+end
+
+# `2.0 — In production` cut at its separator.
+fn _halves(text separator) = split_once(text separator) |> unwrap_or([text ""])
+
+# The last element of the list, with its own last part changed by `f`.
+fn _in_last(list f) = if is_empty(list) then list else update_at(list -1 fn([a b part]) = [a b f(part)])
+
+fn _task(line)
+  [_ box id text] = captures(line "^- \\[([ x])\\] (\\S+) ?(.*)$")?
+  paused = starts_with(text "⏸")
+  Some([id box == "x" paused trim_start(remove_prefix(text "⏸"))])
+end
+
+## The tasks of every version, in one list.
+fn all_tasks(versions) = versions.flat_map(fn([_ _ phases]) = phases.flat_map(fn([_ _ tasks]) = tasks))
+
+## The file of the site that holds the roadmap, a task on each line.
+fn as_site_data(versions)
+  out = [
+    "# The roadmap of HOSTRIX, made from ROADMAP.md by tools/roadmap.ry:"
+    "# do not edit it by hand, edit ROADMAP.md."
+    ""
+    "versions = ["
+  ]
+  for [label title phases] in versions do
+    out = push(out "  [{inspect(label)} {inspect(title)} [")
+    for [number name tasks] in phases do
+      out = push(out "    [{inspect(number)} {inspect(name)} [")
+      out += tasks.map(fn(task) = "      {inspect(task)}")
+      out = push(out "    ]]")
+    end
+    out = push(out "  ]]")
+  end
+  join(out + ["]" ""] "\n")
+end

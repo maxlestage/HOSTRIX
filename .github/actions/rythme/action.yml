@@ -1,0 +1,19 @@
+# Rythme and Facile, in the versions HOSTRIX is written with
+# (.rythme-version, scripts/install-rythme.sh): built once, then kept.
+name: Rythme and Facile
+description: The versions of .rythme-version, on the PATH
+runs:
+  using: composite
+  steps:
+    - id: kept
+      uses: actions/cache@v6
+      with:
+        path: ~/.rythme
+        key: rythme-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.rythme-version', 'scripts/install-rythme.sh') }}
+    - if: steps.kept.outputs.cache-hit != 'true'
+      shell: bash
+      run: ./scripts/install-rythme.sh "$HOME/.rythme"
+    - shell: bash
+      run: |
+        echo "$HOME/.rythme/bin" >> "$GITHUB_PATH"
+        "$HOME/.rythme/bin/facile" --version

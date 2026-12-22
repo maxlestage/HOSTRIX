@@ -1,0 +1,22 @@
+# Prints the notes of a version: its section of CHANGELOG.md (`## X.Y.Z — date`),
+# without the heading. Fails when the version has no section, or an empty one.
+#
+#   rythme tools/release_notes.ry            # the version of Cargo.toml
+#   rythme tools/release_notes.ry 0.2.0 [CHANGELOG.md]
+use lib/notes
+
+fn wanted(words)
+  version = match words
+    [version .._] -> version
+    [] -> notes.version_of(read_file("Cargo.toml")?)?
+  end
+  notes.notes_of(read_file(unwrap_or(get(words 1) "CHANGELOG.md"))? version)
+end
+
+match wanted(args())
+  Ok(text) -> print(text)
+  Err(why) -> do
+    print_error(why)
+    exit(1)
+  end
+end

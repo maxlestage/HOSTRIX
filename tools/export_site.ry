@@ -1,0 +1,63 @@
+# Exports the presentation site (site/) as static files for GitHub Pages:
+# scripts/export-site.sh runs it, and does what a program that only knows texts
+# cannot (the images, the WebAssembly files, the page of an unknown address).
+#
+# Facile renders the pages on a server; GitHub Pages only serves files. So the
+# site is served by `facile serve`, every page is read by following its links,
+# and every text the pages and the service worker need is saved next to them,
+# its addresses moved under the path of the project (tools/lib/export.ry).
+#
+#   rythme tools/export_site.ry http://localhost:3000 _site /HOSTRIX
+#
+# It prints on the standard output the files to copy as they are, one by line.
+use lib/export
+
+[server out base] = match args()
+  [server out base] -> [remove_suffix(server "/") out remove_suffix(base "/")]
+  _ -> fail("rythme tools/export_site.ry SERVER FOLDER BASE_PATH")
+end
+
+fn fetch(path) = http_get(server + path {}) |> map_err(fn(why) = "{path}: {why}") |> unwrap
+
+fn save(place text)
+  file = join_path([out place])
+  create_folder(join_path(slice(split_path(file) 0 -1))) |> unwrap
+  write_file(file text) |> unwrap
+end
+
+# The pages: from "/" and the pages of the service worker, every link of the
+# site that is not a file.
+worker = fetch("/sw.js")
+[files queue] = partition(unwrap_or(export.precache(worker) []) fn(path) = export.file?(path))
+queue = ["/" ..queue]
+seen = set([])
+
+while not is_empty(queue) do
+  [path ..rest] = queue
+  queue = rest
+  if not contains(seen path) then
+    seen = push(seen path)
+    text = fetch(path)
+    for place in export.places(path) do save(place export.html(base text))
+    found = export.named(text)
+    queue += found.pages
+    files += found.files
+  end
+end
+
+save("sw.js" export.worker(base worker))
+save("manifest.webmanifest" export.manifest(base fetch("/manifest.webmanifest")) |> unwrap)
+files = unique(files + ["/robots.txt" "/sitemap.xml"]).reject(fn(path) = path == "/sw.js" or path == "/manifest.webmanifest")
+
+for path in files do
+  if ends_with(path ".js") then
+    save(drop(path 1) export.js(base fetch(path)))
+  else if ends_with(path ".css") then
+    save(drop(path 1) export.css(base fetch(path)))
+  else
+    print(path)
+  end
+end
+
+print_error("{len(seen)} pages and {len(files) + 2} files exported to {out} (base path \"{base}/\")")
+for path in values(seen) do print_error("  {path}")

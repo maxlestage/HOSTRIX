@@ -11,6 +11,10 @@ non cochée, dans l'ordre du fichier. Une ligne qui commence par `⏸` est mise 
 (`cargo clippy -D warnings`), le format (`cargo fmt`), pas de `unsafe`, pas de `unwrap`
 hors des tests, la documentation des fonctions publiques.
 
+**Langues :** la plateforme (`crates/`, `apps/`) est en Rust ; tout le reste est en
+**Rythme 4**, la version de `.rythme-version` : le site, les outils (`tools/`), et à venir
+l'exemple de plugin (32.1) et les scénarios de charge (32.2).
+
 **Critères de fusion (2.0) :** en plus des règles ci-dessus, la documentation (FR, EN, ES)
 et `CHANGELOG.md` sont à jour, et une fonction nouvelle a son test d'intégration.
 

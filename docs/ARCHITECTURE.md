@@ -56,6 +56,22 @@ Each crate, its layer, its dependencies and its dependents:
 [`architecture/crates.md`](architecture/crates.md), checked against the
 `Cargo.toml` files by `apps/hostrixd/tests/crates.rs`.
 
+## Languages
+
+HOSTRIX is written in two languages.
+
+* **Rust** for the platform: `crates/` and `apps/`. It holds processes,
+  sockets, TLS, encryption and system privileges.
+* **Rythme 4** for what is around it: the presentation site (`site/`, with
+  Facile) and the tools of the repository (`tools/`: the roadmap page, the
+  notes of a version, the static export of the site), tested by
+  `rythme test tools`. A new tool is written in Rythme, unless it needs what
+  Rythme does not do: start programs, or read and write files that are not
+  text. A shell script in `scripts/` then does that part.
+
+`.rythme-version` says which version; `scripts/install-rythme.sh` installs it,
+with the Facile built for it, here as in the CI.
+
 ## Crate groups
 
 | Group | Crates |
