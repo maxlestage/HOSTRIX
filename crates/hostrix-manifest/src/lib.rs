@@ -89,6 +89,10 @@ pub struct Manifest {
     /// default) or `"least_connections"`, `sticky = true` to keep each
     /// client on its instance.
     pub routing: hostrix_contracts::model::Routing,
+    /// How a canary release takes the traffic (`[deploy] strategy =
+    /// "canary"`): `initial_percent`, `steps`, `observe_secs`,
+    /// `max_error_percent`, `max_p95_ms`, `min_requests`.
+    pub canary: hostrix_contracts::model::CanaryPolicy,
     /// Plain environment variables, for the build and the run.
     pub env: BTreeMap<String, String>,
 }
@@ -361,6 +365,7 @@ impl Manifest {
                 check_variable(section, name, &mut out);
             }
         }
+        out.extend(self.canary.problems());
         out
     }
 }

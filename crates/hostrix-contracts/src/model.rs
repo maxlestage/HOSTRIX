@@ -106,18 +106,6 @@ impl Strategy {
             Strategy::Canary => "canary",
         }
     }
-
-    /// Why this version of HOSTRIX cannot deploy so; `None` when it can.
-    pub fn unavailable(self) -> Option<String> {
-        match self {
-            Strategy::Standard | Strategy::ZeroDowntime | Strategy::BlueGreen => None,
-            Strategy::Canary => Some(format!(
-                "the {} strategy is not available in this version of HOSTRIX: use standard or \
-                 zero_downtime",
-                self.name()
-            )),
-        }
-    }
 }
 
 /// How an application is executed.
@@ -296,6 +284,154 @@ pub struct Route {
     /// Whether a client keeps the same upstream (a cookie says which).
     #[serde(default)]
     pub sticky: bool,
+}
+
+/// How a canary release takes the traffic: a share first, watched, then
+/// more, step by step, until all of it or back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CanaryPolicy {
+    /// The share of the traffic it gets first, in percent.
+    pub initial_percent: u32,
+    /// The shares after, in percent, rising; 100 is added at the end.
+    pub steps: Vec<u32>,
+    /// How long each share is watched, in seconds.
+    pub observe_secs: u32,
+    /// Back when more of its requests fail (5xx, or unanswered), in percent.
+    pub max_error_percent: u32,
+    /// Back when its 95th percentile of latency (until the headers of the
+    /// answer) is above, in milliseconds; one of [`LATENCY_BUCKETS_MS`].
+    pub max_p95_ms: u32,
+    /// The fewest requests a share needs to be judged; fewer: it goes on.
+    pub min_requests: u64,
+}
+
+impl Default for CanaryPolicy {
+    fn default() -> Self {
+        CanaryPolicy {
+            initial_percent: 10,
+            steps: vec![25, 50],
+            observe_secs: 300,
+            max_error_percent: 2,
+            max_p95_ms: 2000,
+            min_requests: 50,
+        }
+    }
+}
+
+impl CanaryPolicy {
+    /// The shares in order, ending at 100.
+    pub fn shares(&self) -> Vec<u32> {
+        let mut shares = vec![self.initial_percent];
+        shares.extend(
+            self.steps
+                .iter()
+                .copied()
+                .filter(|s| *s > self.initial_percent),
+        );
+        shares.retain(|s| *s < 100);
+        shares.dedup();
+        shares.push(100);
+        shares
+    }
+
+    /// What is wrong with it; empty when nothing.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !(1..=99).contains(&self.initial_percent) {
+            out.push("canary.initial_percent: from 1 to 99".into());
+        }
+        if self.steps.windows(2).any(|w| w[0] >= w[1]) || self.steps.iter().any(|s| *s > 100) {
+            out.push("canary.steps: rising, at most 100".into());
+        }
+        if !(1..=86_400).contains(&self.observe_secs) {
+            out.push("canary.observe_secs: from 1 to 86400".into());
+        }
+        if self.max_error_percent > 100 {
+            out.push("canary.max_error_percent: at most 100".into());
+        }
+        // One of the bounds the proxy counts by: judged exactly.
+        if !LATENCY_BUCKETS_MS.contains(&u64::from(self.max_p95_ms)) {
+            out.push(format!("canary.max_p95_ms: one of {LATENCY_BUCKETS_MS:?}"));
+        }
+        out
+    }
+}
+
+/// The upper bounds of the latency buckets of [`UpstreamStats`], in
+/// milliseconds; a last bucket holds the rest.
+pub const LATENCY_BUCKETS_MS: [u64; 16] = [
+    5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10_000,
+];
+
+/// What the proxy saw of an upstream since it started counting.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpstreamStats {
+    /// The requests answered or failed.
+    pub requests: u64,
+    /// Those answered 5xx, or not answered.
+    pub errors: u64,
+    /// How many took up to each of [`LATENCY_BUCKETS_MS`], then more.
+    pub buckets: Vec<u64>,
+}
+
+impl UpstreamStats {
+    /// What happened from `before` to this.
+    pub fn since(&self, before: &UpstreamStats) -> UpstreamStats {
+        UpstreamStats {
+            requests: self.requests.saturating_sub(before.requests),
+            errors: self.errors.saturating_sub(before.errors),
+            buckets: self
+                .buckets
+                .iter()
+                .enumerate()
+                .map(|(i, n)| n.saturating_sub(before.buckets.get(i).copied().unwrap_or(0)))
+                .collect(),
+        }
+    }
+
+    /// Both together.
+    pub fn plus(&self, other: &UpstreamStats) -> UpstreamStats {
+        let len = self.buckets.len().max(other.buckets.len());
+        UpstreamStats {
+            requests: self.requests + other.requests,
+            errors: self.errors + other.errors,
+            buckets: (0..len)
+                .map(|i| {
+                    self.buckets.get(i).copied().unwrap_or(0)
+                        + other.buckets.get(i).copied().unwrap_or(0)
+                })
+                .collect(),
+        }
+    }
+
+    /// The share of errors, in percent.
+    pub fn error_percent(&self) -> f64 {
+        if self.requests == 0 {
+            0.0
+        } else {
+            self.errors as f64 * 100.0 / self.requests as f64
+        }
+    }
+
+    /// The 95th percentile of latency, as the upper bound of its bucket, in
+    /// milliseconds (`u64::MAX` past the last bound); `None` without
+    /// requests.
+    pub fn p95_ms(&self) -> Option<u64> {
+        let total: u64 = self.buckets.iter().sum();
+        if total == 0 {
+            return None;
+        }
+        let wanted = total.saturating_mul(95).div_ceil(100);
+        let mut seen = 0;
+        for (i, n) in self.buckets.iter().enumerate() {
+            seen += n;
+            if seen >= wanted {
+                return Some(LATENCY_BUCKETS_MS.get(i).copied().unwrap_or(u64::MAX));
+            }
+        }
+        Some(u64::MAX)
+    }
 }
 
 /// How the proxy spreads the requests of an application.

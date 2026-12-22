@@ -147,6 +147,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         caches: Default::default(),
         previews: Default::default(),
         safeguard: None,
+        canaries: Default::default(),
         blue_green: Default::default(),
         drain: std::time::Duration::from_millis(200),
     };
@@ -577,6 +578,7 @@ mod modes {
             caches: Default::default(),
             previews: Default::default(),
             safeguard: None,
+            canaries: Default::default(),
             blue_green: Default::default(),
             drain: std::time::Duration::from_millis(200),
         };
@@ -2939,23 +2941,6 @@ async fn the_standard_strategy_stops_first_and_brings_the_old_back_on_failure() 
     let port = world.instances.get(running[0].id).unwrap().port;
     assert!(get(port, "/built.txt").await.contains("built from 1"));
 
-    // Blue-green and canary are not there yet: refused before the build.
-    world
-        .stores
-        .apps()
-        .set_strategy(world.app, Some(Strategy::Canary))
-        .await
-        .unwrap();
-    let error = deployer
-        .deploy(world.app, &first, Trigger::Manual)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("the canary strategy is not available"),
-        "{error}"
-    );
-    assert_eq!(live(&world).len(), 1, "nothing stopped");
     world
         .stores
         .apps()
@@ -3066,4 +3051,273 @@ async fn blue_green_keeps_the_release_before_ready_to_switch_back_at_once() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+/// An application whose answers say its version, and fail when it is `bad`.
+const CANARY_SERVER: &str = r#"
+import http.server, os
+VERSION = open("VERSION").read().strip()
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_GET(self):
+        up = self.path == "/up"
+        body = VERSION.encode()
+        self.send_response(500 if VERSION == "bad" and not up else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#;
+
+fn canary_manifest(observe_secs: u32, min_requests: u32) -> String {
+    format!(
+        "[app]\nstack = \"python\"\n[run]\ncommand = \"exec python3 server.py\"\n\
+         [health]\npath = \"/up\"\ngrace_secs = 30\ninterval_secs = 1\ntimeout_secs = 1\n\
+         [deploy]\nstrategy = \"canary\"\n\
+         [canary]\ninitial_percent = 20\nsteps = [50]\nobserve_secs = {observe_secs}\n\
+         min_requests = {min_requests}\n"
+    )
+}
+
+/// Requests through the proxy until stopped; how many each version answered.
+struct Clients {
+    seen: Arc<std::sync::Mutex<BTreeMap<String, usize>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Clients {
+    fn start(port: u16) -> Self {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let seen: Arc<std::sync::Mutex<BTreeMap<String, usize>>> = Arc::default();
+        let counted = Arc::clone(&seen);
+        let task = tokio::spawn(async move {
+            loop {
+                let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                stream
+                    .write_all(b"GET / HTTP/1.1\r\nHost: shop.com\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+                let mut answer = String::new();
+                let _ = stream.read_to_string(&mut answer).await;
+                let version = answer.rsplit("\r\n\r\n").next().unwrap_or("").to_owned();
+                *counted.lock().unwrap().entry(version).or_default() += 1;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        Clients { seen, task }
+    }
+
+    fn take(&self) -> BTreeMap<String, usize> {
+        std::mem::take(&mut *self.seen.lock().unwrap())
+    }
+}
+
+/// `v1` running behind the real proxy at `shop.com`, with clients.
+async fn canary_world(
+    observe_secs: u32,
+    min_requests: u32,
+) -> (World, Deployer, Deployed, hostrix_proxy::HttpProxy, Clients) {
+    let mut world = world().await;
+    world.origin.commit("server.py", CANARY_SERVER);
+    world.origin.commit("VERSION", "v1");
+    world
+        .origin
+        .commit("hostrix.toml", &canary_manifest(observe_secs, min_requests));
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    world
+        .stores
+        .domains()
+        .add(production.id, "shop.com")
+        .await
+        .unwrap();
+    let proxy = hostrix_proxy::HttpProxy::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = proxy.clone();
+    tokio::spawn(async move {
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        serving
+            .serve(listener, stopped, Duration::from_secs(1))
+            .await
+    });
+    let mut deployer = world.deployer.clone();
+    deployer.proxy = Some(Arc::new(proxy.clone()));
+    let commit = world.origin.commits.last().unwrap().clone();
+    // The first release: nothing to compare with, all the traffic at once.
+    let v1 = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    (world, deployer, v1, proxy, Clients::start(port))
+}
+
+#[tokio::test]
+async fn a_healthy_canary_takes_the_traffic_step_by_step() {
+    use hostrix_events::Filter;
+
+    let (mut world, deployer, v1, proxy, clients) = canary_world(1, 5).await;
+    world.origin.commit("VERSION", "v2");
+    let commit = world.origin.commits.last().unwrap().clone();
+    clients.take();
+    let v2 = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    let during = clients.take();
+    assert!(during["v1"] > during["v2"], "a share only: {during:?}");
+    let steps: Vec<(u32, u64, String)> = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("canary_step"))
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::CanaryStep {
+                percent,
+                errors,
+                outcome,
+                ..
+            } => Some((*percent, *errors, outcome.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [(20, 0, "next".to_owned()), (50, 0, "next".to_owned())]
+    );
+    // All of it now, the old instance stopped.
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v2.instance);
+    let route = Proxy::routes(&proxy).await.unwrap().remove(0);
+    assert_eq!(route.upstreams.len(), 1);
+    assert!(route.weights.is_empty());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    clients.take();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let after = clients.take();
+    assert_eq!(after.keys().collect::<Vec<_>>(), ["v2"], "{after:?}");
+
+    // A rollback does not go through the shares again.
+    let started = std::time::Instant::now();
+    let back = deployer.rollback(world.app, None).await.unwrap();
+    assert_eq!(back.release, v1.release);
+    let steps = world
+        .bus
+        .history(&Filter::all().app(world.app).kind("canary_step"));
+    assert_eq!(steps.len(), 2, "at once ({:?})", started.elapsed());
+    clients.task.abort();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_failing_canary_goes_back_before_its_time() {
+    let (mut world, deployer, v1, proxy, clients) = canary_world(60, 10).await;
+    world.origin.commit("VERSION", "bad");
+    let commit = world.origin.commits.last().unwrap().clone();
+    let started = std::time::Instant::now();
+    let error = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("went back at 20%") && error.contains("requests failed (at most 2%)"),
+        "{error}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(40), "not the 60 s");
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v1.instance, "it never stopped");
+    let route = Proxy::routes(&proxy).await.unwrap().remove(0);
+    assert_eq!(route.upstreams, [format!("127.0.0.1:{}", running[0].port)]);
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    assert_eq!(production.current_release, Some(v1.release));
+    assert_eq!(deployer.canaries.status(production.id), None);
+    clients.task.abort();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_person_decides_of_a_canary_at_any_time() {
+    let (mut world, deployer, v1, _proxy, clients) = canary_world(600, 1_000_000).await;
+    let production = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap();
+    world.origin.commit("VERSION", "v2");
+    let commit = world.origin.commits.last().unwrap().clone();
+    for promote in [false, true] {
+        let (canaries, id) = (deployer.canaries.clone(), production.id);
+        let decided = tokio::spawn(async move {
+            while !canaries.status(id).is_some_and(|c| c.requests > 0) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(canaries.status(id).unwrap().percent, 20);
+            assert!(canaries.decide(id, promote));
+        });
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(60),
+            deployer.deploy(world.app, &commit, Trigger::Manual),
+        )
+        .await
+        .expect("decided long before its 600 s");
+        decided.await.unwrap();
+        let running = live(&world);
+        assert_eq!(running.len(), 1);
+        if promote {
+            assert_eq!(running[0].id, outcome.unwrap().instance);
+        } else {
+            let error = outcome.unwrap_err().to_string();
+            assert!(error.contains("a person sent it back"), "{error}");
+            assert_eq!(running[0].id, v1.instance);
+        }
+    }
+    clients.task.abort();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn applications_do_not_wait_for_each_other_but_keep_their_own_order() {
+    let mut queues = crate::Queues::default();
+    let (slow, quick) = (AppId::new(), AppId::new());
+    let (release, held) = tokio::sync::oneshot::channel::<()>();
+    let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let tell = say.clone();
+    queues.push(slow, async move {
+        held.await.unwrap();
+        tell.send("slow 1").unwrap();
+    });
+    let tell = say.clone();
+    queues.push(slow, async move { tell.send("slow 2").unwrap() });
+    queues.push(quick, async move { say.send("quick").unwrap() });
+    assert_eq!(said.recv().await, Some("quick"), "not behind the slow one");
+    release.send(()).unwrap();
+    assert_eq!(said.recv().await, Some("slow 1"));
+    assert_eq!(said.recv().await, Some("slow 2"));
 }

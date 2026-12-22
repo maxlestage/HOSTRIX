@@ -140,7 +140,42 @@ dit le manifeste), pour chaque déploiement, retour arrière et dimensionnement 
   `[deployments] blue_green_keep_mins` (30) : un retour arrière pendant ce
   temps rebascule les routes, sans rien démarrer. Après un redémarrage du
   serveur, rien n'est gardé prêt ;
-- `canary` est refusée par cette version.
+- `canary`, pour les déploiements de la production : la nouvelle version reçoit
+  une part du trafic, observée, puis davantage (voir plus bas). Les autres
+  environnements se déploient en `zero_downtime`, tout comme un retour arrière et
+  un dimensionnement, qui ne doivent pas attendre.
+
+## Déploiements canari
+
+```toml
+[deploy]
+strategy = "canary"
+
+[canary]                  # les valeurs par défaut
+initial_percent = 10      # la première part du trafic
+steps = [25, 50]          # les suivantes, puis 100
+observe_secs = 300        # la durée d'observation de chacune
+max_error_percent = 2     # retour au-delà : 5xx, ou pas de réponse
+max_p95_ms = 2000         # retour si une requête sur vingt est plus lente
+min_requests = 50         # moins sur une part : pas de jugement
+```
+
+Le proxy compte ce que répondent les nouvelles instances. Dès qu'une part a reçu
+`min_requests` requêtes, trop d'échecs ou des réponses trop lentes renvoient tout
+le trafic à la version d'avant, qui ne s'est jamais arrêtée, sans attendre la fin
+du palier ; une instance qui s'arrête aussi. **Un palier qui reçoit moins de
+requêtes n'est pas jugé et passe au suivant** : avec peu de trafic, observez plus
+longtemps ou baissez `min_requests`. La latence est mesurée jusqu'aux en-têtes de
+la réponse, et `max_p95_ms` est l'une des bornes avec lesquelles le proxy compte
+(5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500,
+10000).
+
+`GET /v1/apps/:id/canary` dit où il en est ; `POST` avec
+`{"decision": "promote"}` lui donne tout le trafic tout de suite, `"back"` le
+renvoie, comme le fait un retour arrière pendant ce temps. Les déploiements
+suivants de l'application attendent la fin ; ceux des autres n'attendent pas.
+Sans domaine, ou si rien ne tournait avant, il n'y a pas de trafic à partager :
+la version le reçoit en entier.
 
 ## Comment le proxy répartit les requêtes
 

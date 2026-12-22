@@ -77,6 +77,16 @@ pub trait Proxy: Send + Sync {
 
     /// Every route.
     async fn routes(&self) -> HostrixResult<Vec<Route>>;
+
+    /// What it saw of each of `upstreams` since it started counting, in the
+    /// same order; `None` from a proxy that does not count.
+    async fn upstream_stats(
+        &self,
+        upstreams: &[String],
+    ) -> HostrixResult<Option<Vec<crate::model::UpstreamStats>>> {
+        let _ = upstreams;
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

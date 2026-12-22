@@ -437,6 +437,66 @@ async fn switch_mode(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
+/// What to do of a canary.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Decision {
+    /// All the traffic to it.
+    Promote,
+    /// Back to the release before.
+    Back,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CanaryBody {
+    decision: Decision,
+}
+
+#[derive(Debug, Serialize)]
+struct CanaryView {
+    /// The canary under way; `None` when there is none.
+    canary: Option<hostrix_release::canary::CanaryStatus>,
+}
+
+async fn get_canary(req: Request) -> Result<Json<CanaryView>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    let state = state(&req);
+    let production = state.stores.environments().production(app.id).await?;
+    Ok(Json(CanaryView {
+        canary: state.canaries.status(production.id),
+    }))
+}
+
+async fn decide_canary(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let input: CanaryBody = body(&req).await?;
+    let state = state(&req);
+    let production = state.stores.environments().production(app.id).await?;
+    let canary = state.canaries.status(production.id);
+    if !state
+        .canaries
+        .decide(production.id, matches!(input.decision, Decision::Promote))
+    {
+        return Err(HostrixError::Conflict(format!(
+            "{} has no canary under way: nothing to decide",
+            app.name
+        ))
+        .into());
+    }
+    audit(
+        &req,
+        who.user.id,
+        "app.canary",
+        &app,
+        serde_json::json!({ "decision": input.decision, "canary": canary }),
+    )
+    .await;
+    Ok((202, Json(CanaryView { canary })).into_response())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StrategyBody {
@@ -478,9 +538,6 @@ async fn set_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
     let who = require(&req, Permission::ManageApps).await?;
     let app = find(&req).await?;
     let input: StrategyBody = body(&req).await?;
-    if let Some(why) = input.strategy.and_then(|s| s.unavailable()) {
-        return Err(HostrixError::invalid(why).into());
-    }
     state(&req)
         .stores
         .apps()
@@ -535,6 +592,32 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
     };
     let state = state(&req);
     let environment = state.stores.environments().production(app.id).await?;
+    // During a canary, the current release is still the one before: going
+    // back is sending the canary back, not going one further.
+    if input.version.is_none()
+        && let Some(current) = environment.current_release
+        && state.canaries.decide(environment.id, false)
+    {
+        let release = state.stores.releases().get(current).await?;
+        let commit = state.stores.builds().get(release.build).await?.commit;
+        audit(
+            &req,
+            who.user.id,
+            "app.canary",
+            &app,
+            serde_json::json!({ "decision": "back" }),
+        )
+        .await;
+        return Ok((
+            202,
+            Json(RollingBack {
+                to_version: release.version,
+                release: release.id,
+                commit,
+            }),
+        )
+            .into_response());
+    }
     // Checked here, so a mistake is answered at once.
     let (release, frozen) =
         hostrix_rollback::target(&state.stores, environment.id, input.version).await?;
@@ -632,6 +715,10 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/rollback"));
     app.post("/v1/apps/:id/mode", switch_mode)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/mode"));
+    app.get("/v1/apps/:id/canary", get_canary)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/canary"));
+    app.post("/v1/apps/:id/canary", decide_canary)
+        .doc(crate::openapi::operation("POST", "/v1/apps/:id/canary"));
     app.get("/v1/apps/:id/strategy", get_strategy)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/strategy"));
     app.put("/v1/apps/:id/strategy", set_strategy)

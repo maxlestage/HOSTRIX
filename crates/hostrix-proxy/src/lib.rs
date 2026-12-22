@@ -48,7 +48,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
-use hostrix_contracts::model::Route;
+use std::collections::HashMap;
+
+use hostrix_contracts::model::{LATENCY_BUCKETS_MS, Route, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
 use hostrix_contracts::prelude::HostrixResult;
 use hostrix_ssl::Challenges;
@@ -130,6 +132,7 @@ pub struct HttpProxy {
     https: bool,
     requests: Arc<AtomicU64>,
     challenges: Option<Challenges>,
+    seen: Arc<std::sync::Mutex<HashMap<String, UpstreamStats>>>,
 }
 
 impl std::fmt::Debug for HttpProxy {
@@ -265,6 +268,7 @@ impl HttpProxy {
             https: false,
             requests: Arc::default(),
             challenges: None,
+            seen: Arc::default(),
         }
     }
 
@@ -446,9 +450,15 @@ impl HttpProxy {
             *attempt.version_mut() = parts.version;
             *attempt.headers_mut() = parts.headers.clone();
             let under_way = entry.track(&upstream);
+            let started = std::time::Instant::now();
             match tokio::time::timeout(limits.upstream_timeout, self.client.request(attempt)).await
             {
                 Ok(Ok(response)) => {
+                    self.record(
+                        &upstream,
+                        started.elapsed(),
+                        response.status().is_server_error(),
+                    );
                     let mut response = match (client_upgrade, upgrade.as_ref()) {
                         (Some(client), Some(protocol))
                             if response.status() == StatusCode::SWITCHING_PROTOCOLS =>
@@ -478,6 +488,7 @@ impl HttpProxy {
                     return with_request_id(response, request_id);
                 }
                 Ok(Err(error)) => {
+                    self.record(&upstream, started.elapsed(), true);
                     tracing::debug!(%upstream, %error, "instance not reached");
                     if too_large(&error) {
                         return page(
@@ -492,6 +503,7 @@ impl HttpProxy {
                     }
                 }
                 Err(_) => {
+                    self.record(&upstream, started.elapsed(), true);
                     return with_request_id(
                         page(
                             StatusCode::GATEWAY_TIMEOUT,
@@ -503,6 +515,28 @@ impl HttpProxy {
             }
         }
         with_request_id(last, request_id)
+    }
+
+    /// Counts a request to `upstream`: how long, and whether it failed.
+    fn record(&self, upstream: &str, took: Duration, failed: bool) {
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        let bucket = LATENCY_BUCKETS_MS
+            .iter()
+            .position(|bound| ms <= *bound)
+            .unwrap_or(LATENCY_BUCKETS_MS.len());
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stats = seen
+            .entry(upstream.to_owned())
+            .or_insert_with(|| UpstreamStats {
+                buckets: vec![0; LATENCY_BUCKETS_MS.len() + 1],
+                ..UpstreamStats::default()
+            });
+        stats.requests += 1;
+        stats.errors += u64::from(failed);
+        stats.buckets[bucket] += 1;
     }
 
     /// The answer of an instance, for the client: compressed when it can
@@ -841,6 +875,22 @@ impl Proxy for HttpProxy {
 
     async fn routes(&self) -> HostrixResult<Vec<Route>> {
         Ok(self.routes.all())
+    }
+
+    async fn upstream_stats(
+        &self,
+        upstreams: &[String],
+    ) -> HostrixResult<Option<Vec<UpstreamStats>>> {
+        let seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(Some(
+            upstreams
+                .iter()
+                .map(|u| seen.get(u).cloned().unwrap_or_default())
+                .collect(),
+        ))
     }
 }
 

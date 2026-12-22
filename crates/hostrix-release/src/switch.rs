@@ -137,6 +137,7 @@ mod tests {
             branch: None,
             strategy: Default::default(),
             routing: Default::default(),
+            canary: Default::default(),
         }
     }
 

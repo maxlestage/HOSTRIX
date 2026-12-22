@@ -349,6 +349,50 @@
         ],
         "type": "object"
       },
+      "Canary": {
+        "properties": {
+          "canary": {
+            "description": "The canary under way; null when there is none.",
+            "properties": {
+              "errors": {
+                "type": "integer"
+              },
+              "p95_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "percent": {
+                "description": "Its share of the traffic.",
+                "type": "integer"
+              },
+              "requests": {
+                "description": "Those it got at this share.",
+                "type": "integer"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "version",
+              "percent",
+              "requests",
+              "errors",
+              "p95_ms"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "canary"
+        ],
+        "type": "object"
+      },
       "CreatedToken": {
         "allOf": [
           {
@@ -810,6 +854,7 @@
               "mode_switch_requested",
               "rollback_requested",
               "scale_requested",
+              "canary_step",
               "deploy_requested",
               "environment_deleted",
               "node_changed",
@@ -2877,6 +2922,217 @@
           }
         },
         "summary": "Sets how production scales by itself",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "deploy"
+      }
+    },
+    "/v1/apps/{id}/canary": {
+      "get": {
+        "description": "Its version, its share of the traffic, and what the proxy saw of it at this share.",
+        "operationId": "getCanary",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Canary"
+                }
+              }
+            },
+            "description": "The canary, or null"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The canary release under way in production",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      },
+      "post": {
+        "description": "`promote`: all the traffic to it, now; `back`: the traffic back to the release before, which never stopped. Audited.",
+        "operationId": "decideCanary",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "promote",
+                      "back"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Canary"
+                }
+              }
+            },
+            "description": "Decided"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No canary is under way"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Decides of the canary release under way",
         "tags": [
           "apps"
         ],
@@ -6231,7 +6487,7 @@
     },
     "/v1/apps/{id}/strategy": {
       "get": {
-        "description": "`standard`: the old instances stop, then the new ones start (a short interruption, for an application that cannot run twice at once); `zero_downtime` (the default): the new ones start and become healthy first; `blue_green`: prepared and checked beside, switched at once, the release before kept ready to switch back; `canary`: not available in this version. The choice over `hostrix.toml` (`[deploy] strategy`), and what production runs with.",
+        "description": "`standard`: the old instances stop, then the new ones start (a short interruption, for an application that cannot run twice at once); `zero_downtime` (the default): the new ones start and become healthy first; `blue_green`: prepared and checked beside, switched at once, the release before kept ready to switch back; `canary`: a share of the traffic first, judged, then more (production only). The choice over `hostrix.toml` (`[deploy] strategy`), and what production runs with.",
         "operationId": "getStrategy",
         "parameters": [
           {

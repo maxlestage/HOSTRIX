@@ -144,6 +144,23 @@ pub enum EventKind {
         /// The CPU of each, in thousandths of a core; `None`: as now.
         cpu_millis: Option<u32>,
     },
+    /// A canary release was watched at a share of the traffic.
+    CanaryStep {
+        /// The environment.
+        environment: hostrix_core::id::EnvironmentId,
+        /// The version of the release.
+        version: i64,
+        /// Its share of the traffic, in percent.
+        percent: u32,
+        /// The requests it got.
+        requests: u64,
+        /// Those that failed.
+        errors: u64,
+        /// The 95th percentile of its latency, in milliseconds.
+        p95_ms: Option<u64>,
+        /// What follows (`next`, `promoted`, `back`).
+        outcome: String,
+    },
     /// A person asked to deploy an environment other than production.
     DeployRequested {
         /// The environment (`staging`).
@@ -273,7 +290,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 24] = [
+    pub const NAMES: [&'static str; 25] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -284,6 +301,7 @@ impl EventKind {
         "mode_switch_requested",
         "rollback_requested",
         "scale_requested",
+        "canary_step",
         "deploy_requested",
         "environment_deleted",
         "node_changed",
@@ -313,6 +331,7 @@ impl EventKind {
             EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
             EventKind::RollbackRequested { .. } => "rollback_requested",
             EventKind::ScaleRequested { .. } => "scale_requested",
+            EventKind::CanaryStep { .. } => "canary_step",
             EventKind::DeployRequested { .. } => "deploy_requested",
             EventKind::EnvironmentDeleted { .. } => "environment_deleted",
             EventKind::NodeChanged { .. } => "node_changed",
@@ -416,6 +435,15 @@ mod tests {
                 instances: Some(3),
                 memory_mib: None,
                 cpu_millis: Some(500),
+            },
+            EventKind::CanaryStep {
+                environment: hostrix_core::id::EnvironmentId::new(),
+                version: 4,
+                percent: 10,
+                requests: 200,
+                errors: 1,
+                p95_ms: Some(50),
+                outcome: "next".into(),
             },
             EventKind::DeployRequested {
                 environment: "staging".into(),

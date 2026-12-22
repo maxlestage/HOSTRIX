@@ -358,6 +358,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/canary",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/canary",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/strategy",
         Access::Needs(Permission::ViewApps),
     ),
@@ -436,6 +446,8 @@ pub struct ApiState {
     pub nodes: Option<hostrix_nodes::Registry>,
     /// The logs of the applications.
     pub logs: Option<hostrix_logs::LogStore>,
+    /// The canary releases under way (those of the deployer).
+    pub canaries: hostrix_release::canary::Canaries,
     /// What the server and its applications use.
     pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
     /// The state of the whole server.
@@ -468,6 +480,7 @@ impl ApiState {
             nodes: None,
             logs: None,
             metrics: None,
+            canaries: Default::default(),
             monitor: None,
             alerts: None,
             dashboard_dir: None,

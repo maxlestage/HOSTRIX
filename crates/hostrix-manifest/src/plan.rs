@@ -141,6 +141,8 @@ pub struct Plan {
     pub strategy: hostrix_contracts::model::Strategy,
     /// How the proxy spreads its requests.
     pub routing: hostrix_contracts::model::Routing,
+    /// How a canary release takes the traffic.
+    pub canary: hostrix_contracts::model::CanaryPolicy,
     /// Where each value came from (`stack`, `mode`, `root`, `build`,
     /// `run`, `port`, `health`, `memory`, `cpu`).
     pub origins: BTreeMap<String, Origin>,
@@ -349,6 +351,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         auto_deploy: m.deploy.auto,
         strategy: m.deploy.strategy.unwrap_or_default(),
         routing: m.routing,
+        canary: m.canary.clone(),
         origins,
         confidence,
         warnings,
