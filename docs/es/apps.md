@@ -51,6 +51,14 @@ con límites) o en un contenedor Docker (`HOSTRIX_DOCKER=1` en la instalación).
 La detección elige; `[app] mode` en el manifiesto o `POST /v1/apps/:id/mode`
 decide.
 
+Un cambio de runtime se comprueba primero y se rechaza, con todas las razones,
+cuando la aplicación no podría funcionar (sin motor de contenedores; un
+Dockerfile propio pasando a nativo) o sus datos correrían peligro: los
+volúmenes nunca pasan a nativo, nada se migra, y una aplicación que guarda
+datos necesita `[backups]`. Se hace una copia de seguridad del servidor y luego
+se vuelve a desplegar el commit en servicio en el nuevo modo; la versión
+anterior funciona hasta que la nueva está sana, y el modo vuelve si algo falla.
+
 ## Entornos de ejecución
 
 Una aplicación nativa se ejecuta con las versiones de entorno que pide

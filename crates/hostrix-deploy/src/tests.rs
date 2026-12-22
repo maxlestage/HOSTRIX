@@ -146,6 +146,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         min_free_disk_mib: 0,
         caches: Default::default(),
         previews: Default::default(),
+        safeguard: None,
         drain: std::time::Duration::from_millis(200),
     };
     setup(&mut deployer, &instances);
@@ -574,6 +575,7 @@ mod modes {
             min_free_disk_mib: 0,
             caches: Default::default(),
             previews: Default::default(),
+            safeguard: None,
             drain: std::time::Duration::from_millis(200),
         };
         (
@@ -689,7 +691,9 @@ mod modes {
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains("volumes data need a container"),
+            error
+                .to_string()
+                .contains("its volumes (data) would not be reachable natively"),
             "{error}"
         );
         assert_eq!(
@@ -2492,4 +2496,97 @@ fn hostrix_deploy_previews() -> crate::previews::PreviewSettings {
         ttl: Duration::from_secs(72 * 3600),
         base: Some("apps.example.com".into()),
     }
+}
+
+/// Records the backups asked for, or fails them.
+#[derive(Default)]
+struct Saves {
+    asked: std::sync::Mutex<Vec<String>>,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl crate::Safeguard for Saves {
+    async fn save(&self, why: &str) -> HostrixResult<String> {
+        self.asked.lock().unwrap().push(why.to_owned());
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(HostrixError::Unavailable(
+                "the bucket does not answer".into(),
+            ))
+        } else {
+            Ok("backup-1".into())
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_runtime_is_checked_and_backed_up_first() {
+    let world = world().await;
+    let saves = Arc::new(Saves::default());
+    let mut deployer = world.deployer.clone();
+    deployer.safeguard = Some(saves.clone());
+    let commit = world.origin.commits.last().unwrap().clone();
+    let first = deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+
+    // No container engine here: refused before anything, the mode back.
+    let error = deployer
+        .switch_mode(world.app, Some(ExecutionMode::Container))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no container engine"), "{error}");
+    assert_eq!(world.stores.apps().get(world.app).await.unwrap().mode, None);
+    assert!(saves.asked.lock().unwrap().is_empty(), "nothing done");
+
+    // The backup fails: nothing changes either.
+    saves.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = deployer
+        .switch_mode(world.app, Some(ExecutionMode::Native))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("the backup before the switch failed"),
+        "{error}"
+    );
+    assert_eq!(world.stores.apps().get(world.app).await.unwrap().mode, None);
+    let current = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap()
+        .current_release;
+    assert_eq!(
+        current,
+        Some(first.release),
+        "the release before still runs"
+    );
+
+    // Backed up, then deployed again.
+    saves.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    let switched = deployer
+        .switch_mode(world.app, Some(ExecutionMode::Native))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(switched.release, first.release);
+    let asked = saves.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked[1].starts_with("before changing the runtime"),
+        "{asked:?}"
+    );
+    assert_eq!(
+        world.stores.apps().get(world.app).await.unwrap().mode,
+        Some(ExecutionMode::Native)
+    );
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
 }

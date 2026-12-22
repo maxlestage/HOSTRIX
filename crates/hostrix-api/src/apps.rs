@@ -367,6 +367,8 @@ struct Switched {
     #[serde(rename = "override")]
     chosen: Option<ExecutionMode>,
     redeploying: bool,
+    /// What does not follow the change.
+    warnings: Vec<String>,
 }
 
 async fn switch_mode(req: Request) -> Result<Response, ApiError> {
@@ -374,8 +376,30 @@ async fn switch_mode(req: Request) -> Result<Response, ApiError> {
     let mut app = find(&req).await?;
     let input: SwitchBody = body(&req).await?;
     let previous = app.mode;
-    app.mode = input.mode;
     let state = state(&req);
+    // Checked before anything changes; the deployer checks again what only
+    // it knows (the engine, the backups) and backs up first.
+    let mut warnings = Vec::new();
+    let environment = state.stores.environments().production(app.id).await?;
+    if let Some(current) = environment.current_release {
+        let release = state.stores.releases().get(current).await?;
+        if let Ok(config) = hostrix_release::ReleaseConfig::parse(&release.config) {
+            let checked = hostrix_release::switch::check(
+                &config,
+                input.mode,
+                hostrix_release::switch::Server::default(),
+            );
+            if !checked.allowed() {
+                return Err(HostrixError::Conflict(format!(
+                    "the runtime cannot change: {}",
+                    checked.blocking.join("; ")
+                ))
+                .into());
+            }
+            warnings = checked.warnings;
+        }
+    }
+    app.mode = input.mode;
     let app = state.stores.apps().update(app).await?;
     let running = state
         .stores
@@ -407,6 +431,7 @@ async fn switch_mode(req: Request) -> Result<Response, ApiError> {
         Json(Switched {
             chosen: app.mode,
             redeploying: running,
+            warnings,
         }),
     )
         .into_response())

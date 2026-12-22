@@ -456,6 +456,7 @@ fn deployer(
             ),
             base: config.domains.base.clone(),
         },
+        safeguard: None,
         network: Some(hostrix_network::Network::new(
             hostrix_network::ServicePorts::open(
                 &paths.data_dir.join("network/services.json"),
@@ -475,6 +476,27 @@ fn deployer(
 /// The backups of the server: snapshots (containers paused while their
 /// volumes are archived), encrypted, sent to the folder and the bucket
 /// configured.
+/// The backups of the server, made before a change of runtime.
+struct BackupFirst {
+    backups: hostrix_backup::Backups,
+    database: Arc<Database>,
+}
+
+#[async_trait::async_trait]
+impl hostrix_deploy::Safeguard for BackupFirst {
+    async fn save(&self, why: &str) -> HostrixResult<String> {
+        tracing::info!(%why, "backing up");
+        let report = self.backups.run(&self.database).await?;
+        if report.sent_to.is_empty() {
+            return Err(HostrixError::Unavailable(format!(
+                "the backup {} reached no destination",
+                report.name
+            )));
+        }
+        Ok(report.name)
+    }
+}
+
 /// The disk and the memory of the server, read by sysinfo.
 #[derive(Debug)]
 struct HostRoom {
@@ -1413,7 +1435,7 @@ async fn run(
         }
     }
     // Pushes marked to deploy become running applications.
-    let (deployer, node) = deployer(
+    let (mut deployer, node) = deployer(
         &config,
         &stores,
         repositories.clone(),
@@ -1443,6 +1465,11 @@ async fn run(
         )?
         .with_every(every);
         backed_up = Some(Arc::new(backups.clone()));
+        // A change of runtime is preceded by a backup.
+        deployer.safeguard = Some(Arc::new(BackupFirst {
+            backups: backups.clone(),
+            database: Arc::clone(&database),
+        }));
         tokio::spawn(backups.run_every(Arc::clone(&database), every, stopped.clone()));
     }
     // Volumes over their quota are said; those of a deleted application go.

@@ -172,6 +172,16 @@ pub struct Deployer {
     pub caches: cache::Caches,
     /// The previews of pull requests.
     pub previews: previews::PreviewSettings,
+    /// What backs the server up before a change of runtime, when backups
+    /// are configured.
+    pub safeguard: Option<Arc<dyn Safeguard>>,
+}
+
+/// Backs the server up, before something that could lose data.
+#[async_trait::async_trait]
+pub trait Safeguard: Send + Sync {
+    /// Backs up now, saying `why`; the name of the backup.
+    async fn save(&self, why: &str) -> HostrixResult<String>;
 }
 
 impl std::fmt::Debug for Deployer {
@@ -1668,9 +1678,12 @@ impl Deployer {
 
     /// Deploys again, in the mode now set for `app`, the commit running in
     /// production; `None` when nothing runs yet (the mode applies at the
-    /// next deployment). The previous release keeps running until the new
-    /// one is healthy; if the switch fails, the application gets back
-    /// `previous`, its mode before.
+    /// next deployment). The change is checked first
+    /// ([`hostrix_release::switch`]) and the server backed up (its
+    /// [`Safeguard`]); the previous release keeps running until the new one
+    /// is healthy; if the switch is refused or fails, the application gets
+    /// back `previous`, its mode before. Nothing is migrated: the data stays
+    /// where it is.
     pub async fn redeploy_after_switch(
         &self,
         app: AppId,
@@ -1682,6 +1695,46 @@ impl Deployer {
         };
         let release = self.stores.releases().get(release).await?;
         let commit = self.stores.builds().get(release.build).await?.commit;
+        let back = |error: HostrixError| async move {
+            let mut record = self.stores.apps().get(app).await?;
+            record.mode = previous;
+            self.stores.apps().update(record).await?;
+            Err::<Option<Deployed>, HostrixError>(error)
+        };
+        // Checked before anything changes, the data saved first.
+        if let Ok(current) = ReleaseConfig::parse(&release.config) {
+            let to = self.stores.apps().get(app).await?.mode;
+            let checked = hostrix_release::switch::check(
+                &current,
+                to,
+                hostrix_release::switch::Server {
+                    engine: Some(self.engine.is_some()),
+                    backups: Some(self.safeguard.is_some()),
+                },
+            );
+            if !checked.allowed() {
+                return back(HostrixError::Conflict(format!(
+                    "the runtime cannot change: {}",
+                    checked.blocking.join("; ")
+                )))
+                .await;
+            }
+            for warning in &checked.warnings {
+                tracing::warn!(%app, "{warning}");
+            }
+            if let Some(safeguard) = &self.safeguard {
+                let why = format!("before changing the runtime of {app}");
+                match safeguard.save(&why).await {
+                    Ok(name) => tracing::info!(%app, backup = %name, "backed up before the switch"),
+                    Err(error) => {
+                        return back(HostrixError::Unavailable(format!(
+                            "the backup before the switch failed, nothing changed: {error}"
+                        )))
+                        .await;
+                    }
+                }
+            }
+        }
         match self.deploy(app, &commit, Trigger::Manual).await {
             Ok(deployed) => Ok(Some(deployed)),
             Err(error) => {

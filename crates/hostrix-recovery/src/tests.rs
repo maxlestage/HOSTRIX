@@ -107,6 +107,7 @@ impl Server {
             min_free_disk_mib: 0,
             caches: Default::default(),
             previews: Default::default(),
+            safeguard: None,
         };
         (deployer, bus, instances)
     }

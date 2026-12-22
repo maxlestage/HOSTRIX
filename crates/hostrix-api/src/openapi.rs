@@ -588,10 +588,11 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ModeSwitch",
         object(
-            &["override", "redeploying"],
+            &["override", "redeploying", "warnings"],
             json!({
                 "override": { "type": ["string", "null"], "enum": ["native", "container", null] },
-                "redeploying": { "type": "boolean", "description": "Whether the running commit is being deployed again." }
+                "redeploying": { "type": "boolean", "description": "Whether the running commit is being deployed again." },
+                "warnings": { "type": "array", "items": { "type": "string" }, "description": "What does not follow the change." }
             }),
         ),
     )
@@ -1538,18 +1539,22 @@ fn describe(method: &str, path: &str) -> Operation {
             app_id(
                 op.summary("Switches an application to another mode")
                     .description(
-                        "Native process, container, or `null` for the choice of HOSTRIX. The commit \
-                         running in production is deployed again in that mode, with the same \
-                         variables, domains and volumes; the release before keeps running until \
-                         the new one is healthy, and the mode comes back if the switch fails. \
-                         Follow it with the `deployment_*` events.",
+                        "Native process, container, or `null` for the choice of HOSTRIX. Checked \
+                         first: refused (409, with every reason) when it could not run or its data \
+                         would be at risk (volumes cannot go native, nothing is migrated; an \
+                         application keeping data needs backups). The server is backed up, then the \
+                         commit running in production is deployed again in that mode, with the same \
+                         variables, domains and volumes; the release before keeps running until the \
+                         new one is healthy, and the mode comes back if the switch fails. Follow it \
+                         with the `deployment_*` events.",
                     )
                     .tag("apps")
                     .operation_id("switchAppMode")
                     .body(body(&["mode"], json!({
                         "mode": { "type": ["string", "null"], "enum": ["native", "container", null] }
                     })))
-                    .response_json(202, "The mode is set; `redeploying` says whether a deployment started", schema("ModeSwitch")),
+                    .response_json(202, "The mode is set; `redeploying` says whether a deployment started", schema("ModeSwitch"))
+                    .response_json(409, "It cannot change, and why", schema("Problem")),
             ),
         )),
         ("PATCH", "/v1/apps/:id") => missing(invalid(ok(
