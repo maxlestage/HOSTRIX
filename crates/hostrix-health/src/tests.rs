@@ -77,6 +77,28 @@ async fn http_checks_read_the_status() {
 }
 
 #[tokio::test]
+async fn an_answer_in_two_parts_is_not_cut() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0; 1024]).await.unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            stream.write_all(b"the page").await?;
+        }
+        std::io::Result::Ok(())
+    });
+    let timeout = Duration::from_secs(5);
+    let report = probe(&http("/"), port, timeout, &CommandContext::default()).await;
+    assert!(report.healthy, "{report:?}");
+    app.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn tcp_and_command_checks() {
     let port = server(Arc::new(AtomicU16::new(200))).await;
     let none = CommandContext::default();
@@ -194,6 +216,7 @@ async fn an_instance_is_watched_until_it_stops() {
         Arc::new(ManualClock::default()),
     );
     let spec = InstanceSpec {
+        placement: Default::default(),
         instance: InstanceId::new(),
         app: AppId::new(),
         release: ReleaseId::new(),
