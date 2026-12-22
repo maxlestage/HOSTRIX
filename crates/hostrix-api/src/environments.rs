@@ -14,6 +14,13 @@
 //!   its domains and settings; its instances stop (admins and owners);
 //! - `POST /v1/apps/:id/environments/:env/deploy` `{commit?}`: deploys it,
 //!   the tip of its branch when no commit is given (developers and above);
+//! - `POST /v1/apps/:id/environments/:env/scale` `{instances?, memory_mib?,
+//!   cpu_millis?}`: scales it by hand, within its bounds: the release
+//!   running is made again with these, nothing rebuilt, and the next
+//!   deployments keep them (developers and above);
+//! - `PUT /v1/apps/:id/environments/:env/bounds` `{min_instances,
+//!   max_instances}`: the fewest and the most instances it may run
+//!   (developers and above);
 //! - `GET /v1/apps/:id/previews`: the previews of its pull requests, each
 //!   with its address, its commit, its health and when it goes.
 //!
@@ -24,7 +31,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{Environment, EnvironmentSettings};
+use hostrix_database::models::{Environment, EnvironmentSettings, ScaleBounds};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -82,6 +89,24 @@ struct EnvironmentView {
     current_release: Option<ReleaseId>,
     created_at: DateTime<Utc>,
     settings: Settings,
+    bounds: Bounds,
+}
+
+/// The fewest and the most instances of an environment.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bounds {
+    min_instances: i64,
+    max_instances: i64,
+}
+
+impl Bounds {
+    fn of(record: &ScaleBounds) -> Self {
+        Bounds {
+            min_instances: record.min_instances,
+            max_instances: record.max_instances,
+        }
+    }
 }
 
 async fn view(req: &Request, environment: &Environment) -> HostrixResult<EnvironmentView> {
@@ -90,12 +115,18 @@ async fn view(req: &Request, environment: &Environment) -> HostrixResult<Environ
         .environments()
         .settings(environment.id)
         .await?;
+    let bounds = state(req)
+        .stores
+        .environments()
+        .bounds(environment.id)
+        .await?;
     Ok(EnvironmentView {
         id: environment.id,
         name: environment.name.clone(),
         current_release: environment.current_release,
         created_at: environment.created_at,
         settings: Settings::of(&settings),
+        bounds: Bounds::of(&bounds),
     })
 }
 
@@ -267,6 +298,92 @@ async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
+/// A scale asked by hand.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScaleBody {
+    #[serde(default)]
+    instances: Option<u16>,
+    #[serde(default)]
+    memory_mib: Option<u32>,
+    #[serde(default)]
+    cpu_millis: Option<u32>,
+}
+
+async fn scale_environment(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let environment = named(&req, app.id).await?;
+    let input: ScaleBody = body(&req).await?;
+    if input.instances.is_none() && input.memory_mib.is_none() && input.cpu_millis.is_none() {
+        return Err(HostrixError::invalid("say instances, memory_mib or cpu_millis").into());
+    }
+    let stores = &state(&req).stores;
+    // Checked now, as the deployer will: a clear answer before anything.
+    let bounds = stores.environments().bounds(environment.id).await?;
+    if let Some(instances) = input.instances
+        && !(bounds.min_instances..=bounds.max_instances).contains(&i64::from(instances))
+    {
+        return Err(HostrixError::invalid(format!(
+            "{instances} instances: {} keeps from {} to {}",
+            environment.name, bounds.min_instances, bounds.max_instances
+        ))
+        .into());
+    }
+    if input
+        .memory_mib
+        .is_some_and(|m| !(16..=1024 * 1024).contains(&m))
+    {
+        return Err(HostrixError::invalid("memory_mib: from 16 to 1048576").into());
+    }
+    if input
+        .cpu_millis
+        .is_some_and(|c| !(10..=1024 * 1000).contains(&c))
+    {
+        return Err(HostrixError::invalid("cpu_millis: from 10 to 1024000").into());
+    }
+    state(&req).events.publish(Event::new(
+        stores.clock().as_ref(),
+        Some(app.id),
+        EventKind::ScaleRequested {
+            environment: environment.name.clone(),
+            instances: input.instances,
+            memory_mib: input.memory_mib,
+            cpu_millis: input.cpu_millis,
+        },
+    ));
+    audit(
+        &req,
+        who.user.id,
+        "environment.scale",
+        &app,
+        serde_json::json!({ "environment": environment.name, "scale": input }),
+    )
+    .await;
+    Ok((202, Json(input)).into_response())
+}
+
+async fn set_bounds(req: Request) -> Result<Json<Bounds>, ApiError> {
+    let who = require(&req, Permission::Deploy).await?;
+    let app = find(&req).await?;
+    let environment = named(&req, app.id).await?;
+    let input: Bounds = body(&req).await?;
+    let stores = &state(&req).stores;
+    let mut record = stores.environments().bounds(environment.id).await?;
+    record.min_instances = input.min_instances;
+    record.max_instances = input.max_instances;
+    let saved = stores.environments().set_bounds(record).await?;
+    audit(
+        &req,
+        who.user.id,
+        "environment.bounds",
+        &app,
+        serde_json::json!({ "environment": environment.name, "min": saved.min_instances, "max": saved.max_instances }),
+    )
+    .await;
+    Ok(Json(Bounds::of(&saved)))
+}
+
 #[derive(Serialize)]
 struct PreviewView {
     number: i64,
@@ -326,6 +443,10 @@ pub fn routes(app: &mut App) {
         .doc(operation("DELETE", "/v1/apps/:id/environments/:env"));
     app.post("/v1/apps/:id/environments/:env/deploy", deploy_environment)
         .doc(operation("POST", "/v1/apps/:id/environments/:env/deploy"));
+    app.post("/v1/apps/:id/environments/:env/scale", scale_environment)
+        .doc(operation("POST", "/v1/apps/:id/environments/:env/scale"));
+    app.put("/v1/apps/:id/environments/:env/bounds", set_bounds)
+        .doc(operation("PUT", "/v1/apps/:id/environments/:env/bounds"));
     app.get("/v1/apps/:id/previews", list_previews)
         .doc(operation("GET", "/v1/apps/:id/previews"));
 }

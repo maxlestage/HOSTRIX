@@ -435,6 +435,25 @@ pub struct NodeSettings {
     pub updated_at: DateTime<Utc>,
 }
 
+/// The fewest and the most instances of an environment: scaling, by hand
+/// or automatic, stays within.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "scale_bounds")]
+pub struct ScaleBounds {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The environment.
+    #[memoire(unique)]
+    pub environment: EnvironmentId,
+    /// The fewest instances.
+    pub min_instances: i64,
+    /// The most instances.
+    pub max_instances: i64,
+    /// When they were last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The node that keeps a volume of an application: its instances go there.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "volume_homes", unique(app, volume))]

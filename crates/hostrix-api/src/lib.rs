@@ -256,6 +256,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::Deploy),
     ),
     route(
+        "POST",
+        "/v1/apps/:id/environments/:env/scale",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/environments/:env/bounds",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
         "GET",
         "/v1/nodes",
         Access::Needs(Permission::ManageSettings),

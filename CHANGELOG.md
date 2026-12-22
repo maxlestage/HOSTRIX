@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Scaling by hand (`POST /v1/apps/:id/environments/:env/scale`): instances,
+  memory and CPU; the running release made again from the same build,
+  nothing rebuilt, kept by the next deployments; bounds per environment
+  (`PUT …/bounds`, from 1 to 64), deployments run within them.
 - A change of runtime checked first (refused with every reason: no engine,
   a Dockerfile going native, volumes going native, data without backups),
   the server backed up before, nothing migrated, the mode back if anything

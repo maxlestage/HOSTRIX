@@ -138,6 +138,16 @@ push a su rama lo despliega cuando `auto_deploy` lo indica; `POST
 rama. `DELETE` elimina uno, salvo producción: sus instancias se detienen, sus
 dominios y ajustes se van.
 
+`POST /v1/apps/:id/environments/:env/scale` escala un entorno a mano:
+`instances` (horizontal), `memory_mib` y `cpu_millis` de cada una (vertical);
+lo que no se dice se queda. La versión en servicio se rehace con estos valores,
+una nueva versión de la misma construcción: nada se reconstruye, la anterior
+funciona hasta que la nueva está sana, y se puede volver atrás. Los
+despliegues siguientes conservan la escala. `PUT
+/v1/apps/:id/environments/:env/bounds` fija el mínimo y el máximo de
+instancias (`min_instances`, `max_instances`, de 1 a 64): una escala fuera de
+ellos se rechaza, y un despliegue que pide más o menos funciona dentro.
+
 Con `[deployments] previews`, cada pull request tiene su entorno
 `preview-<número>`, desplegado en cada push, en
 `preview-<número>-<app>.<domains.base>`; `GET /v1/apps/:id/previews` muestra

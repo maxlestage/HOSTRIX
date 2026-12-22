@@ -184,6 +184,17 @@ pub trait Safeguard: Send + Sync {
     async fn save(&self, why: &str) -> HostrixResult<String>;
 }
 
+/// A scale by hand: what is not said stays.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Scale {
+    /// How many instances.
+    pub instances: Option<u16>,
+    /// The memory of each, in MiB.
+    pub memory_mib: Option<u32>,
+    /// The CPU of each, in thousandths of a core.
+    pub cpu_millis: Option<u32>,
+}
+
 impl std::fmt::Debug for Deployer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Deployer")
@@ -492,6 +503,20 @@ impl Deployer {
         let place = self.stores.environments().get(environment).await?;
         let settings = self.stores.environments().settings(environment).await?;
         environments::apply(&mut plan, &place.name, &settings)?;
+        let bounds = self.stores.environments().bounds(environment).await?;
+        let within = environments::within_bounds(plan.instances, &bounds);
+        if within != plan.instances {
+            tracing::info!(
+                %app,
+                environment = %place.name,
+                asked = plan.instances,
+                running = within,
+                min = bounds.min_instances,
+                max = bounds.max_instances,
+                "instances kept within the bounds"
+            );
+            plan.instances = within;
+        }
         let project = if plan.root == "." {
             checkout.path.clone()
         } else {
@@ -1309,6 +1334,94 @@ impl Deployer {
         Ok(started)
     }
 
+    /// Scales the environment `environment` of `app` by hand: as many
+    /// instances (within its bounds), as much memory or CPU each, as
+    /// `scale` says; what it does not say stays. The release running is
+    /// made again with these (a new version, the same build: nothing is
+    /// rebuilt) and put in service as any release, the one before running
+    /// until it is healthy; the next deployments keep the scale. `None`
+    /// when nothing runs there yet (the scale applies at the next
+    /// deployment) or nothing changes.
+    pub async fn scale(
+        &self,
+        app: AppId,
+        environment: EnvironmentId,
+        scale: Scale,
+    ) -> HostrixResult<Option<Deployed>> {
+        let place = self.stores.environments().get(environment).await?;
+        if place.app != app {
+            return Err(HostrixError::not_found(
+                "environment",
+                environment.to_string(),
+            ));
+        }
+        let bounds = self.stores.environments().bounds(environment).await?;
+        if let Some(instances) = scale.instances
+            && !(bounds.min_instances..=bounds.max_instances).contains(&i64::from(instances))
+        {
+            return Err(HostrixError::invalid(format!(
+                "{instances} instances: {} keeps from {} to {}",
+                place.name, bounds.min_instances, bounds.max_instances
+            )));
+        }
+        let mut settings = self.stores.environments().settings(environment).await?;
+        let kept = settings.clone();
+        if let Some(instances) = scale.instances {
+            settings.instances = Some(i64::from(instances));
+        }
+        if let Some(memory) = scale.memory_mib {
+            settings.memory_mib = Some(i64::from(memory));
+        }
+        if let Some(cpu) = scale.cpu_millis {
+            settings.cpu_millis = Some(i64::from(cpu));
+        }
+        let Some(current) = place.current_release else {
+            self.stores.environments().set_settings(settings).await?;
+            return Ok(None);
+        };
+        let running = self.stores.releases().get(current).await?;
+        let before = ReleaseConfig::parse(&running.config)?;
+        let mut frozen = before.clone();
+        if let Some(instances) = scale.instances {
+            frozen.instances = instances;
+        }
+        if let Some(memory) = scale.memory_mib {
+            frozen.limits.memory_mib = Some(memory);
+        }
+        if let Some(cpu) = scale.cpu_millis {
+            frozen.limits.cpu_millis = Some(cpu);
+        }
+        if frozen == before {
+            self.stores.environments().set_settings(settings).await?;
+            return Ok(None);
+        }
+        // Checked before anything runs.
+        self.stores.environments().set_settings(settings).await?;
+        let release = self
+            .stores
+            .releases()
+            .create(environment, frozen.artifact.build, &frozen.to_value())
+            .await?;
+        tracing::info!(
+            %app,
+            environment = %place.name,
+            version = release.version,
+            changes = ?frozen.diff(&before).iter().map(|c| c.field.clone()).collect::<Vec<_>>(),
+            "scaling"
+        );
+        match self
+            .back_to(app, environment, &release, &frozen, Trigger::Manual)
+            .await
+        {
+            Ok(deployed) => Ok(Some(deployed)),
+            Err(error) => {
+                // The release before runs on; so does its scale.
+                self.stores.environments().set_settings(kept).await?;
+                Err(error)
+            }
+        }
+    }
+
     /// Goes back to an earlier release of `app` (version `to`, or the one
     /// before the current), started again from its frozen configuration,
     /// with no build: the 19 steps, those a rollback does not need marked
@@ -1316,7 +1429,8 @@ impl Deployer {
     pub async fn rollback(&self, app: AppId, to: Option<i64>) -> HostrixResult<Deployed> {
         let environment = self.stores.environments().production(app).await?;
         let (release, frozen) = hostrix_rollback::target(&self.stores, environment.id, to).await?;
-        self.back_to(app, environment.id, &release, &frozen).await
+        self.back_to(app, environment.id, &release, &frozen, Trigger::Rollback)
+            .await
     }
 
     /// The current release of `app` crashes in a loop (`instance` gave up):
@@ -1360,7 +1474,10 @@ impl Deployer {
                 release.version
             ),
         );
-        match self.back_to(app, environment.id, &release, &frozen).await {
+        match self
+            .back_to(app, environment.id, &release, &frozen, Trigger::Rollback)
+            .await
+        {
             Ok(deployed) => Ok(Some(deployed)),
             Err(error) => {
                 self.alert(
@@ -1466,11 +1583,12 @@ impl Deployer {
         environment: EnvironmentId,
         release: &hostrix_database::models::Release,
         frozen: &ReleaseConfig,
+        trigger: Trigger,
     ) -> HostrixResult<Deployed> {
         let deployment = self
             .stores
             .deployments()
-            .create(environment, &frozen.commit, Trigger::Rollback, None)
+            .create(environment, &frozen.commit, trigger, None)
             .await?;
         self.publish(
             app,
@@ -1768,6 +1886,7 @@ impl Deployer {
                 .kind("git_pushed")
                 .kind("mode_switch_requested")
                 .kind("rollback_requested")
+                .kind("scale_requested")
                 .kind("crash_loop")
                 .kind("domain_changed")
                 .kind("app_deleted")
@@ -1875,6 +1994,33 @@ impl Deployer {
                             tracing::warn!(%app, %error, "the automatic rollback failed");
                         }
                     });
+                    continue;
+                }
+                if let (
+                    Some(app),
+                    EventKind::ScaleRequested {
+                        environment,
+                        instances,
+                        memory_mib,
+                        cpu_millis,
+                    },
+                ) = (event.app, &event.kind)
+                {
+                    let scale = Scale {
+                        instances: *instances,
+                        memory_mib: *memory_mib,
+                        cpu_millis: *cpu_millis,
+                    };
+                    let scaled = match self.stores.environments().named(app, environment).await {
+                        Ok(place) => self.scale(app, place.id, scale).await,
+                        Err(error) => Err(error),
+                    };
+                    match scaled {
+                        Ok(_) => tracing::info!(%app, %environment, "scaled"),
+                        Err(error) => {
+                            tracing::warn!(%app, %environment, %error, "the scale failed")
+                        }
+                    }
                     continue;
                 }
                 if let (Some(app), EventKind::RollbackRequested { to_version }) =

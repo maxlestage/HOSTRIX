@@ -133,6 +133,17 @@ pub enum EventKind {
         /// The version to go back to (`None`: the one before the current).
         to_version: Option<i64>,
     },
+    /// A person asked to scale an environment by hand.
+    ScaleRequested {
+        /// The environment (`production`).
+        environment: String,
+        /// How many instances; `None`: as many as now.
+        instances: Option<u16>,
+        /// The memory of each, in MiB; `None`: as now.
+        memory_mib: Option<u32>,
+        /// The CPU of each, in thousandths of a core; `None`: as now.
+        cpu_millis: Option<u32>,
+    },
     /// A person asked to deploy an environment other than production.
     DeployRequested {
         /// The environment (`staging`).
@@ -262,7 +273,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 23] = [
+    pub const NAMES: [&'static str; 24] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -272,6 +283,7 @@ impl EventKind {
         "build_step",
         "mode_switch_requested",
         "rollback_requested",
+        "scale_requested",
         "deploy_requested",
         "environment_deleted",
         "node_changed",
@@ -300,6 +312,7 @@ impl EventKind {
             EventKind::BuildStep { .. } => "build_step",
             EventKind::ModeSwitchRequested { .. } => "mode_switch_requested",
             EventKind::RollbackRequested { .. } => "rollback_requested",
+            EventKind::ScaleRequested { .. } => "scale_requested",
             EventKind::DeployRequested { .. } => "deploy_requested",
             EventKind::EnvironmentDeleted { .. } => "environment_deleted",
             EventKind::NodeChanged { .. } => "node_changed",
@@ -397,6 +410,12 @@ mod tests {
             },
             EventKind::RollbackRequested {
                 to_version: Some(3),
+            },
+            EventKind::ScaleRequested {
+                environment: "production".into(),
+                instances: Some(3),
+                memory_mib: None,
+                cpu_millis: Some(500),
             },
             EventKind::DeployRequested {
                 environment: "staging".into(),

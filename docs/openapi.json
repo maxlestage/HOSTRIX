@@ -608,6 +608,9 @@
       },
       "EnvironmentDetail": {
         "properties": {
+          "bounds": {
+            "$ref": "#/components/schemas/ScaleBounds"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -634,7 +637,8 @@
           "name",
           "current_release",
           "created_at",
-          "settings"
+          "settings",
+          "bounds"
         ],
         "type": "object"
       },
@@ -709,6 +713,7 @@
               "build_step",
               "mode_switch_requested",
               "rollback_requested",
+              "scale_requested",
               "deploy_requested",
               "environment_deleted",
               "node_changed",
@@ -1393,6 +1398,55 @@
           "to_version",
           "release",
           "commit"
+        ],
+        "type": "object"
+      },
+      "Scale": {
+        "properties": {
+          "cpu_millis": {
+            "maximum": 1024000,
+            "minimum": 10,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "instances": {
+            "maximum": 64,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_mib": {
+            "maximum": 1048576,
+            "minimum": 16,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "ScaleBounds": {
+        "properties": {
+          "max_instances": {
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_instances": {
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_instances",
+          "max_instances"
         ],
         "type": "object"
       },
@@ -3494,6 +3548,137 @@
         "x-hostrix-permission": "manage_apps"
       }
     },
+    "/v1/apps/{id}/environments/{env}/bounds": {
+      "put": {
+        "description": "The fewest and the most instances it may run, from 1 to 64: scaling, by hand or automatic, stays within, and so do its deployments. Audited.",
+        "operationId": "setEnvironmentBounds",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "max_instances": {
+                    "maximum": 64,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "min_instances": {
+                    "maximum": 64,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "min_instances",
+                  "max_instances"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScaleBounds"
+                }
+              }
+            },
+            "description": "Set"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sets the bounds of an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "deploy"
+      }
+    },
     "/v1/apps/{id}/environments/{env}/deploy": {
       "post": {
         "description": "`commit`, or the tip of the branch the environment follows (its own, else that of the application). Answered at once (202); follow it with the `deployment_*` events. The other environments keep running. Audited.",
@@ -3624,6 +3809,139 @@
           }
         },
         "summary": "Deploys an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "deploy"
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/scale": {
+      "post": {
+        "description": "As many instances (within its bounds), as much memory or CPU each; what is not said stays. The release running is made again with these (a new version, the same build: nothing is rebuilt) and put in service, the one before running until it is healthy; the next deployments keep the scale. Answered at once (202); follow it with the `deployment_*` events. Audited.",
+        "operationId": "scaleEnvironment",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "cpu_millis": {
+                    "maximum": 1024000,
+                    "minimum": 10,
+                    "type": "integer"
+                  },
+                  "instances": {
+                    "maximum": 64,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "memory_mib": {
+                    "maximum": 1048576,
+                    "minimum": 16,
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scale"
+                }
+              }
+            },
+            "description": "Asked for"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Scales an environment by hand",
         "tags": [
           "apps"
         ],

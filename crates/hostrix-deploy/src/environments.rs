@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
-use hostrix_database::models::EnvironmentSettings;
+use hostrix_database::models::{EnvironmentSettings, ScaleBounds};
 use hostrix_manifest::Plan;
 
 /// The name of the volume `name` in the environment `environment`.
@@ -27,6 +27,13 @@ pub fn volume_name(environment: &str, name: &str) -> String {
     } else {
         format!("{environment}_{name}")
     }
+}
+
+/// `instances` within `bounds`.
+pub fn within_bounds(instances: u16, bounds: &ScaleBounds) -> u16 {
+    let min = u16::try_from(bounds.min_instances.max(1)).unwrap_or(1);
+    let max = u16::try_from(bounds.max_instances.max(1)).unwrap_or(u16::MAX);
+    instances.clamp(min, max.max(min))
 }
 
 /// Applies to `plan` what the environment `environment` changes.
