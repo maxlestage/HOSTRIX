@@ -495,12 +495,22 @@ pub const THRESHOLD_METRICS: ([&str; 3], [&str; 4]) = (
 pub struct BackupsSettings {
     /// Hours between two backups.
     pub every_hours: u32,
-    /// How many backups each destination keeps.
+    /// How many backups each destination keeps: the newest.
     pub keep: u32,
-    /// A folder they are sent to (another disk, a mounted share).
+    /// Besides them, the last one of each of this many days.
+    pub keep_daily: u32,
+    /// The last one of each of this many weeks.
+    pub keep_weekly: u32,
+    /// The last one of each of this many months.
+    pub keep_monthly: u32,
+    /// A folder they are sent to (another disk, a mounted share): the
+    /// destination named `folder`.
     pub dir: Option<PathBuf>,
-    /// An S3-compatible bucket they are sent to (Cloudflare R2).
+    /// An S3-compatible bucket they are sent to (Cloudflare R2): the
+    /// destination named `bucket`.
     pub s3: Option<S3Settings>,
+    /// More destinations, each with its name.
+    pub destinations: Vec<DestinationSettings>,
     /// The passphrase sealing the keys of the server beside each backup
     /// (`<backup>.keys`): with it, the backups alone bring a new server
     /// back. Better given as `HOSTRIX_BACKUPS__PASSPHRASE`.
@@ -512,8 +522,12 @@ impl Default for BackupsSettings {
         Self {
             every_hours: 24,
             keep: 7,
+            keep_daily: 0,
+            keep_weekly: 0,
+            keep_monthly: 0,
             dir: None,
             s3: None,
+            destinations: Vec::new(),
             passphrase: None,
         }
     }
@@ -522,8 +536,97 @@ impl Default for BackupsSettings {
 impl BackupsSettings {
     /// Whether any destination is configured.
     pub fn is_configured(&self) -> bool {
-        self.dir.is_some() || self.s3.is_some()
+        self.dir.is_some() || self.s3.is_some() || !self.destinations.is_empty()
     }
+
+    /// Every destination: `folder` (`dir`), `bucket` (`s3`), then those of
+    /// `destinations`.
+    pub fn every_destination(&self) -> Vec<DestinationSettings> {
+        let mut all = Vec::new();
+        if let Some(dir) = &self.dir {
+            all.push(DestinationSettings {
+                name: "folder".into(),
+                dir: Some(dir.clone()),
+                s3: None,
+            });
+        }
+        if let Some(s3) = &self.s3 {
+            all.push(DestinationSettings {
+                name: "bucket".into(),
+                dir: None,
+                s3: Some(s3.clone()),
+            });
+        }
+        all.extend(self.destinations.iter().cloned());
+        all
+    }
+
+    /// What is wrong with them.
+    fn problems(&self, out: &mut Vec<String>) {
+        if self.every_hours == 0 {
+            out.push("backups.every_hours must be at least 1".into());
+        }
+        if self.keep == 0 {
+            out.push("backups.keep must be at least 1".into());
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for (at, destination) in self.every_destination().iter().enumerate() {
+            // The first ones are `dir` and `s3`.
+            let own = at < self.dir.iter().count() + self.s3.iter().count();
+            let named = if own {
+                "backups".to_owned()
+            } else {
+                format!("backups.destinations `{}`", destination.name)
+            };
+            let name = &destination.name;
+            if name.is_empty()
+                || name.len() > 32
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                out.push(format!(
+                    "{named}: a name is made of lowercase letters, digits and dashes"
+                ));
+            }
+            if !names.insert(name.clone()) {
+                out.push(format!("{named}: another destination has this name"));
+            }
+            if destination.dir.is_some() == destination.s3.is_some() {
+                out.push(format!("{named}: give either dir or s3"));
+            }
+            if let Some(dir) = &destination.dir
+                && !dir.is_absolute()
+            {
+                out.push(format!(
+                    "{named}: dir must be an absolute path (it is `{}`)",
+                    dir.display()
+                ));
+            }
+            if let Some(s3) = &destination.s3
+                && !(s3.endpoint.starts_with("https://") || s3.endpoint.starts_with("http://"))
+            {
+                out.push(format!(
+                    "{named}: s3.endpoint must be an http(s) address (it is `{}`)",
+                    s3.endpoint
+                ));
+            }
+        }
+    }
+}
+
+/// A place the backups are sent to: a folder or a bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DestinationSettings {
+    /// Its name, for the policies of the applications (`offsite`).
+    pub name: String,
+    /// A folder.
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
+    /// Or an S3-compatible bucket.
+    #[serde(default)]
+    pub s3: Option<S3Settings>,
 }
 
 /// An S3-compatible bucket.
@@ -1210,29 +1313,7 @@ impl HostrixConfig {
                 ));
             }
         }
-        let b = &self.backups;
-        if b.every_hours == 0 {
-            out.push("backups.every_hours must be at least 1".into());
-        }
-        if b.keep == 0 {
-            out.push("backups.keep must be at least 1".into());
-        }
-        if let Some(dir) = &b.dir
-            && !dir.is_absolute()
-        {
-            out.push(format!(
-                "backups.dir must be an absolute path (it is `{}`)",
-                dir.display()
-            ));
-        }
-        if let Some(s3) = &b.s3
-            && !(s3.endpoint.starts_with("https://") || s3.endpoint.starts_with("http://"))
-        {
-            out.push(format!(
-                "backups.s3.endpoint must be an http(s) address (it is `{}`)",
-                s3.endpoint
-            ));
-        }
+        self.backups.problems(&mut out);
         if self.storage.volume_quota_mib == 0 {
             out.push("storage.volume_quota_mib must be at least 1".into());
         }
@@ -1739,6 +1820,34 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("4 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn the_backups_go_to_several_named_destinations() {
+        let config = HostrixConfig::from_toml_str(
+            "[backups]\ndir = \"/mnt/disk2\"\nkeep_weekly = 4\n[[backups.destinations]]\nname = \"offsite\"\ndir = \"/mnt/nas\"",
+        )
+        .unwrap();
+        let names: Vec<String> = config
+            .backups
+            .every_destination()
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(names, ["folder", "offsite"]);
+        // One of them alone is a destination.
+        let config = HostrixConfig::from_toml_str(
+            "[[backups.destinations]]\nname = \"nas\"\ndir = \"/mnt/nas\"",
+        )
+        .unwrap();
+        assert!(config.backups.is_configured());
+        // A name taken, a bad one, neither a folder nor a bucket.
+        let err = HostrixConfig::from_toml_str(
+            "[backups]\ndir = \"/mnt/a\"\n[[backups.destinations]]\nname = \"folder\"\ndir = \"/mnt/b\"\n[[backups.destinations]]\nname = \"My NAS\"\ndir = \"/mnt/c\"\n[[backups.destinations]]\nname = \"empty\"",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("3 problem(s)"), "{err}");
     }
 
     #[test]

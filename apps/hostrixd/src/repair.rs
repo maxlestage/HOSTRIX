@@ -63,6 +63,8 @@ pub struct Repairs {
     pub certifier: Option<Certifier>,
     /// The cache of repositories.
     pub repositories: RepositoryCache,
+    /// The backups of the applications that have a policy of their own.
+    pub app_backups: Option<hostrix_backup::AppBackups>,
     /// How the database is put back.
     pub restore: RestoreRequest,
 }
@@ -108,6 +110,14 @@ impl Hands for Repairs {
             }
             Action::RestoreRoutes => self.route_again().await,
             Action::Renew => self.renew(repair).await,
+            // The backup of an application that has its own policy.
+            Action::BackUp if repair.app.is_some() => {
+                let own = self.app_backups.as_ref().ok_or_else(|| {
+                    HostrixError::Conflict("no backup destination is configured".into())
+                })?;
+                let made = own.run(of_app(repair)?).await?;
+                Ok(format!("backed up: {}", made.name))
+            }
             Action::BackUp => {
                 let safeguard = self.deployer.safeguard.as_ref().ok_or_else(|| {
                     HostrixError::Conflict("no backup destination is configured".into())

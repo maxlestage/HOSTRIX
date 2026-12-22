@@ -45,9 +45,10 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    App, AppChange, AppDetail, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
-    Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery, Me,
-    NewApp, Node, Release, Restarting, RollingBack, Scale, SignedIn, Status, Token,
+    App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
+    Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
+    LogLine, LogQuery, Me, NewApp, Node, Release, Restarting, RollingBack, Scale, SignedIn, Status,
+    Token,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -507,6 +508,33 @@ impl Client {
     /// Starts the instances of its production again, one after the other.
     pub async fn restart(&self, app: &str) -> Result<Restarting> {
         self.call(Method::POST, &["v1", "apps", app, "restart"], &[], NOTHING)
+            .await
+    }
+
+    // Its own backups.
+
+    /// The backups an application has of its own: its policy, how they go,
+    /// and those kept.
+    pub async fn app_backups(&self, app: &str) -> Result<AppBackups> {
+        self.get(&["v1", "apps", app, "backups"], &[]).await
+    }
+
+    /// Sets how an application is backed up: how often, what is kept, on
+    /// which destinations.
+    pub async fn set_backup_policy(&self, app: &str, policy: &BackupPolicy) -> Result<AppBackups> {
+        self.call(
+            Method::PUT,
+            &["v1", "apps", app, "backups"],
+            &[],
+            Some(policy),
+        )
+        .await
+    }
+
+    /// Backs an application up now, in the background; follow it with
+    /// [`Client::app_backups`].
+    pub async fn back_up_app(&self, app: &str) -> Result<AppBackups> {
+        self.call(Method::POST, &["v1", "apps", app, "backups"], &[], NOTHING)
             .await
     }
 

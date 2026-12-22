@@ -21,7 +21,41 @@ struct Served {
     address: String,
     stores: Stores,
     logs: hostrix_logs::LogStore,
+    storage: hostrix_storage::Storage,
     dir: tempfile::TempDir,
+}
+
+/// The backups of the applications, sent to the folder `near` of `dir`,
+/// and the volumes they are of.
+fn app_backups(
+    dir: &std::path::Path,
+    stores: &Stores,
+    clock: SharedClock,
+) -> (hostrix_backup::AppBackups, hostrix_storage::Storage) {
+    let storage = hostrix_storage::Storage::new(dir.join("volumes"), 1 << 30);
+    let near: Arc<dyn hostrix_backup::BackupTarget> =
+        Arc::new(hostrix_backup::DirectoryTarget::new(dir.join("near")));
+    let server = hostrix_backup::Backups::new(
+        hostrix_snapshot::Snapshots::new(
+            dir.join("snapshots"),
+            storage.clone(),
+            Arc::new(hostrix_snapshot::NoFreezer),
+        ),
+        vec![near.clone()],
+        hostrix_backup::BackupKey::from_bytes([9; 32]),
+        dir.join("work"),
+        1,
+        hostrix_events::EventBus::new(16, 16),
+        clock,
+    );
+    let near = hostrix_backup::Destination {
+        name: "near".into(),
+        target: near,
+    };
+    (
+        hostrix_backup::AppBackups::new(&server, vec![near], stores.clone()),
+        storage,
+    )
 }
 
 async fn served() -> Served {
@@ -52,6 +86,8 @@ async fn served() -> Served {
         )
         .unwrap(),
     );
+    let (own, storage) = app_backups(dir.path(), &stores, clock.clone());
+    state.backups = Some(own);
     let bus = hostrix_events::EventBus::new(16, 16);
     let instances = hostrix_runtime::Instances::new(
         hostrix_runtime::MemoryRuntime::new(),
@@ -73,6 +109,7 @@ async fn served() -> Served {
         address,
         stores,
         logs,
+        storage,
         dir,
     }
 }
@@ -295,6 +332,41 @@ async fn a_person_works_on_a_server_from_a_terminal() {
             &["listening on 8080".to_owned(), "GET / 200".to_owned()],
         )
         .unwrap();
+
+    // Its own backups.
+    assert!(ok!("backups", "shop").out.starts_with("off: "));
+    let volume = served.storage.ensure(app, "data").unwrap();
+    std::fs::write(volume.join("orders"), "order 1").unwrap();
+    let set = ok!(
+        "backups", "shop", "policy", "--every", "6", "--last", "3", "--to", "near"
+    );
+    assert!(
+        set.out.starts_with(
+            "waiting: every 6 h to near; kept: the 3 newest, 7 day(s), 4 week(s), 3 month(s)\n"
+        ),
+        "{}",
+        set.out
+    );
+    let nowhere = run(&["backups", "shop", "policy", "--to", "moon"]).await;
+    assert_eq!(nowhere.code, 5);
+    assert!(nowhere.err.contains("moon"), "{}", nowhere.err);
+    ok!("backups", "shop", "now");
+    let made = loop {
+        let seen = ok!("backups", "shop").out;
+        if seen.contains(".hxb") {
+            break seen;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert!(made.starts_with("fine: "), "{made}");
+    ok!("backups", "shop", "off");
+    // What was not said stayed as it was.
+    let again = ok!("backups", "shop", "policy", "--to", "all");
+    assert!(
+        again.out.contains("every 6 h to near; kept: the 3 newest"),
+        "{}",
+        again.out
+    );
     let read = ok!("logs", "shop").out;
     assert_eq!(read.lines().count(), 2);
     assert!(

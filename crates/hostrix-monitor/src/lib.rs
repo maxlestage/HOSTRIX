@@ -19,6 +19,8 @@
 //! - **each certificate**: past its end or within 7 days (critical), within
 //!   21 days (warning: the renewal should have happened), failed or its files
 //!   missing (warning);
+//! - **the backups of an application** that has a policy of its own: late,
+//!   failed, or not on every destination;
 //! - **the backups**: none configured (warning), the last one older than
 //!   twice their interval, failed, or not restorable (critical);
 //! - **corruption**: the database, the audit log and the artifacts running,
@@ -118,6 +120,7 @@ pub struct Monitor {
     instances: Instances,
     supervisor: Option<hostrix_supervisor::Supervisor>,
     backups: Option<Arc<dyn BackupSource>>,
+    app_backups: Option<hostrix_backup::AppBackups>,
     metrics: Option<Arc<hostrix_metrics::Metrics>>,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
@@ -201,6 +204,7 @@ impl Monitor {
             instances,
             supervisor: None,
             backups: None,
+            app_backups: None,
             metrics: None,
             events,
             clock,
@@ -237,6 +241,13 @@ impl Monitor {
         self
     }
 
+    /// The same, knowing the backups of the applications that have a
+    /// policy of their own.
+    pub fn with_app_backups(mut self, backups: hostrix_backup::AppBackups) -> Self {
+        self.app_backups = Some(backups);
+        self
+    }
+
     /// The same, trying `proxy` on its ports, and knowing where it sends
     /// the requests and how they are answered.
     pub fn with_proxy(mut self, proxy: Arc<dyn Proxy>, http: u16, https: Option<u16>) -> Self {
@@ -265,6 +276,7 @@ impl Monitor {
         for app in apps {
             checks.extend(self.check_app(&app).await?);
             checks.extend(self.check_traffic(&app));
+            checks.extend(self.check_app_backups(&app).await?);
             for domain in self.stores.domains().of_app(app.id).await? {
                 if let Some(found) = self.check_certificate(&domain, now).await {
                     checks.push(found);
@@ -752,6 +764,49 @@ impl Monitor {
             }
             _ => None,
         }
+    }
+
+    /// The backups of `app`, when it has a policy of its own.
+    async fn check_app_backups(
+        &self,
+        app: &hostrix_database::models::App,
+    ) -> HostrixResult<Option<Check>> {
+        use hostrix_backup::Health;
+        let Some(own) = &self.app_backups else {
+            return Ok(None);
+        };
+        let standing = own.standing(app.id).await?;
+        let last = standing.backups.first().map_or_else(
+            || "none was made yet".to_owned(),
+            |b| format!("last made {}", b.taken_at.format("%Y-%m-%d %H:%M UTC")),
+        );
+        let why = standing.error.unwrap_or_default();
+        let (level, message, symptom) = match standing.health {
+            Health::Off | Health::Empty => return Ok(None),
+            Health::Waiting | Health::Fine => (Level::Ok, last, None),
+            Health::Partial => (Level::Warning, format!("{last}, but not to {why}"), None),
+            Health::Late => (
+                Level::Critical,
+                format!("{last}, one is due every {} h", standing.policy.every_hours),
+                Some(Symptom::BackupLate),
+            ),
+            Health::Failed => (
+                Level::Critical,
+                format!("the last backup failed: {why} ({last})"),
+                Some(Symptom::BackupFailed),
+            ),
+        };
+        let found = check(
+            Fault::Backup,
+            format!("backups of {}", app.name),
+            Some(app.id),
+            level,
+            message,
+        );
+        Ok(Some(match symptom {
+            Some(symptom) => found.showing(symptom),
+            None => found,
+        }))
     }
 
     fn check_backups(&self, now: DateTime<Utc>) -> Check {

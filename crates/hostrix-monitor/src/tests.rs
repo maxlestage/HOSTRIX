@@ -816,3 +816,89 @@ async fn an_application_in_quarantine_waits_for_a_person() {
     let report = monitor.check().await.unwrap();
     assert_eq!(found(&report, "app shop").symptom, Some(Symptom::Stopped));
 }
+
+#[tokio::test]
+async fn the_backups_of_an_application_are_checked_as_its_policy_says() {
+    use hostrix_backup::{AppBackups, BackupKey, Backups, Destination, DirectoryTarget};
+
+    let w = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let storage = hostrix_storage::Storage::new(dir.path().join("volumes"), 1 << 30);
+    let server = Backups::new(
+        hostrix_snapshot::Snapshots::new(
+            dir.path().join("snapshots"),
+            storage.clone(),
+            Arc::new(hostrix_snapshot::NoFreezer),
+        ),
+        Vec::new(),
+        BackupKey::from_bytes([9; 32]),
+        dir.path().join("work"),
+        1,
+        w.bus.clone(),
+        w.clock.clone(),
+    );
+    // One where a file stands instead of the folder: nothing goes there.
+    std::fs::write(dir.path().join("broken"), "").unwrap();
+    let to = |name: &str| Destination {
+        name: name.into(),
+        target: Arc::new(DirectoryTarget::new(dir.path().join(name))),
+    };
+    let own = AppBackups::new(&server, vec![to("near"), to("broken")], w.stores.clone());
+    let monitor = Monitor::new(
+        w.stores.clone(),
+        w.instances.clone(),
+        w.bus.clone(),
+        w.clock.clone(),
+    )
+    .with_app_backups(own.clone());
+    let seen = async || {
+        let report = monitor.check().await.unwrap();
+        report
+            .checks
+            .into_iter()
+            .find(|c| c.subject == "backups of shop")
+    };
+    assert_eq!(seen().await, None, "no policy, nothing to judge");
+
+    let volume = storage.ensure(w.app, "data").unwrap();
+    std::fs::write(volume.join("orders"), "order 1").unwrap();
+    let follow = async |destination: &str| {
+        let mut policy = w.stores.backups().policy(w.app).await.unwrap();
+        policy.enabled = true;
+        policy.every_hours = 1;
+        policy.destinations = destination.into();
+        w.stores.backups().set_policy(policy).await.unwrap();
+    };
+    follow("near").await;
+    assert_eq!(
+        seen().await.unwrap().level,
+        Level::Ok,
+        "the first is to come"
+    );
+    w.clock.advance(Duration::from_secs(3 * 3600));
+    let late = seen().await.unwrap();
+    assert_eq!(
+        (late.level, late.symptom, late.app),
+        (Level::Critical, Some(Symptom::BackupLate), Some(w.app))
+    );
+    own.run(w.app).await.unwrap();
+    assert_eq!(seen().await.unwrap().level, Level::Ok);
+    // Not everywhere, then nowhere.
+    follow("").await;
+    own.run(w.app).await.unwrap();
+    let partial = seen().await.unwrap();
+    assert_eq!((partial.level, partial.symptom), (Level::Warning, None));
+    assert!(
+        partial.message.contains("not to broken"),
+        "{}",
+        partial.message
+    );
+    follow("broken").await;
+    w.clock.advance(Duration::from_secs(60));
+    own.run(w.app).await.unwrap_err();
+    let failed = seen().await.unwrap();
+    assert_eq!(
+        (failed.level, failed.symptom),
+        (Level::Critical, Some(Symptom::BackupFailed))
+    );
+}

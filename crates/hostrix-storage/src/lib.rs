@@ -163,6 +163,19 @@ impl Storage {
         Ok(path)
     }
 
+    /// The names of the volumes of `app`, without measuring them.
+    pub fn names(&self, app: AppId) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root.join(app.to_string()))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     /// The volumes of `app`, by name, with what they hold.
     pub fn usage(&self, app: AppId) -> HostrixResult<Vec<VolumeUsage>> {
         let dir = self.root.join(app.to_string());

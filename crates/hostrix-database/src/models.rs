@@ -1299,3 +1299,66 @@ impl InstancePeak {
         self.memory_peak = self.memory_peak.max(more.memory_peak);
     }
 }
+
+/// How the volumes of an application are backed up by themselves, besides
+/// the backups of the whole server.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "backup_policies")]
+pub struct BackupPolicy {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// Whether it is followed.
+    pub enabled: bool,
+    /// Hours between two backups.
+    pub every_hours: i64,
+    /// Short retention: the newest kept, whatever their age.
+    pub keep_last: i64,
+    /// Long retention: the last one of each of this many days.
+    pub keep_daily: i64,
+    /// The last one of each of this many weeks.
+    pub keep_weekly: i64,
+    /// The last one of each of this many months.
+    pub keep_monthly: i64,
+    /// The names of the destinations, separated by commas; empty: all.
+    pub destinations: String,
+    /// When it was last changed.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A backup of the volumes of an application, or the last attempt that
+/// failed.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_backups")]
+pub struct AppBackup {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// Its name on the destinations; empty when it was not made.
+    #[memoire(index)]
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: DateTime<Utc>,
+    /// How long it took, in seconds.
+    pub took_secs: i64,
+    /// Its bytes, encrypted.
+    pub bytes: i64,
+    /// The names of the destinations that hold it, separated by commas.
+    pub kept_on: String,
+    /// The destinations it did not reach and why, or why it was not made.
+    pub error: Option<String>,
+}
+
+/// The names in a list separated by commas, as kept in a column.
+pub fn names_in(list: &str) -> Vec<String> {
+    list.split(',')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}

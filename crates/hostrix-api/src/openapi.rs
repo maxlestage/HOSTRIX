@@ -1049,6 +1049,28 @@ fn schemas(spec: OpenApi) -> OpenApi {
             }),
         ),
     )
+    .schema("BackupPolicy", backup_policy())
+    .schema(
+        "AppBackups",
+        object(
+            &["health", "policy", "destinations", "next_at", "running", "error", "backups"],
+            json!({
+                "health": { "type": "string", "enum": ["off", "empty", "waiting", "fine", "partial", "late", "failed"], "description": "`off`: no policy of its own, the backups of the server hold it; `empty`: no volume yet; `waiting`: the first one is to come; `partial`: the last one did not reach every destination; `late`: older than twice what the policy says." },
+                "policy": schema("BackupPolicy"),
+                "destinations": { "type": "array", "items": { "type": "string" }, "description": "Those of the server, which a policy may name." },
+                "next_at": { "type": ["string", "null"], "format": "date-time", "description": "When the next one is due; null when none is." },
+                "running": { "type": "boolean", "description": "Whether one is being made." },
+                "error": { "type": ["string", "null"], "description": "Why the last attempt failed, or the destinations it did not reach." },
+                "backups": { "type": "array", "description": "The newest first.", "items": object(&["name", "taken_at", "took_secs", "bytes", "destinations"], json!({
+                    "name": { "type": "string" },
+                    "taken_at": { "type": "string", "format": "date-time" },
+                    "took_secs": { "type": "integer", "description": "How long it took." },
+                    "bytes": { "type": "integer", "description": "Encrypted." },
+                    "destinations": { "type": "array", "items": { "type": "string" }, "description": "Those that hold it." }
+                })) }
+            }),
+        ),
+    )
     .schema(
         "Node",
         object(
@@ -1491,6 +1513,29 @@ pub fn spec() -> OpenApi {
                 json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
             )
             .security("bearer"),
+    )
+}
+
+/// How an application is backed up, as asked and answered.
+fn backup_policy() -> Value {
+    body(
+        &[
+            "enabled",
+            "every_hours",
+            "keep_last",
+            "keep_daily",
+            "keep_weekly",
+            "keep_monthly",
+        ],
+        json!({
+            "enabled": { "type": "boolean" },
+            "every_hours": { "type": "integer", "minimum": 1, "maximum": 720 },
+            "keep_last": { "type": "integer", "minimum": 1, "maximum": 500, "description": "The newest kept, whatever their age." },
+            "keep_daily": { "type": "integer", "minimum": 0, "maximum": 366 },
+            "keep_weekly": { "type": "integer", "minimum": 0, "maximum": 260 },
+            "keep_monthly": { "type": "integer", "minimum": 0, "maximum": 120 },
+            "destinations": { "type": "array", "items": { "type": "string" }, "description": "None: every destination." }
+        }),
     )
 }
 
@@ -2801,6 +2846,51 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server keeps no volumes", schema("Problem")),
             ))
             .response(204, "Deleted"),
+        ),
+        ("GET", "/v1/apps/:id/backups") => missing(ok(
+            app_id(
+                op.summary("The backups of an application")
+                    .description(
+                        "Its own, besides those of the whole server: its volumes alone, encrypted, \
+                         as its policy says. Answers 503 when the server has no destination.",
+                    )
+                    .tag("apps")
+                    .operation_id("listAppBackups")
+                    .response_json(503, "No backup destination", schema("Problem")),
+            ),
+            "Its policy, its backups and how they go",
+            schema("AppBackups"),
+        )),
+        ("PUT", "/v1/apps/:id/backups") => missing(invalid(
+            app_id(
+                op.summary("Sets how an application is backed up")
+                    .description(
+                        "One every `every_hours`; each destination keeps the `keep_last` newest \
+                         (short retention), and the last one of each of the `keep_daily` days, \
+                         `keep_weekly` weeks and `keep_monthly` months (long retention). \
+                         `destinations`: their names, none for all. Its volumes are frozen while \
+                         they are archived. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("setAppBackups")
+                    .body(backup_policy())
+                    .response_json(200, "Set", schema("AppBackups"))
+                    .response_json(503, "No backup destination", schema("Problem")),
+            ),
+        )),
+        ("POST", "/v1/apps/:id/backups") => missing(
+            app_id(
+                op.summary("Backs an application up now")
+                    .description(
+                        "In the background, with the retention and the destinations of its policy, \
+                         followed or not; the list says how it went. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("backUpApp")
+                    .response_json(202, "Begun", schema("AppBackups"))
+                    .response_json(409, "One is being made, or it has no volume", schema("Problem"))
+                    .response_json(503, "No backup destination", schema("Problem")),
+            ),
         ),
         ("GET", "/v1/apps/:id/environments") => missing(ok(
             app_id(

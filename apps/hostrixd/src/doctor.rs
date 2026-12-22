@@ -217,7 +217,12 @@ pub fn secrets_of(config: &HostrixConfig) -> Vec<String> {
     if let Some(passphrase) = &config.backups.passphrase {
         keep(passphrase.expose());
     }
-    if let Some(s3) = &config.backups.s3 {
+    for s3 in config
+        .backups
+        .every_destination()
+        .iter()
+        .filter_map(|d| d.s3.as_ref())
+    {
         keep(s3.secret_access_key.expose());
         keep(&s3.access_key_id);
     }
@@ -869,56 +874,31 @@ fn backups(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, now: Date
             "destination",
             Verdict::Warning,
             "none: the server is not backed up".into(),
-            "set [backups] dir (another disk) or [backups.s3] (a bucket)",
+            "set [backups] dir (another disk), [backups.s3] (a bucket) or [[backups.destinations]]",
         );
         return;
     }
-    if let Some(s3) = &settings.s3 {
-        notes.say(
-            AREA,
-            "bucket",
-            Verdict::Ok,
-            format!(
-                "sent to the bucket {}; hostrixd --list-backups lists what it holds",
-                s3.bucket
-            ),
-        );
-    }
-    if let Some(dir) = &settings.dir {
-        match (host.entry(dir), host.newest(dir)) {
-            (None, _) => notes.advise(
+    for destination in settings.every_destination() {
+        if let Some(s3) = &destination.s3 {
+            notes.say(
                 AREA,
-                "folder",
-                Verdict::Problem,
-                format!("{} does not exist", dir.display()),
-                "a disk that is not mounted? Backups cannot be written there",
-            ),
-            (Some(_), None) => notes.say(
-                AREA,
-                "folder",
-                Verdict::Warning,
-                format!("{} holds no backup yet", dir.display()),
-            ),
-            (Some(_), Some(last)) => {
-                let hours = (now - last).num_hours().max(0);
-                let every = i64::from(settings.every_hours);
-                if hours > every * 2 {
-                    notes.advise(
-                        AREA,
-                        "folder",
-                        Verdict::Problem,
-                        format!("the last one is {hours} hour(s) old, one is made every {every}"),
-                        "hostrixd makes them while it runs: its journal says why it did not",
-                    );
-                } else {
-                    notes.say(
-                        AREA,
-                        "folder",
-                        Verdict::Ok,
-                        format!("the last one is {hours} hour(s) old"),
-                    );
-                }
-            }
+                &destination.name,
+                Verdict::Ok,
+                format!(
+                    "sent to the bucket {}; hostrixd --list-backups lists what it holds",
+                    s3.bucket
+                ),
+            );
+        }
+        if let Some(dir) = &destination.dir {
+            backup_folder(
+                notes,
+                &destination.name,
+                dir,
+                settings.every_hours,
+                host,
+                now,
+            );
         }
     }
     if settings.passphrase.is_none() {
@@ -937,6 +917,52 @@ fn backups(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, now: Date
             Verdict::Ok,
             "sealed beside each backup with the passphrase".into(),
         );
+    }
+}
+
+/// The backups in the folder `dir`, the destination `name`.
+fn backup_folder(
+    notes: &mut Notes,
+    name: &str,
+    dir: &Path,
+    every_hours: u32,
+    host: &dyn Host,
+    now: DateTime<Utc>,
+) {
+    const AREA: &str = "backups";
+    match (host.entry(dir), host.newest(dir)) {
+        (None, _) => notes.advise(
+            AREA,
+            name,
+            Verdict::Problem,
+            format!("{} does not exist", dir.display()),
+            "a disk that is not mounted? Backups cannot be written there",
+        ),
+        (Some(_), None) => notes.say(
+            AREA,
+            name,
+            Verdict::Warning,
+            format!("{} holds no backup yet", dir.display()),
+        ),
+        (Some(_), Some(last)) => {
+            let hours = (now - last).num_hours().max(0);
+            if hours > i64::from(every_hours) * 2 {
+                notes.advise(
+                    AREA,
+                    name,
+                    Verdict::Problem,
+                    format!("the last one is {hours} hour(s) old, one is made every {every_hours}"),
+                    "hostrixd makes them while it runs: its journal says why it did not",
+                );
+            } else {
+                notes.say(
+                    AREA,
+                    name,
+                    Verdict::Ok,
+                    format!("the last one is {hours} hour(s) old"),
+                );
+            }
+        }
     }
 }
 

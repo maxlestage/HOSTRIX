@@ -72,6 +72,7 @@ pub mod advice;
 pub mod alerts;
 pub mod apps;
 pub mod auth;
+pub mod backups;
 pub mod dashboard;
 pub mod domains;
 pub mod environments;
@@ -555,6 +556,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/backups",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/backups",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/backups",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/environments",
         Access::Needs(Permission::ViewApps),
     ),
@@ -787,6 +803,9 @@ pub struct ApiState {
     pub domains: Option<hostrix_domains::Domains>,
     /// The persistent volumes of the applications.
     pub storage: Option<hostrix_storage::Storage>,
+    /// The backups of the applications that have a policy of their own,
+    /// when the server has a destination.
+    pub backups: Option<hostrix_backup::AppBackups>,
     /// The nodes of the cluster, when the server has one.
     pub nodes: Option<hostrix_nodes::Registry>,
     /// The logs of the applications.
@@ -834,6 +853,7 @@ impl ApiState {
             secrets: None,
             domains: None,
             storage: None,
+            backups: None,
             nodes: None,
             logs: None,
             metrics: None,
@@ -1184,6 +1204,7 @@ pub fn app(state: ApiState) -> App {
     secrets::routes(&mut app);
     domains::routes(&mut app);
     volumes::routes(&mut app);
+    backups::routes(&mut app);
     needs::routes(&mut app);
     environments::routes(&mut app);
     templates::routes(&mut app);

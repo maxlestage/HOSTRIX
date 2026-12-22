@@ -66,6 +66,7 @@ server; `--server` wins over them.
 | `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Starts again; changes the size |
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | The lines written; `-f` goes on with the new ones |
 | `domains <app> [add\|verify\|remove <hostname>]` | The domains of an application |
+| `backups <app> [now\|policy\|off]` | The backups an application has of its own: its policy and those kept; one now; how often, what is kept and where |
 | `status`, `incidents [--app] [--open]`, `nodes` | How the server is, what went wrong, the cluster |
 | `report [--days] [--format markdown\|csv]` | The report of the period |
 | `doctor` | Whether this computer can speak to the server: the file of the tokens, TLS, the versions of both, the account, how long the token still holds, the status |

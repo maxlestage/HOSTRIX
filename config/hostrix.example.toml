@@ -180,6 +180,10 @@ export_every_secs = 5
 # destination below; the newest `keep` are kept on each.
 every_hours = 24
 keep = 7
+# Besides them, the last one of each of this many days, weeks and months.
+keep_daily = 0
+keep_weekly = 0
+keep_monthly = 0
 # dir = "/mnt/disk2/hostrix-backups"
 # The keys of the server, sealed under this passphrase beside each backup: a
 # new server needs only the backups and the passphrase (keep it elsewhere).
@@ -191,6 +195,11 @@ keep = 7
 # prefix = "server-1"
 # access_key_id = "…"
 # secret_access_key = "…"   # or HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY
+# More destinations, each with a name (`dir` and `s3` above are `folder` and
+# `bucket`): an application may choose its own (`hostrix backups <app> policy`).
+# [[backups.destinations]]
+# name = "offsite"
+# dir = "/mnt/nas/hostrix-backups"   # or [backups.destinations.s3], as above
 
 [alerts]
 # What happens (the alerts of the monitor, of the backups, the deployments

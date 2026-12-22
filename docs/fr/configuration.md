@@ -155,9 +155,11 @@ Voir [Exploitation](operations.md#sauvegardes).
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `every_hours` | `24` | Fréquence |
-| `keep` | `7` | Sauvegardes gardées sur chaque destination |
+| `keep` | `7` | Sauvegardes gardées sur chaque destination : les plus récentes |
+| `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | En plus, la dernière de chacun de ces jours, de ces semaines et de ces mois |
 | `dir` | aucune | Une destination dossier (un autre disque) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | aucune | Une destination compatible S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
+| `[[backups.destinations]]` | aucune | D'autres destinations : un `name`, et soit `dir`, soit `s3.…` comme ci-dessus. `dir` et `s3` de `[backups]` se nomment `folder` et `bucket` |
 | `passphrase` | aucune | Scelle les clés du serveur à côté de chaque sauvegarde : les sauvegardes et elle suffisent à un nouveau serveur (mieux : `HOSTRIX_BACKUPS__PASSPHRASE` ; 12 caractères ou plus) |
 
 ## `[alerts]`

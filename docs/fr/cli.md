@@ -68,6 +68,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Redémarre ; change la taille |
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | Les lignes écrites ; `-f` continue avec les nouvelles |
 | `domains <app> [add\|verify\|remove <domaine>]` | Les domaines d'une application |
+| `backups <app> [now\|policy\|off]` | Les sauvegardes propres à une application : sa politique et celles gardées ; une maintenant ; la fréquence, ce qui est gardé et où |
 | `status`, `incidents [--app] [--open]`, `nodes` | L'état du serveur, ce qui s'est mal passé, le cluster |
 | `report [--days] [--format markdown\|csv]` | Le rapport de la période |
 | `doctor` | Si cet ordinateur peut parler au serveur : le fichier des jetons, TLS, les versions des deux, le compte, la durée qui reste au jeton, l'état |

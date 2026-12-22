@@ -8,7 +8,8 @@ Una copia contiene la base de datos y todos los volúmenes, cifrados con la clav
 de `data_dir/secrets/backup.key` (**guarde una copia de ella en otro sitio**:
 sin ella, una copia no se puede leer). Se envía a cada destino de `[backups]`
 (una carpeta, un bucket compatible con S3), cada `every_hours`; se conservan las
-`keep` más recientes. Cada copia programada se restaura aparte justo después de
+`keep` más recientes, y la última de cada uno de los `keep_daily` días,
+`keep_weekly` semanas y `keep_monthly` meses. Cada copia programada se restaura aparte justo después de
 hacerse, para probar que puede restaurarse (un simulacro).
 
 ```sh
@@ -48,6 +49,34 @@ nuevo, donde lo construido no está, cada versión se reconstruye desde su commi
 Además, la base guarda sus propias instantáneas (`[database] backup`); una
 carpeta de base vacía se restaura desde ellas al arrancar.
 `hostrixd --restore <carpeta>` restaura una a mano.
+
+### Las copias de una aplicación
+
+Las copias del servidor contienen todas las aplicaciones. La que escribe mucho,
+o cuyos datos importan más, puede tener su propia política: la frecuencia, lo
+que se conserva y dónde.
+
+```sh
+hostrix backups shop                       # su política, cómo va, sus copias
+hostrix backups shop policy --every 6 --last 8 --daily 7 --weekly 4 --monthly 12
+hostrix backups shop policy --to offsite   # solo estos destinos; `all` para todos
+hostrix backups shop now                   # una ahora
+hostrix backups shop off                   # de nuevo solo las copias del servidor
+```
+
+- La retención **corta** conserva las más recientes (`--last`), sea cual sea su
+  edad; la **larga** conserva la última de cada día, semana (desde el lunes) y
+  mes, en UTC. Se suman; solo cuentan los periodos que tienen una copia: un
+  servidor parado un mes no pierde ninguna de las antiguas.
+- Una copia así solo contiene los **volúmenes** de la aplicación, congelados
+  mientras se archivan, cifrados con la misma clave. Lo que la base de HOSTRIX
+  dice de ella (sus secretos, sus ajustes) está en las copias del servidor.
+- Los destinos son los de `[backups]`, por su nombre (`folder`, `bucket` y
+  `[[backups.destinations]]`). Los dos tipos de copias nunca se borran entre sí.
+- La que falla se intenta de nuevo antes de una hora. El estado del servidor
+  dice cuándo va con retraso, ha fallado o falta en un destino.
+- Las copias de una aplicación eliminada se quedan en los destinos, hasta que
+  alguien las borre allí.
 
 ## Datos dañados
 
@@ -128,7 +157,7 @@ que recibe (el archivo en curso se reenvía a medida que crece).
   | `disk` | El disco de los datos | 90 % | 95 % |
   | `proxy` | Sus puertos responden; cada dominio lleva a una instancia viva | | Si no |
   | `certificate` | Su fin; sus archivos están en el servidor | 21 días, fallo, ausente | 7 días |
-  | `backup` | Su edad, su último ensayo de restauración | Ninguna configurada | Con retraso, fallida, no se restaura |
+  | `backup` | Su edad, su último ensayo de restauración; para cada aplicación con su política, su última copia | Ninguna configurada | Con retraso, fallida, no se restaura |
   | `corruption` | La base, el registro de auditoría, los artefactos en servicio, releídos cada día | | Dañado |
   | `node` | Cada nodo del clúster | De vuelta tras un incidente | Perdido |
 - `GET /v1/metrics`: el servidor, procesador, memoria, disco, red.

@@ -282,7 +282,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [ ] 30.8 ⏸ Notifications push (APNs, FCM), sans secret dans les messages
 
 ### Phase 31 · Disaster Recovery et haute disponibilité
-- [ ] 31.1 Politique de sauvegarde par application : fréquence, rétentions courte et longue, plusieurs destinations
+- [x] 31.1 Politique de sauvegarde par application : fréquence, rétentions courte et longue, plusieurs destinations
 - [ ] 31.2 Restauration sélective (une application, un volume) en plus de la complète
 - [ ] 31.3 Restauration de contrôle périodique dans un espace isolé, sans toucher la production
 - [ ] 31.4 RPO et RTO réglables, mesurés et rapportés
