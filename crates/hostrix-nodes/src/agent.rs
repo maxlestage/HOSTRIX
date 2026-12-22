@@ -191,6 +191,7 @@ impl NodeAgent {
             },
             versions: VERSIONS.to_vec(),
             software: self.software.clone(),
+            arch: Some(hostrix_update::ARCH.to_owned()),
         };
         frame::write(&mut writer, &sender.seal(&hello, self.now_ms())?).await?;
         let Some(answer) = frame::read(&mut reader).await? else {

@@ -617,6 +617,10 @@ Control Plane no lo acoge en `--trial-secs` (240), o si no arranca tres veces,
 el anterior vuelve a funcionar. Un nodo inscrito antes de dar `public_keys`
 necesita `HOSTRIX_NODE_RELEASE_KEYS=<clave>` en `/etc/hostrix/node.env`.
 
+Un clúster tiene una sola arquitectura: lo que este servidor compila es lo que
+ejecutan los nodos. Un nodo de otra (ARM64 junto a x86_64) se rechaza, y se dice
+por qué.
+
 Con `[updates] auto = true`, el agente hace todo esto cada
 `check_every_hours`; para ello hace falta `public_keys`. A mano, sin ninguna
 clave, `--allow-unsigned` instala una versión que nadie firmó, y deja los nodos;
@@ -636,6 +640,8 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 La clave privada firma, y queda lejos de los servidores; ellos solo conocen la
 pública. `scripts/package.sh` escribe `RELEASE`, y lo firma cuando `RELEASE_KEY`
 contiene la clave; la CI lo hace con el secreto del repositorio de ese nombre.
+Un solo `RELEASE` describe los archivos de las dos arquitecturas:
+`--describe-release` toma todos los de la carpeta.
 Para cambiar de clave, ponga las dos claves públicas en los servidores, firme
 con la nueva y retire la antigua.
 
@@ -643,7 +649,8 @@ con la nueva y retire la antigua.
 
 HOSTRIX es privado (`LICENSE`): sus versiones no se publican.
 `hostrixd --version` y `hostrix-agent --version` dicen cuál se ejecuta. La CI
-construye y prueba el archivo de cada versión (`hostrix-linux-x86_64.tar.gz`,
+construye y prueba los archivos de cada versión (`hostrix-linux-x86_64.tar.gz` y
+`hostrix-linux-aarch64.tar.gz`, cada uno en una máquina de su arquitectura;
 su `SHA256SUMS` y `VERSION`, sus notas en `CHANGELOG.md`) y lo guarda como
 artefacto de su ejecución. Solo lo publica como release del repositorio
 privado si la variable del repositorio `PUBLISH_RELEASES` vale `true`.

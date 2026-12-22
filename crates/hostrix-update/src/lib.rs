@@ -6,9 +6,10 @@
 //!
 //! A release is a folder, or an address, holding:
 //!
-//! - `hostrix-linux-x86_64.tar.gz`, the programs;
-//! - `RELEASE` ([`Release`]): its version, the SHA-256 of the archive and of
-//!   the program of the nodes, the versions of the protocol of the nodes it
+//! - `hostrix-linux-x86_64.tar.gz` and `hostrix-linux-aarch64.tar.gz`, the
+//!   programs, for each architecture ([`ARCHIVES`]);
+//! - `RELEASE` ([`Release`]): its version, the SHA-256 of each archive and of
+//!   its program of the nodes, the versions of the protocol of the nodes it
 //!   speaks, the oldest version that goes to it directly;
 //! - `RELEASE.sig`: the Ed25519 signature of `RELEASE`, made with the
 //!   [`ReleaseKey`] of who publishes. Everything else is checked against
@@ -19,6 +20,7 @@
 //! What is signed says its version: an old release, though signed, is never
 //! taken for a new one, for only a newer one is installed.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -31,8 +33,20 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The name of the archive of a release (`.tar.gz`), and of its folder.
-pub const ARCHIVE: &str = "hostrix-linux-x86_64";
+/// The architecture of this machine, as `uname -m` names it.
+pub const ARCH: &str = std::env::consts::ARCH;
+/// The archives of a release (`.tar.gz`, and the name of their folder), for
+/// each architecture HOSTRIX is built for.
+pub const ARCHIVES: [(&str, &str); 2] = [
+    ("x86_64", "hostrix-linux-x86_64"),
+    ("aarch64", "hostrix-linux-aarch64"),
+];
+/// That of this machine.
+pub const ARCHIVE: &str = if cfg!(target_arch = "aarch64") {
+    ARCHIVES[1].1
+} else {
+    ARCHIVES[0].1
+};
 /// The file that says what a release is.
 pub const MANIFEST: &str = "RELEASE";
 /// The file of its signature.
@@ -102,15 +116,22 @@ pub fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// What a release holds for one architecture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Programs {
+    /// The SHA-256 of the archive.
+    pub archive_sha256: String,
+    /// The SHA-256 of the program of the nodes, `hostrix-node`.
+    pub node_sha256: String,
+}
+
 /// What a release is (`RELEASE`, in JSON).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     /// Its version.
     pub version: String,
-    /// The SHA-256 of its archive.
-    pub archive_sha256: String,
-    /// The SHA-256 of the program of the nodes, `hostrix-node`.
-    pub node_sha256: String,
+    /// What it holds for each architecture (`x86_64`, `aarch64`).
+    pub programs: BTreeMap<String, Programs>,
     /// The versions of the protocol of the nodes it speaks.
     pub protocols: Vec<u16>,
     /// The oldest version that goes to it directly.
@@ -118,20 +139,43 @@ pub struct Release {
 }
 
 impl Release {
-    /// What the release of `version` whose archive is `archive` is, when
-    /// it speaks `protocols`.
-    pub fn describe(version: &str, archive: &[u8], protocols: &[u16]) -> HostrixResult<Self> {
+    /// What the release of `version` is, that has these `archives` (each
+    /// with its architecture) and speaks `protocols`.
+    pub fn describe(
+        version: &str,
+        archives: &[(&str, &[u8])],
+        protocols: &[u16],
+    ) -> HostrixResult<Self> {
+        let programs = archives
+            .iter()
+            .map(|(arch, archive)| {
+                let programs = Programs {
+                    archive_sha256: sha256(archive),
+                    node_sha256: sha256(&program(archive, NODE_PROGRAM)?),
+                };
+                Ok(((*arch).to_owned(), programs))
+            })
+            .collect::<HostrixResult<_>>()?;
         Ok(Release {
             version: version.to_owned(),
-            archive_sha256: sha256(archive),
-            node_sha256: sha256(&program(archive, NODE_PROGRAM)?),
+            programs,
             protocols: protocols.to_vec(),
             updates_from: UPDATES_FROM.to_owned(),
         })
     }
 
+    /// What it holds for this machine.
+    pub fn here(&self) -> HostrixResult<&Programs> {
+        self.programs.get(ARCH).ok_or_else(|| {
+            HostrixError::Unavailable(format!("{} is not built for {ARCH}", self.version))
+        })
+    }
+
     /// Why a HOSTRIX at `current` does not go to it, when it does not.
     pub fn refuses(&self, current: &str) -> Option<String> {
+        if let Err(error) = self.here() {
+            return Some(error.to_string());
+        }
         if !is_newer(&self.version, current) {
             return Some(format!("{} is not newer than {current}", self.version));
         }
@@ -148,9 +192,9 @@ impl Release {
         self.protocols.iter().any(|p| protocols.contains(p))
     }
 
-    /// Checks `archive` against it.
+    /// Checks `archive`, that of this machine, against it.
     pub fn holds(&self, archive: &[u8]) -> HostrixResult<()> {
-        if sha256(archive).eq_ignore_ascii_case(&self.archive_sha256) {
+        if sha256(archive).eq_ignore_ascii_case(&self.here()?.archive_sha256) {
             Ok(())
         } else {
             Err(HostrixError::invalid(format!(
@@ -160,16 +204,15 @@ impl Release {
     }
 }
 
-/// The program `name` of `archive`.
+/// The program `name` of `archive`, whatever its architecture.
 pub fn program(archive: &[u8], name: &str) -> HostrixResult<Vec<u8>> {
-    let wrong = |e: std::io::Error| {
-        HostrixError::invalid(format!("{ARCHIVE}.tar.gz cannot be unpacked: {e}"))
-    };
+    let wrong =
+        |e: std::io::Error| HostrixError::invalid(format!("the archive cannot be unpacked: {e}"));
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    let wanted = Path::new(ARCHIVE).join(name);
+    let wanted = ARCHIVES.map(|(_, folder)| Path::new(folder).join(name));
     for entry in tar.entries().map_err(wrong)? {
         let entry = entry.map_err(wrong)?;
-        if entry.path().map_err(wrong)? == wanted {
+        if wanted.iter().any(|w| entry.path().is_ok_and(|p| p == *w)) {
             let mut bytes = Vec::new();
             entry
                 .take(MAX_PROGRAM)
@@ -179,7 +222,7 @@ pub fn program(archive: &[u8], name: &str) -> HostrixResult<Vec<u8>> {
         }
     }
     Err(HostrixError::invalid(format!(
-        "{ARCHIVE}.tar.gz holds no {name}"
+        "the archive holds no {name}"
     )))
 }
 

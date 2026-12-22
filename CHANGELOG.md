@@ -3,7 +3,8 @@
 Each version of HOSTRIX has its section here. HOSTRIX is private (`LICENSE`):
 its versions are not published. To make one: raise `version` in `Cargo.toml`
 (`[workspace.package]`) and add its section below, `## X.Y.Z — date`. The CI
-builds and tests its archive (`hostrix-linux-x86_64.tar.gz`: `hostrixd`,
+builds and tests its archives (`hostrix-linux-x86_64.tar.gz` and
+`hostrix-linux-aarch64.tar.gz`: `hostrixd`,
 `hostrix-agent`, the dashboard, the example configuration, the systemd units,
 with its `SHA256SUMS` and `VERSION`) and keeps it as an artifact of the run;
 it publishes it as a GitHub release of this repository only when the
@@ -12,6 +13,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- HOSTRIX runs on Linux ARM64 too: `hostrix-linux-aarch64.tar.gz`, built and
+  tested on a machine of that architecture, with the same filter of system
+  calls around the builds. One signed `RELEASE` covers both archives. A cluster
+  has only one architecture: a node of another one is refused.
 - **Security**: the sandbox of the builds no longer shows the sockets of the
   system. The command of a build could reach that of Docker, which is as good
   as root, even with the network cut.

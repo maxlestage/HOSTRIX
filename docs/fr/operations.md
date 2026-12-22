@@ -634,6 +634,10 @@ lancé par celui qui est installé ; si le Control Plane ne l'accueille pas dans
 nouveau. Un nœud inscrit avant que `public_keys` soit donné a besoin de
 `HOSTRIX_NODE_RELEASE_KEYS=<clé>` dans `/etc/hostrix/node.env`.
 
+Un cluster n'a qu'une architecture : ce que ce serveur compile est ce que les
+nœuds lancent. Un nœud d'une autre (ARM64 à côté de x86_64) est refusé, avec la
+raison.
+
 Avec `[updates] auto = true`, l'agent fait tout cela toutes les
 `check_every_hours` ; il faut alors `public_keys`. À la main, sans aucune clé,
 `--allow-unsigned` installe une version que personne n'a signée, et laisse les
@@ -654,7 +658,9 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 
 La clé privée signe, et reste loin des serveurs ; ils ne connaissent que la
 publique. `scripts/package.sh` écrit `RELEASE`, et le signe quand `RELEASE_KEY`
-contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Pour changer
+contient la clé ; la CI le fait avec le secret du dépôt de ce nom. Un seul
+`RELEASE` décrit les archives des deux architectures : `--describe-release` prend
+toutes celles du dossier. Pour changer
 de clé, mettez les deux clés publiques sur les serveurs, signez avec la nouvelle,
 puis retirez l'ancienne.
 
@@ -662,7 +668,8 @@ puis retirez l'ancienne.
 
 HOSTRIX est privé (`LICENSE`) : ses versions ne sont pas publiées.
 `hostrixd --version` et `hostrix-agent --version` disent laquelle tourne. La CI
-construit et teste l'archive de chaque version (`hostrix-linux-x86_64.tar.gz`,
+construit et teste les archives de chaque version (`hostrix-linux-x86_64.tar.gz` et
+`hostrix-linux-aarch64.tar.gz`, chacune sur une machine de son architecture ;
 son `SHA256SUMS` et `VERSION`, ses notes dans `CHANGELOG.md`) et la garde comme
 artefact de son exécution. Elle ne la publie comme release du dépôt privé que
 si la variable du dépôt `PUBLISH_RELEASES` vaut `true`.

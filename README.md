@@ -107,7 +107,7 @@ applications, operations, API.
 
 ## Installing on a server
 
-On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64), as root:
+On a fresh Debian 13 or Ubuntu 26.04 LTS server (x86_64 or ARM64), as root:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \

@@ -82,8 +82,17 @@ pub const DENIED: &[&str] = &[
     "adjtimex",
 ];
 
-/// The number of the system call `name` on this machine, if it has it.
+/// What the filters are compiled for.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) const TARGET: seccompiler::TargetArch = seccompiler::TargetArch::x86_64;
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+pub(crate) const TARGET: seccompiler::TargetArch = seccompiler::TargetArch::aarch64;
+
+/// The number of the system call `name` on this machine, if it has it.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn number(name: &str) -> Option<i64> {
     let n = match name {
         "mount" => libc::SYS_mount,
@@ -116,7 +125,10 @@ fn number(name: &str) -> Option<i64> {
         "syslog" => libc::SYS_syslog,
         "acct" => libc::SYS_acct,
         "quotactl" => libc::SYS_quotactl,
+        // The ports of a PC: no such call elsewhere.
+        #[cfg(target_arch = "x86_64")]
         "iopl" => libc::SYS_iopl,
+        #[cfg(target_arch = "x86_64")]
         "ioperm" => libc::SYS_ioperm,
         "lookup_dcookie" => libc::SYS_lookup_dcookie,
         "vhangup" => libc::SYS_vhangup,
@@ -137,11 +149,15 @@ fn number(name: &str) -> Option<i64> {
 
 /// The seccomp filter of builds, as bubblewrap reads it (`--seccomp`): the
 /// BPF program, its instructions one after the other in the order of the
-/// machine. HOSTRIX is built for x86_64 Linux; elsewhere there is none.
+/// machine. HOSTRIX is built for Linux on x86_64 and ARM64; elsewhere there
+/// is none.
 pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     {
-        use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, TargetArch};
+        use seccompiler::{BpfProgram, SeccompAction, SeccompFilter};
         let rules = DENIED
             .iter()
             .filter_map(|name| number(name))
@@ -151,7 +167,7 @@ pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
             rules,
             SeccompAction::Allow,
             SeccompAction::Errno(libc::EPERM as u32),
-            TargetArch::x86_64,
+            TARGET,
         )
         .map_err(|e| HostrixError::other(format!("the seccomp filter: {e}")))?;
         let program: BpfProgram = filter.try_into().map_err(|e: seccompiler::BackendError| {
@@ -166,7 +182,10 @@ pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
         }
         Ok(Some(bytes))
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
     Ok(None)
 }
 

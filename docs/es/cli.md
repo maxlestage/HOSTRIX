@@ -19,7 +19,7 @@ hostrix doctor
 
 ## Obtenerla
 
-El archivo de la release contiene `hostrix` para Linux x86_64, junto a
+El archivo de la release contiene `hostrix` para Linux (x86_64 o ARM64), junto a
 `hostrixd`: cópielo donde su shell lo encuentre (`/usr/local/bin`). En otro
 sistema, constrúyalo desde el repositorio:
 `cargo install --path apps/hostrix-cli`.

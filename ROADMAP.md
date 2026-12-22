@@ -296,7 +296,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 ### Phase 32 · HOSTRIX 2.0 en production
 - [ ] 32.1 Plugins : adaptateurs Rust intégrés, plugins externes isolés derrière un protocole contrôlé (permissions déclarées, signature, révocation, audit)
 - [ ] 32.2 Tests de charge progressifs : 100 puis 1 000 applications, builds et déploiements simultanés, journaux et métriques intensifs
-- [ ] 32.3 Binaires Linux ARM64
+- [x] 32.3 Binaires Linux ARM64 : construits et testés sur une machine ARM64, une seule signature pour les deux architectures, un nœud d'une autre architecture refusé
 - [ ] 32.4 Documentation 2.0 (FR, EN, ES) : architecture, multi-serveurs, CLI, SDK, plugins, migration de version
 - [ ] 32.5 Audit final ; les conditions de publication d'une version vérifiées par la CI
 - [ ] 32.6 ⏸ Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels

@@ -458,8 +458,11 @@ impl Registry {
                     tls::bound(&envelope, node)?;
                     match receiver.open(&envelope, self.now_ms())? {
                         Message::Hello {
-                            versions, software, ..
-                        } => match self.hello(node, &versions, &software).await {
+                            versions,
+                            software,
+                            arch,
+                            ..
+                        } => match self.hello(node, &versions, &software, arch.as_deref()).await {
                             Ok(version) => {
                                 welcomed = true;
                                 sender.speak(version);
@@ -568,7 +571,13 @@ impl Registry {
     }
 
     /// The hello of `node`: the version agreed, or why it is refused.
-    async fn hello(&self, node: &str, versions: &[u16], software: &str) -> Result<u16, String> {
+    async fn hello(
+        &self,
+        node: &str,
+        versions: &[u16],
+        software: &str,
+        arch: Option<&str>,
+    ) -> Result<u16, String> {
         let mut record = self
             .stores
             .nodes()
@@ -577,6 +586,15 @@ impl Registry {
             .map_err(|_| format!("{node} is not registered"))?;
         if record.state == "revoked" {
             return Err(format!("{node} is revoked"));
+        }
+        // What is built on this server is what runs there.
+        if let Some(arch) = arch.filter(|arch| *arch != hostrix_update::ARCH) {
+            let arch: String = arch.chars().take(32).collect();
+            return Err(format!(
+                "{node} is a machine of another architecture ({arch:?} there, {} here): \
+                 a cluster has only one",
+                hostrix_update::ARCH
+            ));
         }
         let version = negotiate(VERSIONS, versions).ok_or_else(|| {
             format!("no version in common: {versions:?} there, {VERSIONS:?} here")

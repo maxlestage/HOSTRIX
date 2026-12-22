@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | sudo bash
 #
-# On Debian 13 or Ubuntu 26.04 LTS (x86_64). It installs what HOSTRIX needs (bubblewrap: the sandbox of builds),
+# On Debian 13 or Ubuntu 26.04 LTS (x86_64 or ARM64). It installs what HOSTRIX needs (bubblewrap: the sandbox of builds),
 # makes the user `hostrix`, installs hostrixd, hostrix-agent and the
 # dashboard, the configuration (/etc/hostrix/hostrix.toml, never
 # overwritten) and the services hostrixd (its ports held by systemd:
@@ -45,7 +45,7 @@ START="${HOSTRIX_START:-1}"
 ANY_OS="${HOSTRIX_ANY_OS:-0}"
 unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME \
   HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_FIREWALL HOSTRIX_START HOSTRIX_ANY_OS
-ARCHIVE=hostrix-linux-x86_64
+ARCHIVE=hostrix-linux-$(uname -m)
 BIN="$ROOT/usr/local/bin"
 SHARE="$ROOT/usr/share/hostrix"
 ETC="$ROOT/etc/hostrix"
@@ -66,7 +66,10 @@ check_system() {
   if real && [ "$(id -u)" -ne 0 ]; then
     die "run it as root: curl -fsSL … | sudo bash"
   fi
-  [ "$(uname -m)" = x86_64 ] || die "HOSTRIX is built for x86_64 only, not $(uname -m)"
+  case "$(uname -m)" in
+    x86_64 | aarch64) ;;
+    *) die "HOSTRIX is built for x86_64 and ARM64 only, not $(uname -m)" ;;
+  esac
   local id="" version="" pretty=""
   if [ -r /etc/os-release ]; then
     # Read apart: the file sets NAME, VERSION… which must not leak here.

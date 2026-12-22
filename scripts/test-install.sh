@@ -13,10 +13,11 @@
 # - the installer runs again (an upgrade): the configuration stays;
 # - a system it does not support, and an archive altered, are refused.
 #
-# Needs Docker, and dist/hostrix-linux-x86_64.tar.gz.
+# Needs Docker, and the archive of this machine (dist/hostrix-linux-ARCH.tar.gz).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -f dist/hostrix-linux-x86_64.tar.gz ] || { echo "run scripts/package.sh first" >&2; exit 1; }
+archive=hostrix-linux-$(uname -m).tar.gz
+[ -f "dist/$archive" ] || { echo "run scripts/package.sh first" >&2; exit 1; }
 
 inside() {
   cat <<'EOF'
@@ -24,7 +25,8 @@ set -euo pipefail
 # The programs of HOSTRIX run without the installer's settings, which they
 # would read as their own configuration (HOSTRIX_<KEY>).
 clean() { env -u HOSTRIX_ARCHIVE -u HOSTRIX_START -u HOSTRIX_EMAIL -u HOSTRIX_PASSWORD -u HOSTRIX_FIREWALL "$@"; }
-export HOSTRIX_ARCHIVE=/src/dist/hostrix-linux-x86_64.tar.gz HOSTRIX_START=0
+archive=hostrix-linux-$(uname -m).tar.gz
+export HOSTRIX_ARCHIVE=/src/dist/$archive HOSTRIX_START=0
 export HOSTRIX_EMAIL=max@example.com HOSTRIX_PASSWORD='correct horse battery staple' HOSTRIX_FIREWALL=1
 bash /src/scripts/install.sh > /tmp/first.log
 grep -q "owner account: max@example.com" /tmp/first.log
@@ -92,8 +94,8 @@ grep -q "# mine" /etc/hostrix/hostrix.toml
 
 # An archive altered is refused.
 mkdir -p /tmp/bad && cp /src/dist/SHA256SUMS /tmp/bad/
-printf 'x' | cat /src/dist/hostrix-linux-x86_64.tar.gz - > /tmp/bad/hostrix-linux-x86_64.tar.gz
-if HOSTRIX_ARCHIVE=/tmp/bad/hostrix-linux-x86_64.tar.gz HOSTRIX_EMAIL= bash /src/scripts/install.sh > /tmp/bad.log 2>&1; then
+printf 'x' | cat "/src/dist/$archive" - > "/tmp/bad/$archive"
+if HOSTRIX_ARCHIVE=/tmp/bad/$archive HOSTRIX_EMAIL= bash /src/scripts/install.sh > /tmp/bad.log 2>&1; then
   echo "an altered archive was installed" >&2; exit 1
 fi
 grep -q "does not match its SHA256SUMS" /tmp/bad.log

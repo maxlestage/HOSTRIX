@@ -65,6 +65,10 @@ pub enum Message {
         versions: Vec<u16>,
         /// The version of its software.
         software: String,
+        /// Its architecture, as `uname -m` names it; the first versions do
+        /// not say it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arch: Option<String>,
     },
     /// The Control Plane takes it, in `version`.
     Welcome {

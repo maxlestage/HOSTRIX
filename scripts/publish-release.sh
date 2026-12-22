@@ -5,8 +5,8 @@
 #
 # A version already published is left as it is (only a file missing from it is
 # added): raise the version in Cargo.toml to publish again. The files are
-# checked first: their VERSION is the version of Cargo.toml, the archive
-# matches its SHA256SUMS and holds the same VERSION.
+# checked first: their VERSION is the version of Cargo.toml, the archives
+# (x86_64 and ARM64) match their SHA256SUMS and hold the same VERSION.
 #
 #   GITHUB_REPOSITORY=owner/repo GITHUB_SHA=… scripts/publish-release.sh
 #
@@ -21,11 +21,12 @@ version=${RELEASE_VERSION:-$(awk -F'"' '/^version = /{ print $2; exit }' "$root/
 changelog=${CHANGELOG:-$root/CHANGELOG.md}
 repository=${GITHUB_REPOSITORY:?which repository: GITHUB_REPOSITORY=owner/repo}
 target=${GITHUB_SHA:?which commit: GITHUB_SHA}
-name=hostrix-linux-x86_64
+archives="hostrix-linux-x86_64 hostrix-linux-aarch64"
 tag="v$version"
 die() { echo "publish-release: $*" >&2; exit 1; }
 
-files="$name.tar.gz SHA256SUMS VERSION RELEASE"
+files="SHA256SUMS VERSION RELEASE"
+for name in $archives; do files="$name.tar.gz $files"; done
 # Its signature, when it was packed with the key of the releases.
 if [ -f "$dist/RELEASE.sig" ]; then files="$files RELEASE.sig"; fi
 for file in $files; do
@@ -33,14 +34,16 @@ for file in $files; do
 done
 [ "$(cat "$dist/VERSION")" = "$version" ] ||
   die "$dist/VERSION says $(cat "$dist/VERSION"), Cargo.toml $version"
-(cd "$dist" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c --status) ||
-  die "$name.tar.gz does not match its SHA256SUMS"
-packed=$(tar -xzOf "$dist/$name.tar.gz" "$name/VERSION" 2>/dev/null) ||
-  die "$name.tar.gz holds no VERSION"
-[ "$packed" = "$version" ] || die "$name.tar.gz holds version $packed, not $version"
-sum=$(sha256sum "$dist/$name.tar.gz" | cut -d' ' -f1)
-grep -q "\"archive_sha256\": *\"$sum\"" "$dist/RELEASE" ||
-  die "RELEASE is not of this $name.tar.gz: run scripts/package.sh again"
+for name in $archives; do
+  (cd "$dist" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c --status) ||
+    die "$name.tar.gz does not match its SHA256SUMS"
+  packed=$(tar -xzOf "$dist/$name.tar.gz" "$name/VERSION" 2>/dev/null) ||
+    die "$name.tar.gz holds no VERSION"
+  [ "$packed" = "$version" ] || die "$name.tar.gz holds version $packed, not $version"
+  sum=$(sha256sum "$dist/$name.tar.gz" | cut -d' ' -f1)
+  grep -q "\"archive_sha256\": *\"$sum\"" "$dist/RELEASE" ||
+    die "RELEASE is not of this $name.tar.gz: run hostrix-agent --describe-release again"
+done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

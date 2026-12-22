@@ -2,15 +2,15 @@
 # written in Rythme with Facile, published on GitHub Pages). Everything can be
 # driven from a phone.
 #
-# - rust: `cargo fmt --check`, `cargo clippy -D warnings`, the documentation
-#   (`cargo doc`, every rustdoc warning an error), `cargo test` (the
-#   architecture too: the layers of docs/architecture/crates.md respected, no
-#   cycle between the crates; apps/hostrixd/tests/crates.rs), then the
-#   release binaries (hostrixd, hostrix-agent, hostrix-node, hostrix) for Linux
-#   x86_64, and the dashboard (Egui compiled to WebAssembly,
-#   scripts/build-dashboard.sh), then
-#   the archive of scripts/package.sh, installed by scripts/install.sh in
-#   Debian 13 and Ubuntu 26.04 containers (scripts/test-install.sh);
+# - rust, on an x86_64 machine and on an ARM64 one: `cargo fmt --check`,
+#   `cargo clippy -D warnings`, the documentation (`cargo doc`, every rustdoc
+#   warning an error), `cargo test` (the architecture too: the layers of
+#   docs/architecture/crates.md respected, no cycle between the crates;
+#   apps/hostrixd/tests/crates.rs), then the release binaries (hostrixd,
+#   hostrix-agent, hostrix-node, hostrix), the dashboard (Egui compiled to
+#   WebAssembly, scripts/build-dashboard.sh), and the archive of
+#   scripts/package.sh, installed by scripts/install.sh in Debian 13 and
+#   Ubuntu 26.04 containers (scripts/test-install.sh);
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
 # - secrets: no key, token or password in the files (ripsecrets; a known false
@@ -89,8 +89,16 @@ jobs:
           fi
 
   rust:
-    name: Rust (fmt, clippy, tests, binaries)
-    runs-on: ubuntu-latest
+    name: Rust, ${{ matrix.arch }} (fmt, clippy, tests, binaries)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain (rust-toolchain.toml)
@@ -141,9 +149,9 @@ jobs:
         run: ./scripts/sbom.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: hostrix-linux-x86_64
+          name: hostrix-linux-${{ matrix.arch }}
           path: |
-            dist/hostrix-linux-x86_64.tar.gz
+            dist/hostrix-linux-${{ matrix.arch }}.tar.gz
             dist/SHA256SUMS
             dist/VERSION
             dist/RELEASE
@@ -333,10 +341,21 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - name: The files built by the rust job of this run
+      - name: The files built by the rust jobs of this run, described and signed together
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostrix-linux-x86_64 --dir dist
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in x86_64 aarch64; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "hostrix-linux-$arch" --dir "/tmp/$arch"
+            cp "/tmp/$arch/hostrix-linux-$arch.tar.gz" dist/
+            cat "/tmp/$arch/SHA256SUMS" >> dist/SHA256SUMS
+            cp "/tmp/$arch/VERSION" dist/
+          done
+          tar -xzf dist/hostrix-linux-x86_64.tar.gz -C /tmp
+          /tmp/hostrix-linux-x86_64/hostrix-agent --describe-release dist
       - uses: ./.github/actions/rythme
       - name: The release of this version, unless published already
         env:

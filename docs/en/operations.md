@@ -602,6 +602,9 @@ does not start three times, the one before runs again. A node enrolled before
 `public_keys` was set needs `HOSTRIX_NODE_RELEASE_KEYS=<key>` in
 `/etc/hostrix/node.env`.
 
+A cluster has only one architecture: what this server builds is what the nodes
+run. A node of another one (ARM64 beside x86_64) is refused, and told why.
+
 With `[updates] auto = true`, the agent does all this every
 `check_every_hours`; that needs `public_keys`. By hand, without any key,
 `--allow-unsigned` installs a release nobody signed, and leaves the nodes; when
@@ -620,7 +623,9 @@ RELEASE_KEY=$(cat release.key) hostrix-agent --describe-release dist
 
 The private key signs, and stays away from the servers; they only know the
 public one. `scripts/package.sh` writes `RELEASE`, and signs it when `RELEASE_KEY`
-holds the key; the CI does with the repository secret of that name. To change
+holds the key; the CI does with the repository secret of that name. One
+`RELEASE` describes the archives of both architectures: `--describe-release`
+takes all those of the folder. To change
 the key, put both public keys on the servers, sign with the new one, then
 remove the old.
 
@@ -628,7 +633,8 @@ remove the old.
 
 HOSTRIX is private (`LICENSE`): its versions are not published.
 `hostrixd --version` and `hostrix-agent --version` say which one runs. The CI
-builds and tests the archive of each version (`hostrix-linux-x86_64.tar.gz`,
+builds and tests the archives of each version (`hostrix-linux-x86_64.tar.gz` and
+`hostrix-linux-aarch64.tar.gz`, each on a machine of its architecture;
 its `SHA256SUMS` and `VERSION`, notes in `CHANGELOG.md`) and keeps it as an
 artifact of its run. It publishes it as a release of the private repository
 only when the repository variable `PUBLISH_RELEASES` is `true`.

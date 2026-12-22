@@ -4,7 +4,7 @@
 
 ## Le serveur
 
-- Debian 13 ou Ubuntu 26.04 LTS, x86_64, fraîchement installé.
+- Debian 13 ou Ubuntu 26.04 LTS, x86_64 ou ARM64, fraîchement installé.
 - 2 Go de mémoire au moins (4 Go pour construire en conteneurs), 20 Go de disque.
 - Ports 22, 80 et 443 joignables ; un domaine dont les enregistrements pointent
   vers le serveur si les applications doivent avoir des certificats.

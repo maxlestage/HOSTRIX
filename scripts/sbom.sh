@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # The software bill of materials of what HOSTRIX delivers: one CycloneDX 1.6
 # file (JSON) per program, every crate it is built from with its version, its
-# license and its checksum, for Linux x86_64. Written to
+# license and its checksum, for the Linux of this machine. Written to
 # dist/hostrixd.cdx.json, dist/hostrix-agent.cdx.json,
 # dist/hostrix-node.cdx.json and dist/hostrix-cli.cdx.json (the command line).
 #
@@ -12,7 +12,7 @@ command -v cargo-cyclonedx >/dev/null 2>&1 ||
   { echo "cargo-cyclonedx is missing: cargo install --locked cargo-cyclonedx" >&2; exit 1; }
 # It writes a file beside every Cargo.toml of the workspace: the four programs
 # are kept, the rest goes.
-cargo cyclonedx --format json --spec-version 1.6 --target x86_64-unknown-linux-gnu \
+cargo cyclonedx --format json --spec-version 1.6 --target "$(uname -m)-unknown-linux-gnu" \
   --no-build-deps -qq
 mkdir -p dist
 for app in hostrixd hostrix-agent hostrix-node hostrix-cli; do

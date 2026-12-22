@@ -4,7 +4,7 @@
 
 ## The server
 
-- Debian 13 or Ubuntu 26.04 LTS, x86_64, freshly installed.
+- Debian 13 or Ubuntu 26.04 LTS, x86_64 or ARM64, freshly installed.
 - 2 GB of memory at least (4 GB to build in containers), 20 GB of disk.
 - Ports 22, 80 and 443 reachable; a domain whose records point to the server if
   the applications are to have certificates.

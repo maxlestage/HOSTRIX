@@ -253,14 +253,32 @@ fn new_release_key(file: &Path) -> HostrixResult<String> {
     Ok(key.public())
 }
 
-/// Writes the `RELEASE` of the archive in `dir`, and its signature with
+/// Writes the `RELEASE` of the archives in `dir`, and its signature with
 /// `key`: what it says.
 fn describe_release(dir: &Path, key: Option<&str>) -> HostrixResult<String> {
-    let archive = std::fs::read(dir.join(format!("{}.tar.gz", hostrix_update::ARCHIVE)))?;
-    let version = hostrix_update::program(&archive, "VERSION")?;
-    let version = String::from_utf8_lossy(&version).trim().to_owned();
+    let mut archives = Vec::new();
+    let mut versions = std::collections::BTreeSet::new();
+    for (arch, name) in hostrix_update::ARCHIVES {
+        let archive = match std::fs::read(dir.join(format!("{name}.tar.gz"))) {
+            Ok(archive) => archive,
+            // Built on another machine: it is not there yet.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let version = hostrix_update::program(&archive, "VERSION")?;
+        versions.insert(String::from_utf8_lossy(&version).trim().to_owned());
+        archives.push((arch, archive));
+    }
+    let mut versions = versions.into_iter();
+    let (Some(version), None) = (versions.next(), versions.next()) else {
+        return Err(HostrixError::invalid(format!(
+            "{}: the archives of one version are needed",
+            dir.display()
+        )));
+    };
+    let archives: Vec<(&str, &[u8])> = archives.iter().map(|(a, b)| (*a, b.as_slice())).collect();
     let release =
-        hostrix_update::Release::describe(&version, &archive, hostrix_agent_protocol::VERSIONS)?;
+        hostrix_update::Release::describe(&version, &archives, hostrix_agent_protocol::VERSIONS)?;
     let mut text =
         serde_json::to_string_pretty(&release).map_err(|e| HostrixError::other(e.to_string()))?;
     text.push('\n');
@@ -547,22 +565,30 @@ mod tests {
         assert!(new_release_key(&file).is_err(), "never written over");
         let secret = std::fs::read_to_string(&file).unwrap();
 
-        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        let mut tar = tar::Builder::new(gz);
-        for (name, text) in [("VERSION", "0.2.0\n"), ("hostrix-node", "node")] {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(text.len() as u64);
-            header.set_cksum();
-            let path = format!("{}/{name}", hostrix_update::ARCHIVE);
-            tar.append_data(&mut header, path, text.as_bytes()).unwrap();
+        // Both architectures, described and signed together.
+        let pack = |folder: &str, version: &str| {
+            let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            let mut tar = tar::Builder::new(gz);
+            for (name, text) in [("VERSION", version), ("hostrix-node", folder)] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(text.len() as u64);
+                header.set_cksum();
+                tar.append_data(&mut header, format!("{folder}/{name}"), text.as_bytes())
+                    .unwrap();
+            }
+            let archive = tar.into_inner().unwrap().finish().unwrap();
+            std::fs::write(dir.path().join(format!("{folder}.tar.gz")), &archive).unwrap();
+            archive
+        };
+        assert!(describe_release(dir.path(), None).is_err(), "no archive");
+        for (_, folder) in hostrix_update::ARCHIVES {
+            pack(folder, "0.1.9\n");
         }
-        let archive = tar.into_inner().unwrap().finish().unwrap();
-        std::fs::write(
-            dir.path()
-                .join(format!("{}.tar.gz", hostrix_update::ARCHIVE)),
-            &archive,
-        )
-        .unwrap();
+        pack(hostrix_update::ARCHIVES[0].1, "0.2.0\n");
+        let error = describe_release(dir.path(), None).unwrap_err().to_string();
+        assert!(error.contains("of one version"), "{error}");
+        pack(hostrix_update::ARCHIVES[1].1, "0.2.0\n");
+        let archive = pack(hostrix_update::ARCHIVE, "0.2.0\n");
         let said = describe_release(dir.path(), Some(&secret)).unwrap();
         assert_eq!(said, format!("0.2.0, signed by {public}"));
         let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
@@ -573,6 +599,12 @@ mod tests {
         let keys = hostrix_update::Keys::parse(&[public]).unwrap();
         let release = signed.verify(&keys).unwrap();
         release.holds(&archive).unwrap();
+        for (arch, folder) in hostrix_update::ARCHIVES {
+            assert_eq!(
+                release.programs[arch].node_sha256,
+                hostrix_update::sha256(folder.as_bytes())
+            );
+        }
         assert_eq!(release.protocols, hostrix_agent_protocol::VERSIONS);
         // Without the key, no signature is left from before.
         let said = describe_release(dir.path(), None).unwrap();

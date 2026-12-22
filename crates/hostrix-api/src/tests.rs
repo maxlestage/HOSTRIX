@@ -5302,8 +5302,14 @@ async fn an_update_is_prepared_for_the_agent_and_for_who_manages_the_server() {
     let (key, _) = ReleaseKey::generate().unwrap();
     let release = Release {
         version: "9.0.0".into(),
-        archive_sha256: hostrix_update::sha256(b"archive"),
-        node_sha256: hostrix_update::sha256(b"node"),
+        programs: [(
+            hostrix_update::ARCH.to_owned(),
+            hostrix_update::Programs {
+                archive_sha256: hostrix_update::sha256(b"archive"),
+                node_sha256: hostrix_update::sha256(b"node"),
+            },
+        )]
+        .into(),
         protocols: vec![1],
         updates_from: "0.1.0".into(),
     };

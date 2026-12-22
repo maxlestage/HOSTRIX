@@ -106,6 +106,7 @@ fn hello(name: &str, versions: Vec<u16>) -> Message {
         },
         versions,
         software: "0.1.0".into(),
+        arch: Some(hostrix_update::ARCH.into()),
     }
 }
 
@@ -215,6 +216,19 @@ async fn an_unknown_revoked_or_incompatible_node_is_refused() {
     };
     assert!(reason.contains("no version in common"), "{reason}");
     assert_eq!(versions, VERSIONS);
+    served.await.unwrap().unwrap();
+
+    // Another architecture: what is built here would not run there.
+    let (mut node, served) = connect(&world, "lyon-1");
+    let mut other = hello("lyon-1", vec![1]);
+    if let Message::Hello { arch, .. } = &mut other {
+        *arch = Some("riscv64".into());
+    }
+    node.say(&other).await;
+    let Some(Message::Refused { reason, .. }) = node.hear().await else {
+        panic!("not refused");
+    };
+    assert!(reason.contains("riscv64"), "{reason}");
     served.await.unwrap().unwrap();
 
     // A heartbeat before the hello.
@@ -862,7 +876,9 @@ mod updates {
 
     use base64::Engine as _;
     use hostrix_agent_protocol::{Command, VERSIONS};
-    use hostrix_update::{ARCHIVE, Keys, MANIFEST, NODE_PROGRAM, Release, ReleaseKey, SIGNATURE};
+    use hostrix_update::{
+        ARCH, ARCHIVE, Keys, MANIFEST, NODE_PROGRAM, Release, ReleaseKey, SIGNATURE,
+    };
 
     use super::*;
     use crate::rollout::{Phase, Precaution, Preparation, Rollout, StepState};
@@ -891,7 +907,7 @@ mod updates {
     }
 
     fn release(version: &str) -> Release {
-        Release::describe(version, &archive(version), VERSIONS).unwrap()
+        Release::describe(version, &[(ARCH, &archive(version))], VERSIONS).unwrap()
     }
 
     fn offer(key: &ReleaseKey, release: &Release) -> Command {
@@ -958,7 +974,8 @@ mod updates {
         refused(&node, Command::UpdateSwitch, "does not match").await;
         // Signed, yet not the version it says.
         let mut lying = release("1.1.0");
-        lying.node_sha256 = hostrix_update::sha256(&program("1.0.9"));
+        lying.programs.get_mut(ARCH).unwrap().node_sha256 =
+            hostrix_update::sha256(&program("1.0.9"));
         node.take(offer(&key, &lying)).await;
         node.take(part(0, &program("1.0.9"))).await;
         refused(&node, Command::UpdateSwitch, "is not version 1.1.0").await;

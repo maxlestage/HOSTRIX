@@ -90,14 +90,17 @@ calls() { if [ -f "$work/github/calls" ]; then grep -c "$1" "$work/github/calls"
 # Small files of a release, packed as scripts/package.sh packs them.
 pack() { # pack VERSION-OUTSIDE VERSION-INSIDE
   rm -rf "$work/dist" "$work/pack"
-  mkdir -p "$work/dist" "$work/pack/hostrix-linux-x86_64"
-  echo "$2" > "$work/pack/hostrix-linux-x86_64/VERSION"
-  echo binary > "$work/pack/hostrix-linux-x86_64/hostrixd"
-  tar -C "$work/pack" -czf "$work/dist/hostrix-linux-x86_64.tar.gz" hostrix-linux-x86_64
-  (cd "$work/dist" && sha256sum hostrix-linux-x86_64.tar.gz > SHA256SUMS)
+  mkdir -p "$work/dist" "$work/pack"
   echo "$1" > "$work/dist/VERSION"
-  sum=$(sha256sum "$work/dist/hostrix-linux-x86_64.tar.gz" | cut -d' ' -f1)
-  printf '{\n  "version": "%s",\n  "archive_sha256": "%s"\n}\n' "$2" "$sum" > "$work/dist/RELEASE"
+  for name in hostrix-linux-x86_64 hostrix-linux-aarch64; do
+    mkdir "$work/pack/$name"
+    echo "$2" > "$work/pack/$name/VERSION"
+    echo "binary of $name" > "$work/pack/$name/hostrixd"
+    tar -C "$work/pack" -czf "$work/dist/$name.tar.gz" "$name"
+    (cd "$work/dist" && sha256sum "$name.tar.gz" >> SHA256SUMS)
+    sum=$(sha256sum "$work/dist/$name.tar.gz" | cut -d' ' -f1)
+    printf '"archive_sha256": "%s"\n' "$sum" >> "$work/dist/RELEASE"
+  done
 }
 
 # Refused before anything is published.
@@ -107,7 +110,7 @@ grep -q "says 1.0.1" "$work/err" || fail "unexplained: $(cat "$work/err")"
 pack 1.0.0 1.0.1
 ! publish 2>"$work/err" || fail "an archive of another version accepted"
 pack 1.0.0 1.0.0
-echo altered >> "$work/dist/hostrix-linux-x86_64.tar.gz"
+echo altered >> "$work/dist/hostrix-linux-aarch64.tar.gz"
 ! publish 2>"$work/err" || fail "an altered archive accepted"
 grep -q "does not match its SHA256SUMS" "$work/err" || fail "unexplained: $(cat "$work/err")"
 pack 1.0.0 1.0.0
@@ -128,7 +131,7 @@ release="$work/github/releases/v1.0.0"
 [ "$(cat "$release/target")" = "$GITHUB_SHA" ] || fail "published on another commit"
 [ "$(cat "$release/title")" = "HOSTRIX 1.0.0" ] || fail "title $(cat "$release/title")"
 [ "$(cat "$release/notes")" = "$(printf -- '- One.\n- Still one.')" ] || fail "notes $(cat "$release/notes")"
-for file in hostrix-linux-x86_64.tar.gz SHA256SUMS VERSION RELEASE RELEASE.sig; do
+for file in hostrix-linux-x86_64.tar.gz hostrix-linux-aarch64.tar.gz SHA256SUMS VERSION RELEASE RELEASE.sig; do
   [ -f "$release/files/$file" ] || fail "$file not published"
 done
 cmp -s "$release/files/hostrix-linux-x86_64.tar.gz" "$work/dist/hostrix-linux-x86_64.tar.gz" ||

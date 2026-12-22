@@ -28,7 +28,7 @@ use hostrix_database::stores::Stores;
 use hostrix_database::{Database, DatabaseOptions, migrations};
 use hostrix_nodes::Registry;
 use hostrix_nodes::rollout::{Phase, Precaution, Preparation, Rollout, StepState};
-use hostrix_update::{ARCHIVE, DirReleases, Keys, MANIFEST, Release, ReleaseKey, SIGNATURE};
+use hostrix_update::{ARCH, ARCHIVE, DirReleases, Keys, MANIFEST, Release, ReleaseKey, SIGNATURE};
 
 /// A node program started again when it ends, as systemd does; killed when
 /// dropped.
@@ -123,7 +123,7 @@ fn publish(dir: &Path, key: &ReleaseKey, version: &str, program: &[u8]) {
     tar.append_data(&mut header, format!("{ARCHIVE}/hostrix-node"), program)
         .unwrap();
     let archive = tar.into_inner().unwrap().finish().unwrap();
-    let release = Release::describe(version, &archive, VERSIONS).unwrap();
+    let release = Release::describe(version, &[(ARCH, &archive)], VERSIONS).unwrap();
     let signed = key.sign(&serde_json::to_string(&release).unwrap());
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join(format!("{ARCHIVE}.tar.gz")), archive).unwrap();
