@@ -428,3 +428,18 @@ fn health_can_be_a_command_or_a_port_with_thresholds() {
     );
     assert!(text.contains("health.unhealthy_threshold (0)"), "{text}");
 }
+
+#[test]
+fn the_strategy_is_one_of_four() {
+    use hostrix_contracts::model::Strategy;
+
+    let manifest = Manifest::parse("[deploy]\nstrategy = \"standard\"\n").unwrap();
+    assert_eq!(manifest.deploy.strategy, Some(Strategy::Standard));
+    let manifest = Manifest::parse("[deploy]\nstrategy = \"blue_green\"\n").unwrap();
+    assert_eq!(manifest.deploy.strategy, Some(Strategy::BlueGreen));
+    assert_eq!(Manifest::parse("").unwrap().deploy.strategy, None);
+    let error = Manifest::parse("[deploy]\nstrategy = \"yolo\"\n")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown variant `yolo`"), "{error}");
+}

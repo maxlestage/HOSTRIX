@@ -230,7 +230,9 @@ impl Autoscaler {
             .map(|l| l.instances)
             .sum();
         for policy in policies {
-            let place = stores.environments().get(policy.environment).await?;
+            let Ok(place) = stores.environments().get(policy.environment).await else {
+                continue;
+            };
             let Some(current) = place.current_release else {
                 continue;
             };

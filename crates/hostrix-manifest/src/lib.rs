@@ -169,6 +169,9 @@ pub struct DeploySection {
     pub branch: Option<String>,
     /// Whether a push to that branch deploys.
     pub auto: Option<bool>,
+    /// How a release replaces the one before: `standard`, `zero_downtime`
+    /// (the default), `blue_green`, `canary`.
+    pub strategy: Option<hostrix_contracts::model::Strategy>,
 }
 
 impl Manifest {

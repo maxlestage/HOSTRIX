@@ -80,6 +80,9 @@ pub struct ReleaseConfig {
     pub commit: String,
     /// The branch, when known.
     pub branch: Option<String>,
+    /// How it replaces the one before.
+    #[serde(default)]
+    pub strategy: hostrix_contracts::model::Strategy,
 }
 
 /// One difference between two releases.
@@ -117,6 +120,7 @@ impl ReleaseConfig {
             volumes: plan.volumes.clone(),
             commit: origin.commit,
             branch: origin.branch,
+            strategy: plan.strategy,
         }
     }
 

@@ -374,7 +374,47 @@ impl Deployer {
         let result = self
             .run(&mut tracker, environment.id, &deployment.commit)
             .await;
-        self.conclude(tracker, result).await
+        let outcome = self.conclude(tracker, result).await;
+        if outcome.is_err() {
+            self.recover_after_failure(app, environment.id).await;
+        }
+        outcome
+    }
+
+    /// A deployment failed: when it left `environment` with nothing running
+    /// (the standard strategy stops the old instances first), its current
+    /// release, the one before, is started again.
+    async fn recover_after_failure(&self, app: AppId, environment: EnvironmentId) {
+        let place = match self.stores.environments().get(environment).await {
+            Ok(place) => place,
+            Err(error) => {
+                tracing::warn!(%app, %error, "after a failed deployment: not restored");
+                return;
+            }
+        };
+        let Some(current) = place.current_release else {
+            return;
+        };
+        match self.alive_in(app, environment, &[]).await {
+            Ok(alive) if alive.is_empty() => {}
+            _ => return,
+        }
+        // Only what is still built: never a build from here.
+        let built = match self.stores.releases().get(current).await {
+            Ok(release) => match ReleaseConfig::parse(&release.config) {
+                Ok(frozen) => self.still_built(app, &frozen).await,
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        if !built {
+            tracing::warn!(%app, environment = %place.name, "nothing runs and the release before is gone");
+            return;
+        }
+        match Box::pin(self.restore_in(app, place)).await {
+            Ok(_) => tracing::info!(%app, "the release before runs again"),
+            Err(error) => tracing::warn!(%app, %error, "the release before did not start again"),
+        }
     }
 
     /// Step 19 and the end: the deployment recorded, the event published.
@@ -504,6 +544,12 @@ impl Deployer {
         let place = self.stores.environments().get(environment).await?;
         let settings = self.stores.environments().settings(environment).await?;
         environments::apply(&mut plan, &place.name, &settings)?;
+        if let Some(chosen) = self.stores.apps().strategy(app).await? {
+            plan.strategy = chosen;
+        }
+        if let Some(why) = plan.strategy.unavailable() {
+            return Err(HostrixError::invalid(why));
+        }
         let bounds = self.stores.environments().bounds(environment).await?;
         let within = environments::within_bounds(plan.instances, &bounds);
         if within != plan.instances {
@@ -1170,6 +1216,24 @@ impl Deployer {
             let place = self.stores.environments().get(environment).await?;
             self.secret_values_for(app, &place.name).await?
         };
+        // The standard strategy: the old instances stop first (whatever
+        // fails from here, the release before is started again).
+        let strategy = self
+            .stores
+            .apps()
+            .strategy(app)
+            .await?
+            .unwrap_or(frozen.strategy);
+        let stopped_first = if strategy == hostrix_contracts::model::Strategy::Standard {
+            let previous = self.alive_in(app, environment, &[]).await?;
+            for old in &previous {
+                self.node.retire(old.id, Duration::from_secs(10)).await;
+            }
+            previous.len()
+        } else {
+            0
+        };
+
         // 12. Reserve a port for each instance.
         t.begin().await?;
         let count = usize::from(frozen.instances.max(1));
@@ -1308,7 +1372,11 @@ impl Deployer {
         }
         // Those of this environment: the others keep running.
         let previous = self.alive_in(app, environment, &new).await?;
-        if previous.is_empty() {
+        if previous.is_empty() && stopped_first > 0 {
+            t.skip(format!(
+                "{stopped_first} stopped before the new ones started (standard strategy)"
+            ));
+        } else if previous.is_empty() {
             t.skip("nothing ran before");
         } else {
             tokio::time::sleep(self.drain).await;
@@ -1609,7 +1677,11 @@ impl Deployer {
         let result = self
             .go_back(&mut tracker, environment, release, frozen)
             .await;
-        self.conclude(tracker, result).await
+        let outcome = self.conclude(tracker, result).await;
+        if outcome.is_err() {
+            self.recover_after_failure(app, environment).await;
+        }
+        outcome
     }
 
     /// Whether what `frozen` runs is still on this server: its artifact, or

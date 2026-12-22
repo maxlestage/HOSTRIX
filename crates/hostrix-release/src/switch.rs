@@ -135,6 +135,7 @@ mod tests {
                 .collect(),
             commit: "0".repeat(40),
             branch: None,
+            strategy: Default::default(),
         }
     }
 

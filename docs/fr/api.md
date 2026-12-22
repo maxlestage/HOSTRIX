@@ -107,6 +107,8 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `PUT /v1/apps/:id/environments/:env/bounds` | deploy |
 | `GET /v1/apps/:id/autoscaling` | view_apps |
 | `PUT /v1/apps/:id/autoscaling` | deploy |
+| `GET /v1/apps/:id/strategy` | view_apps |
+| `PUT /v1/apps/:id/strategy` | manage_apps |
 | `GET /v1/apps/:id/previews` | view_apps |
 | `GET /v1/templates` | view_apps |
 | `GET /v1/templates/:name` | view_apps |

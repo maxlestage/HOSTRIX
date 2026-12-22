@@ -21,6 +21,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- One deployment strategy per application (`[deploy] strategy`, or
+  `PUT /v1/apps/:id/strategy`): `zero_downtime` (the default, as before) or
+  `standard` (the old instances stop first; the release before started again
+  if the new one fails); `blue_green` and `canary` refused for now.
+- A deleted application takes its scale bounds and autoscaling policy along.
 - Automatic scaling (`PUT /v1/apps/:id/autoscaling`): CPU thresholds per
   instance, sustained for a time before acting, a cooldown after each change,
   within the bounds and the `[autoscaling]` limits of the server (instances

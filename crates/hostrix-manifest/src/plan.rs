@@ -137,6 +137,8 @@ pub struct Plan {
     pub deploy_branch: Option<String>,
     /// Whether a push deploys, when the manifest says so.
     pub auto_deploy: Option<bool>,
+    /// How a release replaces the one before.
+    pub strategy: hostrix_contracts::model::Strategy,
     /// Where each value came from (`stack`, `mode`, `root`, `build`,
     /// `run`, `port`, `health`, `memory`, `cpu`).
     pub origins: BTreeMap<String, Origin>,
@@ -343,6 +345,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         expected_env: std::collections::BTreeSet::new(),
         deploy_branch: m.deploy.branch.clone(),
         auto_deploy: m.deploy.auto,
+        strategy: m.deploy.strategy.unwrap_or_default(),
         origins,
         confidence,
         warnings,

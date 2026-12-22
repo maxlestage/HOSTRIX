@@ -2868,3 +2868,103 @@ async fn busy_instances_get_company_by_themselves_within_the_bounds() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn the_standard_strategy_stops_first_and_brings_the_old_back_on_failure() {
+    use hostrix_contracts::model::Strategy;
+
+    let mut world = world().await;
+    let deployer = world.deployer.clone();
+    let first = world.origin.commits.last().unwrap().clone();
+    let v1 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    world
+        .stores
+        .apps()
+        .set_strategy(world.app, Some(Strategy::Standard))
+        .await
+        .unwrap();
+    assert_eq!(
+        world.stores.apps().strategy(world.app).await.unwrap(),
+        Some(Strategy::Standard)
+    );
+
+    // Stopped first, then started: never two at once.
+    let v2 = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap();
+    let stop_step = v2.steps.iter().find(|s| s.step == 16).unwrap();
+    assert_eq!(
+        stop_step.note.as_deref(),
+        Some("1 stopped before the new ones started (standard strategy)"),
+        "{:?}",
+        v2.steps
+    );
+    let running = live(&world);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].id, v2.instance);
+    assert_ne!(v2.instance, v1.instance);
+
+    // A release that fails: the one before runs again.
+    world.origin.commit(
+        "hostrix.toml",
+        &MANIFEST
+            .replace("path = \"/built.txt\"", "path = \"/missing\"")
+            .replace("grace_secs = 30", "grace_secs = 2"),
+    );
+    let broken = world.origin.commits.last().unwrap().clone();
+    let error = deployer
+        .deploy(world.app, &broken, Trigger::Manual)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("did not become healthy"),
+        "{error}"
+    );
+    let running = live(&world);
+    assert_eq!(running.len(), 1, "the release before runs again");
+    let current = world
+        .stores
+        .environments()
+        .production(world.app)
+        .await
+        .unwrap()
+        .current_release;
+    assert_eq!(current, Some(v2.release));
+    let port = world.instances.get(running[0].id).unwrap().port;
+    assert!(get(port, "/built.txt").await.contains("built from 1"));
+
+    // Blue-green and canary are not there yet: refused before the build.
+    world
+        .stores
+        .apps()
+        .set_strategy(world.app, Some(Strategy::Canary))
+        .await
+        .unwrap();
+    let error = deployer
+        .deploy(world.app, &first, Trigger::Manual)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("the canary strategy is not available"),
+        "{error}"
+    );
+    assert_eq!(live(&world).len(), 1, "nothing stopped");
+    world
+        .stores
+        .apps()
+        .set_strategy(world.app, None)
+        .await
+        .unwrap();
+    assert_eq!(world.stores.apps().strategy(world.app).await.unwrap(), None);
+
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}

@@ -240,7 +240,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 25.5 Scaling automatique : seuils, périodes de stabilisation, limites globales ; sur un seul VPS, jamais présenté comme de la haute disponibilité
 
 ### Phase 26 · Stratégies de déploiement
-- [ ] 26.1 Une stratégie par application : standard, sans interruption (l'actuelle), blue-green, canari
+- [x] 26.1 Une stratégie par application : standard, sans interruption (l'actuelle), blue-green, canari
 - [ ] 26.2 Blue-green : environnement préparé, vérifié, bascule atomique, retour possible
 - [ ] 26.3 Proxy : routage pondéré, par chemin, au moins de connexions, affinité de session en option
 - [ ] 26.4 Canari : pourcentage initial, durée d'observation, paliers, seuils d'erreurs et de latence, validation ou retour arrière

@@ -483,6 +483,23 @@ pub struct AutoscalePolicy {
     pub updated_at: DateTime<Utc>,
 }
 
+/// How an application's releases replace the one before, as people chose
+/// over its `hostrix.toml`.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "strategy_choices")]
+pub struct StrategyChoice {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// The strategy (`standard`, `zero_downtime`, `blue_green`, `canary`).
+    pub strategy: String,
+    /// When it was chosen.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The node that keeps a volume of an application: its instances go there.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "volume_homes", unique(app, volume))]
