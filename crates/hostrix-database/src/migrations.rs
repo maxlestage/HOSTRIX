@@ -28,9 +28,10 @@ use memoire_orm::{Migration, Migrator};
 use crate::audit::AuditEntry;
 use crate::models::{
     ApiToken, App, AutoscalePolicy, Build, BuildFingerprint, Deployment, Device, Domain,
-    Environment, EnvironmentSettings, IncidentRecord, NeedDecision, NodeRecord, NodeSettings,
-    Preview, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord, ScaleBounds,
-    SecretRecord, Session, SessionDevice, StrategyChoice, User, VolumeHome, WebhookDelivery,
+    Environment, EnvironmentSettings, GrantRecord, IncidentRecord, NeedDecision, NodeRecord,
+    NodeSettings, Preview, ProposalRecord, Quarantine, RecoveryCode, Release, RepairRecord,
+    ScaleBounds, SecretRecord, Session, SessionDevice, StrategyChoice, User, VolumeHome,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -169,6 +170,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(19, "devices")
             .create_table::<Device>()
             .create_table::<SessionDevice>(),
+        Change::expand(20, "grants").create_table::<GrantRecord>(),
     ]
 }
 

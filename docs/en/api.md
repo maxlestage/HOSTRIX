@@ -51,7 +51,11 @@ lived, used once).
 ## Routes
 
 What each route needs: **public**, **signed in**, or a permission (held by the
-roles of [Operations](operations.md#users-and-security)).
+roles of [Operations](operations.md#users-and-security)). For a route of one
+application (`/v1/apps/:id/…`), the permission is held through the role on
+the installation, or through a role given on that application or on the
+environment concerned. Who lacks it is answered 403 whether the application
+exists or not.
 
 | Route | Needs |
 | --- | --- |
@@ -78,7 +82,13 @@ roles of [Operations](operations.md#users-and-security)).
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
 | `POST /v1/users/:id/totp/reset` | manage_users |
+| `GET /v1/users/:id/access` | view_users |
+| `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
+| `GET /v1/roles` | signed in |
+| `GET /v1/apps/:id/access` | manage_access |
+| `PUT /v1/apps/:id/access/:user` | manage_access |
+| `DELETE /v1/apps/:id/access/:user` | manage_access |
 | `GET /v1/apps` | view_apps |
 | `POST /v1/apps` | manage_apps |
 | `GET /v1/apps/:id` | view_apps |
@@ -99,9 +109,9 @@ roles of [Operations](operations.md#users-and-security)).
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
-| `GET /v1/apps/:id/logs` | view_apps |
-| `GET /v1/apps/:id/logs/follow` | view_apps |
-| `GET /v1/apps/:id/metrics` | view_apps |
+| `GET /v1/apps/:id/logs` | view_logs |
+| `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/metrics` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
 | `GET /v1/apps/:id/environments` | view_apps |
@@ -130,7 +140,7 @@ roles of [Operations](operations.md#users-and-security)).
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
-| `GET /v1/metrics` | view_apps |
+| `GET /v1/metrics` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |

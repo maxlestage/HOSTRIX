@@ -12,8 +12,7 @@ use hostrix_storage::{QuotaState, Storage};
 use paquets::vitesse::{App, Json, Request, Response};
 use serde::Serialize;
 
-use crate::apps::{audit, find};
-use crate::auth::require;
+use crate::apps::{audit, on_app};
 use crate::{ApiError, state};
 
 fn storage(req: &Request) -> Result<Storage, ApiError> {
@@ -52,8 +51,7 @@ async fn mounted(req: &Request, app: AppId) -> HostrixResult<Vec<(String, String
 }
 
 async fn list_volumes(req: Request) -> Result<Json<Volumes>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let storage = storage(&req)?;
     let mounted = mounted(&req, app.id).await?;
     let mut volumes: Vec<VolumeView> = storage
@@ -88,8 +86,7 @@ async fn list_volumes(req: Request) -> Result<Json<Volumes>, ApiError> {
 }
 
 async fn delete_volume(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::DeleteApps).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::DeleteApps).await?;
     let name = req.param("name").unwrap_or_default().to_string();
     if mounted(&req, app.id).await?.iter().any(|(n, _)| *n == name) {
         return Err(HostrixError::Conflict(format!(

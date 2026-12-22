@@ -494,7 +494,8 @@ async fn a_lost_second_factor_is_reset_by_someone_above() {
     assert_eq!(ended.status(), 401);
 }
 
-/// An API with one signed-in user of each role; their session headers, lowest role first.
+/// An API with one signed-in user of each role; their session headers: viewer,
+/// developer, admin and owner first, then the other roles.
 async fn client_with_every_role() -> (tempfile::TempDir, TestClient, Vec<(Role, String)>) {
     let (dir, state, sessions) = state_with_every_role().await;
     (dir, TestClient::new(app(state)), sessions)
@@ -540,7 +541,31 @@ async fn state_with_every_role() -> (tempfile::TempDir, ApiState, Vec<(Role, Str
             .unwrap();
         sessions.push((role, format!("Bearer {}", opened.token.expose())));
     }
+    for (email, role) in [
+        ("guest@example.com", Role::Guest),
+        ("billing@example.com", Role::Billing),
+        ("operator@example.com", Role::Operator),
+        ("security@example.com", Role::Security),
+    ] {
+        sessions.push((role, signed_as(&state, email, role).await.1));
+    }
+    assert_eq!(sessions.len(), hostrix_permissions::ROLES.len());
     (dir, state, sessions)
+}
+
+/// Someone of `role` beside the others, signed in: their id and their header.
+async fn signed_as(state: &ApiState, email: &str, role: Role) -> (UserId, String) {
+    let user = state
+        .auth
+        .create_user(email, "Someone", role, PASSWORD)
+        .await
+        .unwrap();
+    let opened = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new(email, PASSWORD))
+        .await
+        .unwrap();
+    (user.id, format!("Bearer {}", opened.token.expose()))
 }
 
 fn concrete(path: &str) -> String {
@@ -600,7 +625,7 @@ async fn every_route_says_who_may_use_it() {
         if spec.path == "/v1/auth/sign-out" {
             continue;
         }
-        let (_, owner) = sessions.last().unwrap();
+        let (_, owner) = &sessions[3];
         let status = call(&client, spec, Some(owner)).await;
         assert_ne!(status, 405, "{spec:?}");
         if !spec.path.contains(":id") {
@@ -1082,6 +1107,66 @@ mod live {
     }
 
     #[tokio::test]
+    async fn the_socket_shows_what_one_may_see() {
+        let (_dir, addr, owner, bus, clock) = serve(None, Duration::from_millis(200)).await;
+        let (_, shop) = http(addr, "POST", "/v1/apps", &owner, r#"{"name":"shop"}"#).await;
+        let (_, blog) = http(addr, "POST", "/v1/apps", &owner, r#"{"name":"blog"}"#).await;
+        let ana = serde_json::json!({
+            "email": "ana@example.com", "name": "Ana", "role": "guest", "password": PASSWORD
+        });
+        let (status, _) = http(addr, "POST", "/v1/users", &owner, &ana.to_string()).await;
+        assert_eq!(status, 201);
+        let ana = serde_json::json!({ "email": "ana@example.com", "password": PASSWORD });
+        let (status, signed) =
+            http(addr, "POST", "/v1/auth/sign-in", "none", &ana.to_string()).await;
+        assert_eq!(status, 201, "{signed}");
+        let ana = format!("Bearer {}", signed["token"].as_str().unwrap());
+        let url = format!("ws://{addr}/v1/events");
+        let hers = [("authorization", ana.as_str())];
+        assert_eq!(open(url.clone(), &hers).await.err(), Some(403));
+
+        let on_shop = "/v1/apps/shop/access/ana@example.com";
+        let (status, _) = http(addr, "PUT", on_shop, &owner, r#"{"role":"viewer"}"#).await;
+        assert_eq!(status, 200);
+        // Another application, and one that does not exist: refused alike.
+        for other in ["blog", "nothing"] {
+            assert_eq!(
+                open(format!("{url}?app={other}"), &hers).await.err(),
+                Some(403)
+            );
+        }
+        let mut socket = open(url, &hers).await.unwrap();
+        let of = |made: &Value| made["id"].as_str().unwrap().parse::<AppId>().ok();
+        let line = |app, line: &str| {
+            let kind = EventKind::BuildLog {
+                build: BuildId::new(),
+                line: line.into(),
+            };
+            bus.publish(Event::new(&clock, app, kind));
+        };
+        // The server itself, the blog, then the shop: only the last is hers.
+        line(None, "server");
+        line(of(&blog), "blog");
+        line(of(&shop), "shop");
+        let event = next_json(&mut socket).await;
+        assert_eq!(
+            (&event["line"], &event["app"]),
+            (&"shop".into(), &shop["id"])
+        );
+
+        // The role is taken back: the socket closes at the next check.
+        let (status, _) = http(addr, "DELETE", on_shop, &owner, "").await;
+        assert_eq!(status, 204);
+        let closed = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap();
+        match closed {
+            Some(Ok(WsMessage::Close(Some(frame)))) => assert_eq!(u16::from(frame.code), 4401),
+            other => panic!("expected a close, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn the_socket_checks_who_opens_it() {
         let (_dir, addr, owner, _bus, _clock) =
             serve(Some("https://hostrix.example.com"), Duration::from_secs(60)).await;
@@ -1464,7 +1549,7 @@ mod documented {
         let (_dir, doc) = document().await;
         let user = serde_json::json!({ "$ref": "#/components/schemas/User" });
         let good = serde_json::json!({
-            "id": "usr_1", "email": "a@b.c", "name": "A", "two_factor": false, "role": "admin",
+            "id": "usr_1", "email": "a@b.c", "name": "A", "two_factor": false, "disabled": false, "role": "admin",
             "created_at": "2026-01-01T00:00:00Z"
         });
         assert!(validate(&doc, &user, &good, "body").is_ok());
@@ -3027,7 +3112,25 @@ async fn the_state_of_the_server_in_one_report() {
         .await
         .unwrap();
     let token = format!("Bearer {}", session.token.expose());
+    let ana = signed_as(&state, "ana@example.com", Role::Guest).await;
     let client = TestClient::new(app(state));
+    // Someone with a role on one application is shown that application,
+    // not the server: nothing here, and nothing wrong.
+    let hers = || client.get("/v1/status").header("authorization", &ana.1);
+    assert_eq!(hers().await.status(), 403);
+    let shop = stores
+        .apps()
+        .create(hostrix_database::stores::NewApp::new("shop"))
+        .await
+        .unwrap();
+    stores
+        .grants()
+        .give(ana.0, Role::Viewer, shop.id, None, None)
+        .await
+        .unwrap();
+    let report: Value = hers().await.json();
+    assert_eq!(report["level"], "ok");
+    assert_eq!(report["checks"], serde_json::json!([]));
     let report: Value = client
         .get("/v1/status")
         .header("authorization", &token)
@@ -3262,7 +3365,7 @@ mod versions_side_by_side {
     #[tokio::test]
     async fn every_route_answers_the_same_in_v1_and_v2() {
         let (_dir, client, sessions) = client_with_every_role().await;
-        let (_, owner) = sessions.last().unwrap();
+        let (_, owner) = &sessions[3];
         let (_, viewer) = sessions.first().unwrap();
         // Signing out would end the sessions the rest of the test uses.
         for spec in ROUTES
@@ -4224,27 +4327,30 @@ async fn a_repair_is_answered_by_who_may_bear_its_cost() {
         assert_eq!(repair["evidence"], serde_json::json!(["seen"]));
         repair["id"].as_i64().unwrap()
     };
-    for (action, lowest) in [
-        ("restart", Role::Developer),
-        ("clean_up", Role::Admin),
-        ("restore_database", Role::Owner),
+    for (action, needed) in [
+        ("restart", Permission::Deploy),
+        ("clean_up", Permission::ManageSettings),
+        ("restore_database", Permission::ManageOwners),
     ] {
         let id = id_of(action);
-        // The sessions go from the lowest role to the highest.
-        let enough = sessions.iter().position(|(r, _)| *r == lowest).unwrap();
-        for (n, (role, token)) in sessions.iter().enumerate() {
+        let mut answered = false;
+        for (role, token) in &sessions {
             let res = client
                 .post(&format!("/v1/repairs/{id}"))
                 .header("authorization", token)
                 .json(&serde_json::json!({ "decision": "approve" }))
                 .await;
-            let expected = if n < enough {
+            // Answering takes deploying at all, then what the action costs.
+            let may = [Permission::Deploy, needed]
+                .iter()
+                .all(|p| hostrix_permissions::allows(*role, *p));
+            let expected = if !may {
                 403
-            } else if n == enough {
-                202
-            } else {
-                // Already answered.
+            } else if answered {
                 409
+            } else {
+                answered = true;
+                202
             };
             assert_eq!(
                 res.status(),
@@ -4272,6 +4378,7 @@ async fn an_incident_is_read_whole_with_its_repairs() {
 
     let (_dir, state, sessions) = state_with_every_role().await;
     let stores = state.stores.clone();
+    let ana = signed_as(&state, "ana@example.com", Role::Guest).await;
     let client = TestClient::new(app(state));
     let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
     let began = stores.clock().now();
@@ -4358,8 +4465,549 @@ async fn an_incident_is_read_whole_with_its_repairs() {
     assert_eq!(whole["repairs"].as_array().unwrap().len(), 1, "its own");
     assert_eq!(get("/v1/incidents/99".into()).await.status(), 404);
 
+    // Someone given a role on the shop alone is shown what is about it,
+    // and of that what the role reads: no logs for who keeps the accounts.
+    let hers = |path: String| client.get(&path).header("authorization", &ana.1);
+    assert_eq!(hers("/v1/incidents".into()).await.status(), 403);
+    stores
+        .grants()
+        .give(ana.0, Role::Billing, shop, None, None)
+        .await
+        .unwrap();
+    assert_eq!(ids(hers("/v1/incidents".into()).await.json()), [over.id]);
+    assert_eq!(
+        hers(format!("/v1/incidents/{}", open.id)).await.status(),
+        404,
+        "the server itself is not hers to see"
+    );
+    assert_eq!(hers("/v1/incidents?app=none".into()).await.status(), 403);
+    let whole: Value = hers(format!("/v1/incidents/{}", over.id)).await.json();
+    assert_eq!(whole["logs"], serde_json::json!([]));
+    assert_eq!(whole["repairs"].as_array().unwrap().len(), 1);
+    let repairs: Value = hers("/v1/repairs".into()).await.json();
+    assert_eq!(repairs.as_array().unwrap().len(), 2);
+    // Answering takes deploying there; what this version does not know,
+    // owning the installation.
+    let answer = |id: i64, auth: &str| {
+        client
+            .post(&format!("/v1/repairs/{id}"))
+            .header("authorization", auth)
+            .json(&serde_json::json!({ "decision": "approve" }))
+    };
+    assert_eq!(answer(1, &ana.1).await.status(), 403);
+    stores
+        .grants()
+        .give(ana.0, Role::Developer, shop, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        answer(1, &ana.1).await.status(),
+        503,
+        "allowed: only the healer is missing here"
+    );
+    let mut unknown = stores.repairs().get(1).await.unwrap();
+    unknown.id = 0;
+    unknown.action = "explode".into();
+    let unknown = stores.repairs().create(unknown).await.unwrap();
+    assert_eq!(answer(unknown.id, &ana.1).await.status(), 403);
+    let mut elsewhere = stores.repairs().get(1).await.unwrap();
+    elsewhere.id = 0;
+    elsewhere.app = None;
+    let elsewhere = stores.repairs().create(elsewhere).await.unwrap();
+    assert_eq!(answer(elsewhere.id, &ana.1).await.status(), 404);
+
     // What it said goes with the application.
     stores.apps().delete(shop).await.unwrap();
     assert!(stores.incidents().get(over.id).await.is_err());
     assert!(stores.incidents().get(open.id).await.is_ok());
+}
+
+mod given_roles {
+    use super::*;
+    use hostrix_database::stores::NewApp;
+
+    struct World {
+        _dir: tempfile::TempDir,
+        client: TestClient,
+        stores: Stores,
+        sessions: Vec<(Role, String)>,
+        /// Two guests: with no role given, they see nothing.
+        ana: (UserId, String),
+        ben: (UserId, String),
+        shop: AppId,
+    }
+
+    impl World {
+        fn of(&self, role: Role) -> &str {
+            &self.sessions.iter().find(|(r, _)| *r == role).unwrap().1
+        }
+
+        async fn call(&self, method: &str, path: &str, auth: &str, body: Value) -> (u16, Value) {
+            let method: paquets::vitesse::http::Method = method.parse().unwrap();
+            let mut req = self
+                .client
+                .request(method, path)
+                .header("authorization", auth);
+            if !body.is_null() {
+                req = req.json(&body);
+            }
+            let res = req.await;
+            let json = serde_json::from_str(&res.text()).unwrap_or(Value::Null);
+            (res.status().as_u16(), json)
+        }
+
+        async fn status(&self, method: &str, path: &str, auth: &str, body: Value) -> u16 {
+            self.call(method, path, auth, body).await.0
+        }
+
+        async fn get(&self, path: &str, auth: &str) -> (u16, Value) {
+            self.call("GET", path, auth, Value::Null).await
+        }
+    }
+
+    async fn world() -> World {
+        let (dir, state, sessions) = state_with_every_role().await;
+        let stores = state.stores.clone();
+        let ana = signed_as(&state, "ana@example.com", Role::Guest).await;
+        let ben = signed_as(&state, "ben@example.com", Role::Guest).await;
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+        stores.apps().create(NewApp::new("blog")).await.unwrap();
+        stores.environments().create(shop, "staging").await.unwrap();
+        World {
+            _dir: dir,
+            client: TestClient::new(app(state)),
+            stores,
+            sessions,
+            ana,
+            ben,
+            shop,
+        }
+    }
+
+    fn names(listed: &Value) -> Vec<&str> {
+        let listed = listed.as_array().unwrap().iter();
+        listed.map(|one| one["name"].as_str().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_role_on_one_application_counts_there_only() {
+        let w = world().await;
+        let (admin, ana) = (w.of(Role::Admin), w.ana.1.as_str());
+        // A guest sees nothing, and is not told what exists.
+        for path in ["/v1/apps", "/v1/apps/shop", "/v1/apps/nothing"] {
+            assert_eq!(w.get(path, ana).await.0, 403, "{path}");
+        }
+        // Refused before the request is read: a body that makes no sense
+        // does not tell the shop from what does not exist.
+        for app in ["shop", "nothing"] {
+            let nonsense = serde_json::json!({ "nonsense": 1 });
+            for (method, rest) in [("POST", "domains"), ("PUT", "access/ana@example.com")] {
+                let path = format!("/v1/apps/{app}/{rest}");
+                let status = w.status(method, &path, ana, nonsense.clone()).await;
+                assert_eq!(status, 403, "{method} {path}");
+            }
+        }
+
+        // An admin gives her developer on the shop, by her e-mail address.
+        let on_shop = "/v1/apps/shop/access/ana@example.com";
+        let developer = serde_json::json!({ "role": "developer" });
+        let (status, given) = w.call("PUT", on_shop, admin, developer).await;
+        assert_eq!(status, 200, "{given}");
+        assert_eq!(given["role"], "developer");
+        assert_eq!(given["email"], "ana@example.com");
+        assert_eq!(given["environment"], Value::Null);
+
+        // The shop is hers to work on...
+        assert_eq!(names(&w.get("/v1/apps", ana).await.1), ["shop"]);
+        assert_eq!(w.get("/v1/apps/shop", ana).await.0, 200);
+        let change = serde_json::json!({ "auto_deploy": true });
+        assert_eq!(
+            w.status("PATCH", "/v1/apps/shop", ana, change.clone())
+                .await,
+            200
+        );
+        assert_ne!(w.get("/v1/apps/shop/logs", ana).await.0, 403);
+        // ...the blog is not, and what does not exist is refused the same.
+        for app in ["blog", "nothing"] {
+            assert_eq!(w.get(&format!("/v1/apps/{app}"), ana).await.0, 403);
+            let path = format!("/v1/apps/{app}/logs");
+            assert_eq!(w.get(&path, ana).await.0, 403, "{path}");
+            let path = format!("/v1/apps/{app}");
+            assert_eq!(w.status("PATCH", &path, ana, change.clone()).await, 403);
+        }
+        // A developer deletes nothing and gives nothing; the installation
+        // is not hers: no new application, no users, no audit log.
+        let none = Value::Null;
+        assert_eq!(
+            w.status("DELETE", "/v1/apps/shop", ana, none.clone()).await,
+            403
+        );
+        assert_eq!(w.get("/v1/apps/shop/access", ana).await.0, 403);
+        assert_eq!(
+            w.status("PUT", on_shop, ana, serde_json::json!({ "role": "admin" }))
+                .await,
+            403
+        );
+        let new = serde_json::json!({ "name": "mine" });
+        assert_eq!(w.status("POST", "/v1/apps", ana, new).await, 403);
+        for path in ["/v1/users", "/v1/audit", "/v1/metrics", "/v1/nodes"] {
+            assert_eq!(w.get(path, ana).await.0, 403, "{path}");
+        }
+        let audit_of_shop = format!("/v1/audit?app={}", w.shop);
+        assert_eq!(w.get(&audit_of_shop, ana).await.0, 403);
+        // Her own tokens: any role that has them, wherever it is given.
+        let token = serde_json::json!({ "name": "ci" });
+        assert_eq!(
+            w.status("POST", "/v1/tokens", ana, token.clone()).await,
+            201
+        );
+        assert_eq!(w.status("POST", "/v1/tokens", &w.ben.1, token).await, 403);
+
+        // What she holds is said to her, and to whoever sees the users.
+        let (_, me) = w.get("/v1/me", ana).await;
+        assert_eq!(me["user"]["role"], "guest");
+        assert_eq!(me["permissions"], serde_json::json!([]));
+        let hers = serde_json::json!([{
+            "role": "developer", "app": w.shop, "app_name": "shop", "environment": null
+        }]);
+        assert_eq!(me["access"], hers);
+        let path = format!("/v1/users/{}/access", w.ana.0);
+        let (status, seen) = w.get(&path, w.of(Role::Security)).await;
+        assert_eq!((status, &seen["access"]), (200, &hers));
+        assert_eq!(seen["user"]["email"], "ana@example.com");
+        assert_eq!(w.get(&path, w.of(Role::Developer)).await.0, 403);
+        let (_, owner) = w.get("/v1/me", w.of(Role::Owner)).await;
+        assert_eq!(owner["permissions"].as_array().unwrap().len(), 16);
+
+        // Taken back, by her id this time: nothing is hers any more.
+        let by_id = format!("/v1/apps/shop/access/{}", w.ana.0);
+        assert_eq!(w.status("DELETE", &by_id, admin, none.clone()).await, 204);
+        assert_eq!(w.status("DELETE", &by_id, admin, none).await, 404);
+        assert_eq!(w.get("/v1/apps", ana).await.0, 403);
+        assert_eq!(w.get("/v1/apps/shop", ana).await.0, 403);
+
+        // Both are written in the audit log, readable for the shop alone.
+        let (_, entries) = w.get("/v1/audit?action=access.", w.of(Role::Owner)).await;
+        let actions: Vec<_> = entries.as_array().unwrap().iter().collect();
+        assert_eq!(actions.len(), 2, "{entries}");
+        assert_eq!(actions[0]["action"], "access.take");
+        assert_eq!(actions[1]["action"], "access.give");
+        assert_eq!(actions[1]["details"]["user"], "ana@example.com");
+        assert_eq!(actions[1]["details"]["role"], "developer");
+    }
+
+    #[tokio::test]
+    async fn a_role_on_one_environment_stays_in_it() {
+        let w = world().await;
+        let (admin, ana) = (w.of(Role::Admin), w.ana.1.as_str());
+        let on_shop = format!("/v1/apps/shop/access/{}", w.ana.0);
+        let on = |environment: &str| serde_json::json!({ "role": "developer", "environment": environment });
+        assert_eq!(w.status("PUT", &on_shop, admin, on("nothing")).await, 404);
+        let (status, given) = w.call("PUT", &on_shop, admin, on("staging")).await;
+        assert_eq!((status, &given["environment"]), (200, &"staging".into()));
+
+        // The application is shown, with that environment alone.
+        assert_eq!(names(&w.get("/v1/apps", ana).await.1), ["shop"]);
+        let (status, detail) = w.get("/v1/apps/shop", ana).await;
+        assert_eq!(status, 200);
+        assert_eq!(names(&detail["environments"]), ["staging"]);
+        let (_, listed) = w.get("/v1/apps/shop/environments", ana).await;
+        assert_eq!(names(&listed), ["staging"]);
+        let (_, me) = w.get("/v1/me", ana).await;
+        assert_eq!(me["access"][0]["environment"], "staging");
+
+        // She works in staging (400: allowed, the body says nothing)...
+        let scale = |environment: &str| format!("/v1/apps/shop/environments/{environment}/scale");
+        let empty = serde_json::json!({});
+        assert_eq!(
+            w.status("POST", &scale("staging"), ana, empty.clone())
+                .await,
+            400
+        );
+        // ...not in production, nor in what does not exist...
+        for environment in ["production", "nothing"] {
+            let path = scale(environment);
+            assert_eq!(
+                w.status("POST", &path, ana, empty.clone()).await,
+                403,
+                "{path}"
+            );
+        }
+        // ...nor on the application as a whole: production is restarted,
+        // secrets and settings are of all the environments.
+        assert_eq!(
+            w.status("POST", "/v1/apps/shop/restart", ana, empty.clone())
+                .await,
+            403
+        );
+        assert_eq!(
+            w.status("POST", "/v1/apps/shop/rollback", ana, empty.clone())
+                .await,
+            403
+        );
+        assert_eq!(
+            w.status("PATCH", "/v1/apps/shop", ana, empty.clone()).await,
+            403
+        );
+        assert_eq!(w.get("/v1/apps/shop/secrets", ana).await.0, 403);
+        assert_eq!(w.get("/v1/apps/shop/logs", ana).await.0, 403);
+        let new = serde_json::json!({ "name": "preview" });
+        assert_eq!(
+            w.status("POST", "/v1/apps/shop/environments", ana, new)
+                .await,
+            403
+        );
+        // A domain is added to the environment it serves.
+        let domain = |environment: &str| serde_json::json!({ "hostname": "shop.example.com", "environment": environment });
+        assert_eq!(
+            w.status("POST", "/v1/apps/shop/domains", ana, domain("production"))
+                .await,
+            403
+        );
+        assert_ne!(
+            w.status("POST", "/v1/apps/shop/domains", ana, domain("staging"))
+                .await,
+            403
+        );
+
+        // A role on the application lives beside the one on the environment.
+        let viewer = serde_json::json!({ "role": "viewer" });
+        assert_eq!(w.status("PUT", &on_shop, admin, viewer).await, 200);
+        let (_, listed) = w.get("/v1/apps/shop/access", admin).await;
+        let given: Vec<_> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| (g["role"].as_str().unwrap(), g["environment"].as_str()))
+            .collect();
+        assert_eq!(given, [("developer", Some("staging")), ("viewer", None)]);
+        assert_ne!(w.get("/v1/apps/shop/logs", ana).await.0, 403);
+        assert_eq!(
+            names(&w.get("/v1/apps/shop/environments", ana).await.1).len(),
+            2
+        );
+        // Giving again there replaces; taking back there leaves the other.
+        let (_, again) = w
+            .call(
+                "PUT",
+                &on_shop,
+                admin,
+                serde_json::json!({ "role": "operator", "environment": "staging" }),
+            )
+            .await;
+        assert_eq!(again["role"], "operator");
+        assert_eq!(
+            w.get("/v1/apps/shop/access", admin)
+                .await
+                .1
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let there = format!("{on_shop}?environment=staging");
+        assert_eq!(w.status("DELETE", &there, admin, Value::Null).await, 204);
+        assert_eq!(w.status("POST", &scale("staging"), ana, empty).await, 403);
+        assert_eq!(w.get("/v1/apps/shop", ana).await.0, 200);
+    }
+
+    #[tokio::test]
+    async fn access_is_given_by_whoever_manages_it_there() {
+        let w = world().await;
+        let ana = format!("/v1/apps/shop/access/{}", w.ana.0);
+        let role = |role: &str| serde_json::json!({ "role": role });
+        // A viewer of the installation, made admin of the shop.
+        let viewer = w
+            .stores
+            .users()
+            .by_email("viewer@example.com")
+            .await
+            .unwrap();
+        let chief = w.of(Role::Viewer);
+        assert_eq!(w.status("PUT", &ana, chief, role("developer")).await, 403);
+        w.stores
+            .grants()
+            .give(viewer.id, Role::Admin, w.shop, None, None)
+            .await
+            .unwrap();
+        for given in ["developer", "security", "admin"] {
+            assert_eq!(
+                w.status("PUT", &ana, chief, role(given)).await,
+                200,
+                "{given}"
+            );
+        }
+        // Owning and being a guest are of the installation.
+        for given in ["owner", "guest", "king"] {
+            assert_eq!(
+                w.status("PUT", &ana, chief, role(given)).await,
+                400,
+                "{given}"
+            );
+        }
+        let nobody = "/v1/apps/shop/access/nobody@example.com";
+        assert_eq!(w.status("PUT", nobody, chief, role("viewer")).await, 404);
+        // The shop only: not the blog, not the users, not the whole log.
+        let elsewhere = format!("/v1/apps/blog/access/{}", w.ana.0);
+        assert_eq!(
+            w.status("PUT", &elsewhere, chief, role("viewer")).await,
+            403
+        );
+        assert_eq!(w.get("/v1/apps/blog/access", chief).await.0, 403);
+        assert_eq!(w.get("/v1/users", chief).await.0, 403);
+        let lock = format!("/v1/users/{}/lock", w.ana.0);
+        assert_eq!(w.status("POST", &lock, chief, Value::Null).await, 403);
+        assert_eq!(w.get("/v1/audit", chief).await.0, 403);
+        let (status, entries) = w.get(&format!("/v1/audit?app={}", w.shop), chief).await;
+        assert_eq!((status, entries.as_array().unwrap().len()), (200, 3));
+        let (status, listed) = w.get("/v1/apps/shop/access", chief).await;
+        assert_eq!((status, listed.as_array().unwrap().len()), (200, 2));
+        // A developer of the whole installation gives nothing.
+        assert_eq!(
+            w.status("PUT", &ana, w.of(Role::Developer), role("viewer"))
+                .await,
+            403
+        );
+
+        // An admin of one environment gives there, and is shown that only.
+        let ben = w.ben.1.as_str();
+        let staging = w
+            .stores
+            .environments()
+            .named(w.shop, "staging")
+            .await
+            .unwrap();
+        w.stores
+            .grants()
+            .give(w.ben.0, Role::Admin, w.shop, Some(staging.id), None)
+            .await
+            .unwrap();
+        assert_eq!(w.status("PUT", &ana, ben, role("viewer")).await, 403);
+        let there = serde_json::json!({ "role": "viewer", "environment": "staging" });
+        assert_eq!(w.status("PUT", &ana, ben, there).await, 200);
+        let production = serde_json::json!({ "role": "viewer", "environment": "production" });
+        assert_eq!(w.status("PUT", &ana, ben, production).await, 403);
+        let (status, listed) = w.get("/v1/apps/shop/access", ben).await;
+        assert_eq!(status, 200);
+        let places: Vec<_> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["environment"].as_str())
+            .collect();
+        assert_eq!(places, [Some("staging"), Some("staging")]);
+
+        // With the application go the roles given on it.
+        let deleted = w
+            .status("DELETE", "/v1/apps/shop?confirm=shop", chief, Value::Null)
+            .await;
+        assert_eq!(deleted, 204);
+        assert!(w.stores.grants().of_user(w.ana.0).await.unwrap().is_empty());
+        assert_eq!(w.get("/v1/apps", ben).await.0, 403);
+    }
+
+    #[tokio::test]
+    async fn security_locks_out_and_never_an_owner() {
+        let w = world().await;
+        let users = w.stores.users();
+        let id = |email: &str| {
+            let email = email.to_string();
+            async move { users.by_email(&email).await.unwrap().id }
+        };
+        let lock = |id: UserId| format!("/v1/users/{id}/lock");
+        let security = w.of(Role::Security);
+        let dev = id("dev@example.com").await;
+        assert_eq!(w.get("/v1/me", w.of(Role::Developer)).await.0, 200);
+        let (status, locked) = w.call("POST", &lock(dev), security, Value::Null).await;
+        assert_eq!(
+            (status, &locked["disabled"]),
+            (200, &true.into()),
+            "{locked}"
+        );
+        assert_eq!(w.get("/v1/me", w.of(Role::Developer)).await.0, 401);
+
+        let none = Value::Null;
+        let owner = id("owner@example.com").await;
+        assert_eq!(
+            w.status("POST", &lock(owner), security, none.clone()).await,
+            403
+        );
+        let own = id("security@example.com").await;
+        assert_eq!(
+            w.status("POST", &lock(own), security, none.clone()).await,
+            400
+        );
+        let nobody = lock(UserId::new());
+        assert_eq!(w.status("POST", &nobody, security, none.clone()).await, 404);
+        assert_eq!(
+            w.status("POST", &lock(owner), w.of(Role::Operator), none.clone())
+                .await,
+            403
+        );
+        // Letting back in is changing a user: not for security.
+        let back = serde_json::json!({ "disabled": false });
+        let path = format!("/v1/users/{dev}");
+        assert_eq!(w.status("PATCH", &path, security, back.clone()).await, 403);
+        assert_eq!(w.status("PATCH", &path, w.of(Role::Admin), back).await, 200);
+        let admin = id("admin@example.com").await;
+        assert_eq!(
+            w.status("POST", &lock(admin), w.of(Role::Owner), none)
+                .await,
+            200
+        );
+        let (_, entries) = w.get("/v1/audit?action=user.lock", security).await;
+        assert_eq!(entries.as_array().unwrap().len(), 2, "{entries}");
+    }
+
+    #[tokio::test]
+    async fn the_roles_and_their_permissions_are_listed() {
+        let w = world().await;
+        assert_eq!(w.client.get("/v1/roles").await.status(), 401);
+        let (status, listed) = w.get("/v1/roles", &w.ana.1).await;
+        assert_eq!(status, 200);
+        let roles: Vec<_> = listed["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                "guest",
+                "viewer",
+                "billing",
+                "developer",
+                "operator",
+                "security",
+                "admin",
+                "owner"
+            ]
+        );
+        assert_eq!(
+            listed["roles"][2]["permissions"],
+            serde_json::json!(["view_apps", "view_metrics"])
+        );
+        let permissions = listed["permissions"].as_array().unwrap();
+        assert_eq!(permissions.len(), 16);
+        let deploy = permissions
+            .iter()
+            .find(|p| p["permission"] == "deploy")
+            .unwrap();
+        assert_eq!(
+            *deploy,
+            serde_json::json!({
+                "permission": "deploy", "resource": "deployments", "action": "run",
+                "reach": "scoped", "roles": ["developer", "operator", "admin", "owner"]
+            })
+        );
+        let owners = permissions
+            .iter()
+            .find(|p| p["permission"] == "manage_owners")
+            .unwrap();
+        assert_eq!(
+            (&owners["reach"], &owners["roles"]),
+            (&"installation".into(), &serde_json::json!(["owner"]))
+        );
+    }
 }

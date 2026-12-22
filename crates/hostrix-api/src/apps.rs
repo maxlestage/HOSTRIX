@@ -23,15 +23,16 @@
 //! - `DELETE /v1/apps/:id?confirm=<name>`: deletes it (admins and owners). The
 //!   name must be repeated, so that a wrong id deletes nothing.
 
+use hostrix_auth::Principal;
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::{App as AppModel, Domain, Environment, TlsStatus};
 use hostrix_database::stores::NewApp;
-use hostrix_permissions::Permission;
+use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::auth::{body, require};
+use crate::auth::{Caller, body, caller, require, require_somewhere};
 use crate::{ApiError, record, state};
 
 /// An application, as the API shows it.
@@ -125,6 +126,119 @@ pub(crate) async fn find(req: &Request) -> Result<AppModel, ApiError> {
     Ok(app)
 }
 
+/// The refusal `caller` gets for `permission` at `place`, whatever is
+/// there: an application that does not exist and one they may not see are
+/// refused alike, so a refusal tells nothing of what exists.
+fn refused(caller: &Caller, permission: Permission, place: &Place, or: HostrixError) -> ApiError {
+    match caller.access.check(permission, place) {
+        Err(refusal) => ApiError(refusal),
+        Ok(()) => ApiError(or),
+    }
+}
+
+/// Who signs the request, and the application of its path, for something
+/// that takes `permission`. Whoever holds it nowhere in the application is
+/// refused here, before anything of the request is read; where exactly it
+/// is needed (the application, one environment) is for the caller to check.
+pub(crate) async fn caller_and_app(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Caller, AppModel), ApiError> {
+    let caller = caller(req).await?;
+    match find(req).await {
+        Ok(app) => {
+            let place = Place::app(app.id);
+            if !caller.access.within(permission, &place) {
+                caller.access.check(permission, &place)?;
+            }
+            Ok((caller, app))
+        }
+        Err(ApiError(missing))
+            if missing.kind() == ErrorKind::NotFound
+                && !caller.access.allows(permission, &Place::INSTALLATION) =>
+        {
+            Err(refused(
+                &caller,
+                permission,
+                &Place::app(AppId::new()),
+                missing,
+            ))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Who signs the request and the application of its path, if they hold
+/// `permission` on it.
+pub(crate) async fn on_app(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Principal, AppModel), ApiError> {
+    let (caller, app) = caller_and_app(req, permission).await?;
+    caller.access.check(permission, &Place::app(app.id))?;
+    Ok((caller.who, app))
+}
+
+/// Who signs the request and the application of its path, if it is shown
+/// to them: they see it, or one of its environments.
+pub(crate) async fn seen_app(req: &Request) -> Result<(Caller, AppModel), ApiError> {
+    caller_and_app(req, Permission::ViewApps).await
+}
+
+/// The environment `name` of `app`, if `caller` holds `permission` on it.
+pub(crate) async fn at_environment(
+    req: &Request,
+    caller: &Caller,
+    app: &AppModel,
+    name: &str,
+    permission: Permission,
+) -> Result<Environment, ApiError> {
+    match state(req).stores.environments().named(app.id, name).await {
+        Ok(environment) => {
+            caller
+                .access
+                .check(permission, &Place::environment(app.id, environment.id))?;
+            Ok(environment)
+        }
+        Err(missing)
+            if missing.kind() == ErrorKind::NotFound
+                && !caller.access.allows(permission, &Place::app(app.id)) =>
+        {
+            Err(refused(
+                caller,
+                permission,
+                &Place::environment(app.id, EnvironmentId::new()),
+                missing,
+            ))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Who signs the request, the application and the environment of its path
+/// (`:env`), if they hold `permission` on that environment.
+pub(crate) async fn on_environment(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Principal, AppModel, Environment), ApiError> {
+    let (caller, app) = caller_and_app(req, permission).await?;
+    let name = req.param("env").unwrap_or_default().to_string();
+    let environment = at_environment(req, &caller, &app, &name, permission).await?;
+    Ok((caller.who, app, environment))
+}
+
+/// Who signs the request and the application of its path, if they hold
+/// `permission` on its production.
+pub(crate) async fn on_production(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Principal, AppModel), ApiError> {
+    let (caller, app) = caller_and_app(req, permission).await?;
+    let environment = at_environment(req, &caller, &app, "production", permission).await?;
+    debug_assert_eq!(environment.app, app.id);
+    Ok((caller.who, app))
+}
+
 pub(crate) async fn audit(
     req: &Request,
     actor: UserId,
@@ -140,9 +254,14 @@ pub(crate) async fn audit(
 }
 
 async fn list_apps(req: Request) -> Result<Json<Vec<AppView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    let caller = require_somewhere(&req, Permission::ViewApps).await?;
     let apps = state(&req).stores.apps().list().await?;
-    Ok(Json(apps.iter().map(AppView::from).collect()))
+    Ok(Json(
+        apps.iter()
+            .filter(|app| caller.access.sees(&Place::app(app.id)))
+            .map(AppView::from)
+            .collect(),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,11 +314,19 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (caller, app) = seen_app(&req).await?;
     let stores = &state(&req).stores;
-    let environments = stores.environments().of_app(app.id).await?;
-    let domains = stores.domains().of_app(app.id).await?;
+    // Whoever was given one environment is shown that one only.
+    let shown = |environment: EnvironmentId| {
+        caller.access.allows(
+            Permission::ViewApps,
+            &Place::environment(app.id, environment),
+        )
+    };
+    let mut environments = stores.environments().of_app(app.id).await?;
+    environments.retain(|e| shown(e.id));
+    let mut domains = stores.domains().of_app(app.id).await?;
+    domains.retain(|d| shown(d.environment));
     Ok(Json(AppDetail {
         app: AppView::from(&app),
         environments: environments.iter().map(EnvironmentView::from).collect(),
@@ -229,8 +356,7 @@ struct ChangeAppBody {
 }
 
 async fn change_app(req: Request) -> Result<Json<AppView>, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let mut app = find(&req).await?;
+    let (who, mut app) = on_app(&req, Permission::ManageApps).await?;
     let input: ChangeAppBody = body(&req).await?;
     let before = AppView::from(&app);
     if let Some(name) = input.name {
@@ -276,8 +402,7 @@ struct DeleteQuery {
 }
 
 async fn delete_app(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::DeleteApps).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::DeleteApps).await?;
     let query: DeleteQuery = req.query_as().unwrap_or_default();
     if query.confirm.as_deref() != Some(app.name.as_str()) {
         return Err(ApiError(HostrixError::invalid(format!(
@@ -316,8 +441,7 @@ struct CurrentMode {
 }
 
 async fn get_mode(req: Request) -> Result<Json<ModeView>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let stores = &state(&req).stores;
     let environment = stores.environments().production(app.id).await?;
     let current = match environment.current_release {
@@ -372,8 +496,7 @@ struct Switched {
 }
 
 async fn switch_mode(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let mut app = find(&req).await?;
+    let (who, mut app) = on_app(&req, Permission::ManageApps).await?;
     let input: SwitchBody = body(&req).await?;
     let previous = app.mode;
     let state = state(&req);
@@ -460,8 +583,7 @@ struct CanaryView {
 }
 
 async fn get_canary(req: Request) -> Result<Json<CanaryView>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let state = state(&req);
     let production = state.stores.environments().production(app.id).await?;
     Ok(Json(CanaryView {
@@ -470,8 +592,7 @@ async fn get_canary(req: Request) -> Result<Json<CanaryView>, ApiError> {
 }
 
 async fn decide_canary(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_production(&req, Permission::Deploy).await?;
     let input: CanaryBody = body(&req).await?;
     let state = state(&req);
     let production = state.stores.environments().production(app.id).await?;
@@ -529,14 +650,12 @@ async fn strategy_view(req: &Request, app: AppId) -> HostrixResult<StrategyView>
 }
 
 async fn get_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     Ok(Json(strategy_view(&req, app.id).await?))
 }
 
 async fn set_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::ManageApps).await?;
     let input: StrategyBody = body(&req).await?;
     state(&req)
         .stores
@@ -555,8 +674,7 @@ async fn set_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
 }
 
 async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::ReleaseView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let stores = &state(&req).stores;
     let environment = stores.environments().production(app.id).await?;
     let limit = req
@@ -592,8 +710,7 @@ struct Restarting {
 }
 
 async fn restart(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_production(&req, Permission::Deploy).await?;
     let state = state(&req);
     let production = state.stores.environments().production(app.id).await?;
     let current = production.current_release.ok_or_else(|| {
@@ -624,8 +741,7 @@ async fn restart(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn rollback(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_production(&req, Permission::Deploy).await?;
     let input: RollbackBody = if req.bytes().await.map(|b| b.is_empty()).unwrap_or(true) {
         RollbackBody::default()
     } else {
@@ -705,8 +821,7 @@ struct DeploymentView {
 }
 
 async fn list_deployments(req: Request) -> Result<Json<Vec<DeploymentView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let limit = req
         .query("limit")
         .and_then(|l| l.parse::<u64>().ok())

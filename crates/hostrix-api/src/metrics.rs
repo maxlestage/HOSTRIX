@@ -16,7 +16,7 @@ use hostrix_metrics::{AppSample, History, HostSample, Metrics};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 
-use crate::apps::find;
+use crate::apps::on_app;
 use crate::auth::require;
 use crate::{ApiError, state};
 
@@ -47,14 +47,13 @@ fn window(req: &Request) -> Result<Duration, ApiError> {
 }
 
 async fn host(req: Request) -> Result<Json<History<HostSample>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    require(&req, Permission::ViewMetrics).await?;
     let window = window(&req)?;
     Ok(Json(metrics(&req)?.host(window)))
 }
 
 async fn app_metrics(req: Request) -> Result<Json<History<AppSample>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewMetrics).await?;
     let window = window(&req)?;
     Ok(Json(metrics(&req)?.app(app.id, window)))
 }

@@ -52,7 +52,7 @@ fn object(required: &[&str], properties: Value) -> Value {
 
 /// The shared schemas.
 fn schemas(spec: OpenApi) -> OpenApi {
-    let roles = json!({ "type": "string", "enum": ["viewer", "developer", "admin", "owner"] });
+    let roles = json!({ "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] });
     spec.schema(
         "Problem",
         json!({
@@ -100,13 +100,14 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "User",
         object(
-            &["id", "email", "name", "role", "two_factor", "created_at"],
+            &["id", "email", "name", "role", "two_factor", "disabled", "created_at"],
             json!({
                 "id": id("usr"),
                 "email": { "type": "string" },
                 "name": { "type": "string" },
                 "role": roles,
                 "two_factor": { "type": "boolean", "description": "Whether two-factor authentication is on." },
+                "disabled": { "type": "boolean", "description": "Whether the user is locked out: they sign in no more." },
                 "created_at": date()
             }),
         ),
@@ -160,10 +161,69 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Me",
         object(
-            &["user", "via"],
+            &["user", "via", "permissions", "access"],
             json!({
                 "user": schema("User"),
-                "via": { "type": "string", "enum": ["session", "token"] }
+                "via": { "type": "string", "enum": ["session", "token"] },
+                "permissions": { "type": "array", "items": { "type": "string" }, "description": "What the role allows on the whole installation." },
+                "access": { "type": "array", "items": schema("Given"), "description": "The roles given on one application or environment, beside it." }
+            }),
+        ),
+    )
+    .schema(
+        "Given",
+        object(
+            &["role", "app", "app_name", "environment"],
+            json!({
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "app": id("app"),
+                "app_name": { "type": "string" },
+                "environment": { "type": ["string", "null"], "description": "The environment it is given on alone; null: the whole application." }
+            }),
+        ),
+    )
+    .schema(
+        "UserAccess",
+        object(
+            &["user", "permissions", "access"],
+            json!({
+                "user": schema("User"),
+                "permissions": { "type": "array", "items": { "type": "string" } },
+                "access": { "type": "array", "items": schema("Given") }
+            }),
+        ),
+    )
+    .schema(
+        "AppAccess",
+        object(
+            &["user", "email", "name", "role", "environment", "given_at", "given_by"],
+            json!({
+                "user": id("usr"),
+                "email": { "type": "string" },
+                "name": { "type": "string" },
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "environment": { "type": ["string", "null"] },
+                "given_at": date(),
+                "given_by": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
+        "Roles",
+        object(
+            &["roles", "permissions"],
+            json!({
+                "roles": { "type": "array", "items": object(&["role", "permissions"], json!({
+                    "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                    "permissions": { "type": "array", "items": { "type": "string" } }
+                })) },
+                "permissions": { "type": "array", "items": object(&["permission", "resource", "action", "reach", "roles"], json!({
+                    "permission": { "type": "string" },
+                    "resource": { "type": "string" },
+                    "action": { "type": "string", "enum": ["view", "manage", "run", "delete", "lock"] },
+                    "reach": { "type": "string", "enum": ["installation", "scoped", "personal"], "description": "Whether a role given on one thing carries it." },
+                    "roles": { "type": "array", "items": { "type": "string" } }
+                })) }
             }),
         ),
     )
@@ -852,6 +912,7 @@ pub fn spec() -> OpenApi {
             .tag("system", "The state of the installation")
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
+            .tag("access", "Roles given on one application or environment")
             .tag("apps", "Applications")
             .tag("domains", "Domains, DNS verification and sub-domains")
             .tag("secrets", "Encrypted secrets of the applications")
@@ -905,10 +966,11 @@ fn with_permission(op: Operation, permission: Permission) -> Operation {
         "Not signed, or the credential is no longer valid",
         schema("Problem"),
     )
-    .response_json(403, "The role does not allow it", schema("Problem"))
+    .response_json(403, "No role held allows it", schema("Problem"))
     .extend(json!({
         "x-hostrix-permission": permission.name(),
-        "x-hostrix-minimum-role": permission.minimum_role(),
+        "x-hostrix-roles": permission.roles(),
+        "x-hostrix-reach": permission.reach(),
     }))
 }
 
@@ -1124,7 +1186,7 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["email", "name", "role", "password"], json!({
                     "email": { "type": "string" },
                     "name": { "type": "string" },
-                    "role": { "type": "string", "enum": ["viewer", "developer", "admin", "owner"] },
+                    "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
                     "password": { "type": "string", "minLength": 12 }
                 }))),
             "The user",
@@ -1157,6 +1219,86 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response(204, "Off"),
         ))
         .response_json(409, "It is off already", schema("Problem")),
+        ("GET", "/v1/users/:id/access") => missing(ok(
+            op.summary("What a user may do")
+                .description(
+                    "Their role on the installation with its permissions, and the roles given \
+                     to them on one application or environment.",
+                )
+                .tag("users")
+                .operation_id("userAccess")
+                .path_param("id", "The user", id("usr")),
+            "What they may do",
+            schema("UserAccess"),
+        )),
+        ("POST", "/v1/users/:id/lock") => missing(invalid(ok(
+            op.summary("Locks a user out")
+                .description(
+                    "Disables the user and ends their sessions. An owner is locked out only by \
+                     an owner. Turning the user back on is `PATCH /v1/users/:id`.",
+                )
+                .tag("users")
+                .operation_id("lockUser")
+                .path_param("id", "The user", id("usr")),
+            "The user, disabled",
+            schema("User"),
+        ))),
+        ("GET", "/v1/roles") => ok(
+            op.summary("Every role and every permission")
+                .description(
+                    "Each role with its permissions; each permission with the resource and the \
+                     action it is about, the roles that have it, and whether a role given on \
+                     one application carries it.",
+                )
+                .tag("auth")
+                .operation_id("roles"),
+            "The roles and the permissions",
+            schema("Roles"),
+        ),
+        ("GET", "/v1/apps/:id/access") => missing(ok(
+            app_id(
+                op.summary("The roles given on an application")
+                    .description(
+                        "On the application and on its environments, beside the roles of the \
+                         installation. Whoever manages the access of one environment only is \
+                         shown that one.",
+                    )
+                    .tag("access")
+                    .operation_id("listAccess"),
+            ),
+            "The roles given, the oldest first",
+            list_of("AppAccess"),
+        )),
+        ("PUT", "/v1/apps/:id/access/:user") => missing(invalid(ok(
+            app_id(
+                op.summary("Gives a user a role on an application")
+                    .description(
+                        "On the whole application, or on one of its environments alone \
+                         (`environment`). It replaces the role the user had there. The roles \
+                         `owner` and `guest` are of the installation: they are not given on one \
+                         thing. Nobody gives more than they hold there.",
+                    )
+                    .tag("access")
+                    .operation_id("giveAccess")
+                    .path_param("user", "The user: an id or an e-mail address", json!({ "type": "string" }))
+                    .body(body(&["role"], json!({
+                        "role": { "type": "string", "enum": ["viewer", "billing", "developer", "operator", "security", "admin"] },
+                        "environment": { "type": "string", "description": "The name of one environment; left out: the whole application." }
+                    }))),
+            ),
+            "The role given",
+            schema("AppAccess"),
+        ))),
+        ("DELETE", "/v1/apps/:id/access/:user") => missing(invalid(
+            app_id(
+                op.summary("Takes back the role of a user on an application")
+                    .tag("access")
+                    .operation_id("takeAccess")
+                    .path_param("user", "The user: an id or an e-mail address", json!({ "type": "string" }))
+                    .query("environment", "The environment it was given on alone", json!({ "type": "string" })),
+            )
+            .response(204, "Taken back"),
+        )),
         ("GET", "/v1/audit") => invalid(ok(
             op.summary("The audit log, newest first")
                 .tag("users")

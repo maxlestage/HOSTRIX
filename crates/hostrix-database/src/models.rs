@@ -9,20 +9,67 @@ use memoire_orm::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// What a user may do (see `hostrix-permissions`).
-#[derive(
-    DbEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
+///
+/// The roles are not one above the other: each is a set of permissions.
+#[derive(DbEnum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[memoire(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// Nothing by itself: only what roles given on applications allow.
+    Guest,
     /// Reads only.
     Viewer,
+    /// Sees the applications and what they use.
+    Billing,
     /// Deploys and manages the applications.
     Developer,
+    /// Runs the platform: deployments, nodes, alerts, repairs.
+    Operator,
+    /// Watches over it: the audit log, the users, the secrets.
+    Security,
     /// Manages everything but the owner.
     Admin,
     /// Owns the installation.
     Owner,
+}
+
+/// What a role is given on: the `scope` of a [`GrantRecord`].
+pub mod scope {
+    /// An organisation, and everything in it.
+    pub const ORGANIZATION: &str = "organization";
+    /// A project, and its applications.
+    pub const PROJECT: &str = "project";
+    /// An application, and its environments.
+    pub const APP: &str = "app";
+    /// One environment of an application.
+    pub const ENVIRONMENT: &str = "environment";
+}
+
+/// A role given to a user on one thing only, beside the role they have on
+/// the whole installation.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "grants")]
+pub struct GrantRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Who.
+    #[memoire(index)]
+    pub user: UserId,
+    /// What they may do there.
+    pub role: Role,
+    /// On what kind of thing (see [`scope`]).
+    pub scope: String,
+    /// Its identifier.
+    #[memoire(index)]
+    pub target: String,
+    /// The application it is, or belongs to.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// When it was given.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
 }
 
 /// A person who signs in to HOSTRIX.
@@ -882,6 +929,5 @@ mod tests {
         user.clone().insert(db).await.unwrap();
         let owner = User::find(db, user.id).await.unwrap().unwrap();
         assert_eq!(owner.role, Role::Owner);
-        assert!(Role::Owner > Role::Admin && Role::Developer > Role::Viewer);
     }
 }

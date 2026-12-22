@@ -15,12 +15,12 @@
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
 use hostrix_domains::{Domains, Verification};
-use hostrix_permissions::Permission;
+use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{DomainView, audit, find};
-use crate::auth::{body, require};
+use crate::apps::{DomainView, at_environment, audit, caller_and_app, seen_app};
+use crate::auth::body;
 use crate::{ApiError, state};
 
 pub(crate) fn domains(req: &Request) -> Result<Domains, ApiError> {
@@ -49,10 +49,18 @@ fn changed(req: &Request, app: AppId, domain: &str, verified: bool) {
 }
 
 async fn list_domains(req: Request) -> Result<Json<Vec<DomainView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (caller, app) = seen_app(&req).await?;
     let found = state(&req).stores.domains().of_app(app.id).await?;
-    Ok(Json(found.iter().map(DomainView::from).collect()))
+    Ok(Json(
+        found
+            .iter()
+            .filter(|d| {
+                let place = Place::environment(app.id, d.environment);
+                caller.access.allows(Permission::ViewApps, &place)
+            })
+            .map(DomainView::from)
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -65,10 +73,11 @@ struct NewDomain {
 }
 
 async fn add_domain(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageDomains).await?;
-    let app = find(&req).await?;
+    let (caller, app) = caller_and_app(&req, Permission::ManageDomains).await?;
     let input: NewDomain = body(&req).await?;
     let environment = input.environment.as_deref().unwrap_or("production");
+    at_environment(&req, &caller, &app, environment, Permission::ManageDomains).await?;
+    let who = caller.who;
     let (domain, verification) = domains(&req)?
         .add_to(app.id, environment, &input.hostname)
         .await?;
@@ -91,10 +100,38 @@ async fn add_domain(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
-async fn verify_domain(req: Request) -> Result<Json<Checked>, ApiError> {
-    let who = require(&req, Permission::ManageDomains).await?;
-    let app = find(&req).await?;
+/// Who signs the request, its application and the domain of its path
+/// (`:hostname`), if they manage the domains of the environment it serves.
+async fn on_domain(
+    req: &Request,
+) -> Result<
+    (
+        hostrix_auth::Principal,
+        hostrix_database::models::App,
+        String,
+    ),
+    ApiError,
+> {
+    let (caller, app) = caller_and_app(req, Permission::ManageDomains).await?;
     let hostname = req.param("hostname").unwrap_or_default().to_string();
+    let serves = state(req)
+        .stores
+        .domains()
+        .of_app(app.id)
+        .await?
+        .into_iter()
+        .find(|d| d.hostname.eq_ignore_ascii_case(hostname.trim()))
+        .map(|d| d.environment);
+    let place = match serves {
+        Some(environment) => Place::environment(app.id, environment),
+        None => Place::app(app.id),
+    };
+    caller.access.check(Permission::ManageDomains, &place)?;
+    Ok((caller.who, app, hostname))
+}
+
+async fn verify_domain(req: Request) -> Result<Json<Checked>, ApiError> {
+    let (who, app, hostname) = on_domain(&req).await?;
     let (domain, verification) = domains(&req)?.verify(app.id, &hostname).await?;
     changed(&req, app.id, &domain.hostname, domain.verified);
     audit(
@@ -112,9 +149,7 @@ async fn verify_domain(req: Request) -> Result<Json<Checked>, ApiError> {
 }
 
 async fn remove_domain(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageDomains).await?;
-    let app = find(&req).await?;
-    let hostname = req.param("hostname").unwrap_or_default().to_string();
+    let (who, app, hostname) = on_domain(&req).await?;
     let domain = domains(&req)?.remove(app.id, &hostname).await?;
     changed(&req, app.id, &domain.hostname, false);
     audit(

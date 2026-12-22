@@ -18,12 +18,12 @@ use std::time::Duration;
 
 use hostrix_contracts::prelude::*;
 use hostrix_events::Filter;
-use hostrix_permissions::{Permission, check};
+use hostrix_permissions::{Access, Permission, Place};
 use paquets::vitesse::ws::{Message, Upgrade, WebSocket};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{principal, require};
+use crate::auth::{access_of, principal, require_somewhere};
 use crate::{ApiError, ApiState, state};
 
 /// How long a ticket works.
@@ -69,7 +69,7 @@ struct TicketView {
 }
 
 async fn ticket(req: Request) -> Result<Response, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    require_somewhere(&req, Permission::ViewApps).await?;
     let token = crate::auth::bearer(&req)?;
     let state = state(&req);
     let ticket = state.tickets.issue(token, state.stores.now())?;
@@ -93,13 +93,31 @@ struct EventsQuery {
 }
 
 /// The filter asked for by the query.
-async fn filter(state: &ApiState, query: &EventsQuery) -> Result<Filter, ApiError> {
+async fn filter(
+    state: &ApiState,
+    query: &EventsQuery,
+    access: &Access,
+) -> Result<Filter, ApiError> {
     let mut filter = Filter::all();
     if let Some(app) = query.app.as_deref().filter(|a| !a.is_empty()) {
         let apps = state.stores.apps();
-        let app = match app.parse::<AppId>() {
-            Ok(id) => apps.get(id).await?,
-            Err(_) => apps.by_name(app).await?,
+        let found = match app.parse::<AppId>() {
+            Ok(id) => apps.get(id).await,
+            Err(_) => apps.by_name(app).await,
+        };
+        let app = match found {
+            Ok(app) if access.sees(&Place::app(app.id)) => app,
+            // One they may not see, and one that does not exist, alike.
+            Ok(_) => {
+                access.check(Permission::ViewApps, &Place::app(AppId::new()))?;
+                return Err(HostrixError::not_found("app", app).into());
+            }
+            Err(missing) => {
+                if missing.kind() == ErrorKind::NotFound {
+                    access.check(Permission::ViewApps, &Place::app(AppId::new()))?;
+                }
+                return Err(missing.into());
+            }
         };
         filter = filter.app(app.id);
     }
@@ -163,20 +181,21 @@ async fn events(req: Request) -> Result<Response, ApiError> {
         Some(_) => state.auth.authenticate(&token).await?,
         None => principal(&req).await?,
     };
-    check(who.user.role, Permission::ViewApps)?;
+    let access = access_of(state, &who.user).await?;
+    access.check_somewhere(Permission::ViewApps)?;
     if !origin_allowed(&req, state.public_url.as_deref()) {
         return Err(ApiError(HostrixError::Permission(
             "this page may not open the events of HOSTRIX".into(),
         )));
     }
-    let filter = filter(state, &query).await?;
+    let filter = filter(state, &query, &access).await?;
     let upgrade = match Upgrade::new(&req) {
         Ok(upgrade) => upgrade.max_message_size(64 * 1024),
         Err(e) => return Ok(e.into_response()),
     };
     let replay = query.replay.unwrap_or(false);
     Ok(upgrade.on_upgrade(req, move |_req, socket| {
-        stream(state, token, filter, replay, socket)
+        stream(state, token, access, filter, replay, socket)
     }))
 }
 
@@ -187,9 +206,16 @@ async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool {
     }
 }
 
+/// Whether `event` is shown: it is about an application they see, or, when
+/// it is about the server itself, they see all of it.
+fn shown(access: &Access, event: &Event) -> bool {
+    crate::incidents::shown(access, event.app)
+}
+
 async fn stream(
     state: &'static ApiState,
     token: String,
+    mut access: Access,
     filter: Filter,
     replay: bool,
     mut socket: WebSocket,
@@ -200,7 +226,7 @@ async fn stream(
         (Vec::new(), state.events.subscribe(filter))
     };
     for event in past {
-        if !send(&mut socket, event.as_ref()).await {
+        if shown(&access, &event) && !send(&mut socket, event.as_ref()).await {
             return;
         }
     }
@@ -221,7 +247,7 @@ async fn stream(
                         return;
                     }
                 }
-                if !send(&mut socket, event.as_ref()).await {
+                if shown(&access, &event) && !send(&mut socket, event.as_ref()).await {
                     return;
                 }
             }
@@ -230,13 +256,18 @@ async fn stream(
                 Some(Ok(_)) => {} // the client has nothing to say
             },
             _ = recheck.tick() => {
-                let allowed = match state.auth.authenticate(&token).await {
-                    Ok(who) => check(who.user.role, Permission::ViewApps).is_ok(),
-                    Err(_) => false,
+                // What they may see is read again too: a role taken back
+                // stops showing its application.
+                let still = match state.auth.authenticate(&token).await {
+                    Ok(who) => access_of(state, &who.user).await.ok(),
+                    Err(_) => None,
                 };
-                if !allowed {
-                    let _ = socket.close(4401, "the credential no longer gives access").await;
-                    return;
+                match still.filter(|a| a.somewhere(Permission::ViewApps)) {
+                    Some(now) => access = now,
+                    None => {
+                        let _ = socket.close(4401, "the credential no longer gives access").await;
+                        return;
+                    }
                 }
             }
         }

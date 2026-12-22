@@ -95,6 +95,11 @@ impl Stores {
         UserStore(self)
     }
 
+    /// The roles given on one thing only.
+    pub fn grants(&self) -> GrantStore<'_> {
+        GrantStore(self)
+    }
+
     /// The devices people sign in from.
     pub fn devices(&self) -> DeviceStore<'_> {
         DeviceStore(self)
@@ -530,6 +535,10 @@ impl AppStore<'_> {
                         .await?;
                     Quarantine::delete_many()
                         .filter(Quarantine::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    GrantRecord::delete_many()
+                        .filter(GrantRecord::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -1361,6 +1370,11 @@ impl EnvironmentStore<'_> {
                         .filter(AutoscalePolicy::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
+                    GrantRecord::delete_many()
+                        .filter(GrantRecord::SCOPE.eq(scope::ENVIRONMENT.to_owned()))
+                        .filter(GrantRecord::TARGET.eq(id.to_string()))
+                        .execute(tx)
+                        .await?;
                     Preview::delete_many()
                         .filter(Preview::ENVIRONMENT.eq(id))
                         .execute(tx)
@@ -1920,6 +1934,106 @@ impl UserStore<'_> {
             .count(self.0.db())
             .await
             .map_err(db_error)
+    }
+}
+
+// ----- roles given on one thing ----------------------------------------------
+
+/// The roles given on an application or one of its environments.
+#[derive(Debug, Clone, Copy)]
+pub struct GrantStore<'a>(&'a Stores);
+
+impl GrantStore<'_> {
+    /// What `user` was given, the oldest first.
+    pub async fn of_user(&self, user: UserId) -> HostrixResult<Vec<GrantRecord>> {
+        GrantRecord::query()
+            .filter(GrantRecord::USER.eq(user))
+            .order_by(GrantRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// What was given on `app` and on its environments, the oldest first.
+    pub async fn of_app(&self, app: AppId) -> HostrixResult<Vec<GrantRecord>> {
+        GrantRecord::query()
+            .filter(GrantRecord::APP.eq(app))
+            .order_by(GrantRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Gives `user` the `role` on `app`, or on its `environment` alone; it
+    /// replaces the role they had there.
+    pub async fn give(
+        &self,
+        user: UserId,
+        role: Role,
+        app: AppId,
+        environment: Option<EnvironmentId>,
+        by: Option<UserId>,
+    ) -> HostrixResult<GrantRecord> {
+        self.0.users().get(user).await?;
+        let (scope, target) = place(app, environment);
+        let had = self.at(user, scope, &target).await?;
+        let mut grant = GrantRecord {
+            id: had.as_ref().map_or(0, |g| g.id),
+            user,
+            role,
+            scope: scope.to_owned(),
+            target,
+            app: Some(app),
+            created_at: self.0.now(),
+            created_by: by,
+        };
+        if had.is_some() {
+            grant.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            grant.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(grant)
+    }
+
+    /// Takes back what `user` was given on `app`, or on its `environment`;
+    /// what it was, if anything.
+    pub async fn take(
+        &self,
+        user: UserId,
+        app: AppId,
+        environment: Option<EnvironmentId>,
+    ) -> HostrixResult<Option<GrantRecord>> {
+        let (scope, target) = place(app, environment);
+        let Some(grant) = self.at(user, scope, &target).await? else {
+            return Ok(None);
+        };
+        GrantRecord::delete_by_key(self.0.db(), grant.id)
+            .await
+            .map_err(db_error)?;
+        Ok(Some(grant))
+    }
+
+    async fn at(
+        &self,
+        user: UserId,
+        scope: &str,
+        target: &str,
+    ) -> HostrixResult<Option<GrantRecord>> {
+        GrantRecord::query()
+            .filter(GrantRecord::USER.eq(user))
+            .filter(GrantRecord::SCOPE.eq(scope.to_owned()))
+            .filter(GrantRecord::TARGET.eq(target.to_owned()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+/// How a role on `app`, or on its `environment`, is written.
+fn place(app: AppId, environment: Option<EnvironmentId>) -> (&'static str, String) {
+    match environment {
+        Some(environment) => (scope::ENVIRONMENT, environment.to_string()),
+        None => (scope::APP, app.to_string()),
     }
 }
 

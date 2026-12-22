@@ -65,6 +65,59 @@
         ],
         "type": "object"
       },
+      "AppAccess": {
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "given_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "given_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "guest",
+              "viewer",
+              "billing",
+              "developer",
+              "operator",
+              "security",
+              "admin",
+              "owner"
+            ],
+            "type": "string"
+          },
+          "user": {
+            "description": "An identifier starting with `usr_`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "email",
+          "name",
+          "role",
+          "environment",
+          "given_at",
+          "given_by"
+        ],
+        "type": "object"
+      },
       "AppDetail": {
         "allOf": [
           {
@@ -915,6 +968,44 @@
         ],
         "type": "object"
       },
+      "Given": {
+        "properties": {
+          "app": {
+            "description": "An identifier starting with `app_`.",
+            "type": "string"
+          },
+          "app_name": {
+            "type": "string"
+          },
+          "environment": {
+            "description": "The environment it is given on alone; null: the whole application.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "enum": [
+              "guest",
+              "viewer",
+              "billing",
+              "developer",
+              "operator",
+              "security",
+              "admin",
+              "owner"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "app",
+          "app_name",
+          "environment"
+        ],
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "database": {
@@ -1271,6 +1362,20 @@
       },
       "Me": {
         "properties": {
+          "access": {
+            "description": "The roles given on one application or environment, beside it.",
+            "items": {
+              "$ref": "#/components/schemas/Given"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "description": "What the role allows on the whole installation.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "user": {
             "$ref": "#/components/schemas/User"
           },
@@ -1284,7 +1389,9 @@
         },
         "required": [
           "user",
-          "via"
+          "via",
+          "permissions",
+          "access"
         ],
         "type": "object"
       },
@@ -1881,6 +1988,92 @@
         ],
         "type": "object"
       },
+      "Roles": {
+        "properties": {
+          "permissions": {
+            "items": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "view",
+                    "manage",
+                    "run",
+                    "delete",
+                    "lock"
+                  ],
+                  "type": "string"
+                },
+                "permission": {
+                  "type": "string"
+                },
+                "reach": {
+                  "description": "Whether a role given on one thing carries it.",
+                  "enum": [
+                    "installation",
+                    "scoped",
+                    "personal"
+                  ],
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                },
+                "roles": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "permission",
+                "resource",
+                "action",
+                "reach",
+                "roles"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "properties": {
+                "permissions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "role": {
+                  "enum": [
+                    "guest",
+                    "viewer",
+                    "billing",
+                    "developer",
+                    "operator",
+                    "security",
+                    "admin",
+                    "owner"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "permissions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles",
+          "permissions"
+        ],
+        "type": "object"
+      },
       "RollingBack": {
         "properties": {
           "commit": {
@@ -2336,6 +2529,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "disabled": {
+            "description": "Whether the user is locked out: they sign in no more.",
+            "type": "boolean"
+          },
           "email": {
             "type": "string"
           },
@@ -2348,8 +2545,12 @@
           },
           "role": {
             "enum": [
+              "guest",
               "viewer",
+              "billing",
               "developer",
+              "operator",
+              "security",
               "admin",
               "owner"
             ],
@@ -2366,7 +2567,33 @@
           "name",
           "role",
           "two_factor",
+          "disabled",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "UserAccess": {
+        "properties": {
+          "access": {
+            "items": {
+              "$ref": "#/components/schemas/Given"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "user",
+          "permissions",
+          "access"
         ],
         "type": "object"
       },
@@ -2555,7 +2782,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -2592,8 +2819,13 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/alerts/test": {
@@ -2632,7 +2864,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -2669,8 +2901,13 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps": {
@@ -2708,7 +2945,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -2735,8 +2972,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "operationId": "createApp",
@@ -2810,7 +3056,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "409": {
             "content": {
@@ -2847,8 +3093,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}": {
@@ -2907,7 +3158,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -2944,8 +3195,12 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "delete_apps"
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
       },
       "get": {
         "operationId": "getApp",
@@ -2989,7 +3244,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3026,8 +3281,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "patch": {
         "description": "`null` clears the repository or the mode.",
@@ -3118,7 +3382,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3165,8 +3429,351 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/access": {
+      "get": {
+        "description": "On the application and on its environments, beside the roles of the installation. Whoever manages the access of one environment only is shown that one.",
+        "operationId": "listAccess",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppAccess"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The roles given, the oldest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The roles given on an application",
+        "tags": [
+          "access"
+        ],
+        "x-hostrix-permission": "manage_access",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/access/{user}": {
+      "delete": {
+        "operationId": "takeAccess",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The user: an id or an e-mail address",
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment it was given on alone",
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Taken back"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes back the role of a user on an application",
+        "tags": [
+          "access"
+        ],
+        "x-hostrix-permission": "manage_access",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "On the whole application, or on one of its environments alone (`environment`). It replaces the role the user had there. The roles `owner` and `guest` are of the installation: they are not given on one thing. Nobody gives more than they hold there.",
+        "operationId": "giveAccess",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The user: an id or an e-mail address",
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "environment": {
+                    "description": "The name of one environment; left out: the whole application.",
+                    "type": "string"
+                  },
+                  "role": {
+                    "enum": [
+                      "viewer",
+                      "billing",
+                      "developer",
+                      "operator",
+                      "security",
+                      "admin"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "role"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppAccess"
+                }
+              }
+            },
+            "description": "The role given"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives a user a role on an application",
+        "tags": [
+          "access"
+        ],
+        "x-hostrix-permission": "manage_access",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/autoscaling": {
@@ -3213,7 +3820,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3250,8 +3857,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "put": {
         "description": "One instance more once each stays above `cpu_high_percent` of the CPU it may use for `out_after_secs`, one less once below `cpu_low_percent` for `in_after_secs`; nothing for `cooldown_secs` after a change; within its bounds and the `[autoscaling]` limits of the server. Audited.",
@@ -3354,7 +3970,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3391,8 +4007,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/canary": {
@@ -3439,7 +4061,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3476,8 +4098,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "description": "`promote`: all the traffic to it, now; `back`: the traffic back to the release before, which never stopped. Audited.",
@@ -3555,7 +4186,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3602,8 +4233,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/deployments": {
@@ -3662,7 +4299,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3699,8 +4336,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/domains": {
@@ -3750,7 +4396,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3787,8 +4433,17 @@
         "tags": [
           "domains"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "description": "To an environment of the application (production when not said). Its DNS is checked at once: verified when every address it resolves to is the server's. A domain not pointing here yet is kept; `verification.hint` says which record to set, then verify it again. A verified domain is routed and gets its certificate. The names under the base domain are reserved to the applications they name (409), as is a domain already used.",
@@ -3867,7 +4522,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -3924,8 +4579,14 @@
         "tags": [
           "domains"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_domains"
+        "x-hostrix-permission": "manage_domains",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/domains/{hostname}": {
@@ -3974,7 +4635,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4021,8 +4682,14 @@
         "tags": [
           "domains"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_domains"
+        "x-hostrix-permission": "manage_domains",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/domains/{hostname}/verify": {
@@ -4088,7 +4755,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4135,8 +4802,14 @@
         "tags": [
           "domains"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_domains"
+        "x-hostrix-permission": "manage_domains",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/environments": {
@@ -4186,7 +4859,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4223,8 +4896,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "description": "Its own releases, instances, domains (`environment` when adding one), secrets (`NAME@environment`, over `NAME`) and volumes. Its settings replace those of `hostrix.toml` for its deployments; with `auto_deploy`, a push to `branch` deploys it. 409 when it exists. Audited.",
@@ -4332,7 +5014,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4379,8 +5061,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/environments/{env}": {
@@ -4429,7 +5116,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4476,8 +5163,12 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "delete_apps"
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
       },
       "put": {
         "description": "From its next deployment. Audited.",
@@ -4551,7 +5242,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4588,8 +5279,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/environments/{env}/bounds": {
@@ -4682,7 +5378,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4719,8 +5415,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/environments/{env}/deploy": {
@@ -4819,7 +5521,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4856,8 +5558,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/environments/{env}/scale": {
@@ -4952,7 +5660,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -4989,8 +5697,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/logs": {
@@ -5106,7 +5820,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5153,8 +5867,16 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_logs",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/logs/follow": {
@@ -5232,7 +5954,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5279,8 +6001,16 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_logs",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/metrics": {
@@ -5346,7 +6076,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5393,8 +6123,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/mode": {
@@ -5441,7 +6180,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5478,8 +6217,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "description": "Native process, container, or `null` for the choice of HOSTRIX. Checked first: refused (409, with every reason) when it could not run or its data would be at risk (volumes cannot go native, nothing is migrated; an application keeping data needs backups). The server is backed up, then the commit running in production is deployed again in that mode, with the same variables, domains and volumes; the release before keeps running until the new one is healthy, and the mode comes back if the switch fails. Follow it with the `deployment_*` events.",
@@ -5561,7 +6309,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5608,8 +6356,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/needs": {
@@ -5656,7 +6409,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5693,8 +6446,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/needs/{key}": {
@@ -5743,7 +6505,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5780,8 +6542,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       },
       "put": {
         "description": "From the next deployment: an accepted variable with a value is set, a required one (or a secret) is checked to be given; a volume is mounted; a service's variable is expected; resources become the limits of an instance. A modified value must fit its item (a path, a variable name, MiB, thousandths of a CPU); a secret is never given a value here. Audited.",
@@ -5873,7 +6640,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -5910,8 +6677,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/placement": {
@@ -6034,7 +6806,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6091,8 +6863,14 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/previews": {
@@ -6142,7 +6920,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6179,8 +6957,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/releases": {
@@ -6239,7 +7026,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6276,8 +7063,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/repository": {
@@ -6323,7 +7119,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6360,8 +7156,13 @@
         "tags": [
           "github"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       },
       "put": {
         "description": "The GitHub App must reach the repository. The branch deployed is its default branch unless one is given.",
@@ -6439,7 +7240,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6486,8 +7287,13 @@
         "tags": [
           "github"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/restart": {
@@ -6546,7 +7352,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6593,8 +7399,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/rollback": {
@@ -6673,7 +7485,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6720,8 +7532,14 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/secrets": {
@@ -6771,7 +7589,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6818,8 +7636,17 @@
         "tags": [
           "secrets"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/secrets/{name}": {
@@ -6868,7 +7695,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -6915,8 +7742,14 @@
         "tags": [
           "secrets"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_secrets"
+        "x-hostrix-permission": "manage_secrets",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "put": {
         "description": "A new version of the secret (201 for the first one, 200 after); the 5 newest are kept. The next deployment gives it to the application; a rollback gives the newest value too. The name is that of an environment variable (letters, digits, `_`, not starting with a digit); the value is at most 64 KiB. Audited without the value.",
@@ -7011,7 +7844,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -7058,8 +7891,14 @@
         "tags": [
           "secrets"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_secrets"
+        "x-hostrix-permission": "manage_secrets",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/strategy": {
@@ -7106,7 +7945,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -7143,8 +7982,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "put": {
         "description": "Over `[deploy] strategy` of `hostrix.toml`, from the next deployment, rollback or scale; `null`: as it says. Audited.",
@@ -7228,7 +8076,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -7265,8 +8113,13 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/volumes": {
@@ -7313,7 +8166,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -7360,8 +8213,17 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/apps/{id}/volumes/{name}": {
@@ -7410,7 +8272,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -7467,8 +8329,12 @@
         "tags": [
           "apps"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "delete_apps"
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/audit": {
@@ -7565,7 +8431,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -7592,8 +8458,13 @@
         "tags": [
           "users"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "view_audit"
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/auth/sign-in": {
@@ -7818,7 +8689,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -7868,8 +8739,17 @@
         "x-hostrix-messages": {
           "$ref": "#/components/schemas/Event"
         },
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/events/ticket": {
@@ -7905,7 +8785,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -7932,8 +8812,17 @@
         "tags": [
           "events"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/github/repositories": {
@@ -7971,7 +8860,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -8008,8 +8897,13 @@
         "tags": [
           "github"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_apps"
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/incidents": {
@@ -8077,7 +8971,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -8104,8 +8998,17 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/incidents/{id}": {
@@ -8162,7 +9065,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -8199,8 +9102,17 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/info": {
@@ -9031,7 +9943,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -9068,8 +9980,17 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/nodes": {
@@ -9108,7 +10029,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -9145,8 +10066,13 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "description": "Answers, once, what the node needs to join: the certificate of the authority of the cluster, its own certificate and key (mutual TLS, it connects to `[cluster] listen`), and the key of its messages. Nothing keeps a copy: lost, the node is revoked and registered again. 409 when the name is taken. Audited, without the keys.",
@@ -9210,7 +10136,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "409": {
             "content": {
@@ -9257,8 +10183,13 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/nodes/{name}": {
@@ -9305,7 +10236,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -9352,8 +10283,13 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/nodes/{name}/drain": {
@@ -9400,7 +10336,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -9447,8 +10383,13 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/nodes/{name}/labels": {
@@ -9527,7 +10468,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -9574,8 +10515,13 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/nodes/{name}/reintegrate": {
@@ -9622,7 +10568,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -9679,8 +10625,13 @@
         "tags": [
           "nodes"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_settings"
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/repairs": {
@@ -9730,7 +10681,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -9757,8 +10708,17 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/repairs/{id}": {
@@ -9838,7 +10798,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -9895,8 +10855,66 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "deploy"
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/roles": {
+      "get": {
+        "description": "Each role with its permissions; each permission with the resource and the action it is about, the roles that have it, and whether a role given on one application carries it.",
+        "operationId": "roles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Roles"
+                }
+              }
+            },
+            "description": "The roles and the permissions"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Every role and every permission",
+        "tags": [
+          "auth"
+        ]
       }
     },
     "/v1/status": {
@@ -9932,7 +10950,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -9969,8 +10987,17 @@
         "tags": [
           "system"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/templates": {
@@ -10009,7 +11036,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -10036,8 +11063,17 @@
         "tags": [
           "templates"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/templates/{name}": {
@@ -10083,7 +11119,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -10120,8 +11156,17 @@
         "tags": [
           "templates"
         ],
-        "x-hostrix-minimum-role": "viewer",
-        "x-hostrix-permission": "view_apps"
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/tokens": {
@@ -10159,7 +11204,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -10186,8 +11231,15 @@
         "tags": [
           "auth"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_own_tokens"
+        "x-hostrix-permission": "manage_own_tokens",
+        "x-hostrix-reach": "personal",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "operationId": "createToken",
@@ -10254,7 +11306,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "409": {
             "content": {
@@ -10291,8 +11343,15 @@
         "tags": [
           "auth"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_own_tokens"
+        "x-hostrix-permission": "manage_own_tokens",
+        "x-hostrix-reach": "personal",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/tokens/{id}": {
@@ -10332,7 +11391,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -10369,8 +11428,15 @@
         "tags": [
           "auth"
         ],
-        "x-hostrix-minimum-role": "developer",
-        "x-hostrix-permission": "manage_own_tokens"
+        "x-hostrix-permission": "manage_own_tokens",
+        "x-hostrix-reach": "personal",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/users": {
@@ -10408,7 +11474,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "429": {
             "content": {
@@ -10435,8 +11501,13 @@
         "tags": [
           "users"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "view_users"
+        "x-hostrix-permission": "view_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
       },
       "post": {
         "description": "Nobody makes a user above their own role.",
@@ -10459,8 +11530,12 @@
                   },
                   "role": {
                     "enum": [
+                      "guest",
                       "viewer",
+                      "billing",
                       "developer",
+                      "operator",
+                      "security",
                       "admin",
                       "owner"
                     ],
@@ -10518,7 +11593,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "409": {
             "content": {
@@ -10555,8 +11630,12 @@
         "tags": [
           "users"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_users"
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/users/{id}": {
@@ -10643,7 +11722,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -10680,8 +11759,204 @@
         "tags": [
           "users"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_users"
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/users/{id}/access": {
+      "get": {
+        "description": "Their role on the installation with its permissions, and the roles given to them on one application or environment.",
+        "operationId": "userAccess",
+        "parameters": [
+          {
+            "description": "The user",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "An identifier starting with `usr_`.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserAccess"
+                }
+              }
+            },
+            "description": "What they may do"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What a user may do",
+        "tags": [
+          "users"
+        ],
+        "x-hostrix-permission": "view_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/users/{id}/lock": {
+      "post": {
+        "description": "Disables the user and ends their sessions. An owner is locked out only by an owner. Turning the user back on is `PATCH /v1/users/:id`.",
+        "operationId": "lockUser",
+        "parameters": [
+          {
+            "description": "The user",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "An identifier starting with `usr_`.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The user, disabled"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Locks a user out",
+        "tags": [
+          "users"
+        ],
+        "x-hostrix-permission": "lock_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/users/{id}/totp/reset": {
@@ -10732,7 +12007,7 @@
                 }
               }
             },
-            "description": "The role does not allow it"
+            "description": "No role held allows it"
           },
           "404": {
             "content": {
@@ -10779,8 +12054,12 @@
         "tags": [
           "users"
         ],
-        "x-hostrix-minimum-role": "admin",
-        "x-hostrix-permission": "manage_users"
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
       }
     },
     "/v1/webhooks/github": {
@@ -10924,6 +12203,10 @@
     {
       "description": "Users and the audit log",
       "name": "users"
+    },
+    {
+      "description": "Roles given on one application or environment",
+      "name": "access"
     },
     {
       "description": "Applications",

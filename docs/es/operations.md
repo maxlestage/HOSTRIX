@@ -130,10 +130,57 @@ incidentes se guardan un año, o hasta que se borra su aplicación.
 
 | Rol | Puede |
 | --- | --- |
+| `guest` | Nada por sí mismo: solo lo que permite un rol dado en una aplicación o un entorno |
 | `viewer` | Ver las aplicaciones, sus registros y métricas |
-| `developer` | Y crear, configurar y desplegar aplicaciones, sus dominios y secretos; crear tokens de API |
-| `admin` | Y borrar aplicaciones, gestionar usuarios, leer el registro de auditoría, cambiar ajustes |
+| `billing` | Ver las aplicaciones y sus métricas, no sus registros |
+| `developer` | Como viewer, y crear, configurar y desplegar aplicaciones, sus dominios y secretos; crear tokens de API |
+| `operator` | Como viewer, y desplegar, reiniciar, escalar, gestionar los dominios, y llevar el servidor (nodos, alertas, limpiezas); ni los ajustes de las aplicaciones ni sus secretos |
+| `security` | Como viewer, y gestionar los secretos, ver los usuarios y bloquearlos, leer el registro de auditoría |
+| `admin` | Todo menos los propietarios: también borrar aplicaciones, gestionar usuarios y quién tiene acceso a qué |
 | `owner` | Todo, propietarios incluidos |
+
+`GET /v1/roles` lista cada rol con sus permisos, y cada permiso con el recurso y
+la acción de que trata. `GET /v1/me` dice lo que usted tiene.
+
+### Roles en una aplicación o un entorno
+
+Además del rol en toda la instalación, se puede dar un rol en una aplicación, o
+en uno solo de sus entornos:
+
+```sh
+# developer en la tienda
+curl -X PUT …/v1/apps/shop/access/ana@example.com -d '{"role": "developer"}'
+# operator solo en su staging
+curl -X PUT …/v1/apps/shop/access/ana@example.com \
+  -d '{"role": "operator", "environment": "staging"}'
+curl …/v1/apps/shop/access                       # quién tiene qué aquí
+curl -X DELETE …/v1/apps/shop/access/ana@example.com?environment=staging
+```
+
+- Los roles se suman: lo que el rol en la instalación permite en todas partes,
+  y lo que cada rol dado permite allí donde se da. Un `guest` con `developer`
+  en la tienda trabaja en la tienda y no ve nada más.
+- Un rol dado en una cosa lleva lo que trata de las aplicaciones: ver,
+  registros, métricas, ajustes, despliegues, dominios, secretos, borrado,
+  acceso, y las entradas de auditoría de esa aplicación
+  (`GET /v1/audit?app=`). Nunca lleva los usuarios, el servidor (nodos,
+  alertas) ni los propietarios; `owner` y `guest` son roles solo de la
+  instalación. Crear una aplicación pide el rol en la instalación.
+- En un entorno, un rol cubre ese entorno: sus ajustes, desplegarlo y
+  escalarlo, sus límites, sus dominios. Reiniciar, volver atrás, el canario y
+  el autoescalado actúan sobre producción. Los registros, los secretos y los
+  ajustes de la aplicación piden un rol en la aplicación.
+- El acceso lo da y lo retira quien lo gestiona en ese lugar: los admins de la
+  instalación, de la aplicación o del entorno. Nadie da más de lo que tiene.
+  Ambas cosas quedan en el registro de auditoría (`access.give`,
+  `access.take`); los roles dados desaparecen con la aplicación o el entorno.
+- Las listas muestran lo que usted puede ver: aplicaciones, estado,
+  incidentes, reparaciones, eventos en directo. Lo que trata del servidor
+  mismo se muestra a quien lo ve todo.
+- `GET /v1/users/:id/access` dice todo lo que un usuario puede hacer.
+- `POST /v1/users/:id/lock` bloquea a un usuario al momento (desactivado,
+  sesiones terminadas): para `security` como para los admins; a un owner solo
+  otro owner. Dejarle volver: `PATCH /v1/users/:id` `{"disabled": false}`.
 
 - Las contraseñas se guardan con Argon2id; los intentos de inicio de sesión
   están limitados.

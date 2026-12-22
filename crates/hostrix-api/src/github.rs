@@ -14,8 +14,8 @@ use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{AppView, audit, find};
-use crate::auth::{body, require};
+use crate::apps::{AppView, audit, on_app};
+use crate::auth::{body, require, require_somewhere};
 use crate::{ApiError, state};
 
 fn github(req: &Request) -> Result<&'static GitHubApp, ApiError> {
@@ -64,9 +64,10 @@ struct ConnectBody {
 }
 
 async fn connect(req: Request) -> Result<Json<AppView>, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
+    // Said before anything is looked up: there is no GitHub App at all.
+    require_somewhere(&req, Permission::ManageApps).await?;
     let github = github(&req)?;
-    let mut app = find(&req).await?;
+    let (who, mut app) = on_app(&req, Permission::ManageApps).await?;
     let input: ConnectBody = body(&req).await?;
     let name = input.repository.trim();
     let reachable = github.reachable(name).await.map_err(|e| match e.kind() {
@@ -104,8 +105,7 @@ async fn connect(req: Request) -> Result<Json<AppView>, ApiError> {
 }
 
 async fn disconnect(req: Request) -> Result<Json<AppView>, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let mut app = find(&req).await?;
+    let (who, mut app) = on_app(&req, Permission::ManageApps).await?;
     let before = app.repository.take();
     let app = state(&req).stores.apps().update(app).await?;
     audit(

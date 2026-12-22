@@ -10,12 +10,12 @@
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::IncidentRecord;
-use hostrix_permissions::Permission;
+use hostrix_permissions::{Access, Permission, Place};
 use paquets::vitesse::{App, Json, Request};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::auth::require;
+use crate::auth::require_somewhere;
 use crate::repairs::RepairView;
 use crate::{ApiError, state};
 
@@ -72,34 +72,78 @@ struct IncidentDetail {
     repairs: Vec<RepairView>,
 }
 
+/// Whether what is about `app` (or about the server itself) is shown.
+pub(crate) fn shown(access: &Access, app: Option<AppId>) -> bool {
+    match app {
+        Some(app) => access.sees(&Place::app(app)),
+        None => access.allows(Permission::ViewApps, &Place::INSTALLATION),
+    }
+}
+
 async fn list_incidents(req: Request) -> Result<Json<Vec<IncidentView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    let caller = require_somewhere(&req, Permission::ViewApps).await?;
     let limit = req
         .query("limit")
         .and_then(|l| l.parse::<u64>().ok())
         .unwrap_or(50)
         .clamp(1, 500);
     let stores = &state(&req).stores;
+    let everything = caller
+        .access
+        .allows(Permission::ViewApps, &Place::INSTALLATION);
     let app = match req.query("app") {
-        Some(name) => Some(match name.parse::<AppId>() {
-            Ok(id) => stores.apps().get(id).await?.id,
-            Err(_) => stores.apps().by_name(&name).await?.id,
-        }),
+        Some(name) => {
+            let found = match name.parse::<AppId>() {
+                Ok(id) => stores.apps().get(id).await,
+                Err(_) => stores.apps().by_name(&name).await,
+            };
+            match found {
+                Ok(app) => {
+                    caller
+                        .access
+                        .check(Permission::ViewApps, &Place::app(app.id))?;
+                    Some(app.id)
+                }
+                // Not said to be missing to whoever could not see it.
+                Err(missing) if missing.kind() == ErrorKind::NotFound && !everything => {
+                    caller
+                        .access
+                        .check(Permission::ViewApps, &Place::app(AppId::new()))?;
+                    return Err(missing.into());
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
         None => None,
     };
     let open = req.query("open").is_some_and(|o| o == "true");
-    let incidents = stores.incidents().recent(app, open, limit).await?;
-    Ok(Json(incidents.iter().map(IncidentView::from).collect()))
+    // Whoever sees some applications only: theirs, among the last ones.
+    let read = if everything { limit } else { 500 };
+    let incidents = stores.incidents().recent(app, open, read).await?;
+    Ok(Json(
+        incidents
+            .iter()
+            .filter(|i| shown(&caller.access, i.app))
+            .take(usize::try_from(limit).unwrap_or(usize::MAX))
+            .map(IncidentView::from)
+            .collect(),
+    ))
 }
 
 async fn get_incident(req: Request) -> Result<Json<IncidentDetail>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    let caller = require_somewhere(&req, Permission::ViewApps).await?;
     let id = req
         .param("id")
         .and_then(|id| id.parse::<i64>().ok())
         .ok_or_else(|| HostrixError::invalid("an incident is a number"))?;
     let stores = &state(&req).stores;
-    let incident = stores.incidents().get(id).await?;
+    let incident = match stores.incidents().get(id).await {
+        Ok(incident) if shown(&caller.access, incident.app) => incident,
+        // One of another application, and one that does not exist, alike.
+        Ok(_) => return Err(HostrixError::not_found("incident", id).into()),
+        Err(error) => return Err(error.into()),
+    };
+    let place = incident.app.map_or(Place::INSTALLATION, Place::app);
     let until = incident.ended_at.unwrap_or_else(|| stores.clock().now());
     let repairs = stores
         .repairs()
@@ -107,6 +151,7 @@ async fn get_incident(req: Request) -> Result<Json<IncidentDetail>, ApiError> {
         .await?
         .into_iter()
         .filter(|r| r.created_at <= until)
+        .filter(|r| shown(&caller.access, r.app))
         .map(RepairView::from)
         .collect();
     let read = |text: &str| serde_json::from_str(text).unwrap_or(Value::Null);
@@ -114,8 +159,17 @@ async fn get_incident(req: Request) -> Result<Json<IncidentDetail>, ApiError> {
         incident: IncidentView::from(&incident),
         suggested: read(&incident.suggested),
         timeline: read(&incident.timeline),
-        metrics: read(&incident.metrics),
-        logs: read(&incident.logs),
+        // What was measured and written: for who may read them elsewhere.
+        metrics: if caller.access.allows(Permission::ViewMetrics, &place) {
+            read(&incident.metrics)
+        } else {
+            Value::Null
+        },
+        logs: if caller.access.allows(Permission::ViewLogs, &place) {
+            read(&incident.logs)
+        } else {
+            Value::Array(Vec::new())
+        },
         repairs,
     }))
 }

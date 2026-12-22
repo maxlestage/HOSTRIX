@@ -135,10 +135,60 @@ la suppression de leur application.
 
 | Rôle | Peut |
 | --- | --- |
+| `guest` | Rien par lui-même : seulement ce que permet un rôle donné sur une application ou un environnement |
 | `viewer` | Voir les applications, leurs journaux et métriques |
-| `developer` | Et créer, configurer et déployer des applications, leurs domaines et secrets ; créer des jetons d'API |
-| `admin` | Et supprimer des applications, gérer les utilisateurs, lire le journal d'audit, changer les réglages |
+| `billing` | Voir les applications et leurs métriques, pas leurs journaux |
+| `developer` | Comme viewer, et créer, configurer et déployer des applications, leurs domaines et secrets ; créer des jetons d'API |
+| `operator` | Comme viewer, et déployer, redémarrer, dimensionner, gérer les domaines, et faire tourner le serveur (nœuds, alertes, nettoyages) ; ni les réglages des applications ni leurs secrets |
+| `security` | Comme viewer, et gérer les secrets, voir les utilisateurs et les verrouiller, lire le journal d'audit |
+| `admin` | Tout sauf les propriétaires : aussi supprimer des applications, gérer les utilisateurs et qui a accès à quoi |
 | `owner` | Tout, propriétaires compris |
+
+`GET /v1/roles` liste chaque rôle avec ses permissions, et chaque permission avec
+la ressource et l'action qu'elle concerne. `GET /v1/me` dit ce que vous avez.
+
+### Rôles sur une application ou un environnement
+
+En plus du rôle sur toute l'installation, un rôle peut être donné sur une
+application, ou sur un seul de ses environnements :
+
+```sh
+# developer sur la boutique
+curl -X PUT …/v1/apps/shop/access/ana@example.com -d '{"role": "developer"}'
+# operator sur son staging seulement
+curl -X PUT …/v1/apps/shop/access/ana@example.com \
+  -d '{"role": "operator", "environment": "staging"}'
+curl …/v1/apps/shop/access                       # qui a quoi ici
+curl -X DELETE …/v1/apps/shop/access/ana@example.com?environment=staging
+```
+
+- Les rôles s'ajoutent : ce que le rôle sur l'installation permet partout, et
+  ce que chaque rôle donné permet là où il est donné. Un `guest` avec
+  `developer` sur la boutique travaille sur la boutique et ne voit rien d'autre.
+- Un rôle donné sur une chose porte ce qui concerne les applications : voir,
+  journaux, métriques, réglages, déploiements, domaines, secrets, suppression,
+  accès, et les entrées d'audit de cette application (`GET /v1/audit?app=`). Il
+  ne porte jamais les utilisateurs, le serveur (nœuds, alertes) ni les
+  propriétaires ; `owner` et `guest` sont des rôles de l'installation
+  seulement. Créer une application demande le rôle sur l'installation.
+- Sur un environnement, un rôle couvre cet environnement : ses réglages, le
+  déployer et le dimensionner, ses bornes, ses domaines. Redémarrer, revenir en
+  arrière, le canari et l'autoscaling agissent sur la production. Les journaux,
+  les secrets et les réglages de l'application demandent un rôle sur
+  l'application.
+- L'accès est donné et repris par qui le gère à cet endroit : les admins de
+  l'installation, de l'application ou de l'environnement. Personne ne donne
+  plus que ce qu'il a. Les deux sont écrits dans le journal d'audit
+  (`access.give`, `access.take`) ; les rôles donnés disparaissent avec
+  l'application ou l'environnement.
+- Les listes montrent ce que vous pouvez voir : applications, état, incidents,
+  réparations, événements en direct. Ce qui concerne le serveur lui-même est
+  montré à qui voit tout.
+- `GET /v1/users/:id/access` dit tout ce qu'un utilisateur peut faire.
+- `POST /v1/users/:id/lock` verrouille un utilisateur tout de suite (désactivé,
+  sessions terminées) : pour `security` comme pour les admins ; un owner
+  seulement par un owner. Le laisser revenir : `PATCH /v1/users/:id`
+  `{"disabled": false}`.
 
 - Les mots de passe sont hachés avec Argon2id ; les tentatives de connexion
   sont limitées.

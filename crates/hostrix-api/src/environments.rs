@@ -37,12 +37,12 @@ use chrono::{DateTime, Utc};
 use hostrix_contracts::events::{Event, EventKind};
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::{AutoscalePolicy, Environment, EnvironmentSettings, ScaleBounds};
-use hostrix_permissions::Permission;
+use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{audit, find};
-use crate::auth::{body, require};
+use crate::apps::{audit, on_app, on_environment, on_production, seen_app};
+use crate::auth::body;
 use crate::{ApiError, state};
 
 /// What an environment changes, as read and written.
@@ -135,17 +135,15 @@ async fn view(req: &Request, environment: &Environment) -> HostrixResult<Environ
     })
 }
 
-async fn named(req: &Request, app: AppId) -> HostrixResult<Environment> {
-    let name = req.param("env").unwrap_or_default().to_string();
-    state(req).stores.environments().named(app, &name).await
-}
-
 async fn list_environments(req: Request) -> Result<Json<Vec<EnvironmentView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (caller, app) = seen_app(&req).await?;
     let mut views = Vec::new();
     for environment in state(&req).stores.environments().of_app(app.id).await? {
-        views.push(view(&req, &environment).await?);
+        // Whoever was given one environment is shown that one only.
+        let place = Place::environment(app.id, environment.id);
+        if caller.access.allows(Permission::ViewApps, &place) {
+            views.push(view(&req, &environment).await?);
+        }
     }
     Ok(Json(views))
 }
@@ -169,8 +167,7 @@ struct NewEnvironment {
 }
 
 async fn create_environment(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_app(&req, Permission::ManageApps).await?;
     let input: NewEnvironment = body(&req).await?;
     let stores = &state(&req).stores;
     let environment = stores.environments().create(app.id, &input.name).await?;
@@ -200,9 +197,7 @@ async fn create_environment(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn update_environment(req: Request) -> Result<Json<EnvironmentView>, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
-    let app = find(&req).await?;
-    let environment = named(&req, app.id).await?;
+    let (who, app, environment) = on_environment(&req, Permission::ManageApps).await?;
     let input: Settings = body(&req).await?;
     let stores = &state(&req).stores;
     let record = input.into_record(stores.environments().settings(environment.id).await?)?;
@@ -219,9 +214,7 @@ async fn update_environment(req: Request) -> Result<Json<EnvironmentView>, ApiEr
 }
 
 async fn delete_environment(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::DeleteApps).await?;
-    let app = find(&req).await?;
-    let environment = named(&req, app.id).await?;
+    let (who, app, environment) = on_environment(&req, Permission::DeleteApps).await?;
     let stores = &state(&req).stores;
     stores.environments().delete(environment.id).await?;
     state(&req).events.publish(Event::new(
@@ -257,9 +250,7 @@ struct DeployAsked {
 }
 
 async fn deploy_environment(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
-    let environment = named(&req, app.id).await?;
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
     let input: Deploy = body(&req).await?;
     if let Some(commit) = &input.commit
         && !(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()))
@@ -316,9 +307,7 @@ struct ScaleBody {
 }
 
 async fn scale_environment(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
-    let environment = named(&req, app.id).await?;
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
     let input: ScaleBody = body(&req).await?;
     if input.instances.is_none() && input.memory_mib.is_none() && input.cpu_millis.is_none() {
         return Err(HostrixError::invalid("say instances, memory_mib or cpu_millis").into());
@@ -369,9 +358,7 @@ async fn scale_environment(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn set_bounds(req: Request) -> Result<Json<Bounds>, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
-    let environment = named(&req, app.id).await?;
+    let (who, app, environment) = on_environment(&req, Permission::Deploy).await?;
     let input: Bounds = body(&req).await?;
     let stores = &state(&req).stores;
     let mut record = stores.environments().bounds(environment.id).await?;
@@ -436,8 +423,7 @@ async fn policy_view(req: &Request, record: &AutoscalePolicy) -> HostrixResult<P
 }
 
 async fn get_autoscaling(req: Request) -> Result<Json<PolicyView>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let stores = &state(&req).stores;
     let production = stores.environments().production(app.id).await?;
     let record = stores.environments().autoscaling(production.id).await?;
@@ -445,8 +431,7 @@ async fn get_autoscaling(req: Request) -> Result<Json<PolicyView>, ApiError> {
 }
 
 async fn set_autoscaling(req: Request) -> Result<Json<PolicyView>, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
-    let app = find(&req).await?;
+    let (who, app) = on_production(&req, Permission::Deploy).await?;
     let input: Policy = body(&req).await?;
     let stores = &state(&req).stores;
     let production = stores.environments().production(app.id).await?;
@@ -486,8 +471,7 @@ struct PreviewView {
 
 async fn list_previews(req: Request) -> Result<Json<Vec<PreviewView>>, ApiError> {
     use hostrix_database::models::RunStatus;
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewApps).await?;
     let stores = &state(&req).stores;
     let recent = stores.deployments().recent(app.id, 200).await?;
     let mut views = Vec::new();

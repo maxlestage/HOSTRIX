@@ -1,39 +1,116 @@
 //! # HOSTRIX permissions
 //!
-//! Four roles, each allowed everything the one below it is:
+//! A [`Permission`] is an action on a kind of resource (`deploy` is *run* on
+//! *deployments*). A [`Role`] is a set of permissions; the roles are not one
+//! above the other:
 //!
 //! | Role | May |
 //! |---|---|
-//! | **Viewer** | see the applications, deployments, logs, metrics and domains |
-//! | **Developer** | and create, change and deploy applications, roll back, manage domains and secrets, make API tokens |
-//! | **Admin** | and delete applications, manage users (not owners), read the audit log, change the settings |
-//! | **Owner** | and name or remove owners: the installation is theirs |
+//! | **Guest** | nothing by itself: only what roles given on applications allow |
+//! | **Viewer** | see the applications, their deployments, logs and metrics |
+//! | **Billing** | see the applications and what they use, not their logs |
+//! | **Developer** | what a viewer does, and create, change and deploy applications, manage domains and secrets, make API tokens |
+//! | **Operator** | what a viewer does, and deploy, restart and roll back, manage domains, the nodes, the alerts and the repairs; neither secrets nor settings of applications |
+//! | **Security** | what a viewer does, and read the audit log, see the users and lock one out, replace secrets |
+//! | **Admin** | everything but naming owners |
+//! | **Owner** | everything: the installation is theirs |
 //!
-//! Every route of the API names the [`Permission`] it needs, and is refused
-//! (`403`, `permission_denied`) to a role that lacks it.
+//! A user has one role on the whole installation, and may be given another
+//! on one thing only ([`Scope`]): an organisation, a project, an application
+//! or one environment. What is asked is asked somewhere ([`Place`]): it is
+//! allowed when the role of the installation has the permission, or a role
+//! given on something that holds the place does ([`Access`]).
 //!
 //! ```
-//! use hostrix_database::models::Role;
-//! use hostrix_permissions::{Permission, allows, check};
+//! use hostrix_contracts::prelude::*;
+//! use hostrix_permissions::{Access, Grant, Permission, Place, Role, Scope};
 //!
-//! assert!(allows(Role::Developer, Permission::Deploy));
-//! assert!(!allows(Role::Viewer, Permission::Deploy));
-//! assert!(check(Role::Developer, Permission::DeleteApps).is_err());
+//! let (shop, blog) = (AppId::new(), AppId::new());
+//! let ana = Access::new(
+//!     Role::Guest,
+//!     vec![Grant { role: Role::Developer, scope: Scope::App(shop) }],
+//! );
+//! assert!(ana.allows(Permission::Deploy, &Place::app(shop)));
+//! assert!(!ana.allows(Permission::Deploy, &Place::app(blog)));
+//! assert!(!ana.sees(&Place::app(blog)));
 //! ```
 
 use hostrix_contracts::prelude::*;
 pub use hostrix_database::models::Role;
+use hostrix_database::models::{GrantRecord, scope};
 use serde::Serialize;
+
+/// A kind of thing a permission is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resource {
+    /// The applications, their environments and settings.
+    Apps,
+    /// What the applications write.
+    Logs,
+    /// What the server and the applications use.
+    Metrics,
+    /// Deployments, restarts, rollbacks, scaling.
+    Deployments,
+    /// The domains of the applications.
+    Domains,
+    /// The secrets of the applications.
+    Secrets,
+    /// One's own API tokens.
+    Tokens,
+    /// Who was given a role on what.
+    Access,
+    /// The users.
+    Users,
+    /// The owners.
+    Owners,
+    /// The audit log.
+    Audit,
+    /// The server itself: its nodes, its alerts, its repairs.
+    Server,
+}
+
+/// What is done to a resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Reading.
+    View,
+    /// Creating and changing.
+    Manage,
+    /// Starting something that runs.
+    Run,
+    /// Deleting.
+    Delete,
+    /// Shutting out.
+    Lock,
+}
+
+/// Where a permission can be held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// Only through the role of the installation.
+    Installation,
+    /// Through a role given on one thing too, for that thing.
+    Scoped,
+    /// Through any role held, wherever: it is about oneself.
+    Personal,
+}
 
 /// Something a user may be allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
-    /// See the applications, their deployments, logs, metrics and domains.
+    /// See the applications, their deployments, environments and domains.
     ViewApps,
+    /// Read the logs of the applications.
+    ViewLogs,
+    /// See what the server and the applications use.
+    ViewMetrics,
     /// Create and change applications.
     ManageApps,
-    /// Deploy, restart and roll back.
+    /// Deploy, restart, scale and roll back.
     Deploy,
     /// Add and remove domains.
     ManageDomains,
@@ -41,15 +118,19 @@ pub enum Permission {
     ManageSecrets,
     /// Make and revoke one's own API tokens.
     ManageOwnTokens,
-    /// Delete applications.
+    /// Delete applications, environments and volumes.
     DeleteApps,
+    /// Give and take back roles on an application or an environment.
+    ManageAccess,
     /// See the users.
     ViewUsers,
     /// Create, change and disable users who are not owners.
     ManageUsers,
+    /// Lock a user who is not an owner out, ending their sessions.
+    LockUsers,
     /// Read the audit log.
     ViewAudit,
-    /// Change the settings of the installation.
+    /// Run the server: its nodes, its alerts, the repairs that delete.
     ManageSettings,
     /// Name, change and remove owners.
     ManageOwners,
@@ -57,176 +138,564 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Permission; 12] = [
+    pub const ALL: [Permission; 16] = [
         Permission::ViewApps,
+        Permission::ViewLogs,
+        Permission::ViewMetrics,
         Permission::ManageApps,
         Permission::Deploy,
         Permission::ManageDomains,
         Permission::ManageSecrets,
         Permission::ManageOwnTokens,
         Permission::DeleteApps,
+        Permission::ManageAccess,
         Permission::ViewUsers,
         Permission::ManageUsers,
+        Permission::LockUsers,
         Permission::ViewAudit,
         Permission::ManageSettings,
         Permission::ManageOwners,
     ];
 
-    /// The lowest role that has it.
-    pub const fn minimum_role(self) -> Role {
-        match self {
-            Permission::ViewApps => Role::Viewer,
-            Permission::ManageApps
-            | Permission::Deploy
-            | Permission::ManageDomains
-            | Permission::ManageSecrets
-            | Permission::ManageOwnTokens => Role::Developer,
-            Permission::DeleteApps
-            | Permission::ViewUsers
-            | Permission::ManageUsers
-            | Permission::ViewAudit
-            | Permission::ManageSettings => Role::Admin,
-            Permission::ManageOwners => Role::Owner,
-        }
-    }
-
     /// Its name, as the API writes it.
     pub const fn name(self) -> &'static str {
         match self {
             Permission::ViewApps => "view_apps",
+            Permission::ViewLogs => "view_logs",
+            Permission::ViewMetrics => "view_metrics",
             Permission::ManageApps => "manage_apps",
             Permission::Deploy => "deploy",
             Permission::ManageDomains => "manage_domains",
             Permission::ManageSecrets => "manage_secrets",
             Permission::ManageOwnTokens => "manage_own_tokens",
             Permission::DeleteApps => "delete_apps",
+            Permission::ManageAccess => "manage_access",
             Permission::ViewUsers => "view_users",
             Permission::ManageUsers => "manage_users",
+            Permission::LockUsers => "lock_users",
             Permission::ViewAudit => "view_audit",
             Permission::ManageSettings => "manage_settings",
             Permission::ManageOwners => "manage_owners",
         }
     }
+
+    /// What it is about.
+    pub const fn resource(self) -> Resource {
+        match self {
+            Permission::ViewApps | Permission::ManageApps | Permission::DeleteApps => {
+                Resource::Apps
+            }
+            Permission::ViewLogs => Resource::Logs,
+            Permission::ViewMetrics => Resource::Metrics,
+            Permission::Deploy => Resource::Deployments,
+            Permission::ManageDomains => Resource::Domains,
+            Permission::ManageSecrets => Resource::Secrets,
+            Permission::ManageOwnTokens => Resource::Tokens,
+            Permission::ManageAccess => Resource::Access,
+            Permission::ViewUsers | Permission::ManageUsers | Permission::LockUsers => {
+                Resource::Users
+            }
+            Permission::ViewAudit => Resource::Audit,
+            Permission::ManageSettings => Resource::Server,
+            Permission::ManageOwners => Resource::Owners,
+        }
+    }
+
+    /// What it does to it.
+    pub const fn action(self) -> Action {
+        match self {
+            Permission::ViewApps
+            | Permission::ViewLogs
+            | Permission::ViewMetrics
+            | Permission::ViewUsers
+            | Permission::ViewAudit => Action::View,
+            Permission::ManageApps
+            | Permission::ManageDomains
+            | Permission::ManageSecrets
+            | Permission::ManageOwnTokens
+            | Permission::ManageAccess
+            | Permission::ManageUsers
+            | Permission::ManageSettings
+            | Permission::ManageOwners => Action::Manage,
+            Permission::Deploy => Action::Run,
+            Permission::DeleteApps => Action::Delete,
+            Permission::LockUsers => Action::Lock,
+        }
+    }
+
+    /// Where it can be held.
+    pub const fn reach(self) -> Reach {
+        match self {
+            Permission::ViewApps
+            | Permission::ViewLogs
+            | Permission::ViewMetrics
+            | Permission::ManageApps
+            | Permission::Deploy
+            | Permission::ManageDomains
+            | Permission::ManageSecrets
+            | Permission::DeleteApps
+            | Permission::ManageAccess
+            | Permission::ViewAudit => Reach::Scoped,
+            Permission::ManageOwnTokens => Reach::Personal,
+            Permission::ViewUsers
+            | Permission::ManageUsers
+            | Permission::LockUsers
+            | Permission::ManageSettings
+            | Permission::ManageOwners => Reach::Installation,
+        }
+    }
+
+    /// The roles that have it.
+    pub fn roles(self) -> Vec<Role> {
+        ROLES.into_iter().filter(|r| allows(*r, self)).collect()
+    }
+}
+
+/// Every role, from the one that may do the least.
+pub const ROLES: [Role; 8] = [
+    Role::Guest,
+    Role::Viewer,
+    Role::Billing,
+    Role::Developer,
+    Role::Operator,
+    Role::Security,
+    Role::Admin,
+    Role::Owner,
+];
+
+/// Every permission of a role.
+pub const fn granted(role: Role) -> &'static [Permission] {
+    use Permission::*;
+    match role {
+        Role::Guest => &[],
+        Role::Viewer => &[ViewApps, ViewLogs, ViewMetrics],
+        Role::Billing => &[ViewApps, ViewMetrics],
+        Role::Developer => &[
+            ViewApps,
+            ViewLogs,
+            ViewMetrics,
+            ManageApps,
+            Deploy,
+            ManageDomains,
+            ManageSecrets,
+            ManageOwnTokens,
+        ],
+        Role::Operator => &[
+            ViewApps,
+            ViewLogs,
+            ViewMetrics,
+            Deploy,
+            ManageDomains,
+            ManageOwnTokens,
+            ManageSettings,
+        ],
+        Role::Security => &[
+            ViewApps,
+            ViewLogs,
+            ViewMetrics,
+            ManageSecrets,
+            ManageOwnTokens,
+            ViewUsers,
+            LockUsers,
+            ViewAudit,
+        ],
+        Role::Admin => &[
+            ViewApps,
+            ViewLogs,
+            ViewMetrics,
+            ManageApps,
+            Deploy,
+            ManageDomains,
+            ManageSecrets,
+            ManageOwnTokens,
+            DeleteApps,
+            ManageAccess,
+            ViewUsers,
+            ManageUsers,
+            LockUsers,
+            ViewAudit,
+            ManageSettings,
+        ],
+        Role::Owner => &Permission::ALL,
+    }
 }
 
 /// Whether `role` may do what `permission` covers.
 pub fn allows(role: Role, permission: Permission) -> bool {
-    role >= permission.minimum_role()
+    granted(role).contains(&permission)
 }
 
 /// Every permission of a role.
 pub fn permissions_of(role: Role) -> Vec<Permission> {
-    Permission::ALL
-        .into_iter()
-        .filter(|p| allows(role, *p))
-        .collect()
+    granted(role).to_vec()
 }
 
-fn role_name(role: Role) -> &'static str {
+/// The name of a role, as the API writes it.
+pub const fn role_name(role: Role) -> &'static str {
     match role {
+        Role::Guest => "guest",
         Role::Viewer => "viewer",
+        Role::Billing => "billing",
         Role::Developer => "developer",
+        Role::Operator => "operator",
+        Role::Security => "security",
         Role::Admin => "admin",
         Role::Owner => "owner",
     }
 }
 
-/// `Ok` when `role` may do what `permission` covers, otherwise a
-/// `PermissionDenied` error that says which role it takes.
+/// `developer, operator, admin, owner`.
+fn names(roles: &[Role]) -> String {
+    let names: Vec<&str> = roles.iter().map(|r| role_name(*r)).collect();
+    names.join(", ")
+}
+
+/// `Ok` when `role` may do what `permission` covers on the whole
+/// installation, otherwise a `PermissionDenied` error that says which roles
+/// may.
 pub fn check(role: Role, permission: Permission) -> HostrixResult<()> {
     if allows(role, permission) {
         Ok(())
     } else {
         Err(HostrixError::Permission(format!(
-            "this needs the {} permission, which the {} role has and the {} role does not",
+            "this needs the {} permission, which the {} role does not have (these do: {})",
             permission.name(),
-            role_name(permission.minimum_role()),
-            role_name(role)
+            role_name(role),
+            names(&permission.roles())
         )))
     }
 }
 
 /// Whether `actor` may change a user who has the role `target` so that they
 /// have the role `to` (the same role for other changes, such as disabling).
-/// Owners are changed only by owners; an admin manages viewers, developers
-/// and admins, and never makes an owner; nobody changes a role above their own.
+/// Owners are changed only by owners; nobody gives, or changes, a role that
+/// may do something they may not.
 pub fn check_user_change(actor: Role, target: Role, to: Role) -> HostrixResult<()> {
-    let touches_owner = target == Role::Owner || to == Role::Owner;
-    if touches_owner {
+    if target == Role::Owner || to == Role::Owner {
         return check(actor, Permission::ManageOwners);
     }
     check(actor, Permission::ManageUsers)?;
-    if to > actor || target > actor {
-        return Err(HostrixError::Permission(format!(
-            "a {} cannot give or change the {} role",
-            role_name(actor),
-            role_name(to.max(target))
-        )));
+    for role in [target, to] {
+        if let Some(beyond) = granted(role).iter().find(|p| !allows(actor, **p)) {
+            return Err(HostrixError::Permission(format!(
+                "a {} cannot give or change the {} role: it has the {} permission, which they \
+                 do not have",
+                role_name(actor),
+                role_name(role),
+                beyond.name()
+            )));
+        }
     }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Whether `actor` may lock out a user who has the role `target`. Owners are
+/// locked out only by owners.
+pub fn check_lock(actor: Role, target: Role) -> HostrixResult<()> {
+    if target == Role::Owner {
+        return check(actor, Permission::ManageOwners);
+    }
+    check(actor, Permission::LockUsers)
+}
 
-    const ROLES: [Role; 4] = [Role::Viewer, Role::Developer, Role::Admin, Role::Owner];
+/// What a role is given on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Scope {
+    /// An organisation, and everything in it.
+    Organization(OrganizationId),
+    /// A project, and its applications.
+    Project(ProjectId),
+    /// An application, and its environments.
+    App(AppId),
+    /// One environment of an application.
+    Environment {
+        /// Its application.
+        app: AppId,
+        /// The environment.
+        environment: EnvironmentId,
+    },
+}
 
-    #[test]
-    fn each_role_has_what_the_one_below_has() {
-        for pair in ROLES.windows(2) {
-            let (lower, higher) = (permissions_of(pair[0]), permissions_of(pair[1]));
-            assert!(lower.iter().all(|p| higher.contains(p)), "{pair:?}");
-            assert!(higher.len() > lower.len(), "{pair:?}");
+impl Scope {
+    /// Whether `place` is this, or in it: a role given here counts there.
+    pub fn holds(self, place: &Place) -> bool {
+        match self {
+            Scope::Organization(organization) => place.organization == Some(organization),
+            Scope::Project(project) => place.project == Some(project),
+            Scope::App(app) => place.app == Some(app),
+            Scope::Environment { environment, .. } => place.environment == Some(environment),
         }
-        assert_eq!(permissions_of(Role::Owner).len(), Permission::ALL.len());
-        assert_eq!(permissions_of(Role::Viewer), [Permission::ViewApps]);
     }
 
-    #[test]
-    fn the_matrix_of_the_documentation() {
-        use Permission::*;
-        let table = [
-            (Deploy, [false, true, true, true]),
-            (ManageSecrets, [false, true, true, true]),
-            (DeleteApps, [false, false, true, true]),
-            (ViewAudit, [false, false, true, true]),
-            (ManageOwners, [false, false, false, true]),
-        ];
-        for (permission, expected) in table {
-            for (role, allowed) in ROLES.into_iter().zip(expected) {
-                assert_eq!(allows(role, permission), allowed, "{role:?} {permission:?}");
-            }
+    /// Whether this is in `place` without being all of it: an environment
+    /// of the application asked about. Whoever sees a part is shown what
+    /// holds it.
+    fn part_of(self, place: &Place) -> bool {
+        match self {
+            Scope::Environment { app, .. } => place.app == Some(app) && place.environment.is_none(),
+            _ => false,
         }
     }
 
-    #[test]
-    fn refusals_say_which_role_it_takes() {
-        let err = check(Role::Viewer, Permission::Deploy).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
-        assert!(
-            err.to_string()
-                .contains("the developer role has and the viewer role does not"),
-            "{err}"
-        );
+    /// The place it is.
+    pub fn place(self) -> Place {
+        match self {
+            Scope::Organization(organization) => Place {
+                organization: Some(organization),
+                ..Place::INSTALLATION
+            },
+            Scope::Project(project) => Place {
+                project: Some(project),
+                ..Place::INSTALLATION
+            },
+            Scope::App(app) => Place::app(app),
+            Scope::Environment { app, environment } => Place::environment(app, environment),
+        }
     }
 
-    #[test]
-    fn users_are_changed_within_ones_reach() {
-        use Role::*;
-        assert!(check_user_change(Admin, Viewer, Developer).is_ok());
-        assert!(check_user_change(Admin, Developer, Admin).is_ok());
-        assert!(check_user_change(Admin, Admin, Viewer).is_ok());
-        assert!(
-            check_user_change(Admin, Viewer, Owner).is_err(),
-            "an admin never makes an owner"
-        );
-        assert!(
-            check_user_change(Admin, Owner, Admin).is_err(),
-            "nor changes one"
-        );
-        assert!(check_user_change(Developer, Viewer, Viewer).is_err());
-        assert!(check_user_change(Owner, Owner, Admin).is_ok());
-        assert!(check_user_change(Owner, Viewer, Owner).is_ok());
+    /// The scope a record of the database describes; `None` when it is not
+    /// understood (nothing is given then).
+    pub fn of(record: &GrantRecord) -> Option<Scope> {
+        match record.scope.as_str() {
+            scope::ORGANIZATION => record.target.parse().ok().map(Scope::Organization),
+            scope::PROJECT => record.target.parse().ok().map(Scope::Project),
+            scope::APP => record.target.parse().ok().map(Scope::App),
+            scope::ENVIRONMENT => Some(Scope::Environment {
+                app: record.app?,
+                environment: record.target.parse().ok()?,
+            }),
+            _ => None,
+        }
     }
 }
+
+/// Where something is asked: the thing concerned, and everything that holds
+/// it. All empty, it is the installation itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Place {
+    /// Its organisation.
+    pub organization: Option<OrganizationId>,
+    /// Its project.
+    pub project: Option<ProjectId>,
+    /// Its application.
+    pub app: Option<AppId>,
+    /// Its environment.
+    pub environment: Option<EnvironmentId>,
+}
+
+impl Place {
+    /// The whole installation: only its role counts there.
+    pub const INSTALLATION: Place = Place {
+        organization: None,
+        project: None,
+        app: None,
+        environment: None,
+    };
+
+    /// An application.
+    pub const fn app(app: AppId) -> Place {
+        Place {
+            organization: None,
+            project: None,
+            app: Some(app),
+            environment: None,
+        }
+    }
+
+    /// An environment of an application.
+    pub const fn environment(app: AppId, environment: EnvironmentId) -> Place {
+        Place {
+            organization: None,
+            project: None,
+            app: Some(app),
+            environment: Some(environment),
+        }
+    }
+
+    /// The same place, in this project of this organisation.
+    pub const fn within(
+        mut self,
+        organization: Option<OrganizationId>,
+        project: Option<ProjectId>,
+    ) -> Place {
+        self.organization = organization;
+        self.project = project;
+        self
+    }
+
+    /// What it is, for a refusal.
+    const fn what(&self) -> &'static str {
+        if self.environment.is_some() {
+            "environment"
+        } else if self.app.is_some() {
+            "application"
+        } else if self.project.is_some() {
+            "project"
+        } else if self.organization.is_some() {
+            "organisation"
+        } else {
+            "installation"
+        }
+    }
+}
+
+/// A role given on one thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grant {
+    /// The role.
+    pub role: Role,
+    /// On what.
+    pub scope: Scope,
+}
+
+/// Everything a user may do: their role on the installation, and the roles
+/// they were given on one thing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access {
+    role: Role,
+    grants: Vec<Grant>,
+}
+
+impl Access {
+    /// The access of a user with `role` and these `grants`.
+    pub fn new(role: Role, grants: Vec<Grant>) -> Access {
+        Access { role, grants }
+    }
+
+    /// The access of a user with `role` and what the database says they
+    /// were given. A record not understood gives nothing.
+    pub fn of(role: Role, records: &[GrantRecord]) -> Access {
+        let grants = records
+            .iter()
+            .filter_map(|record| {
+                Some(Grant {
+                    role: record.role,
+                    scope: Scope::of(record)?,
+                })
+            })
+            .collect();
+        Access { role, grants }
+    }
+
+    /// The role on the installation.
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// The roles given on one thing.
+    pub fn grants(&self) -> &[Grant] {
+        &self.grants
+    }
+
+    /// The roles that count at `place`: given on it, or on what holds it.
+    fn given_at<'a>(&'a self, place: &'a Place) -> impl Iterator<Item = Role> + 'a {
+        self.grants
+            .iter()
+            .filter(|grant| grant.scope.holds(place))
+            .map(|grant| grant.role)
+    }
+
+    /// Whether `permission` is held at `place`.
+    pub fn allows(&self, permission: Permission, place: &Place) -> bool {
+        if allows(self.role, permission) {
+            return true;
+        }
+        match permission.reach() {
+            Reach::Installation => false,
+            Reach::Scoped => self.given_at(place).any(|role| allows(role, permission)),
+            Reach::Personal => self.somewhere(permission),
+        }
+    }
+
+    /// Whether `permission` is held on anything at all: the installation, or
+    /// one thing. Never true of a permission of the installation alone
+    /// through a role given on one thing.
+    pub fn somewhere(&self, permission: Permission) -> bool {
+        allows(self.role, permission)
+            || (permission.reach() != Reach::Installation
+                && self.grants.iter().any(|g| allows(g.role, permission)))
+    }
+
+    /// Whether `permission` is held at `place` or in a part of it: for an
+    /// application, also through a role given on one of its environments.
+    pub fn within(&self, permission: Permission, place: &Place) -> bool {
+        self.allows(permission, place)
+            || (permission.reach() == Reach::Scoped
+                && self
+                    .grants
+                    .iter()
+                    .any(|grant| grant.scope.part_of(place) && allows(grant.role, permission)))
+    }
+
+    /// Whether `place` is shown: it may be seen, or a part of it may.
+    pub fn sees(&self, place: &Place) -> bool {
+        self.within(Permission::ViewApps, place)
+    }
+
+    /// Every permission held at `place`.
+    pub fn permissions_at(&self, place: &Place) -> Vec<Permission> {
+        Permission::ALL
+            .into_iter()
+            .filter(|p| self.allows(*p, place))
+            .collect()
+    }
+
+    /// `Ok` when `permission` is held at `place`, otherwise a
+    /// `PermissionDenied` error. It says the same whether the thing exists
+    /// or not: a refusal tells nothing of what is there.
+    pub fn check(&self, permission: Permission, place: &Place) -> HostrixResult<()> {
+        if self.allows(permission, place) {
+            return Ok(());
+        }
+        if *place == Place::INSTALLATION || permission.reach() == Reach::Installation {
+            return check(self.role, permission);
+        }
+        Err(HostrixError::Permission(format!(
+            "this needs the {} permission on this {}: neither the {} role nor a role given there \
+             has it (these do: {})",
+            permission.name(),
+            place.what(),
+            role_name(self.role),
+            names(&permission.roles())
+        )))
+    }
+
+    /// `Ok` when `permission` is held on anything at all (see
+    /// [`somewhere`](Self::somewhere)).
+    pub fn check_somewhere(&self, permission: Permission) -> HostrixResult<()> {
+        if self.somewhere(permission) {
+            Ok(())
+        } else {
+            check(self.role, permission)
+        }
+    }
+
+    /// Whether `role` may be given, or taken back, at `place` by this user:
+    /// they manage the access there, and the role does nothing there that
+    /// they may not do themselves.
+    pub fn check_give(&self, role: Role, place: &Place) -> HostrixResult<()> {
+        self.check(Permission::ManageAccess, place)?;
+        if matches!(role, Role::Guest | Role::Owner) {
+            return Err(HostrixError::invalid(format!(
+                "the {} role is of the installation: it is not given on one thing",
+                role_name(role)
+            )));
+        }
+        let beyond = granted(role)
+            .iter()
+            .find(|p| p.reach() == Reach::Scoped && !self.allows(**p, place));
+        match beyond {
+            Some(permission) => Err(HostrixError::Permission(format!(
+                "the {} role has the {} permission, which you do not have on this {}: nobody \
+                 gives more than they hold",
+                role_name(role),
+                permission.name(),
+                place.what()
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

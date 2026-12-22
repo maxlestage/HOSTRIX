@@ -123,6 +123,10 @@ ids! {
     SnapshotId => "snp",
     /// A secret.
     SecretId => "sec",
+    /// An organisation: people and their projects.
+    OrganizationId => "org",
+    /// A project: applications that go together.
+    ProjectId => "prj",
     /// A device someone signs in from.
     DeviceId => "dev",
     /// A signed-in session.

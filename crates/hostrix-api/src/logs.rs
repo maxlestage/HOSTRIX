@@ -17,8 +17,7 @@ use hostrix_logs::{LogLine, LogStore, Query};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 
-use crate::apps::find;
-use crate::auth::require;
+use crate::apps::on_app;
 use crate::{ApiError, state};
 
 fn store(req: &Request) -> Result<LogStore, ApiError> {
@@ -50,8 +49,7 @@ fn number<T: std::str::FromStr>(req: &Request, name: &str) -> Result<Option<T>, 
 }
 
 async fn search(req: Request) -> Result<Json<Vec<LogLine>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewLogs).await?;
     let instance = req
         .query("instance")
         .map(|i| {
@@ -79,8 +77,7 @@ async fn search(req: Request) -> Result<Json<Vec<LogLine>>, ApiError> {
 }
 
 async fn follow(req: Request) -> Result<Json<Vec<LogLine>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
-    let app = find(&req).await?;
+    let (_, app) = on_app(&req, Permission::ViewLogs).await?;
     let after = number::<u64>(&req, "after")?.unwrap_or(0);
     let wait = number::<u64>(&req, "wait")?.unwrap_or(25).min(30);
     let lines = store(&req)?

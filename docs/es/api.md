@@ -53,7 +53,10 @@ duración, de un solo uso).
 ## Rutas
 
 Lo que pide cada ruta: **público**, **con sesión**, o un permiso (que tienen los
-roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
+roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)). Para una
+ruta de una aplicación (`/v1/apps/:id/…`), el permiso viene del rol en la
+instalación, o de un rol dado en esa aplicación o en el entorno en cuestión.
+Sin él, la respuesta es 403, exista o no la aplicación.
 
 | Ruta | Pide |
 | --- | --- |
@@ -80,7 +83,13 @@ roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
 | `POST /v1/users/:id/totp/reset` | manage_users |
+| `GET /v1/users/:id/access` | view_users |
+| `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
+| `GET /v1/roles` | con sesión |
+| `GET /v1/apps/:id/access` | manage_access |
+| `PUT /v1/apps/:id/access/:user` | manage_access |
+| `DELETE /v1/apps/:id/access/:user` | manage_access |
 | `GET /v1/apps` | view_apps |
 | `POST /v1/apps` | manage_apps |
 | `GET /v1/apps/:id` | view_apps |
@@ -101,9 +110,9 @@ roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |
 | `DELETE /v1/apps/:id/secrets/:name` | manage_secrets |
-| `GET /v1/apps/:id/logs` | view_apps |
-| `GET /v1/apps/:id/logs/follow` | view_apps |
-| `GET /v1/apps/:id/metrics` | view_apps |
+| `GET /v1/apps/:id/logs` | view_logs |
+| `GET /v1/apps/:id/logs/follow` | view_logs |
+| `GET /v1/apps/:id/metrics` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
 | `GET /v1/apps/:id/environments` | view_apps |
@@ -132,7 +141,7 @@ roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
 | `GET /v1/apps/:id/needs` | view_apps |
 | `PUT /v1/apps/:id/needs/:key` | manage_apps |
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
-| `GET /v1/metrics` | view_apps |
+| `GET /v1/metrics` | view_metrics |
 | `GET /v1/status` | view_apps |
 | `GET /v1/incidents` | view_apps |
 | `GET /v1/incidents/:id` | view_apps |

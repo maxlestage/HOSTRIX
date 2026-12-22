@@ -12,7 +12,7 @@ use paquets::vitesse::{App, Json, Request};
 use serde::Serialize;
 
 use crate::ApiError;
-use crate::auth::require;
+use crate::auth::require_somewhere;
 
 #[derive(Serialize)]
 struct Summary {
@@ -35,7 +35,7 @@ struct Whole {
 }
 
 async fn list_templates(req: Request) -> Result<Json<Vec<Summary>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    require_somewhere(&req, Permission::ViewApps).await?;
     Ok(Json(
         TEMPLATES
             .iter()
@@ -48,7 +48,7 @@ async fn list_templates(req: Request) -> Result<Json<Vec<Summary>>, ApiError> {
 }
 
 async fn get_template(req: Request) -> Result<Json<Whole>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    require_somewhere(&req, Permission::ViewApps).await?;
     let name = req.param("name").unwrap_or_default().to_string();
     let template = hostrix_templates::get(&name)?;
     Ok(Json(Whole {

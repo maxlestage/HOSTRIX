@@ -14,11 +14,11 @@ use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::RepairRecord;
 use hostrix_healing::{Action, Healer, Risk};
-use hostrix_permissions::{Permission, check};
+use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{body, require};
+use crate::auth::{body, require_somewhere};
 use crate::{ApiError, record, state};
 
 /// What a role needs to allow, or refuse, an action of this `risk`.
@@ -79,14 +79,25 @@ impl From<RepairRecord> for RepairView {
 }
 
 async fn list_repairs(req: Request) -> Result<Json<Vec<RepairView>>, ApiError> {
-    require(&req, Permission::ViewApps).await?;
+    let caller = require_somewhere(&req, Permission::ViewApps).await?;
     let limit = req
         .query("limit")
         .and_then(|l| l.parse::<u64>().ok())
         .unwrap_or(50)
         .clamp(1, 500);
-    let repairs = state(&req).stores.repairs().recent(limit).await?;
-    Ok(Json(repairs.into_iter().map(RepairView::from).collect()))
+    let everything = caller
+        .access
+        .allows(Permission::ViewApps, &Place::INSTALLATION);
+    let read = if everything { limit } else { 500 };
+    let repairs = state(&req).stores.repairs().recent(read).await?;
+    Ok(Json(
+        repairs
+            .into_iter()
+            .filter(|r| crate::incidents::shown(&caller.access, r.app))
+            .take(usize::try_from(limit).unwrap_or(usize::MAX))
+            .map(RepairView::from)
+            .collect(),
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,16 +114,25 @@ struct AnswerBody {
 }
 
 async fn answer_repair(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::Deploy).await?;
+    let caller = require_somewhere(&req, Permission::Deploy).await?;
     let id = req
         .param("id")
         .and_then(|id| id.parse::<i64>().ok())
         .ok_or_else(|| HostrixError::invalid("a repair is a number"))?;
     let input: AnswerBody = body(&req).await?;
-    let asked = state(&req).stores.repairs().get(id).await?;
-    // An action this version does not know: only an owner.
+    let asked = match state(&req).stores.repairs().get(id).await {
+        Ok(asked) if crate::incidents::shown(&caller.access, asked.app) => asked,
+        // One of another application, and one that does not exist, alike.
+        Ok(_) => return Err(HostrixError::not_found("repair", id).into()),
+        Err(error) => return Err(error.into()),
+    };
+    // An action this version does not know: only an owner. Whoever deploys
+    // one application answers for it; what deletes or may lose data takes
+    // the role of the installation.
     let risk = Action::named(&asked.action).map_or(Risk::Destroys, Action::risk);
-    check(who.user.role, permission(risk))?;
+    let place = asked.app.map_or(Place::INSTALLATION, Place::app);
+    caller.access.check(permission(risk), &place)?;
+    let who = caller.who;
     let healer: Arc<Healer> = state(&req)
         .healer
         .clone()
