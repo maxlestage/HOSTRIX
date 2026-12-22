@@ -453,8 +453,9 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   delegated by systemd to hostrixd) and in what it writes (`[builds]`).
 - Each build command runs in a sandbox (bubblewrap, installed with
   HOSTRIX): namespaces of its own, a read-only system where the data and the
-  configuration of HOSTRIX are hidden, no capability, 44 dangerous system
-  calls refused (seccomp), the network cut if `[builds] network = "none"`.
+  configuration of HOSTRIX are hidden, no socket of the system (Docker, the
+  agent), no capability, 44 dangerous system calls refused (seccomp), the
+  network cut if `[builds] network = "none"`.
 - hostrixd runs without any privilege; the database and the secrets are
   encrypted; the API answers only on `127.0.0.1` by default.
 

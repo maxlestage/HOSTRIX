@@ -312,13 +312,20 @@ fn the_jail_binds_hides_and_cuts() {
         "--disable-userns",
         "--cap-drop ALL",
         "--ro-bind / /",
-        "--unshare-net",
+        "--tmpfs /run --unshare-net",
         "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --ro-bind-try /var/lib/hostrix/runtimes /var/lib/hostrix/runtimes --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --chdir /var/lib/hostrix/builds/b1/project",
     ] {
         assert!(args.contains(wanted), "{wanted}: {args}");
     }
     let open = Jail::new("/usr/bin/bwrap", Network::Open).unwrap();
     assert!(!open.args(dir).contains(&"--unshare-net".to_owned()));
+    let open_args = open.args(dir).join(" ");
+    let resolver = "/run/systemd/resolve/stub-resolv.conf";
+    assert!(
+        open_args.contains(&format!("--tmpfs /run --ro-bind-try {resolver} {resolver}")),
+        "{open_args}"
+    );
+    assert!(!args.contains(resolver), "{args}");
     assert!(open.notes().iter().any(|n| n.starts_with("network: open")));
 }
 
@@ -403,6 +410,8 @@ if touch /etc/hostrix-was-here 2>/dev/null; then echo SYSTEM-$((40+2)); fi
 echo runtime=$(cat {runtimes}/rythme)
 if touch {runtimes}/changed 2>/dev/null; then echo RUNTIME-$((40+2)); fi
 echo tmp > /tmp/x && cat /tmp/x
+echo sockets=$(find /run/ -type s 2>/dev/null | wc -l)
+if [ -e /var/run/docker.sock ]; then echo DOCKER-$((40+2)); fi
 echo interfaces=$(grep -c : /proc/net/dev)
 echo processes=$(ls /proc | grep -c '^[0-9]')
 grep -E '^(Seccomp|NoNewPrivs|CapEff):' /proc/self/status | tr -s '\\t ' ' '
@@ -434,6 +443,7 @@ echo uid=$(id -u)",
         "network: cut",
         "hello",
         "tmp",
+        "sockets=0",
         "interfaces=1",
         "Seccomp: 2",
         "NoNewPrivs: 1",
@@ -448,6 +458,7 @@ echo uid=$(id -u)",
         "NAMESPACE-42",
         "MOUNTED-42",
         "RUNTIME-42",
+        "DOCKER-42",
     ] {
         assert!(!text.contains(unwanted), "{unwanted}:\n{text}");
     }

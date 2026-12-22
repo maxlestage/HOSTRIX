@@ -808,3 +808,26 @@ fn the_doctor_examines_the_server_and_changes_nothing() {
     let out = hostrixd().arg("--json").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn the_unit_leaves_hostrixd_its_cgroup_and_its_namespaces() {
+    let unit = include_str!("../../../packaging/hostrixd.service");
+    let has = |line: &str| unit.lines().any(|l| l == line);
+    for kept in [
+        "Delegate=cpu memory pids",
+        "CapabilityBoundingSet=",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "ProtectHome=true",
+    ] {
+        assert!(has(kept), "{kept}");
+    }
+    // Each would take back what the sandbox and the limits need.
+    for key in [
+        "ProtectControlGroups=",
+        "ProtectKernelTunables=",
+        "RestrictNamespaces=",
+    ] {
+        assert!(!unit.lines().any(|l| l.starts_with(key)), "{key}");
+    }
+}

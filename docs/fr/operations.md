@@ -477,9 +477,9 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   cgroup à elle, délégué par systemd à hostrixd) et en écriture (`[builds]`).
 - Chaque commande de construction tourne dans un bac à sable (bubblewrap,
   installé avec HOSTRIX) : espaces de noms à elle, un système en lecture seule
-  où les données et la configuration de HOSTRIX sont cachées, aucune capacité,
-  44 appels système dangereux refusés (seccomp), le réseau coupé si
-  `[builds] network = "none"`.
+  où les données et la configuration de HOSTRIX sont cachées, aucun socket du
+  système (Docker, l'agent), aucune capacité, 44 appels système dangereux
+  refusés (seccomp), le réseau coupé si `[builds] network = "none"`.
 - hostrixd tourne sans aucun privilège ; la base et les secrets sont chiffrés ;
   l'API ne répond que sur `127.0.0.1` par défaut.
 

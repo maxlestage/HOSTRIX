@@ -12,6 +12,15 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- **Security**: the sandbox of the builds no longer shows the sockets of the
+  system. The command of a build could reach that of Docker, which is as good
+  as root, even with the network cut.
+- The service of hostrixd no longer takes back what the sandbox and the limits
+  of the builds need (`ProtectControlGroups=`, `ProtectKernelTunables=`): the CI
+  now tries them under systemd with what the unit says.
+- An alert goes to every channel at once: one that does not answer no longer
+  holds the others back. The address of a webhook, which is a secret, is no
+  longer in the error of a delivery.
 - An update of HOSTRIX is signed (Ed25519, `[updates] public_keys`), and done in
   order: what does not go together is refused first, the server is backed up,
   the nodes of the cluster are updated one after the other, then this server. A

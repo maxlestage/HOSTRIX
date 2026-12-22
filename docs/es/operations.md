@@ -463,9 +463,10 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   propio, delegado por systemd a hostrixd) y en escritura (`[builds]`).
 - Cada orden de construcción corre en un entorno aislado (bubblewrap,
   instalado con HOSTRIX): espacios de nombres propios, un sistema de solo
-  lectura donde los datos y la configuración de HOSTRIX están ocultos, ninguna
-  capacidad, 44 llamadas al sistema peligrosas rechazadas (seccomp), la red
-  cortada si `[builds] network = "none"`.
+  lectura donde los datos y la configuración de HOSTRIX están ocultos, ningún
+  socket del sistema (Docker, el agente), ninguna capacidad, 44 llamadas al
+  sistema peligrosas rechazadas (seccomp), la red cortada si
+  `[builds] network = "none"`.
 - hostrixd corre sin ningún privilegio; la base y los secretos están cifrados;
   la API solo responde en `127.0.0.1` por defecto.
 

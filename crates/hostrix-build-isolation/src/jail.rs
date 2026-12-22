@@ -170,6 +170,14 @@ pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
     Ok(None)
 }
 
+/// What `/etc/resolv.conf` is a link to, on the systems that make one.
+const RESOLVERS: [&str; 4] = [
+    "/run/systemd/resolve/stub-resolv.conf",
+    "/run/systemd/resolve/resolv.conf",
+    "/run/NetworkManager/resolv.conf",
+    "/run/resolvconf/resolv.conf",
+];
+
 /// The jail of builds: bubblewrap, the network allowed, what is hidden, what
 /// may still be read inside it, and what may be written.
 #[derive(Debug, Clone)]
@@ -272,12 +280,24 @@ impl Jail {
             "/tmp",
             "--tmpfs",
             "/var/tmp",
+            // The sockets of the system, that of Docker and of the agent
+            // first: a network cut does not close them, and who may write
+            // to Docker is root.
+            "--tmpfs",
+            "/run",
         ]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
-        if self.network == Network::None {
-            args.push("--unshare-net".to_owned());
+        match self.network {
+            Network::None => args.push("--unshare-net".to_owned()),
+            // Where `/etc/resolv.conf` leads: the files only, not the
+            // sockets beside them.
+            Network::Open => {
+                for file in RESOLVERS {
+                    args.extend(["--ro-bind-try", file, file].map(str::to_owned));
+                }
+            }
         }
         let path = |p: &Path| p.display().to_string();
         // Hidden first: what is bound afterwards may lie inside.
@@ -300,8 +320,10 @@ impl Jail {
 
     /// What it enforces, in words.
     pub fn notes(&self) -> Vec<String> {
-        let mut notes =
-            vec!["sandbox: namespaces of its own, read-only system, no capability".to_owned()];
+        let mut notes = vec![
+            "sandbox: namespaces of its own, read-only system, no socket of it, no capability"
+                .to_owned(),
+        ];
         if self.filter.is_some() {
             notes.push(format!("{} system calls refused (seccomp)", DENIED.len()));
         }
