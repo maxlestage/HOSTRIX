@@ -100,6 +100,28 @@ for line in hostrix.logs("shop", &LogQuery::default()).await? {
 - Backups have no route: they are handled on the server. How they are is in
   `hostrix.status()` (`status.of("backup")`).
 
+## The core of the mobile clients
+
+The crate `hostrix-mobile-core` holds what the iOS and Android clients share,
+without their screens (they are not made yet). It is written on `hostrix-sdk`:
+
+- **One state** (`State`) is everything a screen shows: the servers known, the
+  account and what it may do, the status, the applications, the incidents, the
+  nodes, the application opened with its deployments, releases and logs.
+  `Core::watch` tells when it changes.
+- **Actions** (`Action`) are everything a person can do: sign in and out, go to
+  another server, refresh, open, deploy, restart, roll back. `Core::act` does
+  them; what came of it is in the state.
+- **The device** is behind a trait (`Device`): a safe for the tokens (Keychain,
+  Keystore), settings without any secret, a clock. `MemoryDevice` stands for
+  it in the tests.
+- The password is sent once and never kept. The device holds a token named
+  after it, valid 90 days and replaced while it is used: revoking it signs out
+  that device alone. Without the network, the last answers stay on the screen,
+  and an action is refused rather than done later.
+- A client in Swift or Kotlin speaks to it in JSON: `Core::act_json`,
+  `Core::state_json`.
+
 ## Routes
 
 What each route needs: **public**, **signed in**, or a permission (held by the

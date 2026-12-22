@@ -142,6 +142,12 @@ async fn a_caller_signs_in_and_holds_tokens() {
         .unwrap()
         .with_token(&made.token);
     assert_eq!(program.me().await.unwrap().via, "token");
+    // One name, one token: a device of the same name gets one beside it.
+    let taken = hostrix.create_token("ci", None).await.unwrap_err();
+    assert!(taken.is_conflict() && !taken.needs_code(), "{taken}");
+    let twin = hostrix.create_device_token("ci", Some(30)).await.unwrap();
+    assert_eq!(twin.about.name, "ci (2)");
+    hostrix.revoke_token(&twin.about.id).await.unwrap();
     hostrix.revoke_token(&made.about.id).await.unwrap();
     assert_eq!(refused(program.me().await).status, 401);
     assert!(hostrix.tokens().await.unwrap().is_empty());

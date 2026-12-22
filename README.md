@@ -73,6 +73,7 @@ hostrix/
 │   │
 │   ├── hostrix-dashboard/    # dashboard data model
 │   ├── hostrix-sdk/          # client SDK
+│   ├── hostrix-mobile-core/  # what the mobile clients share
 │   └── hostrix-testkit/      # testing utilities
 │
 ├── apps/

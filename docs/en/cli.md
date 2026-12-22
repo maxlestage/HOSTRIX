@@ -32,6 +32,7 @@ token: the password is not kept, and never goes on the command line. In a
 script, the password is read from `HOSTRIX_PASSWORD`, or a token made
 beforehand is read on the input: `hostrix login <address> --token-stdin`.
 
+Signing in again to a server already known replaces its token.
 `hostrix logout` revokes that token on the server and forgets the server.
 
 The servers are kept in `~/.config/hostrix/config.toml` (or under

@@ -3774,6 +3774,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-mobile-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hostrix-api",
+ "hostrix-auth",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-logs",
+ "hostrix-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "hostrix-monitor"
 version = "0.1.0"
 dependencies = [

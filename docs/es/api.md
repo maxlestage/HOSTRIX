@@ -105,6 +105,29 @@ for line in hostrix.logs("shop", &LogQuery::default()).await? {
 - Las copias de seguridad no tienen ruta: se gestionan en el servidor. Su
   estado está en `hostrix.status()` (`status.of("backup")`).
 
+## El núcleo de los clientes móviles
+
+La crate `hostrix-mobile-core` contiene lo que comparten los clientes iOS y
+Android, sin sus pantallas (que aún no existen). Se apoya en `hostrix-sdk`:
+
+- **Un solo estado** (`State`) es todo lo que muestra una pantalla: los
+  servidores conocidos, la cuenta y lo que puede hacer, el estado, las
+  aplicaciones, los incidentes, los nodos, la aplicación abierta con sus
+  despliegues, sus releases y sus registros. `Core::watch` dice cuándo cambia.
+- **Las acciones** (`Action`) son todo lo que una persona puede hacer: iniciar
+  y cerrar sesión, pasar a otro servidor, actualizar, abrir, desplegar,
+  reiniciar, volver atrás. `Core::act` las hace; lo que resultó está en el
+  estado.
+- **El dispositivo** está detrás de un trait (`Device`): una caja fuerte para
+  los tokens (Keychain, Keystore), ajustes sin ningún secreto, un reloj.
+  `MemoryDevice` lo sustituye en las pruebas.
+- La contraseña se envía una vez y nunca se guarda. El dispositivo tiene un
+  token con su nombre, válido 90 días y reemplazado mientras se usa: revocarlo
+  solo cierra la sesión de ese dispositivo. Sin red, las últimas respuestas
+  siguen en pantalla, y una acción se rechaza en vez de hacerse más tarde.
+- Un cliente en Swift o en Kotlin le habla en JSON: `Core::act_json`,
+  `Core::state_json`.
+
 ## Rutas
 
 Lo que pide cada ruta: **público**, **con sesión**, o un permiso (que tienen los
