@@ -74,6 +74,10 @@ async fn routed(upstream: SocketAddr) -> HttpProxy {
             app: AppId::new(),
             upstreams: vec![upstream.to_string()],
             force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
         })
         .await
         .unwrap();

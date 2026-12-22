@@ -137,6 +137,10 @@ mod tests {
                 app,
                 upstreams: vec!["127.0.0.1:41001".into()],
                 force_https: true,
+                weights: Vec::new(),
+                paths: Vec::new(),
+                balance: Default::default(),
+                sticky: false,
             })
             .await
             .unwrap();

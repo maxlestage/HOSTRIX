@@ -81,6 +81,10 @@ async fn proxy_health_and_events() {
         app: AppId::new(),
         upstreams: vec!["127.0.0.1:41000".into()],
         force_https: true,
+        weights: Vec::new(),
+        paths: Vec::new(),
+        balance: Default::default(),
+        sticky: false,
     };
     proxy.set_route(route.clone()).await.unwrap();
     assert_eq!(proxy.route("shop.example.com"), Some(route));

@@ -83,6 +83,9 @@ pub struct ReleaseConfig {
     /// How it replaces the one before.
     #[serde(default)]
     pub strategy: hostrix_contracts::model::Strategy,
+    /// How the proxy spreads its requests.
+    #[serde(default)]
+    pub routing: hostrix_contracts::model::Routing,
 }
 
 /// One difference between two releases.
@@ -121,6 +124,7 @@ impl ReleaseConfig {
             commit: origin.commit,
             branch: origin.branch,
             strategy: plan.strategy,
+            routing: plan.routing,
         }
     }
 

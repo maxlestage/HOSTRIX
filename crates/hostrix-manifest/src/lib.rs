@@ -85,6 +85,10 @@ pub struct Manifest {
     pub health: HealthSection,
     /// When it is deployed.
     pub deploy: DeploySection,
+    /// How the proxy spreads its requests: `balance = "round_robin"` (the
+    /// default) or `"least_connections"`, `sticky = true` to keep each
+    /// client on its instance.
+    pub routing: hostrix_contracts::model::Routing,
     /// Plain environment variables, for the build and the run.
     pub env: BTreeMap<String, String>,
 }

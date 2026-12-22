@@ -139,6 +139,8 @@ pub struct Plan {
     pub auto_deploy: Option<bool>,
     /// How a release replaces the one before.
     pub strategy: hostrix_contracts::model::Strategy,
+    /// How the proxy spreads its requests.
+    pub routing: hostrix_contracts::model::Routing,
     /// Where each value came from (`stack`, `mode`, `root`, `build`,
     /// `run`, `port`, `health`, `memory`, `cpu`).
     pub origins: BTreeMap<String, Origin>,
@@ -346,6 +348,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         deploy_branch: m.deploy.branch.clone(),
         auto_deploy: m.deploy.auto,
         strategy: m.deploy.strategy.unwrap_or_default(),
+        routing: m.routing,
         origins,
         confidence,
         warnings,
