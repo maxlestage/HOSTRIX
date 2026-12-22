@@ -17,6 +17,7 @@ y las actualizaciones.
 | [Aplicaciones](apps.md) | Desplegar, el `hostrix.toml` de un repositorio, dominios, secretos, registros |
 | [Operaciones](operations.md) | Copias de seguridad, vigilancia, alertas, seguridad, cortafuegos, actualizaciones, solución de problemas |
 | [API](api.md) | Autenticación, cada ruta, eventos en directo |
+| [Línea de comandos](cli.md) | `hostrix`: inicio de sesión, varios servidores, cada comando, scripts |
 
 ## En cinco minutos
 

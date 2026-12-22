@@ -16,6 +16,7 @@ running as root, `hostrix-agent`, for the firewall and the updates.
 | [Applications](apps.md) | Deploying, `hostrix.toml` of a repository, domains, secrets, logs |
 | [Operations](operations.md) | Backups, monitoring, alerts, security, firewall, updates, troubleshooting |
 | [API](api.md) | Authentication, every route, live events |
+| [Command line](cli.md) | `hostrix`: signing in, several servers, every command, scripts |
 
 ## In five minutes
 

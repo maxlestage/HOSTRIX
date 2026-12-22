@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// `GET /health`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
     /// `ok` or `degraded`.
     pub status: String,
@@ -23,7 +23,7 @@ pub struct Health {
 }
 
 /// The versions of the API a server speaks.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiVersions {
     /// The one it answers by default.
     pub version: String,
@@ -32,7 +32,7 @@ pub struct ApiVersions {
 }
 
 /// `GET /v1/info`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
     /// The version of hostrixd.
     pub version: String,
@@ -47,7 +47,7 @@ pub struct Info {
 }
 
 /// A user.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     /// Starts with `usr_`.
     pub id: String,
@@ -67,7 +67,7 @@ pub struct User {
 }
 
 /// A session, opened by signing in.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     /// Its identifier.
     pub id: String,
@@ -76,7 +76,7 @@ pub struct Session {
 }
 
 /// `POST /v1/auth/sign-in`.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedIn {
     /// The token of the session: the client keeps it.
     pub token: String,
@@ -104,7 +104,7 @@ impl fmt::Debug for SignedIn {
 }
 
 /// A role given somewhere.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Given {
     /// The role.
     pub role: String,
@@ -121,7 +121,7 @@ pub struct Given {
 }
 
 /// `GET /v1/me`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Me {
     /// Who the caller is.
     pub user: User,
@@ -134,7 +134,7 @@ pub struct Me {
 }
 
 /// An API token, without its value.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     /// Its identifier.
     pub id: String,
@@ -151,7 +151,7 @@ pub struct Token {
 }
 
 /// `POST /v1/tokens`: a token just made. Its value is shown only now.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatedToken {
     /// The token.
     #[serde(flatten)]
@@ -170,7 +170,7 @@ impl fmt::Debug for CreatedToken {
 }
 
 /// An application.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     /// Starts with `app_`.
     pub id: String,
@@ -195,7 +195,7 @@ pub struct App {
 }
 
 /// An environment of an application, in short.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
     /// Starts with `env_`.
     pub id: String,
@@ -206,7 +206,7 @@ pub struct Environment {
 }
 
 /// `GET /v1/apps/:id`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppDetail {
     /// The application.
     #[serde(flatten)]
@@ -272,7 +272,7 @@ pub struct AppChange {
 
 /// The settings and bounds of an environment (`GET
 /// /v1/apps/:id/environments`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentDetail {
     /// Starts with `env_`.
     pub id: String,
@@ -289,7 +289,7 @@ pub struct EnvironmentDetail {
 }
 
 /// A deployment.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deployment {
     /// Its identifier.
     pub id: String,
@@ -319,7 +319,7 @@ impl Deployment {
 }
 
 /// A release: a build with its configuration, ready to run.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Release {
     /// Its identifier.
     pub id: String,
@@ -342,7 +342,7 @@ pub struct Release {
 }
 
 /// `POST …/deploy`: what was queued.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deploying {
     /// The environment.
     pub environment: String,
@@ -351,7 +351,7 @@ pub struct Deploying {
 }
 
 /// `POST /v1/apps/:id/rollback`: what it goes back to.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RollingBack {
     /// The release.
     pub release: String,
@@ -362,7 +362,7 @@ pub struct RollingBack {
 }
 
 /// `POST /v1/apps/:id/restart`: what is started again.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Restarting {
     /// The release.
     pub release: String,
@@ -386,7 +386,7 @@ pub struct Scale {
 }
 
 /// A line an application wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogLine {
     /// Its number: give the last one as `after` to read on.
     pub seq: u64,
@@ -416,7 +416,7 @@ pub struct LogQuery {
 }
 
 /// A domain of an application.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Domain {
     /// Its identifier.
     pub id: String,
@@ -433,7 +433,7 @@ pub struct Domain {
 }
 
 /// What the DNS says of a domain.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DomainVerification {
     /// The domain.
     pub hostname: String,
@@ -448,7 +448,7 @@ pub struct DomainVerification {
 }
 
 /// A domain added or checked again.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DomainChecked {
     /// The domain.
     pub domain: Domain,
@@ -457,7 +457,7 @@ pub struct DomainChecked {
 }
 
 /// One thing the monitor looks at.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     /// What: `app shop`, `disk`, `backup`, `node paris-1`…
     pub subject: String,
@@ -476,7 +476,7 @@ pub struct Check {
 }
 
 /// `GET /v1/status`: how the server and everything on it are.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     /// When it was checked.
     pub at: DateTime<Utc>,
@@ -500,7 +500,7 @@ impl Status {
 }
 
 /// Something that went wrong, from when it began to when it ended.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Incident {
     /// Its number.
     pub id: i64,
@@ -546,7 +546,7 @@ pub struct IncidentQuery {
 }
 
 /// A node of the cluster.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     /// Its name.
     pub name: String,

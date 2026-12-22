@@ -1,8 +1,8 @@
 # The crates of HOSTRIX
 
-The workspace holds 54 crates (`crates/`) and three programs (`apps/`):
-`hostrixd`, the daemon, `hostrix-agent`, the root agent, and `hostrix-node`,
-a remote node. This page is the
+The workspace holds 54 crates (`crates/`) and four programs (`apps/`):
+`hostrixd`, the daemon, `hostrix-agent`, the root agent, `hostrix-node`,
+a remote node, and `hostrix-cli`, the command line `hostrix`. This page is the
 review of roadmap 21.1: what each one is for, what it depends on, who uses it,
 and what should change. `apps/hostrixd/tests/crates.rs` checks it against the
 `Cargo.toml` files on every run; after a change, the table is written again
@@ -28,7 +28,7 @@ on every run, in the CI too.
 | Observability | `hostrix-logs`, `hostrix-metrics`, `hostrix-monitor`, `hostrix-healing`, `hostrix-alerts`, `hostrix-traces` |
 | Interfaces | `hostrix-auth`, `hostrix-permissions`, `hostrix-api`, `hostrix-dashboard`, `hostrix-sdk` |
 | Quality | `hostrix-fuzz` |
-| Programs | `hostrixd`, `hostrix-agent`, `hostrix-node` |
+| Programs | `hostrixd`, `hostrix-agent`, `hostrix-node`, `hostrix-cli` |
 
 Every dependency of the workspace follows this order today. Two of them set it:
 `hostrix-repository` reads the manifest of a checkout (so Sources come after
@@ -85,7 +85,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-rollback` | back to an earlier release, started again from its frozen configuration | `contracts`, `core`, `database`, `release` | `api`, `deploy` |
 | `hostrix-runtime` | the common layer starting, stopping and following instances, native or container | `contracts`, `core` | `deploy`, `healing`, `health`, `logs`, `metrics`, `monitor`, `supervisor`, `hostrixd` |
 | `hostrix-scheduler` | periodic jobs (cron expressions, intervals), never run twice at once | `contracts`, `core` | `hostrixd` |
-| `hostrix-sdk` | the Rust client of the API, typed (sign-in and tokens, applications, deployments, logs, monitoring, domains, nodes) | — | — |
+| `hostrix-sdk` | the Rust client of the API, typed (sign-in and tokens, applications, deployments, logs, monitoring, domains, nodes) | — | `cli` |
 | `hostrix-secrets` | envelope encryption (XChaCha20-Poly1305), versions, master key rotation, values only for deployments | `contracts`, `core`, `database` | `api`, `deploy`, `hostrixd` |
 | `hostrix-snapshot` | the database and every volume at one moment, applications frozen while archived, checked and restorable | `container`, `contracts`, `core`, `database`, `storage` | `backup`, `hostrixd` |
 | `hostrix-ssl` | Let's Encrypt (ACME, HTTP-01), certificate store, SNI resolver for rustls, automatic renewal | `contracts`, `core` | `proxy`, `proxy-ha`, `hostrixd` |
@@ -97,6 +97,7 @@ and the delivery, as the Recovery Plane of the 2.0 specification).
 | `hostrix-traces` | the spans the proxy records of the requests, kept in memory, found by trace or by application, and exported to an OpenTelemetry collector (OTLP over HTTP) | `contracts`, `core` | `api`, `hostrixd` |
 | `hostrix-webhooks` | GitHub deliveries, their HMAC signature and their identity | `contracts`, `core` | `api`, `fuzz` |
 | `hostrix-agent` | the firewall of the server and the updates of HOSTRIX itself | `config`, `contracts`, `core`, `firewall`, `native` | — |
+| `hostrix-cli` | signs in to one or several servers, deploys, rolls back, reads logs and status, from a terminal or a script | `sdk` | — |
 | `hostrix-node` | it dials out to the Control Plane over mutual TLS and runs instances with the same runtime as hostrixd | `agent-protocol`, `contracts`, `core`, `deploy`, `metrics`, `nodes`, `storage` | — |
 | `hostrixd` | deploys, runs and manages the applications of a VPS | `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `config`, `container`, `contracts`, `core`, `database`, `dependency`, `deploy`, `domains`, `events`, `github`, `healing`, `logs`, `metrics`, `monitor`, `native`, `network`, `nodes`, `process`, `proxy`, `proxy-ha`, `recovery`, `repository`, `runtime`, `scheduler`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates`, `traces` | — |
 
