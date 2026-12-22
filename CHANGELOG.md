@@ -12,6 +12,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- What each application uses is kept over the days: its CPU, memory,
+  instances, volumes, network and requests are added up hour by hour in the
+  database (`[metrics] keep_days`, 90 by default), survive a restart, and are
+  answered by the hour or by the day (`GET /v1/apps/:id/usage`); the last 7
+  days are shown in the Metrics tab of the dashboard.
 - The proxy counts the requests for each application, with nothing added to
   the application: requests per second, time to answer (p50, p95, p99), share
   of errors (5xx, and those no instance answered), availability, requests

@@ -130,6 +130,12 @@ Usado por hostrix-agent. Vea [Operaciones](operations.md#actualizaciones).
 | --- | --- | --- |
 | `volume_quota_mib` | `10240` | Lo que pueden contener todos los volúmenes de una aplicación; una alerta al 90 % |
 
+## `[metrics]`
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `keep_days` | `90` | Días que se conservan en la base las horas de uso de cada aplicación (1 a 730); ver [Aplicaciones](apps.md#lo-que-una-aplicación-usó-a-lo-largo-de-los-días) |
+
 ## `[backups]`
 
 Vea [Operaciones](operations.md#copias-de-seguridad).

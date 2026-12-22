@@ -541,9 +541,48 @@ fn what_an_application_uses_and_the_requests_for_it() {
         "/v1/apps/shop/traffic?window=1h",
         serde_json::json!({"latest": point(30, 0), "window": point(60, 3), "points": [point(30, 3), point(30, 0)]}),
     );
+    let day = |at: &str, samples: u64, cpu: f64| {
+        serde_json::json!({
+            "at": at, "hours": 24, "samples": samples, "instances_avg": 1.0, "instances_max": 1,
+            "cpu_percent_avg": cpu, "cpu_percent_max": cpu * 4.0, "memory_bytes_avg": 314_572_800u64,
+            "memory_bytes_max": 536_870_912u64, "disk_bytes": 1_288_490_189u64,
+            "net_rx_bytes": 3_145_728, "net_tx_bytes": 41_943_040, "requests": 1200, "errors": 6,
+            "unanswered": 1, "availability_percent": 99.5, "p50_ms": 25, "p95_ms": 200, "p99_ms": 500
+        })
+    };
+    fake.ok(
+        "/v1/apps/shop/usage?days=7&by=day",
+        serde_json::json!({"by": "day", "since": "2026-12-14T00:00:00Z", "until": "2026-12-20T19:00:00Z",
+            "total": day("2026-12-14T00:00:00Z", 11520, 12.0),
+            "points": [day("2026-12-19T00:00:00Z", 5760, 10.0), day("2026-12-20T00:00:00Z", 5760, 14.0)]}),
+    );
     d.open_tab(AppTab::Metrics);
     // Nothing runs, and the requests are shown all the same.
     frame(&ctx, &mut d);
+    let Load::Loaded(usage) = &d.app_usage else {
+        panic!("{:?}", d.app_usage)
+    };
+    let total = usage.total.as_ref().unwrap();
+    assert_eq!(
+        model::used_line(total),
+        "CPU 12 % (at most 48 %) · memory 300 MiB (at most 512 MiB) · volumes 1.2 GiB"
+    );
+    assert_eq!(
+        model::asked_line(total),
+        "1200 request(s) · 99.5 % available · 6 failed · network in 3.0 MiB, out 40 MiB"
+    );
+    assert_eq!(usage.points.len(), 2);
+    let idle = model::UsagePoint {
+        samples: 0,
+        requests: 0,
+        errors: 0,
+        availability_percent: None,
+        net_rx_bytes: 0,
+        net_tx_bytes: 0,
+        ..total.clone()
+    };
+    assert_eq!(model::used_line(&idle), "Nothing ran.");
+    assert_eq!(model::asked_line(&idle), "0 request(s)");
     let Load::Loaded(traffic) = &d.app_traffic else {
         panic!("{:?}", d.app_traffic)
     };
@@ -583,6 +622,8 @@ fn what_an_application_uses_and_the_requests_for_it() {
     frame(&ctx, &mut d);
     assert!(matches!(&d.app_metrics, Load::Loaded(_)));
     assert!(matches!(&d.app_traffic, Load::Failed(why) if why.contains("does not count")));
+    // An older server does not know the days: said too.
+    assert!(matches!(&d.app_usage, Load::Failed(_)));
 }
 
 #[test]

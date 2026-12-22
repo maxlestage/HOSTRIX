@@ -90,12 +90,14 @@ impl Cluster {
 
     /// Whether an instance that must go to `name` can be placed. Not where
     /// free ones go: these nodes measure the memory of the same machine, and
-    /// what they read changes from one moment to the next.
+    /// what they read changes from one moment to the next. It asks for no
+    /// room either: on a machine busy with other tests a node has no CPU
+    /// left, which is not what is looked at here.
     async fn takes(&self, name: &str) -> bool {
         let request = Request {
             instances: 1,
-            memory_mib: 1,
-            cpu_millis: 1,
+            memory_mib: 0,
+            cpu_millis: 0,
             constraints: BTreeMap::from([("node".to_owned(), name.to_owned())]),
             ..Request::default()
         };
@@ -104,7 +106,10 @@ impl Cluster {
                 assert_eq!(assignment.nodes, BTreeMap::from([(name.to_owned(), 1)]));
                 true
             }
-            Err(_) => false,
+            Err(refused) => {
+                eprintln!("{name} does not take: {refused}");
+                false
+            }
         }
     }
 }
@@ -197,10 +202,8 @@ async fn three_nodes_one_lost_then_back() {
         "{error}"
     );
     assert!(!cluster.takes("node-b").await);
-    // The others still take instances (on a busy machine a heartbeat may
-    // be late: it is waited for, and the failure names the node).
+    // The others still take instances.
     for name in ["node-a", "node-c"] {
-        cluster.until(name, "online").await;
         assert!(cluster.takes(name).await, "{name}");
     }
     // The others did not notice.

@@ -3572,8 +3572,174 @@ async fn the_requests_the_proxy_counted_for_an_application() {
         }
     }
 
+    // What it used over the days: nothing is kept here.
+    assert_eq!(traffic("shop", "").await.status(), 200);
+    let res = client
+        .get("/v1/apps/shop/usage")
+        .header("authorization", viewer)
+        .await;
+    assert_eq!(res.status(), 503);
+
     stop.send_replace(true);
     served.await.unwrap();
+}
+
+#[tokio::test]
+async fn what_an_application_used_over_the_days() {
+    use hostrix_database::models::AppUsage;
+    use hostrix_database::stores::NewApp;
+
+    struct Quiet;
+    impl hostrix_metrics::Probe for Quiet {
+        fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
+            hostrix_metrics::HostSample {
+                at: chrono::Utc::now(),
+                cpu_percent: 0.0,
+                load: [0.0; 3],
+                memory_used: 0,
+                memory_total: 0,
+                swap_used: 0,
+                swap_total: 0,
+                disk_used: 0,
+                disk_total: 0,
+                net_rx_per_sec: 0,
+                net_tx_per_sec: 0,
+            }
+        }
+        fn processes(
+            &mut self,
+            _pids: &[u32],
+        ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
+            std::collections::HashMap::new()
+        }
+    }
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    stores.apps().create(NewApp::new("quiet")).await.unwrap();
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(ManualClock::default()),
+    );
+    state.metrics = Some(Arc::new(
+        hostrix_metrics::Metrics::new(Box::new(Quiet), instances, None, None, dir.path())
+            .with_history(stores.clone(), 30),
+    ));
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let viewer = &roles[0].1;
+    let used = |name: &str, query: &str| {
+        client
+            .get(&format!("/v1/apps/{name}/usage{query}"))
+            .header("authorization", viewer)
+    };
+
+    // What was kept: this hour, the one before, and one three days ago.
+    let this_hour = hostrix_metrics::usage::hour_of(chrono::Utc::now());
+    let kept = |hours_ago: i64, samples: i64, cpu_milli: i64, requests: i64| AppUsage {
+        samples,
+        instances_sum: samples,
+        instances_max: 1,
+        cpu_milli_sum: samples * cpu_milli,
+        cpu_milli_max: cpu_milli * 2,
+        memory_sum: samples * 1000,
+        memory_max: 1500,
+        disk_bytes: 4096,
+        net_rx_bytes: 10,
+        net_tx_bytes: 20,
+        requests,
+        errors: requests / 4,
+        unanswered: 0,
+        latency: format!("{requests}"),
+        ..AppUsage::nothing(shop, this_hour - chrono::Duration::hours(hours_ago))
+    };
+    for hour in [
+        kept(0, 10, 20_000, 40),
+        kept(1, 30, 60_000, 0),
+        kept(72, 20, 10_000, 8),
+    ] {
+        stores.usage().add(&hour).await.unwrap();
+    }
+
+    // A week by default, by the day: only the days something was kept of.
+    let res = used("shop", "").await;
+    assert_eq!(res.status(), 200);
+    let week: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/apps/:id/usage", 200, &week);
+    assert_eq!(week["by"], "day");
+    let total = &week["total"];
+    assert_eq!(
+        (&total["hours"], &total["samples"]),
+        (&3.into(), &60.into())
+    );
+    // 10 at 20 %, 30 at 60 %, 20 at 10 %: 2200 over 60 measures.
+    assert!((total["cpu_percent_avg"].as_f64().unwrap() - 2200.0 / 60.0).abs() < 1e-9);
+    assert_eq!(total["cpu_percent_max"], 120.0);
+    assert_eq!(
+        (&total["memory_bytes_avg"], &total["memory_bytes_max"]),
+        (&1000.into(), &1500.into())
+    );
+    assert_eq!(
+        (&total["net_rx_bytes"], &total["net_tx_bytes"]),
+        (&30.into(), &60.into())
+    );
+    assert_eq!(
+        (&total["requests"], &total["errors"]),
+        (&48.into(), &12.into())
+    );
+    assert_eq!(total["availability_percent"], 75.0);
+    assert_eq!(total["p95_ms"], 5);
+    let days = week["points"].as_array().unwrap();
+    assert!((2..=3).contains(&days.len()), "{days:?}");
+    assert_eq!(days[0]["samples"], 20, "the oldest first");
+
+    // Two days, by the hour by default: the old one is out.
+    let recent: Value = used("shop", "?days=2").await.json();
+    documented::conforms(&doc, "GET", "/v1/apps/:id/usage", 200, &recent);
+    assert_eq!(recent["by"], "hour");
+    let hours = recent["points"].as_array().unwrap();
+    assert_eq!(hours.len(), 2);
+    assert_eq!(
+        (&hours[0]["samples"], &hours[1]["samples"]),
+        (&30.into(), &10.into())
+    );
+    assert_eq!(
+        hours[0]["availability_percent"],
+        Value::Null,
+        "no request that hour"
+    );
+    assert_eq!(recent["total"]["samples"], 40);
+    // The same by the day, when asked.
+    let by_day: Value = used("shop", "?days=2&by=day").await.json();
+    assert_eq!(by_day["by"], "day");
+    assert_eq!(by_day["total"]["samples"], 40);
+
+    // An application nothing was kept of.
+    let nothing: Value = used("quiet", "").await.json();
+    documented::conforms(&doc, "GET", "/v1/apps/:id/usage", 200, &nothing);
+    assert_eq!(
+        (&nothing["total"], &nothing["points"]),
+        (&Value::Null, &serde_json::json!([]))
+    );
+
+    for wrong in ["?days=0", "?days=731", "?days=week", "?by=week"] {
+        assert_eq!(used("shop", wrong).await.status(), 400, "{wrong}");
+    }
+    assert_eq!(used("nowhere", "").await.status(), 404);
+    assert_eq!(client.get("/v1/apps/shop/usage").await.status(), 401);
+    for (role, token) in &roles {
+        let may = hostrix_permissions::allows(*role, Permission::ViewMetrics);
+        for name in ["shop", "nowhere"] {
+            let status = client
+                .get(&format!("/v1/apps/{name}/usage"))
+                .header("authorization", token)
+                .await
+                .status();
+            assert_eq!(status == 403, !may, "{role:?} {name}: {status}");
+        }
+    }
 }
 
 #[tokio::test]

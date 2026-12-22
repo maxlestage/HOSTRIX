@@ -378,6 +378,8 @@ without a tag are removed after each deployment.
 - `GET /v1/apps/:id/metrics`: processor and memory, by instance.
 - `GET /v1/apps/:id/traffic`: the requests for the application, as the proxy
   counted them (see below).
+- `GET /v1/apps/:id/usage`: what the application used over the last days
+  (see below).
 - In the dashboard, the same, on a phone too.
 
 ### Requests, as the proxy sees them
@@ -407,6 +409,31 @@ against the availability. What is counted is what the proxy of this server
 saw since it started: a restart of HOSTRIX starts the history again, and the
 requests that reach an application without going through the proxy (the
 internal network between applications) are not counted.
+
+### What an application used over the days
+
+The measures above live a day, in memory. HOSTRIX also adds them up hour by
+hour and writes them in its database, kept `[metrics] keep_days` (90 by
+default): they survive a restart, are saved with the backups, and go with the
+application when it is deleted. `GET /v1/apps/:id/usage?days=7` answers the
+last days (`days`, 1 to 730), a point by `hour` (the default up to two days)
+or by `day` (`by=day`, days in UTC), and `total` for everything as one:
+
+| Field | What it says |
+| --- | --- |
+| `samples`, `hours` | How many times its instances were measured (every 15 seconds while some run), over how many hours |
+| `cpu_percent_avg`, `cpu_percent_max` | Its processor, in percent of one CPU: on average over the measures, and the highest |
+| `memory_bytes_avg`, `memory_bytes_max` | Its memory, the same way |
+| `instances_avg`, `instances_max` | Its live instances |
+| `disk_bytes` | Its volumes, at the last measure |
+| `net_rx_bytes`, `net_tx_bytes` | The bytes its containers received and sent (not known for processes) |
+| `requests`, `errors`, `unanswered`, `availability_percent`, `p50_ms`, `p95_ms`, `p99_ms` | Its requests, as above |
+
+Only the hours and the days something was kept of have a point: an
+application that was stopped, with no request, leaves a gap. The averages are
+over the measures taken, that is, while instances ran. Up to five minutes of
+measures are in memory before they are written; they are written when
+HOSTRIX stops, and lost only if it is killed.
 
 ## Volumes
 

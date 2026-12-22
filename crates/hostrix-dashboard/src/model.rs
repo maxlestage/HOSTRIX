@@ -322,6 +322,81 @@ pub struct Traffic {
     pub points: Vec<TrafficPoint>,
 }
 
+/// What an application used over an hour, a day, or several.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UsagePoint {
+    /// When it starts.
+    pub at: String,
+    /// How many times its instances were measured.
+    pub samples: u64,
+    /// CPU, in percent of one CPU, on average.
+    pub cpu_percent_avg: f64,
+    /// The highest measured.
+    pub cpu_percent_max: f64,
+    /// Memory, on average.
+    pub memory_bytes_avg: u64,
+    /// The highest measured.
+    pub memory_bytes_max: u64,
+    /// Its volumes, at the last measure.
+    pub disk_bytes: u64,
+    /// The bytes its containers received.
+    pub net_rx_bytes: u64,
+    /// The bytes its containers sent.
+    pub net_tx_bytes: u64,
+    /// The requests the proxy counted for it.
+    pub requests: u64,
+    /// Those that failed.
+    pub errors: u64,
+    /// The share that did not fail, in percent; none without requests.
+    pub availability_percent: Option<f64>,
+}
+
+/// What an application used over the last days.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Usage {
+    /// Everything as one; none when nothing was kept.
+    pub total: Option<UsagePoint>,
+    /// The days something was kept of, the oldest first.
+    pub points: Vec<UsagePoint>,
+}
+
+/// What was used, in a line: `CPU 12 % (at most 80 %) · memory 300 MiB (at
+/// most 512 MiB) · volumes 1.2 GiB`; what was asked of it in another, by
+/// [`asked_line`].
+pub fn used_line(point: &UsagePoint) -> String {
+    if point.samples == 0 {
+        return "Nothing ran.".into();
+    }
+    format!(
+        "CPU {:.0} % (at most {:.0} %) · memory {} (at most {}) · volumes {}",
+        point.cpu_percent_avg,
+        point.cpu_percent_max,
+        bytes(point.memory_bytes_avg),
+        bytes(point.memory_bytes_max),
+        bytes(point.disk_bytes),
+    )
+}
+
+/// What was asked of an application, in a line: `1200 requests · 99.5 %
+/// available · 6 failed · network in 3.0 MiB, out 40 MiB`.
+pub fn asked_line(point: &UsagePoint) -> String {
+    let mut line = format!("{} request(s)", point.requests);
+    if let Some(percent) = point.availability_percent {
+        line.push_str(&format!(" · {percent:.1} % available"));
+    }
+    if point.errors > 0 {
+        line.push_str(&format!(" · {} failed", point.errors));
+    }
+    if point.net_rx_bytes > 0 || point.net_tx_bytes > 0 {
+        line.push_str(&format!(
+            " · network in {}, out {}",
+            bytes(point.net_rx_bytes),
+            bytes(point.net_tx_bytes)
+        ));
+    }
+    line
+}
+
 /// A time to answer: `25 ms`, `1.5 s`, `> 10 s` past what is counted,
 /// `—` without requests.
 pub fn latency(ms: Option<u64>) -> String {

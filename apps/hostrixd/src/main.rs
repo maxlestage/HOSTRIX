@@ -1814,7 +1814,8 @@ async fn run(
     tokio::spawn(Arc::clone(&audit_copy).run(AUDIT_COPY_EVERY, stopped.clone()));
     // Volumes over their quota are said; those of a deleted application go.
     // What the server and its applications use, and the requests the
-    // proxy counted for each application, every 15 seconds.
+    // proxy counted for each application, every 15 seconds; added up
+    // hour by hour in the database, kept `[metrics] keep_days`.
     let metrics = hostrix_metrics::SystemProbe::new().map(|probe| {
         Arc::new(
             hostrix_metrics::Metrics::new(
@@ -1824,15 +1825,17 @@ async fn run(
                 Some(storage.clone()),
                 config.paths.data_dir.clone(),
             )
-            .with_proxy(Arc::new(proxy.clone())),
+            .with_proxy(Arc::new(proxy.clone()))
+            .with_history(stores.clone(), config.metrics.keep_days),
         )
     });
-    match &metrics {
-        Some(metrics) => {
-            tokio::spawn(Arc::clone(metrics).run(stopped.clone()));
+    let measuring = match &metrics {
+        Some(metrics) => Some(tokio::spawn(Arc::clone(metrics).run(stopped.clone()))),
+        None => {
+            tracing::warn!("the system cannot be read: no metrics");
+            None
         }
-        None => tracing::warn!("the system cannot be read: no metrics"),
-    }
+    };
     api_state.metrics = metrics.clone();
     api_state.canaries = deployer.canaries.clone();
     api_state.network = deployer.network.clone();
@@ -2113,6 +2116,10 @@ async fn run(
     }
     if let Some(certifying) = certifying {
         let _ = certifying.await;
+    }
+    // The hours of use measured since the last writing are written.
+    if let Some(measuring) = measuring {
+        let _ = measuring.await;
     }
     stores
         .audit()

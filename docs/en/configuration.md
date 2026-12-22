@@ -128,6 +128,12 @@ Used by hostrix-agent. See [Operations](operations.md#updates).
 | --- | --- | --- |
 | `volume_quota_mib` | `10240` | What all the volumes of one application may hold; an alert at 90 % |
 
+## `[metrics]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `keep_days` | `90` | Days the hours of use of each application are kept in the database (1 to 730); see [Applications](apps.md#what-an-application-used-over-the-days) |
+
 ## `[backups]`
 
 See [Operations](operations.md#backups).
