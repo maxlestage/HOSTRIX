@@ -435,6 +435,68 @@ over the measures taken, that is, while instances ran. Up to five minutes of
 measures are in memory before they are written; they are written when
 HOSTRIX stops, and lost only if it is killed.
 
+### What an environment is given, against what it takes
+
+An instance is given so much memory and CPU, and an environment so many
+instances. HOSTRIX also keeps, hour by hour, what **each instance took by
+itself** in every environment (the highest of one, and the average), for as
+long as the usage above. From it,
+`GET /v1/apps/:id/environments/:env/advice?days=7` says where the environment
+is given more than it needs, what to give it instead, and what that frees on
+the server:
+
+```json
+{
+  "id": "3x1024m/1000c>3x192m/350c",
+  "enough": true,
+  "over_allocated": true,
+  "observed": { "hours": 168, "memory_peak_mib": 141, "memory_avg_mib": 80, "cpu_peak_millis": 260, "cpu_avg_millis": 40, "instances_max": 3 },
+  "current": { "instances": 3, "memory_mib": 1024, "cpu_millis": 1000 },
+  "proposed": { "instances": 3, "memory_mib": 192, "cpu_millis": 350 },
+  "changes": [
+    { "setting": "memory_mib", "finding": "over_allocated", "current": 1024, "proposed": 192,
+      "why": "no instance took more than 141 MiB of the 1024 it may take: 192 keeps a margin of 30 %" }
+  ],
+  "saving": { "memory_mib": 2496, "cpu_millis": 1950 }
+}
+```
+
+The rules are simple, and the same for everyone:
+
+- nothing is advised before **24 hours** were measured over the period
+  (`enough`); `note` says why when nothing is advised;
+- a limit is sized on the **highest** one instance took, plus 30 %, rounded
+  up (to 16 MiB, to 50 thousandths of a CPU), never under 32 MiB or 50
+  thousandths;
+- lowering is advised only when it frees a fifth of the limit or more
+  (`over_allocated`); raising, once the highest reached nine tenths of it
+  (`tight`: the saving is then negative);
+- one instance fewer is advised only when several run, each uses less than
+  a tenth of its CPU on average and less than four tenths at its highest,
+  never under the bounds of the environment, never together with a change of
+  its CPU, and never when it scales by itself (`autoscaled`);
+- what has no limit is left without one.
+
+`saving` counts every instance: it is what the server gets back for other
+applications, in MiB and thousandths of a CPU. HOSTRIX puts no price on it:
+what a MiB costs depends on your server.
+
+**Nothing is applied by itself.** To apply an advice, send back the one you
+read: `POST /v1/apps/:id/environments/:env/advice/apply` with
+`{"advice": "<its id>"}` (who may deploy the environment). HOSTRIX works the
+advice out again; if it is no longer the one named (the environment was
+scaled since, or took more), it answers 409 and changes nothing: read it
+again. Otherwise it is applied as a [scale by hand](#environments): a new
+version of the same build, the one before running until the new one is
+healthy, and an entry in the audit log with the changes and what they free.
+`GET /v1/advice` lists every environment you may see where something is
+advised, with what lowering frees together.
+
+The measures say what an instance took while it was measured (every 15
+seconds): a peak shorter than that can be missed, and a period without its
+busiest day says nothing of that day. Look over a period that holds one
+(`days`, up to 90) before lowering.
+
 ## Volumes
 
 What an application in a container declares in `[run] volumes` is kept across its releases, in

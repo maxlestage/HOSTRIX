@@ -448,6 +448,68 @@ medidas tomadas, es decir, mientras había instancias en marcha. Hasta cinco
 minutos de medidas están en memoria antes de escribirse; se escriben cuando
 HOSTRIX se detiene, y solo se pierden si se le mata.
 
+### Lo que un entorno recibe, frente a lo que toma
+
+Una instancia recibe tanta memoria y tanto procesador, y un entorno tantas
+instancias. HOSTRIX guarda también, hora por hora, lo que **cada instancia
+tomó por sí sola** en cada entorno (lo más alto de una instancia, y la
+media), tanto tiempo como el uso de arriba. A partir de ahí,
+`GET /v1/apps/:id/environments/:env/advice?days=7` dice dónde el entorno
+recibe más de lo que necesita, qué darle en su lugar, y lo que eso libera en
+el servidor:
+
+```json
+{
+  "id": "3x1024m/1000c>3x192m/350c",
+  "enough": true,
+  "over_allocated": true,
+  "observed": { "hours": 168, "memory_peak_mib": 141, "memory_avg_mib": 80, "cpu_peak_millis": 260, "cpu_avg_millis": 40, "instances_max": 3 },
+  "current": { "instances": 3, "memory_mib": 1024, "cpu_millis": 1000 },
+  "proposed": { "instances": 3, "memory_mib": 192, "cpu_millis": 350 },
+  "changes": [
+    { "setting": "memory_mib", "finding": "over_allocated", "current": 1024, "proposed": 192,
+      "why": "no instance took more than 141 MiB of the 1024 it may take: 192 keeps a margin of 30 %" }
+  ],
+  "saving": { "memory_mib": 2496, "cpu_millis": 1950 }
+}
+```
+
+Las reglas son simples, y las mismas para todos:
+
+- nada se aconseja antes de **24 horas** medidas en el periodo (`enough`);
+  `note` dice por qué cuando nada se aconseja;
+- un límite se calcula sobre lo **más alto** que tomó una instancia, más un
+  30 %, redondeado hacia arriba (a 16 MiB, a 50 milésimas de procesador),
+  nunca por debajo de 32 MiB ni de 50 milésimas;
+- una bajada solo se aconseja si libera al menos un quinto del límite
+  (`over_allocated`); una subida, en cuanto lo más alto alcanzó nueve décimos
+  del límite (`tight`: el ahorro es entonces negativo);
+- una instancia menos solo se aconseja si hay varias, si cada una usa de
+  media menos de un décimo de su procesador y menos de cuatro décimos en lo
+  más alto, nunca por debajo de los límites del entorno, nunca a la vez que
+  un cambio de su procesador, y nunca cuando se ajusta solo (`autoscaled`);
+- lo que no tiene límite se queda sin límite.
+
+`saving` cuenta todas las instancias: es lo que el servidor recupera para
+otras aplicaciones, en MiB y en milésimas de procesador. HOSTRIX no le pone
+precio: lo que cuesta un MiB depende de su servidor.
+
+**Nada se aplica solo.** Para aplicar un consejo, devuelva el que leyó:
+`POST /v1/apps/:id/environments/:env/advice/apply` con
+`{"advice": "<su id>"}` (quien puede desplegar el entorno). HOSTRIX vuelve a
+calcular el consejo; si ya no es el nombrado (el entorno se redimensionó
+desde entonces, o tomó más), responde 409 y no cambia nada: léalo de nuevo.
+Si no, se aplica como un [redimensionamiento a mano](#entornos): una
+nueva versión de la misma construcción, la anterior funcionando hasta que la
+nueva esté sana, y una entrada en el registro de auditoría con los cambios y
+lo que liberan. `GET /v1/advice` lista todos los entornos que usted puede ver
+donde algo se aconseja, con lo que las bajadas liberan juntas.
+
+Las medidas dicen lo que una instancia tomó cuando se la midió (cada 15
+segundos): un pico más corto puede pasar inadvertido, y un periodo sin su día
+más cargado no dice nada de ese día. Mire un periodo que contenga uno
+(`days`, hasta 90) antes de bajar.
+
 ## Volúmenes
 
 Lo que una aplicación en contenedor declara en `[run] volumes` se conserva

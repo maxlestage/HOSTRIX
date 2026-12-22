@@ -12,6 +12,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Resource intelligence: HOSTRIX keeps what each instance took by itself,
+  by environment and hour, and says where an environment is given more than
+  it needs (or nearly reaches what it is given), what to give it instead and
+  what that frees on the server (`GET /v1/apps/:id/environments/:env/advice`,
+  `GET /v1/advice` for everything at once). Nothing is applied by itself:
+  `POST …/advice/apply` applies the advice named, as a scale by hand, and
+  refuses when it is no longer the one that was read. Audited.
 - What each application uses is kept over the days: its CPU, memory,
   instances, volumes, network and requests are added up hour by hour in the
   database (`[metrics] keep_days`, 90 by default), survive a restart, and are

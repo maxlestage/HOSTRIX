@@ -1243,3 +1243,91 @@ async fn what_an_application_used_adds_up_hour_by_hour() {
         ErrorKind::NotFound
     );
 }
+
+#[tokio::test]
+async fn what_one_instance_took_is_kept_by_environment_and_hour() {
+    use crate::models::InstancePeak;
+
+    let (_dir, _clock, s) = stores().await;
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let production = s.environments().production(shop).await.unwrap().id;
+    let staging = s.environments().create(shop, "staging").await.unwrap().id;
+    let hour = |h: u32| {
+        chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 20, h, 0, 0)
+            .single()
+            .unwrap()
+    };
+    let measured = |environment, h, instances: i64, cpu: i64, memory: i64| InstancePeak {
+        samples: 1,
+        instance_samples: instances,
+        instances_max: instances,
+        cpu_milli_sum: cpu * instances,
+        cpu_milli_peak: cpu,
+        memory_sum: memory * instances,
+        memory_peak: memory,
+        ..InstancePeak::nothing(shop, environment, hour(h))
+    };
+    let peaks = s.peaks();
+    peaks
+        .add(&measured(production, 10, 2, 300, 1000))
+        .await
+        .unwrap();
+    let ten = peaks
+        .add(&measured(production, 10, 3, 200, 4000))
+        .await
+        .unwrap();
+    assert_eq!(
+        (ten.samples, ten.instance_samples, ten.instances_max),
+        (2, 5, 3)
+    );
+    assert_eq!((ten.cpu_milli_sum, ten.cpu_milli_peak), (1200, 300));
+    assert_eq!((ten.memory_sum, ten.memory_peak), (14_000, 4000));
+    peaks.add(&measured(production, 11, 1, 1, 1)).await.unwrap();
+    peaks
+        .add(&measured(staging, 10, 1, 900, 9000))
+        .await
+        .unwrap();
+
+    // Each environment its own hours, the oldest first, the end left out.
+    assert_eq!(
+        peaks.of(production, hour(10), hour(11)).await.unwrap(),
+        [ten]
+    );
+    assert_eq!(
+        peaks.of(production, hour(0), hour(23)).await.unwrap().len(),
+        2
+    );
+    assert_eq!(peaks.of(staging, hour(0), hour(23)).await.unwrap().len(), 1);
+    assert_eq!(peaks.prune(hour(11)).await.unwrap(), 2);
+    peaks.add(&measured(staging, 12, 1, 1, 1)).await.unwrap();
+
+    // Gone with their environment, and nothing more kept of it.
+    s.environments().delete(staging).await.unwrap();
+    assert!(
+        peaks
+            .of(staging, hour(0), hour(23))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        peaks
+            .add(&measured(staging, 12, 1, 1, 1))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        peaks.of(production, hour(0), hour(23)).await.unwrap().len(),
+        1
+    );
+    s.apps().delete(shop).await.unwrap();
+    assert!(
+        peaks
+            .of(production, hour(0), hour(23))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

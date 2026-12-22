@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::model::{LATENCY_OVER_MS, latency_percentile_ms};
-use hostrix_core::id::AppId;
-use hostrix_database::models::AppUsage;
+use hostrix_core::id::{AppId, EnvironmentId};
+use hostrix_database::models::{AppUsage, InstancePeak};
 use serde::{Deserialize, Serialize};
 
 use crate::{AppSample, TrafficSample};
@@ -40,6 +40,7 @@ fn counted(value: i64) -> u64 {
 #[derive(Debug, Default)]
 pub(crate) struct Gathering {
     hours: HashMap<(AppId, DateTime<Utc>), AppUsage>,
+    peaks: HashMap<(EnvironmentId, DateTime<Utc>), InstancePeak>,
 }
 
 impl Gathering {
@@ -70,6 +71,62 @@ impl Gathering {
             net_tx_bytes: bytes(sample.net_tx_per_sec),
             ..AppUsage::nothing(app, hour.hour)
         });
+    }
+
+    /// The instances of `environment` (of `app`) were measured at `at`:
+    /// the CPU (in percent of one CPU) and the memory (in bytes) of each.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub(crate) fn instances_measured(
+        &mut self,
+        app: AppId,
+        environment: EnvironmentId,
+        at: DateTime<Utc>,
+        instances: &[(f64, u64)],
+    ) {
+        if instances.is_empty() {
+            return;
+        }
+        let hour = hour_of(at);
+        // A percent of one CPU is ten thousandths of a CPU.
+        let millis = |cpu_percent: f64| (cpu_percent.max(0.0) * 10.0).round() as i64;
+        let measured = InstancePeak {
+            samples: 1,
+            instance_samples: whole(instances.len() as u64),
+            instances_max: whole(instances.len() as u64),
+            cpu_milli_sum: instances.iter().map(|(cpu, _)| millis(*cpu)).sum(),
+            cpu_milli_peak: instances
+                .iter()
+                .map(|(cpu, _)| millis(*cpu))
+                .max()
+                .unwrap_or(0),
+            memory_sum: instances.iter().map(|(_, memory)| whole(*memory)).sum(),
+            memory_peak: instances
+                .iter()
+                .map(|(_, memory)| whole(*memory))
+                .max()
+                .unwrap_or(0),
+            ..InstancePeak::nothing(app, environment, hour)
+        };
+        self.peaks
+            .entry((environment, hour))
+            .or_insert_with(|| InstancePeak::nothing(app, environment, hour))
+            .add(&measured);
+    }
+
+    /// The peaks gathered, taken to be written.
+    pub(crate) fn take_peaks(&mut self) -> Vec<InstancePeak> {
+        let mut taken: Vec<InstancePeak> = std::mem::take(&mut self.peaks).into_values().collect();
+        taken.sort_by_key(|hour| hour.hour);
+        taken
+    }
+
+    /// What could not be written comes back, with what was measured
+    /// since.
+    pub(crate) fn put_back_peak(&mut self, mut hour: InstancePeak) {
+        if let Some(since) = self.peaks.remove(&(hour.environment, hour.hour)) {
+            hour.add(&since);
+        }
+        self.peaks.insert((hour.environment, hour.hour), hour);
     }
 
     /// The proxy counted `sample` for `app`.
@@ -112,6 +169,7 @@ impl Gathering {
     /// Forgets what was gathered of `app`.
     pub(crate) fn forget(&mut self, app: AppId) {
         self.hours.retain(|(of, _), _| *of != app);
+        self.peaks.retain(|_, hour| hour.app != app);
     }
 }
 

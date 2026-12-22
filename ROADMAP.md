@@ -266,7 +266,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 ### Phase 29 · Observability 2.0
 - [x] 29.1 Métriques applicatives par le proxy : requêtes par seconde, temps de réponse, taux d'erreur, disponibilité, connexions
 - [x] 29.2 Ressources par application dans le temps : processeur, mémoire, disque, trafic
-- [ ] 29.3 Resource Intelligence : surallocation détectée, configuration proposée, économie estimée, appliquée seulement après validation
+- [x] 29.3 Resource Intelligence : surallocation détectée, configuration proposée, économie estimée, appliquée seulement après validation
 - [ ] 29.4 Traçage distribué : identifiants de trace transmis par le proxy, corrélés aux journaux, export OpenTelemetry
 - [ ] 29.5 Alertes sur une durée (processeur à 90 % pendant 5 minutes…), nœud indisponible ; rapports exportables
 - [ ] 29.6 `hostrix doctor` : configuration, permissions, ports, systemd, Docker, stockage, base, certificats, sauvegardes, agents, versions ; rapport sans secret

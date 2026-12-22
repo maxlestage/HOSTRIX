@@ -757,6 +757,95 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Allocation",
+        object(
+            &["instances", "memory_mib", "cpu_millis"],
+            json!({
+                "instances": { "type": "integer", "description": "How many instances." },
+                "memory_mib": { "type": ["integer", "null"], "description": "The memory of an instance, in MiB; null: no limit." },
+                "cpu_millis": { "type": ["integer", "null"], "description": "Thousandths of a CPU for an instance; null: no limit." }
+            }),
+        ),
+    )
+    .schema(
+        "AdviceChange",
+        object(
+            &["setting", "finding", "current", "proposed", "why"],
+            json!({
+                "setting": { "type": "string", "enum": ["memory_mib", "cpu_millis", "instances"] },
+                "finding": { "type": "string", "enum": ["over_allocated", "tight"], "description": "Given much more than it took (lowering is proposed), or nearly reached (raising is proposed)." },
+                "current": { "type": "integer" },
+                "proposed": { "type": "integer" },
+                "why": { "type": "string", "description": "The reason, for people to read." }
+            }),
+        ),
+    )
+    .schema(
+        "EnvironmentAdvice",
+        object(
+            &[
+                "app", "environment", "days", "since", "until", "autoscaled", "id", "enough", "note", "over_allocated",
+                "observed", "current", "proposed", "changes", "saving",
+            ],
+            json!({
+                "app": { "type": "string" },
+                "environment": { "type": "string" },
+                "days": { "type": "integer" },
+                "since": { "type": "string", "format": "date-time" },
+                "until": { "type": "string", "format": "date-time" },
+                "autoscaled": { "type": "boolean", "description": "Whether it scales by itself: its instances are then left to that." },
+                "id": { "type": "string", "description": "What names this advice when it is applied: what the environment is given and what is proposed, as `3x1024m/1000c>3x192m/350c` (`-`: no limit)." },
+                "enough": { "type": "boolean", "description": "Whether enough hours were measured to advise anything." },
+                "note": { "type": ["string", "null"], "description": "Why nothing is advised, when nothing is." },
+                "over_allocated": { "type": "boolean", "description": "Whether it is given more than it needs somewhere." },
+                "observed": object(
+                    &["hours", "samples", "instances_max", "memory_peak_mib", "memory_avg_mib", "cpu_peak_millis", "cpu_avg_millis"],
+                    json!({
+                        "hours": { "type": "integer", "description": "The hours something was measured in." },
+                        "samples": { "type": "integer" },
+                        "instances_max": { "type": "integer" },
+                        "memory_peak_mib": { "type": "integer", "description": "The highest memory of one instance, rounded up." },
+                        "memory_avg_mib": { "type": "integer", "description": "The memory of an instance, on average." },
+                        "cpu_peak_millis": { "type": "integer", "description": "The highest CPU of one instance, in thousandths of a CPU." },
+                        "cpu_avg_millis": { "type": "integer" }
+                    }),
+                ),
+                "current": schema("Allocation"),
+                "proposed": schema("Allocation"),
+                "changes": { "type": "array", "items": schema("AdviceChange"), "description": "None when it fits." },
+                "saving": object(
+                    &["memory_mib", "cpu_millis"],
+                    json!({
+                        "memory_mib": { "type": "integer", "description": "What the changes free on the server, every instance counted; negative: what they take." },
+                        "cpu_millis": { "type": "integer" }
+                    }),
+                )
+            }),
+        ),
+    )
+    .schema(
+        "AdviceOverview",
+        object(
+            &["days", "advised", "memory_mib", "cpu_millis"],
+            json!({
+                "days": { "type": "integer" },
+                "advised": { "type": "array", "items": schema("EnvironmentAdvice") },
+                "memory_mib": { "type": "integer", "description": "What lowering frees over the environments given too much, in MiB." },
+                "cpu_millis": { "type": "integer", "description": "The same, in thousandths of a CPU." }
+            }),
+        ),
+    )
+    .schema(
+        "AdviceApplied",
+        object(
+            &["advice", "scale"],
+            json!({
+                "advice": { "type": "string", "description": "The advice applied." },
+                "scale": schema("Scale")
+            }),
+        ),
+    )
+    .schema(
         "UsagePoint",
         object(
             &[
@@ -2328,6 +2417,69 @@ fn describe(method: &str, path: &str) -> Operation {
             "What the application used",
             schema("AppUsage"),
         ))),
+        ("GET", "/v1/advice") => invalid(ok(
+            op.summary("Where something is advised, and what it frees")
+                .description(
+                    "Every environment the caller may see the metrics of where a change is advised \
+                     (see the advice of one environment), those given too much first, the most \
+                     memory freed first; `memory_mib` and `cpu_millis` are what lowering frees over \
+                     them together. Environments that fit, that run nothing or that were not \
+                     measured long enough are left out.",
+                )
+                .tag("apps")
+                .operation_id("adviceOverview")
+                .query("days", "How many days back, today included: 1 to 90 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 90 }))
+                .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            "What is advised",
+            schema("AdviceOverview"),
+        )),
+        ("GET", "/v1/apps/:id/environments/:env/advice") => missing(invalid(ok(
+            env_name(app_id(
+                op.summary("What is advised for an environment")
+                    .description(
+                        "What each of its instances took over the last `days` (the highest and the \
+                         average of one, measured every 15 seconds and kept by the hour) against what \
+                         it is given (the limits and the instances of the release running), and the \
+                         changes advised, each with its reason: a limit is sized on the highest one \
+                         instance took plus 30 %, lowered only when that frees a fifth of it, raised \
+                         once the highest reached nine tenths of it; one instance fewer only when \
+                         several are nearly idle, never under its bounds, and never when it scales by \
+                         itself. Nothing is advised before 24 hours were measured (`enough`), and \
+                         `note` says why when nothing is. Nothing is ever applied by itself: see \
+                         `advice/apply`.",
+                    )
+                    .tag("apps")
+                    .operation_id("environmentAdvice")
+                    .query("days", "How many days back, today included: 1 to 90 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 90 }))
+                    .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            )),
+            "What is advised",
+            schema("EnvironmentAdvice"),
+        ))),
+        ("POST", "/v1/apps/:id/environments/:env/advice/apply") => missing(invalid(
+            env_name(app_id(
+                op.summary("Applies the advice read for an environment")
+                    .description(
+                        "`advice` is the `id` of the advice read. It is worked out again, over the same \
+                         `days`, and applied only if it is still that one: otherwise (the environment \
+                         was scaled since, it took more, or nothing is advised any more) it is refused \
+                         (409) and must be read again. Applied as a scale by hand: the release running \
+                         is made again with what is proposed (a new version, the same build) and put in \
+                         service, the one before running until it is healthy. Answered at once (202); \
+                         follow it with the `deployment_*` events. Audited, with the changes and what \
+                         they free.",
+                    )
+                    .tag("apps")
+                    .operation_id("applyEnvironmentAdvice")
+                    .query("days", "How many days back, today included: 1 to 90 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 90 }))
+                    .body(body(&["advice"], json!({
+                        "advice": { "type": "string", "description": "The `id` of the advice read." }
+                    })))
+                    .response_json(202, "Asked for", schema("AdviceApplied"))
+                    .response_json(409, "The advice is no longer the one named, or nothing is advised", schema("Problem"))
+                    .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            )),
+        )),
         ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
             app_id(
                 op.summary("Searches the logs of an application")

@@ -68,6 +68,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &["v1", "v2"];
 pub const VERSION_HEADER: &str = "hostrix-api-version";
 
 pub mod access;
+pub mod advice;
 pub mod alerts;
 pub mod apps;
 pub mod auth;
@@ -480,6 +481,17 @@ pub const ROUTES: &[RouteSpec] = &[
         "GET",
         "/v1/apps/:id/usage",
         Access::Needs(Permission::ViewMetrics),
+    ),
+    route("GET", "/v1/advice", Access::Needs(Permission::ViewMetrics)),
+    route(
+        "GET",
+        "/v1/apps/:id/environments/:env/advice",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/environments/:env/advice/apply",
+        Access::Needs(Permission::Deploy),
     ),
     route(
         "GET",
@@ -1130,6 +1142,7 @@ pub fn app(state: ApiState) -> App {
     network::routes(&mut app);
     logs::routes(&mut app);
     metrics::routes(&mut app);
+    advice::routes(&mut app);
     incidents::routes(&mut app);
     repairs::routes(&mut app);
     status::routes(&mut app);

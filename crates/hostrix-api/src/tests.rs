@@ -3382,36 +3382,37 @@ async fn metrics_of_the_server_and_of_an_application() {
     assert_eq!(res.status(), 503);
 }
 
+/// A probe that measures nothing: what is kept comes from the database.
+struct Quiet;
+impl hostrix_metrics::Probe for Quiet {
+    fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
+        hostrix_metrics::HostSample {
+            at: chrono::Utc::now(),
+            cpu_percent: 0.0,
+            load: [0.0; 3],
+            memory_used: 0,
+            memory_total: 0,
+            swap_used: 0,
+            swap_total: 0,
+            disk_used: 0,
+            disk_total: 0,
+            net_rx_per_sec: 0,
+            net_tx_per_sec: 0,
+        }
+    }
+    fn processes(
+        &mut self,
+        _pids: &[u32],
+    ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
+        std::collections::HashMap::new()
+    }
+}
+
 #[tokio::test]
 async fn the_requests_the_proxy_counted_for_an_application() {
     use hostrix_contracts::ports::Proxy as _;
     use hostrix_database::stores::NewApp;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-
-    struct Quiet;
-    impl hostrix_metrics::Probe for Quiet {
-        fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
-            hostrix_metrics::HostSample {
-                at: chrono::Utc::now(),
-                cpu_percent: 0.0,
-                load: [0.0; 3],
-                memory_used: 0,
-                memory_total: 0,
-                swap_used: 0,
-                swap_total: 0,
-                disk_used: 0,
-                disk_total: 0,
-                net_rx_per_sec: 0,
-                net_tx_per_sec: 0,
-            }
-        }
-        fn processes(
-            &mut self,
-            _pids: &[u32],
-        ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
-            std::collections::HashMap::new()
-        }
-    }
 
     /// An instance: answers 500 on `/broken`, 200 elsewhere.
     async fn instance() -> std::net::SocketAddr {
@@ -3588,31 +3589,6 @@ async fn the_requests_the_proxy_counted_for_an_application() {
 async fn what_an_application_used_over_the_days() {
     use hostrix_database::models::AppUsage;
     use hostrix_database::stores::NewApp;
-
-    struct Quiet;
-    impl hostrix_metrics::Probe for Quiet {
-        fn host(&mut self, _data: &std::path::Path) -> hostrix_metrics::HostSample {
-            hostrix_metrics::HostSample {
-                at: chrono::Utc::now(),
-                cpu_percent: 0.0,
-                load: [0.0; 3],
-                memory_used: 0,
-                memory_total: 0,
-                swap_used: 0,
-                swap_total: 0,
-                disk_used: 0,
-                disk_total: 0,
-                net_rx_per_sec: 0,
-                net_tx_per_sec: 0,
-            }
-        }
-        fn processes(
-            &mut self,
-            _pids: &[u32],
-        ) -> std::collections::HashMap<u32, hostrix_metrics::ProcessUse> {
-            std::collections::HashMap::new()
-        }
-    }
 
     let (dir, mut state, roles) = state_with_every_role().await;
     let stores = state.stores.clone();
@@ -6649,4 +6625,302 @@ mod between_apps {
         // Kept for the day the applications are kept apart.
         assert!(stores.links().allowed(shop, api).await.unwrap());
     }
+}
+
+#[tokio::test]
+async fn an_environment_given_too_much_is_advised_and_scaled_only_when_asked() {
+    use hostrix_database::models::InstancePeak;
+    use hostrix_database::stores::NewApp;
+
+    const MIB: i64 = 1 << 20;
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let bus = Arc::clone(&state.events);
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let other = stores.apps().create(NewApp::new("other")).await.unwrap().id;
+    let production = stores.environments().production(shop).await.unwrap();
+    stores.environments().create(shop, "staging").await.unwrap();
+    let (ana, hers) = signed_as(&state, "ana@example.com", Role::Guest).await;
+    stores
+        .grants()
+        .give(ana, Role::Viewer, other, None, None)
+        .await
+        .unwrap();
+    let without = TestClient::new(app(ApiState::new(stores.clone())));
+    let instances = hostrix_runtime::Instances::new(
+        hostrix_runtime::MemoryRuntime::new(),
+        hostrix_events::EventBus::new(16, 16),
+        Arc::new(ManualClock::default()),
+    );
+    state.metrics = Some(Arc::new(
+        hostrix_metrics::Metrics::new(Box::new(Quiet), instances, None, None, dir.path())
+            .with_history(stores.clone(), 30),
+    ));
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let (viewer, dev) = (&roles[0].1, &roles[1].1);
+
+    // Production runs three instances given 1024 MiB and a whole CPU each.
+    let build = stores.builds().create(shop, &"a".repeat(40)).await.unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let artifact = Artifact {
+        build: build.id,
+        location: "shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    stores
+        .builds()
+        .finish(build.id, Ok(&artifact))
+        .await
+        .unwrap();
+    let config = |instances: u16, memory_mib: u32, cpu_millis: u32| {
+        serde_json::json!({
+            "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+            "mode_reasons": [], "stack": "go", "framework": null, "port": null,
+            "instances": instances, "health": null,
+            "limits": {"cpu_millis": cpu_millis, "memory_mib": memory_mib, "timeout_secs": null},
+            "env": {}, "secrets": [], "volumes": [], "commit": "a".repeat(40), "branch": "main"
+        })
+    };
+    let run = async |config: Value| {
+        let release = stores
+            .releases()
+            .create(production.id, build.id, &config)
+            .await
+            .unwrap();
+        stores
+            .environments()
+            .set_current_release(production.id, release.id)
+            .await
+            .unwrap();
+    };
+    let advice = |environment: &str, query: &str, as_who: &str| {
+        client
+            .get(&format!(
+                "/v1/apps/shop/environments/{environment}/advice{query}"
+            ))
+            .header("authorization", as_who)
+    };
+    let apply = |environment: &str, advice: &str, as_who: &str| {
+        client
+            .post(&format!(
+                "/v1/apps/shop/environments/{environment}/advice/apply"
+            ))
+            .header("authorization", as_who)
+            .json(&serde_json::json!({ "advice": advice }))
+    };
+
+    // Nothing runs yet: said so, nothing advised, nothing to apply.
+    let res = advice("production", "", viewer).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let idle: Value = res.json();
+    documented::conforms(
+        &doc,
+        "GET",
+        "/v1/apps/:id/environments/:env/advice",
+        200,
+        &idle,
+    );
+    assert_eq!(idle["note"], "nothing runs in this environment");
+    assert_eq!(idle["changes"], serde_json::json!([]));
+    assert_eq!(apply("production", "x", dev).await.status(), 409);
+
+    run(config(3, 1024, 1000)).await;
+    // Two days measured: no instance over 141 MiB and 260 thousandths.
+    let this_hour = hostrix_metrics::usage::hour_of(chrono::Utc::now());
+    let measured = |hours_ago: i64| InstancePeak {
+        samples: 4,
+        instance_samples: 12,
+        instances_max: 3,
+        cpu_milli_sum: 12 * 40,
+        cpu_milli_peak: 260,
+        memory_sum: 12 * 80 * MIB,
+        memory_peak: 141 * MIB,
+        ..InstancePeak::nothing(
+            shop,
+            production.id,
+            this_hour - chrono::Duration::hours(hours_ago),
+        )
+    };
+    // A few hours are too little to advise anything.
+    for hours_ago in 0..5 {
+        stores.peaks().add(&measured(hours_ago)).await.unwrap();
+    }
+    let young: Value = advice("production", "", viewer).await.json();
+    assert_eq!(
+        (&young["enough"], &young["observed"]["hours"]),
+        (&false.into(), &5.into()),
+        "{young}"
+    );
+    assert_eq!(young["changes"], serde_json::json!([]));
+    assert_eq!(
+        young["note"],
+        "5 hour(s) measured, 24 needed before anything is proposed"
+    );
+    assert_eq!(apply("production", "x", dev).await.status(), 409);
+    for hours_ago in 5..48 {
+        stores.peaks().add(&measured(hours_ago)).await.unwrap();
+    }
+    // Only the days asked for are looked at.
+    let day: Value = advice("production", "?days=1", viewer).await.json();
+    assert_eq!(day["observed"]["hours"], 24);
+    let res = advice("production", "", viewer).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let read: Value = res.json();
+    documented::conforms(
+        &doc,
+        "GET",
+        "/v1/apps/:id/environments/:env/advice",
+        200,
+        &read,
+    );
+    assert_eq!(
+        (&read["app"], &read["environment"], &read["days"]),
+        (&"shop".into(), &"production".into(), &7.into())
+    );
+    assert_eq!(read["id"], "3x1024m/1000c>3x192m/350c");
+    assert_eq!(
+        (
+            &read["enough"],
+            &read["over_allocated"],
+            &read["autoscaled"]
+        ),
+        (&true.into(), &true.into(), &false.into())
+    );
+    assert_eq!(
+        read["observed"],
+        serde_json::json!({
+            "hours": 48, "samples": 192, "instances_max": 3, "memory_peak_mib": 141,
+            "memory_avg_mib": 80, "cpu_peak_millis": 260, "cpu_avg_millis": 40
+        })
+    );
+    assert_eq!(
+        read["proposed"],
+        serde_json::json!({ "instances": 3, "memory_mib": 192, "cpu_millis": 350 })
+    );
+    assert_eq!(
+        read["saving"],
+        serde_json::json!({ "memory_mib": 2496, "cpu_millis": 1950 })
+    );
+    assert_eq!(read["changes"][0]["finding"], "over_allocated");
+    assert!(
+        read["changes"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("141 MiB of the 1024"),
+        "{read}"
+    );
+    for wrong in ["?days=0", "?days=91", "?days=week"] {
+        assert_eq!(advice("production", wrong, viewer).await.status(), 400);
+    }
+    assert_eq!(advice("nowhere", "", viewer).await.status(), 404);
+
+    // Reading changed nothing; a viewer cannot apply, whatever they send.
+    assert!(
+        bus.history(&hostrix_events::Filter::all().kind("scale_requested"))
+            .is_empty()
+    );
+    assert_eq!(
+        apply("production", "3x1024m/1000c>3x192m/350c", viewer)
+            .await
+            .status(),
+        403
+    );
+    // Another advice than the one that stands: refused, nothing asked.
+    let stale = apply("production", "3x2048m/1000c>3x192m/350c", dev).await;
+    assert_eq!(stale.status(), 409);
+    assert!(
+        stale.text().contains("read it again before applying it"),
+        "{}",
+        stale.text()
+    );
+    assert!(
+        bus.history(&hostrix_events::Filter::all().kind("scale_requested"))
+            .is_empty()
+    );
+    // Over another period it is the same advice here; the one read applies.
+    let res = apply("production", "3x1024m/1000c>3x192m/350c", dev).await;
+    assert_eq!(res.status(), 202, "{}", res.text());
+    let applied: Value = res.json();
+    documented::conforms(
+        &doc,
+        "POST",
+        "/v1/apps/:id/environments/:env/advice/apply",
+        202,
+        &applied,
+    );
+    assert_eq!(
+        applied,
+        serde_json::json!({
+            "advice": "3x1024m/1000c>3x192m/350c",
+            "scale": { "instances": null, "memory_mib": 192, "cpu_millis": 350 }
+        })
+    );
+    let asked = bus.history(
+        &hostrix_events::Filter::all()
+            .app(shop)
+            .kind("scale_requested"),
+    );
+    assert_eq!(asked.len(), 1);
+    assert!(matches!(
+        &asked[0].kind,
+        EventKind::ScaleRequested { environment, instances: None, memory_mib: Some(192), cpu_millis: Some(350) }
+            if environment == "production"
+    ));
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    let entry = log
+        .iter()
+        .find(|e| e.action == "environment.advice.apply")
+        .unwrap();
+    assert!(entry.details.contains("3x1024m/1000c>3x192m/350c"));
+
+    // Everything advised, for who may see it: one environment here.
+    let res = client
+        .get("/v1/advice")
+        .header("authorization", viewer)
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let all: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/advice", 200, &all);
+    assert_eq!(all["advised"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&all["memory_mib"], &all["cpu_millis"]),
+        (&2496.into(), &1950.into())
+    );
+    // Who sees another application only is told nothing of this one.
+    let theirs: Value = client
+        .get("/v1/advice")
+        .header("authorization", &hers)
+        .await
+        .json();
+    assert_eq!(theirs["advised"], serde_json::json!([]));
+    assert_eq!(theirs["memory_mib"], 0);
+    assert_eq!(advice("production", "", &hers).await.status(), 403);
+
+    // Once scaled as advised, it fits: nothing more, and nothing to apply.
+    run(config(3, 192, 350)).await;
+    let fits: Value = advice("production", "", viewer).await.json();
+    assert_eq!(fits["changes"], serde_json::json!([]));
+    assert_eq!(fits["note"], "what it is given fits what it took");
+    assert_eq!(
+        apply("production", "3x1024m/1000c>3x192m/350c", dev)
+            .await
+            .status(),
+        409
+    );
+    let all: Value = client
+        .get("/v1/advice")
+        .header("authorization", viewer)
+        .await
+        .json();
+    assert_eq!(all["advised"], serde_json::json!([]));
+
+    // A server that keeps no metrics says so.
+    let res = without
+        .get("/v1/apps/shop/environments/production/advice")
+        .header("authorization", viewer)
+        .await;
+    assert_eq!(res.status(), 503);
 }

@@ -115,6 +115,12 @@ impl Stores {
         AppUsageStore(self)
     }
 
+    /// What the instances of each environment took, one by one, hour by
+    /// hour.
+    pub fn peaks(&self) -> InstancePeakStore<'_> {
+        InstancePeakStore(self)
+    }
+
     /// The devices people sign in from.
     pub fn devices(&self) -> DeviceStore<'_> {
         DeviceStore(self)
@@ -593,6 +599,10 @@ impl AppStore<'_> {
                         .await?;
                     AppUsage::delete_many()
                         .filter(AppUsage::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    InstancePeak::delete_many()
+                        .filter(InstancePeak::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -1462,6 +1472,10 @@ impl EnvironmentStore<'_> {
                         .await?;
                     Preview::delete_many()
                         .filter(Preview::ENVIRONMENT.eq(id))
+                        .execute(tx)
+                        .await?;
+                    InstancePeak::delete_many()
+                        .filter(InstancePeak::ENVIRONMENT.eq(id))
                         .execute(tx)
                         .await?;
                     Environment::delete_by_key(tx, id).await?;
@@ -2942,7 +2956,7 @@ mod organizations;
 mod usage;
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
-pub use usage::AppUsageStore;
+pub use usage::{AppUsageStore, InstancePeakStore};
 
 #[cfg(test)]
 mod tests;

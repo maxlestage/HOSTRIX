@@ -16,7 +16,10 @@
 //! - **what each application used over the days** ([`usage`]): the same,
 //!   added up hour by hour and written in the database
 //!   ([`Metrics::with_history`]), answered by the hour or by the day
-//!   ([`Metrics::usage`]).
+//!   ([`Metrics::usage`]);
+//! - **what each instance took by itself**, by environment and hour
+//!   ([`Metrics::peaks`]), from which [`advice`] says where an environment
+//!   is given more than it needs, and what to give it instead.
 //!
 //! What the system says comes through the [`Probe`] port: [`SystemProbe`]
 //! reads it (`sysinfo`), the tests give their own. The history is kept in
@@ -33,13 +36,15 @@ use hostrix_container::ContainerEngine;
 use hostrix_contracts::model::{AppTraffic, ExecutionMode, LATENCY_OVER_MS};
 use hostrix_contracts::ports::Proxy;
 use hostrix_core::error::{ErrorKind, HostrixResult};
-use hostrix_core::id::{AppId, InstanceId};
+use hostrix_core::id::{AppId, EnvironmentId, InstanceId, ReleaseId};
 use hostrix_database::stores::Stores;
 use hostrix_runtime::{Instances, is_alive};
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
+pub mod advice;
 pub mod usage;
+pub use advice::{Advice, Allocation, Observed, Policy, advise, observe};
 pub use usage::{Step, UsageHistory, UsagePoint};
 
 /// The most points a history answers.
@@ -508,6 +513,8 @@ pub struct Metrics {
     /// One writing at a time: two would read the same hour and each write
     /// it with only its own part added.
     keeping: tokio::sync::Mutex<()>,
+    /// The environment of the releases that run; `None`: not known.
+    environments: Mutex<HashMap<ReleaseId, Option<EnvironmentId>>>,
     last_sample: Mutex<Option<Instant>>,
     pruned: Mutex<Option<DateTime<Utc>>>,
 }
@@ -551,6 +558,7 @@ impl Metrics {
             history: None,
             gathering: Mutex::default(),
             keeping: tokio::sync::Mutex::default(),
+            environments: Mutex::default(),
             last_sample: Mutex::default(),
             pruned: Mutex::default(),
         }
@@ -564,6 +572,47 @@ impl Metrics {
         self
     }
 
+    /// The environment `release` is of, asked once.
+    async fn environment_of(&self, release: ReleaseId) -> Option<EnvironmentId> {
+        let (stores, _) = self.history.as_ref()?;
+        let known = self
+            .environments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&release)
+            .copied();
+        if let Some(known) = known {
+            return known;
+        }
+        let found = match stores.releases().get(release).await {
+            Ok(release) => Some(release.environment),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            // Not answered now: asked again at the next measure.
+            Err(_) => return None,
+        };
+        self.environments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(release, found);
+        found
+    }
+
+    /// What each instance of each environment took, hour by hour, from
+    /// `since` to `until`, with what was measured up to now; `None` when
+    /// the hours of use are not kept.
+    pub async fn peaks(
+        &self,
+        environment: EnvironmentId,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> HostrixResult<Option<Vec<hostrix_database::models::InstancePeak>>> {
+        let Some((stores, _)) = &self.history else {
+            return Ok(None);
+        };
+        self.keep_usage().await?;
+        Ok(Some(stores.peaks().of(environment, since, until).await?))
+    }
+
     /// Writes the hours of use gathered since the last time, and forgets
     /// those older than what is kept. What cannot be written now is kept
     /// for the next time.
@@ -572,12 +621,28 @@ impl Metrics {
             return Ok(());
         };
         let _one_at_a_time = self.keeping.lock().await;
-        let gathered = self
-            .gathering
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let (gathered, peaks) = {
+            let mut gathering = self
+                .gathering
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (gathering.take(), gathering.take_peaks())
+        };
         let mut failed = None;
+        for hour in peaks {
+            match stores.peaks().add(&hour).await {
+                Ok(_) => {}
+                // Deleted since: nothing is kept of it.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    self.gathering
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .put_back_peak(hour);
+                    failed = Some(error);
+                }
+            }
+        }
         for hour in gathered {
             match stores.usage().add(&hour).await {
                 Ok(_) => {}
@@ -605,6 +670,7 @@ impl Metrics {
         };
         if due {
             stores.usage().prune(now - *keep).await?;
+            stores.peaks().prune(now - *keep).await?;
         }
         Ok(())
     }
@@ -718,6 +784,11 @@ impl Metrics {
             .unwrap_or_else(PoisonError::into_inner)
             .processes(&pids);
         let now = Utc::now();
+        // Only the releases that run are remembered.
+        self.environments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|release, _| by_app.values().flatten().any(|i| i.release == *release));
         // What a sample stands for: the time since the one before.
         let seconds = {
             let at = Instant::now();
@@ -742,6 +813,8 @@ impl Metrics {
                 net_rx_per_sec: None,
                 net_tx_per_sec: None,
             };
+            // What each instance took by itself: (release, CPU, memory).
+            let mut each = Vec::new();
             for instance in &instances {
                 let Some(handle) = instance.status.handle.as_deref() else {
                     continue;
@@ -752,6 +825,7 @@ impl Metrics {
                         {
                             sample.cpu_percent += used.cpu_percent;
                             sample.memory_bytes += used.memory_bytes;
+                            each.push((instance.release, used.cpu_percent, used.memory_bytes));
                         }
                     }
                     ExecutionMode::Container => {
@@ -761,6 +835,7 @@ impl Metrics {
                         };
                         sample.cpu_percent += stats.cpu_percent;
                         sample.memory_bytes += stats.memory_bytes;
+                        each.push((instance.release, stats.cpu_percent, stats.memory_bytes));
                         let (rx, tx) = self.net_rate(instance.id, stats.rx_bytes, stats.tx_bytes);
                         sample.net_rx_per_sec = Some(sample.net_rx_per_sec.unwrap_or(0) + rx);
                         sample.net_tx_per_sec = Some(sample.net_tx_per_sec.unwrap_or(0) + tx);
@@ -768,10 +843,23 @@ impl Metrics {
                 }
             }
             if self.history.is_some() {
-                self.gathering
+                let mut by_environment: HashMap<EnvironmentId, Vec<(f64, u64)>> = HashMap::new();
+                for (release, cpu_percent, memory_bytes) in each {
+                    if let Some(environment) = self.environment_of(release).await {
+                        by_environment
+                            .entry(environment)
+                            .or_default()
+                            .push((cpu_percent, memory_bytes));
+                    }
+                }
+                let mut gathering = self
+                    .gathering
                     .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .measured(app, &sample, seconds);
+                    .unwrap_or_else(PoisonError::into_inner);
+                gathering.measured(app, &sample, seconds);
+                for (environment, instances) in by_environment {
+                    gathering.instances_measured(app, environment, now, &instances);
+                }
             }
             self.apps
                 .lock()

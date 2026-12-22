@@ -549,19 +549,29 @@ async fn the_hours_of_use_are_written_and_survive_a_restart() {
         hostrix_events::EventBus::new(16, 16),
         clock,
     );
-    let process = instances
-        .start(
-            &spec(
-                shop,
-                43510,
-                ExecutionMode::Native,
-                &dir.path().display().to_string(),
-                "exec sleep 30",
-            ),
-            &NullLogs,
-        )
+    // It runs a release of production, as the database knows.
+    let production = stores.environments().production(shop).await.unwrap().id;
+    let build = stores.builds().create(shop, &"0".repeat(40)).await.unwrap();
+    let mut starting = spec(
+        shop,
+        43510,
+        ExecutionMode::Native,
+        &dir.path().display().to_string(),
+        "exec sleep 30",
+    );
+    starting.artifact.build = build.id;
+    stores
+        .builds()
+        .finish(build.id, Ok(&starting.artifact))
         .await
         .unwrap();
+    starting.release = stores
+        .releases()
+        .create(production, build.id, &serde_json::json!({}))
+        .await
+        .unwrap()
+        .id;
+    let process = instances.start(&starting, &NullLogs).await.unwrap();
     let pid: u32 = process.status.handle.unwrap().parse().unwrap();
     let processes = Arc::new(Mutex::new(HashMap::from([(
         pid,
@@ -604,6 +614,10 @@ async fn the_hours_of_use_are_written_and_survive_a_restart() {
             .unwrap(),
         None
     );
+    assert_eq!(
+        forgetful.peaks(production, since, until).await.unwrap(),
+        None
+    );
     forgetful.keep_usage().await.unwrap();
 
     let metrics = start(true);
@@ -642,6 +656,20 @@ async fn the_hours_of_use_are_written_and_survive_a_restart() {
             .points
             .is_empty()
     );
+    // What its one instance took by itself, for its environment.
+    let observed = observe(
+        &metrics
+            .peaks(production, since, until)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!((observed.samples, observed.instances_max), (2, 1));
+    assert_eq!(
+        (observed.cpu_peak_millis, observed.cpu_avg_millis),
+        (600, 500)
+    );
+    assert_eq!(observed.memory_peak_mib, 1, "4096 bytes, rounded up");
     // Asked twice, written once.
     let again = metrics
         .usage(shop, since, until, Step::Day)
@@ -685,6 +713,14 @@ async fn the_hours_of_use_are_written_and_survive_a_restart() {
         .unwrap();
     assert_eq!((total.samples, total.requests, total.errors), (10, 3, 1));
     assert_eq!(total.cpu_percent_max, 60.0);
+    let observed = observe(
+        &restarted
+            .peaks(production, since, until)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    assert_eq!((observed.samples, observed.cpu_peak_millis), (10, 600));
 
     // Forgotten with its application.
     restarted.sample().await;
@@ -699,8 +735,234 @@ async fn the_hours_of_use_are_written_and_survive_a_restart() {
             .unwrap()
             .is_empty()
     );
+    assert!(
+        stores
+            .peaks()
+            .of(production, since, until)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     instances
         .stop(process.id, Duration::from_secs(1))
         .await
         .unwrap();
+}
+
+#[test]
+fn an_environment_given_too_much_is_told_what_to_take_instead() {
+    use crate::advice::{Finding, Saving};
+    use hostrix_core::id::EnvironmentId;
+    use hostrix_database::models::InstancePeak;
+
+    const MIB: i64 = 1 << 20;
+    let (app, environment) = (AppId::new(), EnvironmentId::new());
+    // An hour: so many instances, each measured four times, the highest
+    // and the average of one in MiB and thousandths of a CPU.
+    let hour = |h: i64, instances: i64, memory: (i64, i64), cpu: (i64, i64)| InstancePeak {
+        samples: 4,
+        instance_samples: 4 * instances,
+        instances_max: instances,
+        cpu_milli_sum: 4 * instances * cpu.1,
+        cpu_milli_peak: cpu.0,
+        memory_sum: 4 * instances * memory.1 * MIB,
+        memory_peak: memory.0 * MIB,
+        ..InstancePeak::nothing(app, environment, at(1, 0, 0) + chrono::Duration::hours(h))
+    };
+    let days = |instances: i64, memory: (i64, i64), cpu: (i64, i64)| -> Vec<InstancePeak> {
+        (0..48).map(|h| hour(h, instances, memory, cpu)).collect()
+    };
+    let given = |instances, memory_mib, cpu_millis| Allocation {
+        instances,
+        memory_mib,
+        cpu_millis,
+    };
+    let policy = Policy::default();
+
+    // What the hours say together: the highest of one instance, rounded
+    // up, and the average of one.
+    let mut hours = days(2, (100, 80), (120, 40));
+    hours[7] = hour(7, 3, (141, 80), (260, 40));
+    hours.push(InstancePeak::nothing(app, environment, at(9, 0, 0)));
+    let observed = observe(&hours);
+    assert_eq!(
+        (observed.hours, observed.samples, observed.instances_max),
+        (48, 192, 3)
+    );
+    assert_eq!(
+        (observed.memory_peak_mib, observed.memory_avg_mib),
+        (141, 80)
+    );
+    assert_eq!(
+        (observed.cpu_peak_millis, observed.cpu_avg_millis),
+        (260, 40)
+    );
+    assert_eq!(observe(&[]), Observed::default());
+
+    // Given 1024 MiB and a whole CPU, taking 141 MiB and a quarter of one:
+    // sized on the highest plus 30 %, rounded up.
+    let advice = advise(given(3, Some(1024), Some(1000)), observed, &policy);
+    assert!(advice.enough && advice.over_allocated);
+    assert_eq!(advice.proposed, given(3, Some(192), Some(350)));
+    assert_eq!(advice.changes.len(), 2);
+    assert!(
+        advice
+            .changes
+            .iter()
+            .all(|c| c.finding == Finding::OverAllocated)
+    );
+    assert!(
+        advice.changes[0].why.contains("141 MiB of the 1024"),
+        "{}",
+        advice.changes[0].why
+    );
+    assert_eq!(
+        advice.saving,
+        Saving {
+            memory_mib: 3 * (1024 - 192),
+            cpu_millis: 3 * 650
+        }
+    );
+    assert_eq!(advice.id, "3x1024m/1000c>3x192m/350c");
+    assert_eq!(advice.note, None);
+
+    // Too little measured: nothing proposed, and why.
+    let young = observe(&hours[..5]);
+    let advice = advise(given(3, Some(1024), Some(1000)), young, &policy);
+    assert!(!advice.enough && advice.changes.is_empty() && !advice.over_allocated);
+    assert_eq!(advice.proposed, advice.current);
+    assert_eq!(advice.saving, Saving::default());
+    assert!(
+        advice
+            .note
+            .unwrap()
+            .contains("5 hour(s) measured, 24 needed")
+    );
+
+    // What fits is left alone: lowering must free a fifth at least.
+    let fits = observe(&days(1, (300, 200), (300, 100)));
+    let advice = advise(given(1, Some(448), Some(450)), fits, &policy);
+    assert!(advice.changes.is_empty() && !advice.over_allocated);
+    assert_eq!(
+        advice.note.as_deref(),
+        Some("what it is given fits what it took")
+    );
+    assert_eq!(advice.id, "1x448m/450c>1x448m/450c");
+
+    // Nearly at its limit: more is proposed, which costs.
+    let tight = observe(&days(2, (500, 400), (100, 50)));
+    let advice = advise(given(2, Some(512), None), tight, &policy);
+    assert!(!advice.over_allocated);
+    assert_eq!(advice.changes[0].finding, Finding::Tight);
+    assert_eq!(advice.proposed, given(2, Some(656), None));
+    assert_eq!(advice.saving.memory_mib, -288);
+    assert_eq!(advice.id, "2x512m/-c>2x656m/-c");
+
+    // Never under the floors, however little it takes.
+    let idle = observe(&days(1, (3, 2), (1, 0)));
+    let advice = advise(given(1, Some(256), Some(500)), idle, &policy);
+    assert_eq!(advice.proposed, given(1, Some(32), Some(50)));
+
+    // No limit: nothing to size.
+    let advice = advise(given(1, None, None), idle, &policy);
+    assert!(advice.changes.is_empty());
+    assert!(advice.note.unwrap().contains("no limit"));
+
+    // Several instances nearly idle, with nothing to lower on each: one
+    // fewer, and what one instance is given is what is freed.
+    let quiet = observe(&days(3, (200, 150), (150, 30)));
+    let advice = advise(given(3, Some(288), None), quiet, &policy);
+    assert_eq!(advice.proposed, given(2, Some(288), None));
+    assert_eq!(advice.changes[0].setting, "instances");
+    assert!(advice.over_allocated);
+    assert_eq!(
+        (advice.saving.memory_mib, advice.saving.cpu_millis),
+        (288, 0)
+    );
+    assert_eq!(advice.id, "3x288m/-c>2x288m/-c");
+    // Not under the fewest it keeps, not when it ran more than it is
+    // given, not when one is busy at its highest.
+    let kept = Policy {
+        min_instances: 3,
+        ..policy
+    };
+    assert!(
+        advise(given(3, Some(288), None), quiet, &kept)
+            .changes
+            .is_empty()
+    );
+    assert!(
+        advise(given(2, Some(288), None), quiet, &policy)
+            .changes
+            .is_empty()
+    );
+    let busy = observe(&days(3, (200, 150), (450, 30)));
+    assert!(
+        advise(given(3, Some(288), None), busy, &policy)
+            .changes
+            .is_empty()
+    );
+    // With a CPU to lower, that first: one thing at a time.
+    let advice = advise(given(3, Some(288), Some(2000)), quiet, &policy);
+    assert_eq!(advice.proposed, given(3, Some(288), Some(200)));
+    // A single instance stays.
+    let alone = observe(&days(1, (200, 150), (20, 5)));
+    assert!(
+        advise(given(1, Some(288), None), alone, &policy)
+            .changes
+            .is_empty()
+    );
+}
+
+#[test]
+fn what_each_instance_takes_is_gathered_by_environment() {
+    use crate::usage::Gathering;
+    use hostrix_core::id::EnvironmentId;
+
+    let app = AppId::new();
+    let (production, staging) = (EnvironmentId::new(), EnvironmentId::new());
+    let mut gathering = Gathering::default();
+    // Two measures of production in one hour, one in the next; staging.
+    gathering.instances_measured(
+        app,
+        production,
+        at(20, 10, 5),
+        &[(50.0, 1000), (20.0, 3000)],
+    );
+    gathering.instances_measured(app, production, at(20, 10, 35), &[(80.0, 2000)]);
+    gathering.instances_measured(app, production, at(20, 11, 0), &[(10.0, 500)]);
+    gathering.instances_measured(app, staging, at(20, 10, 5), &[(200.0, 9000)]);
+    gathering.instances_measured(app, staging, at(20, 10, 6), &[]);
+    let peaks = gathering.take_peaks();
+    assert!(gathering.take_peaks().is_empty(), "taken once");
+    assert_eq!(peaks.len(), 3);
+    let ten = peaks
+        .iter()
+        .find(|p| p.environment == production && p.hour == at(20, 10, 0))
+        .unwrap();
+    assert_eq!(
+        (ten.samples, ten.instance_samples, ten.instances_max),
+        (2, 3, 2)
+    );
+    // 50 % of a CPU is 500 thousandths.
+    assert_eq!((ten.cpu_milli_sum, ten.cpu_milli_peak), (1500, 800));
+    assert_eq!((ten.memory_sum, ten.memory_peak), (6000, 3000));
+    let other = peaks.iter().find(|p| p.environment == staging).unwrap();
+    assert_eq!(
+        (other.samples, other.cpu_milli_peak, other.memory_peak),
+        (1, 2000, 9000)
+    );
+
+    // What could not be written comes back with what was measured since.
+    gathering.instances_measured(app, production, at(20, 10, 50), &[(90.0, 100)]);
+    gathering.put_back_peak(ten.clone());
+    let back = gathering.take_peaks();
+    assert_eq!(
+        (back[0].samples, back[0].cpu_milli_peak, back[0].memory_peak),
+        (3, 900, 3000)
+    );
+    // Forgotten with the application.
+    gathering.instances_measured(app, production, at(20, 10, 50), &[(90.0, 100)]);
+    gathering.forget(app);
+    assert!(gathering.take_peaks().is_empty());
 }

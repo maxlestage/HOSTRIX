@@ -1,6 +1,116 @@
 {
   "components": {
     "schemas": {
+      "AdviceApplied": {
+        "properties": {
+          "advice": {
+            "description": "The advice applied.",
+            "type": "string"
+          },
+          "scale": {
+            "$ref": "#/components/schemas/Scale"
+          }
+        },
+        "required": [
+          "advice",
+          "scale"
+        ],
+        "type": "object"
+      },
+      "AdviceChange": {
+        "properties": {
+          "current": {
+            "type": "integer"
+          },
+          "finding": {
+            "description": "Given much more than it took (lowering is proposed), or nearly reached (raising is proposed).",
+            "enum": [
+              "over_allocated",
+              "tight"
+            ],
+            "type": "string"
+          },
+          "proposed": {
+            "type": "integer"
+          },
+          "setting": {
+            "enum": [
+              "memory_mib",
+              "cpu_millis",
+              "instances"
+            ],
+            "type": "string"
+          },
+          "why": {
+            "description": "The reason, for people to read.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "finding",
+          "current",
+          "proposed",
+          "why"
+        ],
+        "type": "object"
+      },
+      "AdviceOverview": {
+        "properties": {
+          "advised": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentAdvice"
+            },
+            "type": "array"
+          },
+          "cpu_millis": {
+            "description": "The same, in thousandths of a CPU.",
+            "type": "integer"
+          },
+          "days": {
+            "type": "integer"
+          },
+          "memory_mib": {
+            "description": "What lowering frees over the environments given too much, in MiB.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "advised",
+          "memory_mib",
+          "cpu_millis"
+        ],
+        "type": "object"
+      },
+      "Allocation": {
+        "properties": {
+          "cpu_millis": {
+            "description": "Thousandths of a CPU for an instance; null: no limit.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "instances": {
+            "description": "How many instances.",
+            "type": "integer"
+          },
+          "memory_mib": {
+            "description": "The memory of an instance, in MiB; null: no limit.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "instances",
+          "memory_mib",
+          "cpu_millis"
+        ],
+        "type": "object"
+      },
       "App": {
         "properties": {
           "auto_deploy": {
@@ -1087,6 +1197,136 @@
           "id",
           "name",
           "current_release"
+        ],
+        "type": "object"
+      },
+      "EnvironmentAdvice": {
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "autoscaled": {
+            "description": "Whether it scales by itself: its instances are then left to that.",
+            "type": "boolean"
+          },
+          "changes": {
+            "description": "None when it fits.",
+            "items": {
+              "$ref": "#/components/schemas/AdviceChange"
+            },
+            "type": "array"
+          },
+          "current": {
+            "$ref": "#/components/schemas/Allocation"
+          },
+          "days": {
+            "type": "integer"
+          },
+          "enough": {
+            "description": "Whether enough hours were measured to advise anything.",
+            "type": "boolean"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "id": {
+            "description": "What names this advice when it is applied: what the environment is given and what is proposed, as `3x1024m/1000c>3x192m/350c` (`-`: no limit).",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why nothing is advised, when nothing is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "properties": {
+              "cpu_avg_millis": {
+                "type": "integer"
+              },
+              "cpu_peak_millis": {
+                "description": "The highest CPU of one instance, in thousandths of a CPU.",
+                "type": "integer"
+              },
+              "hours": {
+                "description": "The hours something was measured in.",
+                "type": "integer"
+              },
+              "instances_max": {
+                "type": "integer"
+              },
+              "memory_avg_mib": {
+                "description": "The memory of an instance, on average.",
+                "type": "integer"
+              },
+              "memory_peak_mib": {
+                "description": "The highest memory of one instance, rounded up.",
+                "type": "integer"
+              },
+              "samples": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "hours",
+              "samples",
+              "instances_max",
+              "memory_peak_mib",
+              "memory_avg_mib",
+              "cpu_peak_millis",
+              "cpu_avg_millis"
+            ],
+            "type": "object"
+          },
+          "over_allocated": {
+            "description": "Whether it is given more than it needs somewhere.",
+            "type": "boolean"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/Allocation"
+          },
+          "saving": {
+            "properties": {
+              "cpu_millis": {
+                "type": "integer"
+              },
+              "memory_mib": {
+                "description": "What the changes free on the server, every instance counted; negative: what they take.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "memory_mib",
+              "cpu_millis"
+            ],
+            "type": "object"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "environment",
+          "days",
+          "since",
+          "until",
+          "autoscaled",
+          "id",
+          "enough",
+          "note",
+          "over_allocated",
+          "observed",
+          "current",
+          "proposed",
+          "changes",
+          "saving"
         ],
         "type": "object"
       },
@@ -3767,6 +4007,112 @@
         ]
       }
     },
+    "/v1/advice": {
+      "get": {
+        "description": "Every environment the caller may see the metrics of where a change is advised (see the advice of one environment), those given too much first, the most memory freed first; `memory_mib` and `cpu_millis` are what lowering frees over them together. Environments that fit, that run nothing or that were not measured long enough are left out.",
+        "operationId": "adviceOverview",
+        "parameters": [
+          {
+            "description": "How many days back, today included: 1 to 90 (7 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceOverview"
+                }
+              }
+            },
+            "description": "What is advised"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics, or not the hours of use"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Where something is advised, and what it frees",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/alerts": {
       "get": {
         "description": "The newest first (200 kept), each with why it failed if it did. Answers 503 when no channel is configured.",
@@ -6342,6 +6688,302 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/advice": {
+      "get": {
+        "description": "What each of its instances took over the last `days` (the highest and the average of one, measured every 15 seconds and kept by the hour) against what it is given (the limits and the instances of the release running), and the changes advised, each with its reason: a limit is sized on the highest one instance took plus 30 %, lowered only when that frees a fifth of it, raised once the highest reached nine tenths of it; one instance fewer only when several are nearly idle, never under its bounds, and never when it scales by itself. Nothing is advised before 24 hours were measured (`enough`), and `note` says why when nothing is. Nothing is ever applied by itself: see `advice/apply`.",
+        "operationId": "environmentAdvice",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many days back, today included: 1 to 90 (7 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentAdvice"
+                }
+              }
+            },
+            "description": "What is advised"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics, or not the hours of use"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What is advised for an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/advice/apply": {
+      "post": {
+        "description": "`advice` is the `id` of the advice read. It is worked out again, over the same `days`, and applied only if it is still that one: otherwise (the environment was scaled since, it took more, or nothing is advised any more) it is refused (409) and must be read again. Applied as a scale by hand: the release running is made again with what is proposed (a new version, the same build) and put in service, the one before running until it is healthy. Answered at once (202); follow it with the `deployment_*` events. Audited, with the changes and what they free.",
+        "operationId": "applyEnvironmentAdvice",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many days back, today included: 1 to 90 (7 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "advice": {
+                    "description": "The `id` of the advice read.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "advice"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdviceApplied"
+                }
+              }
+            },
+            "description": "Asked for"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The advice is no longer the one named, or nothing is advised"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics, or not the hours of use"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Applies the advice read for an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
           "admin",
           "owner"
         ]

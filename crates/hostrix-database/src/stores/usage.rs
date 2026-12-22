@@ -10,7 +10,7 @@ use memoire_orm::prelude::*;
 
 use super::Stores;
 use crate::db_error;
-use crate::models::AppUsage;
+use crate::models::{AppUsage, InstancePeak};
 
 /// The hours of use of the applications.
 #[derive(Debug, Clone, Copy)]
@@ -64,6 +64,64 @@ impl AppUsageStore<'_> {
     pub async fn prune(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
         AppUsage::delete_many()
             .filter(AppUsage::HOUR.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
+
+/// The hours of the instances of the environments.
+#[derive(Debug, Clone, Copy)]
+pub struct InstancePeakStore<'a>(pub(super) &'a Stores);
+
+impl InstancePeakStore<'_> {
+    /// Adds what `more` measured to the hour it is of. An environment
+    /// deleted since is refused (not found): nothing is kept of it.
+    pub async fn add(&self, more: &InstancePeak) -> HostrixResult<InstancePeak> {
+        self.0.environments().get(more.environment).await?;
+        let known = InstancePeak::query()
+            .filter(InstancePeak::ENVIRONMENT.eq(more.environment))
+            .filter(InstancePeak::HOUR.eq(more.hour))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        match known {
+            Some(mut hour) => {
+                hour.add(more);
+                hour.update(self.0.db()).await.map_err(db_error)?;
+                Ok(hour)
+            }
+            None => {
+                let mut hour = InstancePeak::nothing(more.app, more.environment, more.hour);
+                hour.add(more);
+                hour.insert(self.0.db()).await.map_err(db_error)?;
+                Ok(hour)
+            }
+        }
+    }
+
+    /// The hours of `environment` from `since` (included) to `until`
+    /// (excluded), the oldest first.
+    pub async fn of(
+        &self,
+        environment: EnvironmentId,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> HostrixResult<Vec<InstancePeak>> {
+        InstancePeak::query()
+            .filter(InstancePeak::ENVIRONMENT.eq(environment))
+            .filter(InstancePeak::HOUR.ge(since))
+            .filter(InstancePeak::HOUR.lt(until))
+            .order_by(InstancePeak::HOUR.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Forgets the hours that started before `before`; how many.
+    pub async fn prune(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        InstancePeak::delete_many()
+            .filter(InstancePeak::HOUR.lt(before))
             .execute(self.0.db())
             .await
             .map_err(db_error)
