@@ -32,7 +32,7 @@ use hostrix_permissions::{Permission, Place};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::auth::{Caller, body, caller, require, require_somewhere};
+use crate::auth::{Caller, body, caller, require_somewhere};
 use crate::{ApiError, record, state};
 
 /// An application, as the API shows it.
@@ -111,6 +111,10 @@ impl From<&Domain> for DomainView {
 struct AppDetail {
     #[serde(flatten)]
     app: AppView,
+    /// Its organisation, when it is in a project.
+    organization: Option<String>,
+    /// Its project.
+    project: Option<String>,
     environments: Vec<EnvironmentView>,
     domains: Vec<DomainView>,
 }
@@ -268,14 +272,55 @@ async fn list_apps(req: Request) -> Result<Json<Vec<AppView>>, ApiError> {
 #[serde(deny_unknown_fields)]
 struct NewAppBody {
     name: String,
+    /// The organisation and its project to make it in; with none, it is
+    /// of the installation alone.
+    organization: Option<String>,
+    project: Option<String>,
     repository: Option<String>,
     branch: Option<String>,
     auto_deploy: Option<bool>,
 }
 
 async fn create_app(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageApps).await?;
+    // In a project, by whoever manages the applications there; otherwise by
+    // who does on the whole installation.
+    let caller = require_somewhere(&req, Permission::ManageApps).await?;
     let input: NewAppBody = body(&req).await?;
+    let home = match (&input.organization, &input.project) {
+        (Some(organization), Some(project)) => Some(
+            crate::organizations::project_named(
+                &req,
+                &caller,
+                organization,
+                project,
+                Permission::ManageApps,
+            )
+            .await?,
+        ),
+        (None, None) => {
+            caller
+                .access
+                .check(Permission::ManageApps, &Place::INSTALLATION)?;
+            None
+        }
+        _ => {
+            return Err(HostrixError::invalid(
+                "say both the organisation and its project, or neither",
+            )
+            .into());
+        }
+    };
+    let organizations = state(&req).stores.organizations();
+    if let Some((organization, _)) = &home
+        && let Some(most) = organization.max_apps
+        && organizations.usage(organization.id).await?.apps >= most
+    {
+        return Err(HostrixError::Conflict(format!(
+            "this organisation may have {most} applications at most: its quota is reached"
+        ))
+        .into());
+    }
+    let who = caller.who;
     let mut new = NewApp::new(input.name.trim());
     new.repository = input.repository.map(|r| r.trim().to_string());
     if let Some(branch) = input.branch {
@@ -286,6 +331,13 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
     }
     new.created_by = Some(who.user.id);
     let app = state(&req).stores.apps().create(new).await?;
+    if let Some((_, project)) = &home
+        && let Err(refused) = organizations.put(app.id, Some(project.id)).await
+    {
+        // No application left outside the project it was asked in.
+        state(&req).stores.apps().delete(app.id).await?;
+        return Err(refused.into());
+    }
     // Its sub-domain under the base domain, routed from its first release.
     if let Some(domains) = &state(&req).domains
         && let Err(error) = domains.add_automatic(app.id).await
@@ -303,7 +355,12 @@ async fn create_app(req: Request) -> Result<Response, ApiError> {
         who.user.id,
         "app.create",
         &app,
-        serde_json::json!({ "repository": app.repository, "branch": app.branch }),
+        serde_json::json!({
+            "repository": app.repository,
+            "branch": app.branch,
+            "organization": home.as_ref().map(|(o, _)| &o.name),
+            "project": home.as_ref().map(|(_, p)| &p.name),
+        }),
     )
     .await;
     let mut res = (201, Json(AppView::from(&app))).into_response();
@@ -327,8 +384,18 @@ async fn get_app(req: Request) -> Result<Json<AppDetail>, ApiError> {
     environments.retain(|e| shown(e.id));
     let mut domains = stores.domains().of_app(app.id).await?;
     domains.retain(|d| shown(d.environment));
+    let (organization, project) = match stores.organizations().home_of(app.id).await? {
+        Some(home) => {
+            let organization = stores.organizations().get(home.organization).await?;
+            let project = stores.organizations().project(home.project).await?;
+            (Some(organization.name), Some(project.name))
+        }
+        None => (None, None),
+    };
     Ok(Json(AppDetail {
         app: AppView::from(&app),
+        organization,
+        project,
         environments: environments.iter().map(EnvironmentView::from).collect(),
         domains: domains.iter().map(DomainView::from).collect(),
     }))

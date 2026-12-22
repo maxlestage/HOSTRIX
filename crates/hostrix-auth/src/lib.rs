@@ -63,6 +63,7 @@ use hostrix_database::stores::Stores;
 use sha2::{Digest, Sha256};
 
 pub mod device;
+pub mod invitations;
 pub mod throttle;
 pub mod totp;
 

@@ -33,7 +33,7 @@ use hostrix_database::models::{ApiToken, Device, GrantRecord, Role, User, scope}
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use hostrix_permissions::{Access, Permission, check, permissions_of};
+use hostrix_permissions::{Access, Homes, Permission, check, permissions_of};
 
 use crate::{ApiError, ApiState, state};
 
@@ -142,7 +142,18 @@ pub(crate) struct Caller {
 /// Everything `user` may do, as it is now.
 pub(crate) async fn access_of(state: &ApiState, user: &User) -> HostrixResult<Access> {
     let given = state.stores.grants().of_user(user.id).await?;
-    Ok(Access::of(user.role, &given))
+    let access = Access::of(user.role, &given);
+    if given.is_empty() {
+        return Ok(access);
+    }
+    // A role on an organisation or a project counts on their applications:
+    // where things are is read with the roles.
+    let organizations = state.stores.organizations();
+    let homes = Homes::of(
+        &organizations.homes().await?,
+        &organizations.all_projects().await?,
+    );
+    Ok(access.knowing(homes))
 }
 
 /// Who signs the request, with everything they may do.
@@ -167,10 +178,24 @@ pub(crate) async fn require_somewhere(
 #[derive(Debug, Serialize)]
 pub(crate) struct GivenView {
     role: Role,
-    app: AppId,
-    app_name: String,
-    /// The environment it is given on alone; `None`: the whole application.
+    /// The organisation it is given on, or of the project it is given on.
+    organization: Option<String>,
+    /// The project it is given on.
+    project: Option<String>,
+    /// The application it is given on, or of the environment.
+    app: Option<AppId>,
+    app_name: Option<String>,
+    /// The environment it is given on alone.
     environment: Option<String>,
+}
+
+/// `None` for what is not there any more, instead of an error.
+fn found<T>(result: HostrixResult<T>) -> HostrixResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// What `records` give, with the names of the things.
@@ -178,23 +203,51 @@ pub(crate) async fn given_views(
     state: &ApiState,
     records: &[GrantRecord],
 ) -> HostrixResult<Vec<GivenView>> {
+    let organizations = state.stores.organizations();
     let mut views = Vec::new();
     for record in records {
-        let Some(app) = record.app else { continue };
-        let environment = match record.scope.as_str() {
-            scope::APP => None,
-            scope::ENVIRONMENT => match record.target.parse() {
-                Ok(id) => Some(state.stores.environments().get(id).await?.name),
-                Err(_) => continue,
-            },
-            _ => continue,
-        };
-        views.push(GivenView {
+        let mut view = GivenView {
             role: record.role,
-            app,
-            app_name: state.stores.apps().get(app).await?.name,
-            environment,
-        });
+            organization: None,
+            project: None,
+            app: None,
+            app_name: None,
+            environment: None,
+        };
+        match record.scope.as_str() {
+            scope::ORGANIZATION => {
+                let Ok(id) = record.target.parse() else {
+                    continue;
+                };
+                let Some(organization) = found(organizations.get(id).await)? else {
+                    continue;
+                };
+                view.organization = Some(organization.name);
+            }
+            scope::PROJECT => {
+                let Ok(id) = record.target.parse() else {
+                    continue;
+                };
+                let Some(project) = found(organizations.project(id).await)? else {
+                    continue;
+                };
+                view.organization = Some(organizations.get(project.organization).await?.name);
+                view.project = Some(project.name);
+            }
+            scope::APP | scope::ENVIRONMENT => {
+                let Some(app) = record.app else { continue };
+                view.app = Some(app);
+                view.app_name = Some(state.stores.apps().get(app).await?.name);
+                if record.scope == scope::ENVIRONMENT {
+                    let Ok(id) = record.target.parse() else {
+                        continue;
+                    };
+                    view.environment = Some(state.stores.environments().get(id).await?.name);
+                }
+            }
+            _ => continue,
+        }
+        views.push(view);
     }
     Ok(views)
 }

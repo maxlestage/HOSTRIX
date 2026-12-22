@@ -141,7 +141,7 @@ la suppression de leur application.
 | `developer` | Comme viewer, et créer, configurer et déployer des applications, leurs domaines et secrets ; créer des jetons d'API |
 | `operator` | Comme viewer, et déployer, redémarrer, dimensionner, gérer les domaines, et faire tourner le serveur (nœuds, alertes, nettoyages) ; ni les réglages des applications ni leurs secrets |
 | `security` | Comme viewer, et gérer les secrets, voir les utilisateurs et les verrouiller, lire le journal d'audit |
-| `admin` | Tout sauf les propriétaires : aussi supprimer des applications, gérer les utilisateurs et qui a accès à quoi |
+| `admin` | Tout sauf les propriétaires : aussi supprimer des applications, gérer les utilisateurs, les organisations et qui a accès à quoi |
 | `owner` | Tout, propriétaires compris |
 
 `GET /v1/roles` liste chaque rôle avec ses permissions, et chaque permission avec
@@ -150,7 +150,8 @@ la ressource et l'action qu'elle concerne. `GET /v1/me` dit ce que vous avez.
 ### Rôles sur une application ou un environnement
 
 En plus du rôle sur toute l'installation, un rôle peut être donné sur une
-application, ou sur un seul de ses environnements :
+application, ou sur un seul de ses environnements (et sur une organisation ou un
+projet : voir [Organisations](#organisations)) :
 
 ```sh
 # developer sur la boutique
@@ -189,6 +190,49 @@ curl -X DELETE …/v1/apps/shop/access/ana@example.com?environment=staging
   sessions terminées) : pour `security` comme pour les admins ; un owner
   seulement par un owner. Le laisser revenir : `PATCH /v1/users/:id`
   `{"disabled": false}`.
+
+### Organisations
+
+Une organisation regroupe des personnes et des projets ; un projet regroupe des
+applications. Un rôle donné sur une organisation compte sur toutes ses
+applications, un rôle donné sur un projet sur celles du projet.
+
+```sh
+curl -X POST …/v1/organizations -d '{"name": "acme", "title": "Acme Corp"}'
+curl -X PUT …/v1/organizations/acme/members/ana@example.com -d '{"role": "admin"}'
+curl -X POST …/v1/organizations/acme/projects -d '{"name": "web"}'
+curl -X POST …/v1/apps -d '{"name": "shop", "organization": "acme", "project": "web"}'
+curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "web"}'
+```
+
+- Une organisation est créée et supprimée par les admins de l'installation
+  (`manage_organizations`), qui fixent aussi ses **quotas**
+  (`PUT /v1/organizations/:org/quotas`) : le nombre maximal d'applications, de
+  projets et de membres (toute personne avec un rôle sur elle ou sur un de ses
+  projets), et le nombre maximal d'instances d'un environnement de ses
+  applications. Une limite sous ce qui est déjà utilisé ne retire rien : rien
+  de plus n'est ajouté. `GET /v1/organizations/:org` montre ce qu'elle utilise.
+- Le reste est fait par ses propres admins : son nom pour les personnes, ses
+  projets, ses membres, ses invitations. Ses développeurs y créent des projets
+  et des applications ; un développeur d'un seul projet crée des applications
+  dans ce projet.
+- **Membres** : `PUT /v1/organizations/:org/members/:user` donne un rôle sur
+  l'organisation, `…/projects/:project/access/:user` sur un projet.
+  `DELETE …/members/:user` sort quelqu'un de l'organisation : tout ce qui lui
+  y avait été donné disparaît, sur ses projets et ses applications aussi.
+- **Invitations** : `POST /v1/organizations/:org/invitations`
+  `{"email", "role"}` répond un jeton, montré une seule fois. HOSTRIX n'envoie
+  aucun e-mail : transmettez-le. Qui le détient rejoint avec
+  `POST /v1/invitations/accept` : connecté avec l'adresse invitée, ou avec
+  `name` et `password` pour créer son compte (`guest` de l'installation, membre
+  de l'organisation). Il vaut sept jours et sert une fois ; réinviter la même
+  adresse le remplace, `DELETE` le retire.
+- Une application entre dans un projet (`PUT /v1/apps/:id/project`) par qui gère
+  son accès et les applications du projet ; `DELETE` l'en sort. Une organisation
+  ou un projet qui a des applications n'est pas supprimé.
+- Sans rien dans une organisation, la réponse est 403, qu'elle existe ou non.
+
+### Comptes, sessions et protections
 
 - Les mots de passe sont hachés avec Argon2id ; les tentatives de connexion
   sont limitées.

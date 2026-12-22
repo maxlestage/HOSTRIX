@@ -133,7 +133,7 @@ Incidents are kept a year, or until their application is deleted.
 | `developer` | As a viewer, and create, configure and deploy applications, their domains and secrets; make API tokens |
 | `operator` | As a viewer, and deploy, restart, scale, manage domains, and run the server (nodes, alerts, clean-ups); neither the settings of the applications nor their secrets |
 | `security` | As a viewer, and manage secrets, see the users and lock them out, read the audit log |
-| `admin` | Everything but the owners: also delete applications, manage users and who has access to what |
+| `admin` | Everything but the owners: also delete applications, manage users, organisations and who has access to what |
 | `owner` | Everything, owners included |
 
 `GET /v1/roles` lists every role with its permissions, and every permission
@@ -142,7 +142,8 @@ with the resource and the action it is about. `GET /v1/me` says what you hold.
 ### Roles on one application or environment
 
 Beside the role on the whole installation, a role can be given on one
-application, or on one of its environments alone:
+application, or on one of its environments alone (and on an organisation or a
+project: see [Organisations](#organisations)):
 
 ```sh
 # developer on the shop
@@ -178,6 +179,49 @@ curl -X DELETE …/v1/apps/shop/access/ana@example.com?environment=staging
 - `POST /v1/users/:id/lock` locks a user out at once (disabled, sessions
   ended): for `security` as for the admins; an owner only by an owner.
   Letting them back in is `PATCH /v1/users/:id` `{"disabled": false}`.
+
+### Organisations
+
+An organisation groups people and projects; a project groups applications. A
+role given on an organisation counts on all its applications, a role given on
+a project on those of the project.
+
+```sh
+curl -X POST …/v1/organizations -d '{"name": "acme", "title": "Acme Corp"}'
+curl -X PUT …/v1/organizations/acme/members/ana@example.com -d '{"role": "admin"}'
+curl -X POST …/v1/organizations/acme/projects -d '{"name": "web"}'
+curl -X POST …/v1/apps -d '{"name": "shop", "organization": "acme", "project": "web"}'
+curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "web"}'
+```
+
+- An organisation is made and deleted by the admins of the installation
+  (`manage_organizations`), who also set its **quotas**
+  (`PUT /v1/organizations/:org/quotas`): the most applications, projects and
+  members (everyone with a role on it or on one of its projects) it may have,
+  and the most instances one environment of its applications may run. A limit
+  under what is used already removes nothing: nothing more is added.
+  `GET /v1/organizations/:org` shows what it uses.
+- The rest is done by its own admins: its name for people, its projects, its
+  members, its invitations. Its developers make projects and applications in
+  it; a developer of one project makes applications in that project.
+- **Members**: `PUT /v1/organizations/:org/members/:user` gives a role on the
+  organisation, `…/projects/:project/access/:user` on one project.
+  `DELETE …/members/:user` takes someone out of the organisation: everything
+  they were given in it goes, on its projects and applications too.
+- **Invitations**: `POST /v1/organizations/:org/invitations`
+  `{"email", "role"}` answers a token, shown once. HOSTRIX sends no e-mail:
+  pass it on. Whoever holds it joins with `POST /v1/invitations/accept`:
+  signed in with the address invited, or with `name` and `password` to make
+  their account (a `guest` of the installation, a member of the
+  organisation). It is good for seven days and used once; inviting the same
+  address again replaces it, `DELETE` withdraws it.
+- An application comes into a project (`PUT /v1/apps/:id/project`) by who
+  manages its access and the applications of the project; `DELETE` takes it
+  out. An organisation or a project that has applications is not deleted.
+- Who has nothing in an organisation is answered 403, whether it exists or
+  not.
+
+### Accounts, sessions and protections
 
 - Passwords are hashed with Argon2id; sign-in attempts are limited.
 - Two-factor authentication (TOTP), with ten recovery codes:

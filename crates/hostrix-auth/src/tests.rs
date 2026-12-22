@@ -811,3 +811,118 @@ async fn whoever_lost_everything_gets_their_second_factor_reset() {
         .unwrap();
     assert!(actions(&auth).await.iter().any(|a| a == "user.totp_reset"));
 }
+
+#[tokio::test]
+async fn an_invitation_is_accepted_once_by_who_it_is_for() {
+    let (_dir, clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let ana = auth
+        .create_user("ana@example.com", "Ana", Role::Guest, PASSWORD)
+        .await
+        .unwrap();
+    let ben = auth
+        .create_user("ben@example.com", "Ben", Role::Guest, PASSWORD)
+        .await
+        .unwrap();
+    let organizations = auth.stores().organizations();
+    let acme = organizations.create("acme", "", None).await.unwrap().id;
+
+    for role in [Role::Guest, Role::Owner] {
+        let refused = auth.invite(acme, "ana@example.com", role, owner.id).await;
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
+    let (invitation, token) = auth
+        .invite(acme, "Ana@Example.com", Role::Developer, owner.id)
+        .await
+        .unwrap();
+    assert!(token.starts_with(invitations::INVITATION_PREFIX));
+    assert_ne!(invitation.token_hash, token, "only its hash is kept");
+    assert_eq!(auth.invitation(&token).await.unwrap(), invitation);
+    assert_eq!(
+        auth.invitation(&format!(" {token}\n")).await.unwrap(),
+        invitation
+    );
+    for wrong in ["", "hxi_short", &token.replace("hxi_", "hxt_")] {
+        let missing = auth.invitation(wrong).await.unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound, "{wrong}");
+    }
+
+    // Someone else holding the token gets nothing, and learns nothing.
+    let other = auth.accept_invitation(&token, &ben).await.unwrap_err();
+    assert_eq!(other.kind(), ErrorKind::NotFound);
+    assert!(organizations.members(acme).await.unwrap().is_empty());
+    // An account exists for that address: it is not made again.
+    let again = auth.join(&token, "Ana", PASSWORD).await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::Conflict);
+
+    let (_, given) = auth.accept_invitation(&token, &ana).await.unwrap();
+    assert_eq!((given.user, given.role), (ana.id, Role::Developer));
+    assert_eq!(given.created_by, Some(owner.id));
+    let used = auth.accept_invitation(&token, &ana).await.unwrap_err();
+    assert_eq!(used.kind(), ErrorKind::NotFound);
+
+    // After seven days it is too late.
+    let (_, late) = auth
+        .invite(acme, "ben@example.com", Role::Viewer, owner.id)
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(7 * 24 * 3600 + 1));
+    assert!(auth.accept_invitation(&late, &ben).await.is_err());
+}
+
+#[tokio::test]
+async fn someone_without_an_account_joins_with_their_invitation() {
+    let (_dir, _clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let organizations = auth.stores().organizations();
+    let mut acme = organizations.create("acme", "", None).await.unwrap();
+    let invite = |email: &'static str| {
+        let auth = auth.clone();
+        async move {
+            let made = auth.invite(acme.id, email, Role::Viewer, owner.id).await;
+            made.unwrap().1
+        }
+    };
+    let token = invite("cy@example.com").await;
+
+    // The password follows the policy; a refusal uses nothing.
+    assert!(auth.join(&token, "Cy", "short").await.is_err());
+    assert!(
+        auth.stores()
+            .users()
+            .by_email("cy@example.com")
+            .await
+            .is_err()
+    );
+    let (_, cy, given) = auth.join(&token, "Cy", PASSWORD).await.unwrap();
+    assert_eq!(
+        (cy.email.as_str(), cy.role),
+        ("cy@example.com", Role::Guest)
+    );
+    assert_eq!((given.user, given.role), (cy.id, Role::Viewer));
+    assert!(auth.join(&token, "Cy", PASSWORD).await.is_err(), "used");
+    // The account signs in like any other.
+    let opened = auth.sign_in(SignIn::new("cy@example.com", PASSWORD)).await;
+    assert_eq!(opened.unwrap().session.user, cy.id);
+
+    // No room left: no account is made for nothing.
+    acme.max_members = Some(1);
+    organizations.update(acme.clone()).await.unwrap();
+    let token = invite("dee@example.com").await;
+    let full = auth.join(&token, "Dee", PASSWORD).await.unwrap_err();
+    assert_eq!(full.kind(), ErrorKind::Conflict);
+    assert!(
+        auth.stores()
+            .users()
+            .by_email("dee@example.com")
+            .await
+            .is_err()
+    );
+    assert!(auth.invitation(&token).await.is_ok(), "it still waits");
+}

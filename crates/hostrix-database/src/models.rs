@@ -72,6 +72,101 @@ pub struct GrantRecord {
     pub created_by: Option<UserId>,
 }
 
+/// A group of people and of projects, with its own limits.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "organizations")]
+pub struct Organization {
+    /// The organisation.
+    #[memoire(primary_key)]
+    pub id: OrganizationId,
+    /// Its name in addresses: lower case, digits and dashes, unique (`acme`).
+    #[memoire(unique)]
+    pub name: String,
+    /// Its name for people (`Acme Corp`).
+    pub title: String,
+    /// The most applications it may have; none: as many as wanted.
+    pub max_apps: Option<i64>,
+    /// The most projects.
+    pub max_projects: Option<i64>,
+    /// The most people with a role in it.
+    pub max_members: Option<i64>,
+    /// The most instances one environment of its applications may run.
+    pub max_instances: Option<i64>,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+}
+
+/// A project of an organisation: some of its applications, together.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "projects", unique(organization, name))]
+pub struct Project {
+    /// The project.
+    #[memoire(primary_key)]
+    pub id: ProjectId,
+    /// Its organisation.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// Its name: lower case, digits and dashes, unique in the organisation.
+    pub name: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+}
+
+/// The project an application is in. An application with none belongs to
+/// the installation alone.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_projects")]
+pub struct AppProject {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// Its project.
+    #[memoire(index)]
+    pub project: ProjectId,
+    /// The organisation of the project.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
+/// Someone asked to join an organisation. Whoever holds the token it was
+/// made with, and the e-mail address, joins with the role.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "invitations")]
+pub struct Invitation {
+    /// The invitation.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The organisation.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// Who is invited.
+    pub email: String,
+    /// The role they will have in it.
+    pub role: Role,
+    /// The SHA-256 of its token; the token itself is shown once.
+    #[memoire(unique)]
+    pub token_hash: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+    /// Until when it may be accepted.
+    pub expires_at: DateTime<Utc>,
+    /// When it was accepted.
+    pub accepted_at: Option<DateTime<Utc>>,
+    /// By whom.
+    pub accepted_by: Option<UserId>,
+}
+
 /// A person who signs in to HOSTRIX.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "users")]

@@ -32,6 +32,12 @@ repository variable `PUBLISH_RELEASES` is `true`
   status, incidents, repairs, live events) show what one may see.
   `GET /v1/roles` lists the roles and the permissions, each one an action on
   a resource; `POST /v1/users/:id/lock` locks a user out.
+- Organisations (`/v1/organizations`): projects that group applications,
+  members and roles on an organisation or a project, invitations accepted
+  with a token (by an account, or by making one), and quotas: applications,
+  projects, members, and the instances of an environment. An application is
+  made in a project (`POST /v1/apps` with `organization` and `project`) or
+  moved into one (`PUT /v1/apps/:id/project`).
 - Changed: the logs ask `view_logs` and the metrics `view_metrics` (a
   `viewer` has both); a user shows `disabled`; who may not see an application
   is answered 403 whether it exists or not.

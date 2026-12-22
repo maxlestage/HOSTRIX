@@ -136,7 +136,7 @@ incidentes se guardan un año, o hasta que se borra su aplicación.
 | `developer` | Como viewer, y crear, configurar y desplegar aplicaciones, sus dominios y secretos; crear tokens de API |
 | `operator` | Como viewer, y desplegar, reiniciar, escalar, gestionar los dominios, y llevar el servidor (nodos, alertas, limpiezas); ni los ajustes de las aplicaciones ni sus secretos |
 | `security` | Como viewer, y gestionar los secretos, ver los usuarios y bloquearlos, leer el registro de auditoría |
-| `admin` | Todo menos los propietarios: también borrar aplicaciones, gestionar usuarios y quién tiene acceso a qué |
+| `admin` | Todo menos los propietarios: también borrar aplicaciones, gestionar usuarios, organizaciones y quién tiene acceso a qué |
 | `owner` | Todo, propietarios incluidos |
 
 `GET /v1/roles` lista cada rol con sus permisos, y cada permiso con el recurso y
@@ -145,7 +145,8 @@ la acción de que trata. `GET /v1/me` dice lo que usted tiene.
 ### Roles en una aplicación o un entorno
 
 Además del rol en toda la instalación, se puede dar un rol en una aplicación, o
-en uno solo de sus entornos:
+en uno solo de sus entornos (y en una organización o un proyecto: vea
+[Organizaciones](#organizaciones)):
 
 ```sh
 # developer en la tienda
@@ -181,6 +182,49 @@ curl -X DELETE …/v1/apps/shop/access/ana@example.com?environment=staging
 - `POST /v1/users/:id/lock` bloquea a un usuario al momento (desactivado,
   sesiones terminadas): para `security` como para los admins; a un owner solo
   otro owner. Dejarle volver: `PATCH /v1/users/:id` `{"disabled": false}`.
+
+### Organizaciones
+
+Una organización agrupa personas y proyectos; un proyecto agrupa aplicaciones.
+Un rol dado en una organización cuenta en todas sus aplicaciones, un rol dado
+en un proyecto en las del proyecto.
+
+```sh
+curl -X POST …/v1/organizations -d '{"name": "acme", "title": "Acme Corp"}'
+curl -X PUT …/v1/organizations/acme/members/ana@example.com -d '{"role": "admin"}'
+curl -X POST …/v1/organizations/acme/projects -d '{"name": "web"}'
+curl -X POST …/v1/apps -d '{"name": "shop", "organization": "acme", "project": "web"}'
+curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "web"}'
+```
+
+- Una organización la crean y la borran los admins de la instalación
+  (`manage_organizations`), que también fijan sus **cuotas**
+  (`PUT /v1/organizations/:org/quotas`): el máximo de aplicaciones, proyectos
+  y miembros (toda persona con un rol en ella o en uno de sus proyectos), y el
+  máximo de instancias de un entorno de sus aplicaciones. Un límite por debajo
+  de lo ya usado no quita nada: no se añade nada más.
+  `GET /v1/organizations/:org` muestra lo que usa.
+- Lo demás lo hacen sus propios admins: su nombre para las personas, sus
+  proyectos, sus miembros, sus invitaciones. Sus desarrolladores crean en ella
+  proyectos y aplicaciones; un desarrollador de un solo proyecto crea
+  aplicaciones en ese proyecto.
+- **Miembros**: `PUT /v1/organizations/:org/members/:user` da un rol en la
+  organización, `…/projects/:project/access/:user` en un proyecto.
+  `DELETE …/members/:user` saca a alguien de la organización: todo lo que se
+  le había dado en ella desaparece, también en sus proyectos y aplicaciones.
+- **Invitaciones**: `POST /v1/organizations/:org/invitations`
+  `{"email", "role"}` responde un token, mostrado una sola vez. HOSTRIX no
+  envía ningún correo: páselo usted. Quien lo tiene entra con
+  `POST /v1/invitations/accept`: con sesión iniciada con la dirección
+  invitada, o con `name` y `password` para crear su cuenta (`guest` de la
+  instalación, miembro de la organización). Vale siete días y sirve una vez;
+  invitar de nuevo la misma dirección lo sustituye, `DELETE` lo retira.
+- Una aplicación entra en un proyecto (`PUT /v1/apps/:id/project`) por quien
+  gestiona su acceso y las aplicaciones del proyecto; `DELETE` la saca. Una
+  organización o un proyecto con aplicaciones no se borra.
+- Sin nada en una organización, la respuesta es 403, exista o no.
+
+### Cuentas, sesiones y protecciones
 
 - Las contraseñas se guardan con Argon2id; los intentos de inicio de sesión
   están limitados.

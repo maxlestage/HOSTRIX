@@ -159,7 +159,7 @@ async fn place_of(
 }
 
 /// The user `:user` of the path: an id or an e-mail address.
-async fn user_of(req: &Request) -> HostrixResult<User> {
+pub(crate) async fn user_of(req: &Request) -> HostrixResult<User> {
     let key = req.param("user").unwrap_or_default();
     let users = state(req).stores.users();
     match key.parse::<UserId>() {

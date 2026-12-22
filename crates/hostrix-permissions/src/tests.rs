@@ -57,6 +57,10 @@ fn the_matrix_of_the_documentation() {
             [false, false, false, false, true, false, true, true],
         ),
         (
+            ManageOrganizations,
+            [false, false, false, false, false, false, true, true],
+        ),
+        (
             ManageOwners,
             [false, false, false, false, false, false, false, true],
         ),
@@ -254,6 +258,90 @@ fn organisations_and_projects_hold_their_applications() {
         assert!(!access.allows(Permission::ViewApps, &other));
         assert!(!access.allows(Permission::ViewApps, &Place::INSTALLATION));
     }
+}
+
+#[test]
+fn knowing_where_things_are_a_role_above_counts_below() {
+    let (acme, other) = (OrganizationId::new(), OrganizationId::new());
+    let (web, api, theirs) = (ProjectId::new(), ProjectId::new(), ProjectId::new());
+    let (shop, docs, blog, alone) = (AppId::new(), AppId::new(), AppId::new(), AppId::new());
+    let staging = EnvironmentId::new();
+    let homes = Homes::default()
+        .project(web, acme)
+        .project(api, acme)
+        .project(theirs, other)
+        .app(shop, web)
+        .app(docs, api)
+        .app(blog, theirs);
+    let located = homes.locate(&Place::environment(shop, staging));
+    assert_eq!(
+        (located.organization, located.project),
+        (Some(acme), Some(web))
+    );
+    assert_eq!(homes.locate(&Place::app(alone)), Place::app(alone));
+
+    let with =
+        |role, scope| Access::new(Role::Guest, vec![grant(role, scope)]).knowing(homes.clone());
+    // On the organisation: all of its applications, none of another's.
+    let of_org = with(Role::Developer, Scope::Organization(acme));
+    for place in [
+        Place::app(shop),
+        Place::app(docs),
+        Place::environment(shop, staging),
+        Place::project(acme, api),
+        Place::organization(acme),
+    ] {
+        assert!(of_org.allows(Permission::Deploy, &place), "{place:?}");
+    }
+    for place in [
+        Place::app(blog),
+        Place::app(alone),
+        Place::organization(other),
+        Place::INSTALLATION,
+    ] {
+        assert!(!of_org.allows(Permission::ViewApps, &place), "{place:?}");
+        assert!(!of_org.sees(&place), "{place:?}");
+    }
+    // Without knowing where things are, it counts on nothing below.
+    let blind = Access::new(
+        Role::Guest,
+        vec![grant(Role::Developer, Scope::Organization(acme))],
+    );
+    assert!(!blind.allows(Permission::Deploy, &Place::app(shop)));
+
+    // On a project: its applications, and the organisation is shown.
+    let of_web = with(Role::Viewer, Scope::Project(web));
+    assert!(of_web.allows(Permission::ViewLogs, &Place::app(shop)));
+    assert!(!of_web.allows(Permission::ViewApps, &Place::app(docs)));
+    assert!(!of_web.allows(Permission::ViewApps, &Place::organization(acme)));
+    assert!(of_web.sees(&Place::organization(acme)));
+    assert!(!of_web.sees(&Place::project(acme, api)));
+    assert!(!of_web.sees(&Place::organization(other)));
+
+    // On one application, or one environment: what holds it is shown.
+    for scope in [
+        Scope::App(shop),
+        Scope::Environment {
+            app: shop,
+            environment: staging,
+        },
+    ] {
+        let of_shop = with(Role::Viewer, scope);
+        assert!(of_shop.sees(&Place::project(acme, web)), "{scope:?}");
+        assert!(of_shop.sees(&Place::organization(acme)), "{scope:?}");
+        assert!(!of_shop.sees(&Place::project(acme, api)), "{scope:?}");
+        assert!(!of_shop.allows(Permission::ViewApps, &Place::project(acme, web)));
+    }
+    // An admin of the organisation gives roles in it, not elsewhere.
+    let chief = with(Role::Admin, Scope::Organization(acme));
+    assert!(chief.check_give(Role::Developer, &Place::app(docs)).is_ok());
+    assert!(
+        chief
+            .check_give(Role::Admin, &Place::project(acme, web))
+            .is_ok()
+    );
+    assert!(chief.check_give(Role::Viewer, &Place::app(blog)).is_err());
+    assert!(!chief.allows(Permission::ManageOrganizations, &Place::organization(acme)));
 }
 
 #[test]
