@@ -3277,6 +3277,8 @@ dependencies = [
  "hostrix-network",
  "hostrix-nodes",
  "hostrix-permissions",
+ "hostrix-plugin-protocol",
+ "hostrix-plugins",
  "hostrix-proxy",
  "hostrix-release",
  "hostrix-rollback",
@@ -3417,11 +3419,13 @@ dependencies = [
 name = "hostrix-cli"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "clap",
  "clap_complete",
  "hostrix-api",
  "hostrix-backup",
+ "hostrix-config",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-database",
@@ -3429,10 +3433,13 @@ dependencies = [
  "hostrix-events",
  "hostrix-logs",
  "hostrix-monitor",
+ "hostrix-plugin-protocol",
+ "hostrix-plugins",
  "hostrix-runtime",
  "hostrix-sdk",
  "hostrix-snapshot",
  "hostrix-storage",
+ "hostrix-update",
  "serde",
  "serde_json",
  "tempfile",
@@ -3644,6 +3651,7 @@ dependencies = [
 name = "hostrix-fuzz"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "hostrix-agent-protocol",
  "hostrix-api",
  "hostrix-auth",
@@ -3651,6 +3659,8 @@ dependencies = [
  "hostrix-database",
  "hostrix-detector",
  "hostrix-manifest",
+ "hostrix-plugin-protocol",
+ "hostrix-update",
  "hostrix-webhooks",
  "paquets",
  "serde_json",
@@ -3916,6 +3926,47 @@ dependencies = [
  "hostrix-database",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hostrix-plugin-protocol"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hostrix-core",
+ "hostrix-update",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hostrix-plugins"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hostrix-alerts",
+ "hostrix-backup",
+ "hostrix-build-isolation",
+ "hostrix-config",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-plugin-protocol",
+ "hostrix-ssl",
+ "hostrix-update",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4292,6 +4343,8 @@ dependencies = [
  "hostrix-native",
  "hostrix-network",
  "hostrix-nodes",
+ "hostrix-plugin-protocol",
+ "hostrix-plugins",
  "hostrix-process",
  "hostrix-proxy",
  "hostrix-proxy-ha",

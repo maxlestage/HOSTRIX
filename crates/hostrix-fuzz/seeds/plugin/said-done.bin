@@ -1,0 +1,3 @@
+{"op":"https","method":"POST","host":"api.pushover.net","path":"/1/messages.json","headers":{"content-type":"application/json"},"body":"{\"message\":\"full\"}"}
+{"op":"https","method":"GET","host":"ntfy.sh","path":"/v1/health?x=1"}
+{"op":"done"}

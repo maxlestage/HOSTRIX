@@ -234,6 +234,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 24.5 Placement : volumes, secrets, ports et contraintes vérifiés avant d'affecter ; drain d'un nœud, réintégration après incident
 - [x] 24.6 Un nœud sans Control Plane garde sa dernière configuration validée et ses applications, met ses événements en file et se resynchronise
 - [x] 24.7 Tests de cluster simulés : plusieurs nœuds sur une machine, perte et retour d'un nœud
+- [ ] 24.9 Déployer sur les nœuds : artefact envoyé et vérifié, instances placées, lancées et surveillées à distance, trafic du proxy porté par le canal TLS, instances replacées quand un nœud est perdu (le registre, le placement et le protocole existent ; le moteur de déploiement ne connaît encore que la machine de `hostrixd`)
 - [ ] 24.8 ⏸ Essai multi-nœuds sur de vraies machines
 
 ### Phase 25 · Advanced Runtime
@@ -294,10 +295,10 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [ ] 31.6 ⏸ Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE
 
 ### Phase 32 · HOSTRIX 2.0 en production
-- [ ] 32.1 Plugins : adaptateurs Rust intégrés, plugins externes isolés derrière un protocole contrôlé (permissions déclarées, signature, révocation, audit)
+- [x] 32.1 Plugins : adaptateurs Rust intégrés, plugins externes isolés derrière un protocole contrôlé (permissions déclarées, signature, révocation, audit)
 - [x] 32.2 Tests de charge progressifs : 100 puis 1 000 applications, builds et déploiements simultanés, journaux et métriques intensifs
 - [x] 32.3 Binaires Linux ARM64 : construits et testés sur une machine ARM64, une seule signature pour les deux architectures, un nœud d'une autre architecture refusé
-- [ ] 32.4 Documentation 2.0 (FR, EN, ES) : architecture, multi-serveurs, CLI, SDK, plugins, migration de version
+- [x] 32.4 Documentation 2.0 (FR, EN, ES) : architecture, multi-serveurs, CLI, SDK, plugins, migration de version
 - [ ] 32.5 Audit final ; les conditions de publication d'une version vérifiées par la CI
 - [ ] 32.6 ⏸ Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels
 - [ ] 32.7 ⏸ Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone

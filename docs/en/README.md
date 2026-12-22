@@ -15,6 +15,8 @@ running as root, `hostrix-agent`, for the firewall and the updates.
 | [Configuration](configuration.md) | Every section of `/etc/hostrix/hostrix.toml` |
 | [Applications](apps.md) | Deploying, `hostrix.toml` of a repository, domains, secrets, logs |
 | [Operations](operations.md) | Backups, monitoring, alerts, security, firewall, updates, troubleshooting |
+| [Architecture](architecture.md) | The programs, the way of a push, what is kept where, what is trusted |
+| [Several servers](servers.md) | Servers side by side, a cluster and what it does today |
 | [API](api.md) | Authentication, every route, live events |
 | [Command line](cli.md) | `hostrix`: signing in, several servers, every command, scripts |
 

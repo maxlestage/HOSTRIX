@@ -195,6 +195,8 @@ pub fn diagnose(
         | Symptom::AuditBroken
         | Symptom::NodeLost
         | Symptom::NodeHeld
+        | Symptom::PluginDown
+        | Symptom::PluginHeld
         // What a person asked to be told of: theirs to judge.
         | Symptom::RuleHeld => (0, Vec::new()),
     };

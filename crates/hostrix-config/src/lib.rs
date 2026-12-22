@@ -19,6 +19,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use hostrix_contracts::prelude::*;
+use hostrix_core::names::{is_dns_name, is_slug};
+use hostrix_core::secret::MIN_MASKED;
 use serde::{Deserialize, Serialize};
 
 /// The prefix of the environment variables read.
@@ -76,6 +78,8 @@ pub struct HostrixConfig {
     pub backups: BackupsSettings,
     /// Who is told what happens, and how.
     pub alerts: AlertsSettings,
+    /// The external plugins: who may sign them, and what each is given.
+    pub plugins: PluginsSettings,
     /// The cache of fetched repositories.
     pub repositories: RepositoryCacheSettings,
     /// The nodes of the cluster.
@@ -178,6 +182,12 @@ impl Paths {
     /// The runtimes HOSTRIX installs.
     pub fn runtimes(&self) -> PathBuf {
         self.data_dir.join("runtimes")
+    }
+
+    /// The external plugins: those waiting, those installed, and what was
+    /// approved.
+    pub fn plugins(&self) -> PathBuf {
+        self.data_dir.join("plugins")
     }
 
     /// The keys made by HOSTRIX (readable by its user only).
@@ -417,13 +427,17 @@ fn starttls() -> String {
     "starttls".to_owned()
 }
 
+/// The kinds a channel may be of: those built in, then `plugin`, an external
+/// program ([`PluginsSettings`]).
+pub const CHANNEL_KINDS: [&str; 5] = ["email", "webhook", "slack", "discord", "plugin"];
+
 /// A channel of notifications.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSettings {
     /// Its name, as rules call it.
     pub name: String,
-    /// `email`, `webhook`, `slack` or `discord`.
+    /// One of [`CHANNEL_KINDS`].
     pub kind: String,
     /// The addresses of an e-mail channel.
     #[serde(default)]
@@ -434,6 +448,186 @@ pub struct ChannelSettings {
     /// The secret signing the JSON of a webhook.
     #[serde(default)]
     pub secret: Option<Secret<String>>,
+    /// The name of the plugin, of a channel of the kind `plugin`.
+    #[serde(default)]
+    pub plugin: Option<String>,
+}
+
+/// The external plugins: programs written by others, signed, approved one by
+/// one, run in a sandbox without network. Only what is written here, by who
+/// administers the server, says whose signature counts: nobody can add a
+/// publisher through the API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PluginsSettings {
+    /// Whether any external plugin runs. `false` stops them all, and leaves
+    /// the rest of the configuration as it is.
+    pub enabled: bool,
+    /// How long one run may take, in seconds: 5 to 60.
+    pub timeout_secs: u64,
+    /// The memory of one run, in mebibytes, the files of the plugin aside:
+    /// 32 to 1024.
+    pub memory_mib: u32,
+    /// The names of hosts that may lead to a private address (a ntfy at
+    /// home): everywhere else, HOSTRIX refuses to connect to one for a plugin.
+    pub private_hosts: Vec<String>,
+    /// Those whose plugins may be installed.
+    pub publishers: Vec<PublisherSettings>,
+    /// What each plugin is given, by its name.
+    pub given: BTreeMap<String, GivenSettings>,
+}
+
+impl Default for PluginsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            timeout_secs: 20,
+            memory_mib: 128,
+            private_hosts: Vec::new(),
+            publishers: Vec::new(),
+            given: BTreeMap::new(),
+        }
+    }
+}
+
+/// Who signs plugins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublisherSettings {
+    /// Its name: lowercase letters, digits and dashes.
+    pub name: String,
+    /// Its public keys (Ed25519, 64 hexadecimal digits); two while the key
+    /// changes.
+    pub keys: Vec<String>,
+    /// The names of the plugins it may sign, and no other: a publisher cannot
+    /// pass its program off as the one of another.
+    pub plugins: Vec<String>,
+}
+
+impl PublisherSettings {
+    /// Whether `key` is one of its keys, in upper or lower case.
+    pub fn holds(&self, key: &str) -> bool {
+        self.keys.iter().any(|k| k.eq_ignore_ascii_case(key))
+    }
+}
+
+/// What a plugin is given.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GivenSettings {
+    /// Its settings, which it receives: never a secret.
+    pub settings: BTreeMap<String, String>,
+    /// Its secrets, which it never receives: HOSTRIX puts them itself in the
+    /// requests it makes for the plugin.
+    pub secrets: BTreeMap<String, Secret<String>>,
+    /// The hosts its manifest leaves to choose: `server` is its `$server`.
+    pub hosts: BTreeMap<String, String>,
+}
+
+impl PluginsSettings {
+    /// Who may sign the plugin `name`; nobody else can.
+    pub fn publisher_of(&self, name: &str) -> Option<&PublisherSettings> {
+        self.publishers
+            .iter()
+            .find(|p| p.plugins.iter().any(|plugin| plugin == name))
+    }
+
+    /// What is wrong with them. The value of a secret is never said.
+    fn problems(&self, out: &mut Vec<String>) {
+        const NAME: &str = "a name is 1 to 32 lowercase letters, digits and dashes";
+        if !(5..=60).contains(&self.timeout_secs) {
+            out.push(format!(
+                "plugins.timeout_secs must be from 5 to 60 (it is {})",
+                self.timeout_secs
+            ));
+        }
+        if !(32..=1024).contains(&self.memory_mib) {
+            out.push(format!(
+                "plugins.memory_mib must be from 32 to 1024 (it is {})",
+                self.memory_mib
+            ));
+        }
+        for host in &self.private_hosts {
+            if !is_dns_name(host) {
+                out.push(format!(
+                    "plugins.private_hosts: `{host}` is not the full name of a host, like `ntfy.example.org`"
+                ));
+            }
+        }
+        for (at, publisher) in self.publishers.iter().enumerate() {
+            let named = format!("plugins.publishers `{}`", publisher.name);
+            let before = &self.publishers[..at];
+            if !is_slug(&publisher.name) {
+                out.push(format!("{named}: {NAME}"));
+            }
+            if before.iter().any(|other| other.name == publisher.name) {
+                out.push(format!("{named}: another publisher has this name"));
+            }
+            if publisher.keys.is_empty() {
+                out.push(format!("{named}: no key in `keys`"));
+            }
+            for (nth, key) in publisher.keys.iter().enumerate() {
+                // Not repeated: it may be the private one, badly copied.
+                if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    out.push(format!(
+                        "{named}: key {} is not a public key (64 hexadecimal digits)",
+                        nth + 1
+                    ));
+                } else if let Some(other) = before.iter().find(|other| other.holds(key)) {
+                    out.push(format!(
+                        "{named}: key {} is also of `{}`: a key belongs to one publisher",
+                        nth + 1,
+                        other.name
+                    ));
+                }
+            }
+            for plugin in &publisher.plugins {
+                if !is_slug(plugin) {
+                    out.push(format!("{named}: the plugin `{plugin}`: {NAME}"));
+                }
+                if let Some(other) = before.iter().find(|other| other.plugins.contains(plugin)) {
+                    out.push(format!(
+                        "{named}: the plugin `{plugin}` is also of `{}`: a plugin has one publisher",
+                        other.name
+                    ));
+                }
+            }
+        }
+        for (plugin, given) in &self.given {
+            let named = format!("plugins.given.{plugin}");
+            if !is_slug(plugin) {
+                out.push(format!("{named}: {NAME}"));
+            }
+            for (part, name) in (given.settings.keys().map(|name| ("settings", name)))
+                .chain(given.secrets.keys().map(|name| ("secrets", name)))
+                .chain(given.hosts.keys().map(|name| ("hosts", name)))
+            {
+                if !is_slug(name) {
+                    out.push(format!("{named}.{part}: `{name}`: {NAME}"));
+                }
+            }
+            for (name, secret) in &given.secrets {
+                // Shorter, it could not be hidden in what a host answers.
+                if secret.expose().chars().count() < MIN_MASKED {
+                    out.push(format!(
+                        "{named}.secrets.{name} must have {MIN_MASKED} characters or more"
+                    ));
+                }
+                if secret.expose().chars().any(char::is_control) {
+                    out.push(format!(
+                        "{named}.secrets.{name} holds a control character (the end of a line?)"
+                    ));
+                }
+            }
+            for (name, host) in &given.hosts {
+                if !is_dns_name(host) {
+                    out.push(format!(
+                        "{named}.hosts.{name}: `{host}` is not the full name of a host, like `ntfy.example.org`"
+                    ));
+                }
+            }
+        }
+    }
 }
 
 /// Who is told what.
@@ -647,6 +841,13 @@ pub struct DestinationSettings {
     /// Or an S3-compatible bucket.
     #[serde(default)]
     pub s3: Option<S3Settings>,
+}
+
+impl DestinationSettings {
+    /// What it is: `folder` or `s3`.
+    pub fn kind(&self) -> &'static str {
+        if self.s3.is_some() { "s3" } else { "folder" }
+    }
 }
 
 /// An S3-compatible bucket.
@@ -1138,8 +1339,9 @@ impl GitHub {
 }
 
 impl HostrixConfig {
-    /// Reads `path` (when it exists), then the `HOSTRIX_*` variables of the process,
-    /// then validates.
+    /// Reads `path`, then the file of the same name in `.env` beside it when
+    /// there is one, then the `HOSTRIX_*` variables of the process, then
+    /// validates.
     pub fn load(path: Option<&Path>) -> HostrixResult<Self> {
         Self::load_with(path, &settings_vars(std::env::vars()))
     }
@@ -1160,6 +1362,17 @@ impl HostrixConfig {
             }
             None => toml::Table::new(),
         };
+        if let Some(beside) = path.map(|p| p.with_extension("env")) {
+            match std::fs::read_to_string(&beside) {
+                Ok(text) => parse_env(&text)
+                    .and_then(|given| apply_env(&mut table, &given))
+                    .with_context(|| format!("reading {}", beside.display()))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).with_context(|| format!("reading {}", beside.display()));
+                }
+            }
+        }
         apply_env(&mut table, vars)?;
         let config = from_table(table)?;
         config.validate()?;
@@ -1261,12 +1474,35 @@ impl HostrixConfig {
                         ));
                     }
                 }
+                "plugin" => match &channel.plugin {
+                    None => out.push(format!(
+                        "alerts channel {}: `plugin` must say which plugin",
+                        channel.name
+                    )),
+                    // Asked even when the plugins are off: turned on again,
+                    // the channel must work.
+                    Some(plugin) if self.plugins.publisher_of(plugin).is_none() => {
+                        out.push(format!(
+                            "alerts channel {}: no [[plugins.publishers]] has the plugin `{plugin}`",
+                            channel.name
+                        ));
+                    }
+                    Some(_) => {}
+                },
                 other => out.push(format!(
-                    "alerts channel {}: `{other}` is not email, webhook, slack or discord",
-                    channel.name
+                    "alerts channel {}: `{other}` is not a kind of channel ({})",
+                    channel.name,
+                    CHANNEL_KINDS.join(", ")
                 )),
             }
+            if channel.plugin.is_some() && channel.kind != "plugin" {
+                out.push(format!(
+                    "alerts channel {}: `plugin` goes with kind = \"plugin\"",
+                    channel.name
+                ));
+            }
         }
+        self.plugins.problems(&mut out);
         if let Some(smtp) = &a.smtp
             && !matches!(smtp.security.as_str(), "starttls" | "tls" | "none")
         {
@@ -1686,8 +1922,32 @@ fn from_table(table: toml::Table) -> HostrixResult<HostrixConfig> {
         .map_err(|e: toml::de::Error| HostrixError::Config(e.to_string()))
 }
 
+/// The settings of a `.env` file: `HOSTRIX_SECTION__KEY=value` on each line,
+/// but the empty ones and those that start with `#`. An error says the line,
+/// never what it holds: it may be a secret.
+fn parse_env(text: &str) -> HostrixResult<BTreeMap<String, String>> {
+    let mut vars = BTreeMap::new();
+    for (at, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let wrong = |why: &str| HostrixError::Config(format!("line {}: {why}", at + 1));
+        let (name, value) = line
+            .split_once('=')
+            .map(|(name, value)| (name.trim(), value.trim()))
+            .filter(|(name, _)| name.starts_with(ENV_PREFIX) && name.contains("__"))
+            .ok_or_else(|| wrong("write HOSTRIX_SECTION__KEY=value"))?;
+        if vars.insert(name.to_owned(), value.to_owned()).is_some() {
+            return Err(wrong("this setting is given twice"));
+        }
+    }
+    Ok(vars)
+}
+
 /// `HOSTRIX_SECTION__KEY=value` sets `key` in `[section]`; the value is read as
-/// TOML when it can be (`8080`, `true`, `["a"]`), as text otherwise.
+/// TOML when it can be (`8080`, `true`, `["a"]`), as text otherwise. What a
+/// plugin is given is always text: a secret made of digits stays as it is.
 fn apply_env(table: &mut toml::Table, vars: &BTreeMap<String, String>) -> HostrixResult<()> {
     for (name, raw) in vars {
         let Some(path) = name.strip_prefix(ENV_PREFIX) else {
@@ -1699,10 +1959,12 @@ fn apply_env(table: &mut toml::Table, vars: &BTreeMap<String, String>) -> Hostri
                 "{name}: write HOSTRIX_SECTION__KEY, with two underscores between section and key"
             )));
         }
+        let text_only = matches!(keys.as_slice(), [plugins, given, _, _, _] if plugins == "plugins" && given == "given");
         let value = format!("v = {raw}")
             .parse::<toml::Table>()
             .ok()
             .and_then(|mut t| t.remove("v"))
+            .filter(|v| v.is_str() || !text_only)
             .unwrap_or_else(|| toml::Value::String(raw.clone()));
         let (last, sections) = keys
             .split_last()
@@ -1730,6 +1992,43 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn secrets_are_read_in_the_file_beside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hostrix.toml");
+        let beside = dir.path().join("hostrix.env");
+        std::fs::write(&file, "[builds]\nmax_parallel = 2\n").unwrap();
+        let load = |vars: &[(&str, &str)]| HostrixConfig::load_with(Some(&file), &self::vars(vars));
+        assert_eq!(load(&[]).unwrap().builds.max_parallel, 2);
+        std::fs::write(
+            &beside,
+            "# The secrets\n\nHOSTRIX_BUILDS__MAX_PARALLEL=3\n\
+             HOSTRIX_PLUGINS__GIVEN__MY-PAGER__SECRETS__TOKEN = a=b=1234 \n",
+        )
+        .unwrap();
+        let config = load(&[]).unwrap();
+        assert_eq!(config.builds.max_parallel, 3);
+        let token = &config.plugins.given["my-pager"].secrets["token"];
+        assert_eq!(token.expose(), "a=b=1234");
+        // The variables of the process come after.
+        let config = load(&[("HOSTRIX_BUILDS__MAX_PARALLEL", "4")]).unwrap();
+        assert_eq!(config.builds.max_parallel, 4);
+        for (text, line) in [
+            ("\nTOKEN=s3cret-value", "line 2"),
+            ("s3cret-value", "line 1"),
+            (
+                "HOSTRIX_API__LISTEN=a\nHOSTRIX_API__LISTEN=s3cret-value",
+                "line 2",
+            ),
+        ] {
+            std::fs::write(&beside, text).unwrap();
+            let error = load(&[]).unwrap_err().to_string();
+            assert!(error.contains("hostrix.env"), "{error}");
+            assert!(error.contains(line), "{error}");
+            assert!(!error.contains("s3cret"), "{error}");
+        }
     }
 
     #[test]
@@ -1910,6 +2209,250 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("5 problem(s)"), "{err}");
+    }
+
+    /// A configuration whose publisher `acme` signs `pushover`, then `more`.
+    fn with_publisher(more: &str) -> String {
+        format!(
+            "[[plugins.publishers]]\nname = \"acme\"\nkeys = [\"{}\"]\nplugins = [\"pushover\"]\n{more}",
+            "0a".repeat(32)
+        )
+    }
+
+    fn problems_of(text: &str) -> Vec<String> {
+        from_table(parse_table(text).unwrap()).unwrap().problems()
+    }
+
+    #[test]
+    fn no_plugin_runs_until_asked() {
+        let config = HostrixConfig::default();
+        assert_eq!(
+            config.plugins,
+            PluginsSettings {
+                enabled: false,
+                timeout_secs: 20,
+                memory_mib: 128,
+                private_hosts: Vec::new(),
+                publishers: Vec::new(),
+                given: BTreeMap::new(),
+            }
+        );
+        assert_eq!(
+            config.paths.plugins(),
+            PathBuf::from("/var/lib/hostrix/plugins")
+        );
+    }
+
+    #[test]
+    fn a_plugin_is_a_channel_when_somebody_signs_it() {
+        let channel = "[[alerts.channels]]\nname = \"phone\"\nkind = \"plugin\"\n";
+        let text = with_publisher(&format!(
+            "[plugins]\nenabled = true\ntimeout_secs = 60\nmemory_mib = 32\nprivate_hosts = [\"ntfy.example.org\"]\n[plugins.given.pushover]\nsettings = {{ priority = \"1\" }}\nsecrets = {{ token = \"tok-0001\" }}\nhosts = {{ server = \"ntfy.example.org\" }}\n{channel}plugin = \"pushover\""
+        ));
+        let config = HostrixConfig::from_toml_str(&text).unwrap();
+        let acme = config.plugins.publisher_of("pushover").unwrap();
+        assert_eq!(acme.name, "acme");
+        assert!(acme.holds(&"0A".repeat(32)));
+        assert!(!acme.holds(&"0b".repeat(32)));
+        assert_eq!(config.plugins.publisher_of("telegram"), None);
+        let given = &config.plugins.given["pushover"];
+        assert_eq!(given.settings["priority"], "1");
+        assert_eq!(given.secrets["token"].expose(), "tok-0001");
+        assert_eq!(given.hosts["server"], "ntfy.example.org");
+        assert_eq!(
+            config.alerts.channels[0].plugin.as_deref(),
+            Some("pushover")
+        );
+        assert!(!format!("{config:?}").contains("tok-0001"));
+        assert!(!config.to_toml().unwrap().contains("tok-0001"));
+
+        // Every plugin stopped at once, without touching the channels.
+        let off = text.replace("enabled = true", "enabled = false");
+        assert!(!HostrixConfig::from_toml_str(&off).unwrap().plugins.enabled);
+
+        for (text, said) in [
+            (
+                with_publisher(channel),
+                "alerts channel phone: `plugin` must say which plugin",
+            ),
+            (
+                with_publisher(&format!("{channel}plugin = \"telegram\"")),
+                "alerts channel phone: no [[plugins.publishers]] has the plugin `telegram`",
+            ),
+            (
+                with_publisher(
+                    "[[alerts.channels]]\nname = \"chat\"\nkind = \"slack\"\nurl = \"https://example.com/x\"\nplugin = \"pushover\"",
+                ),
+                "alerts channel chat: `plugin` goes with kind = \"plugin\"",
+            ),
+        ] {
+            assert_eq!(problems_of(&text), [said], "{text}");
+        }
+    }
+
+    #[test]
+    fn the_kinds_of_channel_are_those_accepted() {
+        let said = |kind: &str| {
+            problems_of(&format!(
+                "[[alerts.channels]]\nname = \"a\"\nkind = \"{kind}\""
+            ))
+            .iter()
+            .any(|p| p.contains("is not a kind of channel"))
+        };
+        for kind in CHANNEL_KINDS {
+            assert!(!said(kind), "{kind}");
+        }
+        assert!(said("sms"));
+        assert!(said("Plugin"));
+    }
+
+    #[test]
+    fn the_plugins_are_checked() {
+        let (key, other) = ("0a".repeat(32), "0b".repeat(32));
+        let publisher = |name: &str, key: &str, plugin: &str| {
+            format!(
+                "[[plugins.publishers]]\nname = \"{name}\"\nkeys = [\"{key}\"]\nplugins = [\"{plugin}\"]\n"
+            )
+        };
+        let given = |line: &str| format!("[plugins.given.pushover]\n{line}");
+        for (text, said) in [
+            (
+                "[plugins]\ntimeout_secs = 4".to_owned(),
+                "plugins.timeout_secs must be from 5 to 60 (it is 4)",
+            ),
+            (
+                "[plugins]\ntimeout_secs = 61".to_owned(),
+                "plugins.timeout_secs must be from 5 to 60 (it is 61)",
+            ),
+            (
+                "[plugins]\nmemory_mib = 31".to_owned(),
+                "plugins.memory_mib must be from 32 to 1024 (it is 31)",
+            ),
+            (
+                "[plugins]\nmemory_mib = 1025".to_owned(),
+                "plugins.memory_mib must be from 32 to 1024 (it is 1025)",
+            ),
+            (
+                "[plugins]\nprivate_hosts = [\"192.168.1.4\"]".to_owned(),
+                "plugins.private_hosts: `192.168.1.4` is not the full name of a host",
+            ),
+            (
+                publisher("Acme", &key, "pushover"),
+                "plugins.publishers `Acme`: a name is",
+            ),
+            (
+                publisher("acme", &key, "../pushover"),
+                "the plugin `../pushover`: a name is",
+            ),
+            (
+                publisher("acme", &key[1..], "pushover"),
+                "plugins.publishers `acme`: key 1 is not a public key",
+            ),
+            (
+                publisher("acme", &"g".repeat(64), "pushover"),
+                "plugins.publishers `acme`: key 1 is not a public key",
+            ),
+            (
+                "[[plugins.publishers]]\nname = \"acme\"\nkeys = []\nplugins = [\"pushover\"]"
+                    .to_owned(),
+                "plugins.publishers `acme`: no key",
+            ),
+            (
+                publisher("acme", &key, "pushover") + &publisher("acme", &other, "ntfy"),
+                "another publisher has this name",
+            ),
+            (
+                publisher("acme", &key, "pushover") + &publisher("evil", &other, "pushover"),
+                "plugins.publishers `evil`: the plugin `pushover` is also of `acme`",
+            ),
+            (
+                publisher("acme", &key, "pushover")
+                    + &publisher("evil", &key.to_uppercase(), "ntfy"),
+                "plugins.publishers `evil`: key 1 is also of `acme`",
+            ),
+            (
+                "[plugins.given.\"Push Over\"]".to_owned(),
+                "plugins.given.Push Over: a name is",
+            ),
+            (
+                given("settings = { Priority = \"1\" }"),
+                "plugins.given.pushover.settings: `Priority`: a name is",
+            ),
+            (
+                given("secrets = { a_b = \"tok-0001\" }"),
+                "plugins.given.pushover.secrets: `a_b`: a name is",
+            ),
+            (
+                given("hosts = { \"$server\" = \"ntfy.example.org\" }"),
+                "plugins.given.pushover.hosts: `$server`: a name is",
+            ),
+            (
+                given("hosts = { server = \"localhost\" }"),
+                "plugins.given.pushover.hosts.server: `localhost` is not the full name of a host",
+            ),
+            (
+                given("secrets = { token = \"xyz\" }"),
+                "plugins.given.pushover.secrets.token must have 4 characters or more",
+            ),
+            (
+                given("secrets = { token = \"tok-0001\\n\" }"),
+                "plugins.given.pushover.secrets.token holds a control character",
+            ),
+        ] {
+            let problems = problems_of(&text);
+            assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+            assert!(problems[0].contains(said), "{text}: {problems:?}");
+            // Neither a secret nor a key, which may be the wrong one.
+            for hidden in ["xyz", "tok-0001", &key[1..], &"g".repeat(64)] {
+                assert!(!problems[0].contains(hidden), "{problems:?}");
+            }
+        }
+        // Two keys while one replaces the other.
+        assert!(
+            HostrixConfig::from_toml_str(&format!(
+                "[[plugins.publishers]]\nname = \"acme\"\nkeys = [\"{key}\", \"{other}\"]\nplugins = [\"pushover\", \"ntfy\"]"
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn what_a_plugin_is_given_may_come_from_the_environment_as_it_is_written() {
+        let config = HostrixConfig::load_with(
+            None,
+            &vars(&[
+                ("HOSTRIX_PLUGINS__MEMORY_MIB", "256"),
+                ("HOSTRIX_PLUGINS__GIVEN__PUSHOVER__SETTINGS__PRIORITY", "1"),
+                ("HOSTRIX_PLUGINS__GIVEN__PUSHOVER__SECRETS__TOKEN", "1_000"),
+                ("HOSTRIX_PLUGINS__GIVEN__PUSHOVER__SECRETS__USER", "u-0001"),
+                (
+                    "HOSTRIX_PLUGINS__GIVEN__PUSHOVER__HOSTS__SERVER",
+                    "\"ntfy.example.org\"",
+                ),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(config.plugins.memory_mib, 256);
+        let given = &config.plugins.given["pushover"];
+        assert_eq!(given.settings["priority"], "1");
+        assert_eq!(given.secrets["token"].expose(), "1_000");
+        assert_eq!(given.secrets["user"].expose(), "u-0001");
+        assert_eq!(given.hosts["server"], "ntfy.example.org");
+    }
+
+    #[test]
+    fn a_destination_says_what_it_is() {
+        let config = HostrixConfig::from_toml_str(
+            "[backups]\ndir = \"/mnt/disk2\"\n[backups.s3]\nendpoint = \"https://s3.example.com\"\nbucket = \"b\"\naccess_key_id = \"id\"\nsecret_access_key = \"secret\"",
+        )
+        .unwrap();
+        let kinds: Vec<&str> = config
+            .backups
+            .every_destination()
+            .iter()
+            .map(DestinationSettings::kind)
+            .collect();
+        assert_eq!(kinds, ["folder", "s3"]);
     }
 
     #[test]

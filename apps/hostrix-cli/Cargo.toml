@@ -13,12 +13,17 @@ name = "hostrix"
 path = "src/main.rs"
 
 [dependencies]
+hostrix-core = { workspace = true }
+hostrix-plugin-protocol = { workspace = true }
 hostrix-sdk = { workspace = true }
+hostrix-update = { workspace = true }
+async-trait = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
 
@@ -26,16 +31,16 @@ toml = { workspace = true }
 hostrix-api = { workspace = true }
 hostrix-backup = { workspace = true }
 hostrix-contracts = { workspace = true }
-hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-domains = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-logs = { workspace = true }
 hostrix-monitor = { workspace = true }
+hostrix-config = { workspace = true }
+hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-runtime = { workspace = true }
 hostrix-snapshot = { workspace = true }
 hostrix-storage = { workspace = true }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -19,6 +19,10 @@
 //!
 //! [`Jailer`] confines each command of a build as it starts.
 //!
+//! The program of a plugin gets a stricter jail ([`PluginJail`]): nothing
+//! of the server but `/usr` when it asks for it, no socket at all, and only
+//! the system calls listed.
+//!
 //! The cgroup tree is read from a configurable root
 //! (`/sys/fs/cgroup/hostrix` on the server): without cgroups v2, or
 //! without the rights to use them, the build still runs and its report
@@ -105,31 +109,54 @@ impl Cgroup {
 
     /// Creates the cgroup of `build` under `root`, with `limits`.
     pub fn create(root: &Path, build: BuildId, limits: &Limits) -> HostrixResult<Self> {
-        let builds = root.join("builds");
-        std::fs::create_dir_all(&builds)?;
+        Self::create_in(root, "builds", &build.to_string(), limits)
+    }
+
+    /// Creates the cgroup `name` in the folder `group` of `root`, with
+    /// `limits`. Both are one name each, never a path.
+    pub fn create_in(root: &Path, group: &str, name: &str, limits: &Limits) -> HostrixResult<Self> {
+        for part in [group, name] {
+            if part.is_empty() || part == "." || part == ".." || part.contains('/') {
+                return Err(HostrixError::invalid(format!(
+                    "\"{part}\" is not the name of a cgroup"
+                )));
+            }
+        }
+        let group = root.join(group);
+        std::fs::create_dir_all(&group)?;
         // The controllers must be handed down to the children.
-        for dir in [root, &builds] {
+        for dir in [root, &group] {
             let control = dir.join("cgroup.subtree_control");
             if control.exists() {
                 write(&control, "+cpu +memory +pids")?;
             }
         }
-        let path = builds.join(build.to_string());
+        let path = group.join(name);
         std::fs::create_dir_all(&path)?;
         let cgroup = Cgroup { path };
+        if let Err(error) = cgroup.limit(limits) {
+            // Without its limits it is of no use: not left behind, unless
+            // it was there already and holds processes.
+            let _ = std::fs::remove_dir(cgroup.path());
+            return Err(error);
+        }
+        Ok(cgroup)
+    }
+
+    /// Writes `limits` to it.
+    fn limit(&self, limits: &Limits) -> HostrixResult<()> {
         let cpu = match limits.cpu_millis {
             Some(millis) => format!("{} {CPU_PERIOD}", u64::from(millis) * CPU_PERIOD / 1000),
             None => format!("max {CPU_PERIOD}"),
         };
-        write(&cgroup.path.join("cpu.max"), &cpu)?;
+        write(&self.path.join("cpu.max"), &cpu)?;
         let memory = limits.memory_mib.map_or_else(
             || "max".to_owned(),
             |mib| (u64::from(mib) * 1024 * 1024).to_string(),
         );
-        write(&cgroup.path.join("memory.max"), &memory)?;
-        write(&cgroup.path.join("memory.swap.max"), "0")?;
-        write(&cgroup.path.join("pids.max"), &limits.pids.to_string())?;
-        Ok(cgroup)
+        write(&self.path.join("memory.max"), &memory)?;
+        write(&self.path.join("memory.swap.max"), "0")?;
+        write(&self.path.join("pids.max"), &limits.pids.to_string())
     }
 
     /// Where it is.
@@ -160,6 +187,19 @@ impl Cgroup {
                     .and_then(|v| v.trim().parse().ok())
             });
         (peak, cpu)
+    }
+
+    /// Whether the kernel killed one of its processes for want of memory.
+    pub fn out_of_memory(&self) -> bool {
+        std::fs::read_to_string(self.path.join("memory.events"))
+            .ok()
+            .and_then(|events| {
+                events.lines().find_map(|line| {
+                    line.strip_prefix("oom_kill ")
+                        .and_then(|n| n.trim().parse::<u64>().ok())
+                })
+            })
+            .is_some_and(|kills| kills > 0)
     }
 
     /// Removes it, once its processes are gone.
@@ -232,29 +272,103 @@ pub fn disk_usage(dir: &Path) -> u64 {
     total
 }
 
-/// The script a command of a build starts with: it writes its own process
+/// The script a confined command starts with: it writes its own process
 /// into the cgroup given first, then becomes the command given after.
 const JOIN: &str = r#"echo $$ > "$1" || exit 125; shift; exec "$@""#;
 
-/// How often the folder of a build is measured.
-const DISK_EVERY: Duration = Duration::from_millis(500);
+/// The arguments of `/bin/sh` that run `program` with `args` in `cgroup`;
+/// `name` is what the shell calls itself in its errors.
+///
+/// The command enters its cgroup itself, before it runs anything: moved
+/// there from outside, after it started, what it began in between would
+/// escape the limits. If it cannot enter, it does not run (125).
+fn joining(name: &str, cgroup: &Cgroup, program: String, args: Vec<String>) -> Vec<String> {
+    let mut joined = vec![
+        "-c".to_owned(),
+        JOIN.to_owned(),
+        name.to_owned(),
+        cgroup.path().join("cgroup.procs").display().to_string(),
+        program,
+    ];
+    joined.extend(args);
+    joined
+}
 
-impl Confinement {
-    /// Whether the build was out of memory (the kernel killed in its cgroup).
-    fn out_of_memory(&self) -> bool {
-        self.cgroup.as_ref().is_some_and(|cgroup| {
-            std::fs::read_to_string(cgroup.path().join("memory.events"))
-                .ok()
-                .and_then(|events| {
-                    events.lines().find_map(|line| {
-                        line.strip_prefix("oom_kill ")
-                            .and_then(|n| n.trim().parse::<u64>().ok())
-                    })
-                })
-                .is_some_and(|kills| kills > 0)
-        })
+/// The descriptors above 2 of this process that a command it starts would
+/// inherit: what it was itself started with, as Rust closes its own.
+#[cfg(target_os = "linux")]
+fn inheritable() -> std::io::Result<Vec<i32>> {
+    /// `O_CLOEXEC`, in the flags `/proc` shows.
+    const CLOSED: u32 = 0o2_000_000;
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let name = entry?.file_name();
+        let Some(descriptor) = name.to_str().and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        let info = match std::fs::read_to_string(format!("/proc/self/fdinfo/{descriptor}")) {
+            Ok(info) => info,
+            // Closed in between.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let closed = info
+            .lines()
+            .find_map(|line| line.strip_prefix("flags:"))
+            .and_then(|flags| u32::from_str_radix(flags.trim(), 8).ok())
+            .is_some_and(|flags| flags & CLOSED != 0);
+        if descriptor > 2 && !closed {
+            found.push(descriptor);
+        }
+    }
+    Ok(found)
+}
+
+/// Gives `files` to `command` on its descriptors 3, 4, 5… in this order:
+/// copies without a name, that nobody else can open and change. What HOSTRIX itself
+/// inherited above them becomes `/dev/null` there: it is not for a confined
+/// command. To call once per command: a second call would take the same
+/// descriptors.
+pub fn give_files(command: &mut tokio::process::Command, files: &[&[u8]]) -> HostrixResult<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use command_fds::{CommandFdExt as _, FdMapping};
+        use std::io::{Seek as _, Write as _};
+        let mut mappings = Vec::with_capacity(files.len());
+        for (child_fd, content) in (3..).zip(files) {
+            let mut file = tempfile::tempfile()?;
+            file.write_all(content)?;
+            file.rewind()?;
+            mappings.push(FdMapping {
+                parent_fd: file.into(),
+                child_fd,
+            });
+        }
+        let given = mappings.len();
+        for child_fd in inheritable()? {
+            if !mappings[..given].iter().any(|m| m.child_fd == child_fd) {
+                mappings.push(FdMapping {
+                    parent_fd: std::fs::File::open("/dev/null")?.into(),
+                    child_fd,
+                });
+            }
+        }
+        command
+            .fd_mappings(mappings)
+            .map_err(|e| HostrixError::other(e.to_string()))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (command, files);
+        Err(HostrixError::Unavailable(
+            "files are given to a sandbox on Linux only".to_owned(),
+        ))
     }
 }
+
+/// How often the folder of a build is measured.
+const DISK_EVERY: Duration = Duration::from_millis(500);
 
 impl Confinement {
     /// The cgroup of the build, when there is one.
@@ -276,20 +390,10 @@ impl Isolation for Confinement {
             None => (program.to_owned(), args),
         };
         match &self.cgroup {
-            // The command enters its cgroup itself, before it runs anything:
-            // moved there from outside, after it started, what it began in
-            // between would escape the limits.
-            Some(cgroup) => {
-                let mut joined = vec![
-                    "-c".to_owned(),
-                    JOIN.to_owned(),
-                    "hostrix-build".to_owned(),
-                    cgroup.path().join("cgroup.procs").display().to_string(),
-                    program,
-                ];
-                joined.extend(args);
-                ("/bin/sh".to_owned(), joined)
-            }
+            Some(cgroup) => (
+                "/bin/sh".to_owned(),
+                joining("hostrix-build", cgroup, program, args),
+            ),
             None => (program, args),
         }
     }
@@ -321,7 +425,7 @@ impl Isolation for Confinement {
                 disk.bytes / (1024 * 1024)
             ));
         }
-        if self.out_of_memory() {
+        if self.cgroup.as_ref().is_some_and(Cgroup::out_of_memory) {
             let limit = self
                 .cgroup
                 .as_ref()
@@ -343,19 +447,8 @@ impl Isolation for Confinement {
             command.uid(user.uid).gid(user.gid);
         }
         // The seccomp program, read by bubblewrap on its descriptor 3.
-        #[cfg(target_os = "linux")]
         if let Some(filter) = self.jail.as_ref().and_then(Jail::filter) {
-            use command_fds::{CommandFdExt as _, FdMapping};
-            use std::io::{Seek as _, Write as _};
-            let mut file = tempfile::tempfile()?;
-            file.write_all(filter)?;
-            file.rewind()?;
-            command
-                .fd_mappings(vec![FdMapping {
-                    parent_fd: file.into(),
-                    child_fd: 3,
-                }])
-                .map_err(|e| HostrixError::other(e.to_string()))?;
+            give_files(command, &[filter])?;
         }
         // Its own process group: a signal reaches the whole build.
         #[cfg(unix)]
@@ -657,9 +750,11 @@ impl Confiner for Jailer {
 
 mod delegation;
 mod jail;
+mod plugin;
 
 pub use delegation::{CGROUP_MOUNT, Delegated, own_cgroup};
 pub use jail::{DENIED, Jail, Network, seccomp_filter};
+pub use plugin::{PLUGIN_CALLS, PluginJail, plugin_filter};
 
 #[cfg(test)]
 mod tests;

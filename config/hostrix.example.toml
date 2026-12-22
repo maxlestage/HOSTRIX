@@ -1,6 +1,7 @@
 # The configuration of hostrixd: /etc/hostrix/hostrix.toml.
 # Every setting has a default: an empty file works. Each one can also be given
 # by a variable: HOSTRIX_SECTION__KEY (HOSTRIX_API__LISTEN=127.0.0.1:7070).
+# hostrix.env, beside this file, takes the same, one a line: for the secrets.
 
 [paths]
 # Where HOSTRIX keeps its database, repositories, builds, artifacts, logs and backups.
@@ -236,6 +237,10 @@ cooldown_minutes = 15
 # name = "chat"
 # kind = "slack"             # or discord, or webhook (JSON signed with `secret`)
 # url = "https://hooks.slack.com/services/…"
+# [[alerts.channels]]
+# name = "phone"
+# kind = "plugin"            # an external program, see [plugins]
+# plugin = "pushover"
 # [[alerts.rules]]
 # min_severity = "critical"
 # channels = ["ops"]
@@ -258,6 +263,34 @@ cooldown_minutes = 15
 # metric = "p95_ms"
 # above = 2000
 # for_minutes = 10
+
+[plugins]
+# Channels of alerts written by others: programs signed by a publisher named
+# here, approved one by one by an administrator, each run in a sandbox without
+# network; hostrixd makes their HTTPS requests, only to the hosts approved.
+# Nothing external runs until this is true; false again stops them all.
+enabled = false
+# How long one run may take, in seconds (5 to 60), and its memory in MiB, the
+# files of the plugin aside (32 to 1024).
+timeout_secs = 20
+memory_mib = 128
+# The names that may lead to a private address (a ntfy at home): anywhere
+# else, a private address is refused.
+private_hosts = []
+# Who signs, and which plugins. Only this file can add a publisher.
+# [[plugins.publishers]]
+# name = "acme"
+# keys = ["<64 hexadecimal digits>"]   # its public key; two while it changes
+# plugins = ["pushover"]               # the only names it may sign
+# What a plugin is given, by names of lowercase letters, digits and dashes.
+# `settings`: the plugin receives them, never a secret. `secrets`: it never
+# does, hostrixd puts them in its requests; better given as
+# HOSTRIX_PLUGINS__GIVEN__PUSHOVER__SECRETS__TOKEN. `hosts`: what `$server` is
+# in its manifest.
+# [plugins.given.pushover]
+# settings = { priority = "1" }
+# secrets = { token = "…", user = "…" }
+# hosts = { server = "ntfy.example.org" }
 
 [repositories]
 # The fetched repositories are kept for the next builds, in data_dir/repos.

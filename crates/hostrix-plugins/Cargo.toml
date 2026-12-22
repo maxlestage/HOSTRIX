@@ -1,0 +1,41 @@
+[package]
+name = "hostrix-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "HOSTRIX plugins: the registry of the adapters built in, and external plugins, signed, approved, isolated, revocable"
+
+[features]
+# A sandbox and a web simulated, for the tests of who uses it.
+testing = []
+
+[dependencies]
+hostrix-alerts = { workspace = true }
+hostrix-backup = { workspace = true }
+hostrix-build-isolation = { workspace = true }
+hostrix-config = { workspace = true }
+hostrix-contracts = { workspace = true }
+hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-plugin-protocol = { workspace = true }
+hostrix-ssl = { workspace = true }
+hostrix-update = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+libc = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio-rustls = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

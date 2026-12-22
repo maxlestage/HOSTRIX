@@ -43,6 +43,7 @@ Settings, given as variables before `bash`:
 | `/usr/local/bin/hostrixd`, `/usr/local/bin/hostrix-agent` | The programs |
 | `/usr/share/hostrix/dashboard/` | The dashboard |
 | `/etc/hostrix/hostrix.toml` | The configuration (`root:hostrix`, `0640`), never overwritten |
+| `/etc/hostrix/hostrix.env` | Optional, made by you: the secrets of the configuration ([how](configuration.md)) |
 | `/var/lib/hostrix/` | The data of hostrixd (`hostrix`, `0750`) |
 | `/var/lib/hostrix-agent/` | The state of the agent: bans, previous version (`root`, `0700`) |
 | `/etc/systemd/system/hostrixd.service` | hostrixd, as `hostrix`, without any privilege |
@@ -109,6 +110,23 @@ What it shows and does:
 - Running the installer again upgrades the programs, the dashboard and the
   units; the configuration and the data stay.
 - Or `hostrix-agent --update`: see [Operations](operations.md#updates).
+
+### From 0.1.0
+
+The applications, the users, the secrets and `hostrix.toml` stay as they are: no
+setting was removed. Once, by hand:
+
+1. **Back up, and keep that backup**: `hostrixd --backup-now`, hostrixd stopped. The database gains
+   tables 0.1.0 does not know, and 0.1.0 then refuses to start on it: going back
+   to 0.1.0 means restoring this backup.
+2. Run the installer of the new version. It also replaces the services, which
+   the sandbox of the builds needs.
+3. With `[updates] auto = true`, set `[updates] public_keys` first: without it
+   the configuration is refused. From here on, updates are signed.
+4. `hostrixd --doctor` says what is left to do.
+
+From one later version to the next, the previous one still starts on the
+database: an update that fails goes back by itself.
 
 ## Uninstalling
 

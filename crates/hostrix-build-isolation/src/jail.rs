@@ -147,17 +147,36 @@ fn number(name: &str) -> Option<i64> {
     Some(n)
 }
 
-/// The seccomp filter of builds, as bubblewrap reads it (`--seccomp`): the
-/// BPF program, its instructions one after the other in the order of the
-/// machine. HOSTRIX is built for Linux on x86_64 and ARM64; elsewhere there
-/// is none.
+/// `filter` as bubblewrap reads it (`--seccomp`): the BPF program, its
+/// instructions one after the other in the order of the machine.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) fn encode(filter: seccompiler::SeccompFilter) -> HostrixResult<Vec<u8>> {
+    let program: seccompiler::BpfProgram =
+        filter.try_into().map_err(|e: seccompiler::BackendError| {
+            HostrixError::other(format!("the seccomp filter: {e}"))
+        })?;
+    let mut bytes = Vec::with_capacity(program.len() * 8);
+    for instruction in program {
+        bytes.extend_from_slice(&instruction.code.to_ne_bytes());
+        bytes.push(instruction.jt);
+        bytes.push(instruction.jf);
+        bytes.extend_from_slice(&instruction.k.to_ne_bytes());
+    }
+    Ok(bytes)
+}
+
+/// The seccomp filter of builds, as bubblewrap reads it. HOSTRIX is built for
+/// Linux on x86_64 and ARM64; elsewhere there is none.
 pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     {
-        use seccompiler::{BpfProgram, SeccompAction, SeccompFilter};
+        use seccompiler::{SeccompAction, SeccompFilter};
         let rules = DENIED
             .iter()
             .filter_map(|name| number(name))
@@ -170,17 +189,7 @@ pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
             TARGET,
         )
         .map_err(|e| HostrixError::other(format!("the seccomp filter: {e}")))?;
-        let program: BpfProgram = filter.try_into().map_err(|e: seccompiler::BackendError| {
-            HostrixError::other(format!("the seccomp filter: {e}"))
-        })?;
-        let mut bytes = Vec::with_capacity(program.len() * 8);
-        for instruction in program {
-            bytes.extend_from_slice(&instruction.code.to_ne_bytes());
-            bytes.push(instruction.jt);
-            bytes.push(instruction.jf);
-            bytes.extend_from_slice(&instruction.k.to_ne_bytes());
-        }
-        Ok(Some(bytes))
+        encode(filter).map(Some)
     }
     #[cfg(not(all(
         target_os = "linux",

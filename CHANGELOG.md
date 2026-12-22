@@ -13,6 +13,18 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- Plugins: a channel of alerts can be a program written by others. Its package
+  is signed by a publisher named in the configuration, what it may do is read
+  then approved by an administrator, and it runs in a sandbox with no network:
+  hostrixd makes its requests, only to the hosts approved, and adds the secrets
+  it never sees. A key, a plugin or a version can be revoked, and all of it is
+  audited. `hostrix plugins` installs them, `hostrix plugin` helps to write one
+  (`examples/plugins/ntfy`). None runs until `[plugins] enabled = true`.
+- The documentation has three more subjects, in each language: the architecture,
+  several servers, and how to come from 0.1.0. It now says plainly that a
+  cluster watches and updates its nodes but does not deploy on them yet.
+- `/etc/hostrix/hostrix.env`: the secrets of the configuration, kept out of
+  `hostrix.toml`. The service, the agent, `--doctor` and the updates read it.
 - A push is never forgotten: past a thousand events waiting (some hundreds of
   repositories pushed at once), those a deployment was to be made of could be
   lost without a word. What has work to do now gets every event.

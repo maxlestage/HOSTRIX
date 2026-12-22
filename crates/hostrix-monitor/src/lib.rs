@@ -26,6 +26,8 @@
 //! - **corruption**: the database, the audit log and the artifacts running,
 //!   read again every day (critical);
 //! - **each node**: lost (critical), held out after an incident (warning);
+//! - **each plugin** installed or that a channel names: failing, or held
+//!   until a person decides (warning); one a person disabled is fine;
 //! - **the rules people add** ([`rules`]): a measure of the server or of an
 //!   application that stays at a level for a while.
 //!
@@ -114,6 +116,28 @@ impl BackupSource for hostrix_backup::Backups {
     }
 }
 
+/// A plugin, as whoever runs it sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSeen {
+    /// Its name.
+    pub name: String,
+    /// Why it does not run until a person decides: revoked, changed since
+    /// it was approved, not configured whole, or not installed though a
+    /// channel uses it. Not that a person disabled it: that is as they want.
+    pub held: Option<String>,
+    /// Why it does not do its work: its last run failed, its package is
+    /// damaged, or nothing can isolate it.
+    pub failing: Option<String>,
+    /// How it is when neither (`1.0.0, enabled`, `1.0.0, disabled`).
+    pub said: String,
+}
+
+/// What the monitor knows of the plugins.
+pub trait PluginSource: Send + Sync {
+    /// The plugins installed, and those a channel names; each once.
+    fn plugins(&self) -> Vec<PluginSeen>;
+}
+
 /// Watches the server.
 pub struct Monitor {
     stores: Stores,
@@ -121,6 +145,7 @@ pub struct Monitor {
     supervisor: Option<hostrix_supervisor::Supervisor>,
     backups: Option<Arc<dyn BackupSource>>,
     app_backups: Option<hostrix_backup::AppBackups>,
+    plugins: Option<Arc<dyn PluginSource>>,
     metrics: Option<Arc<hostrix_metrics::Metrics>>,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
@@ -205,6 +230,7 @@ impl Monitor {
             supervisor: None,
             backups: None,
             app_backups: None,
+            plugins: None,
             metrics: None,
             events,
             clock,
@@ -248,6 +274,12 @@ impl Monitor {
         self
     }
 
+    /// The same, knowing the plugins.
+    pub fn with_plugins(mut self, plugins: Arc<dyn PluginSource>) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
     /// The same, trying `proxy` on its ports, and knowing where it sends
     /// the requests and how they are answered.
     pub fn with_proxy(mut self, proxy: Arc<dyn Proxy>, http: u16, https: Option<u16>) -> Self {
@@ -286,6 +318,7 @@ impl Monitor {
         }
         checks.extend(self.check_proxy().await?);
         checks.extend(self.check_nodes().await?);
+        checks.extend(self.check_plugins());
         checks.extend(self.check_recovery(None).await?);
         checks.push(match self.check_restores().await? {
             Some(broken) => broken,
@@ -645,6 +678,35 @@ impl Monitor {
             );
         }
         Ok(checks)
+    }
+
+    /// The plugins. Never critical: the applications run without them.
+    fn check_plugins(&self) -> Vec<Check> {
+        let Some(source) = &self.plugins else {
+            return Vec::new();
+        };
+        let seen = source.plugins().into_iter();
+        seen.map(|plugin| {
+            // Held first: it will not run again whatever its last run did.
+            let (level, message, symptom) = match (plugin.held, plugin.failing) {
+                (Some(why), _) => (
+                    Level::Warning,
+                    format!("does not run until a person decides: {why}"),
+                    Symptom::PluginHeld,
+                ),
+                (None, Some(why)) => (Level::Warning, why, Symptom::PluginDown),
+                (None, None) => (Level::Ok, plugin.said, Symptom::PluginDown),
+            };
+            check(
+                Fault::Process,
+                format!("plugin {}", plugin.name),
+                None,
+                level,
+                message,
+            )
+            .showing(symptom)
+        })
+        .collect()
     }
 
     /// What was damaged when it was last read: the server as a whole, and

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "protocol": 1,
+  "name": "ntfy",
+  "version": "1.0.0",
+  "kind": "channel",
+  "summary": "Alerts on a phone or a computer, through a ntfy server",
+  "run": "main.py",
+  "permissions": {
+    "alerts": true,
+    "https": [{ "host": "$server", "methods": ["POST"] }],
+    "secrets": [
+      { "name": "token", "host": "$server", "in": "header", "header": "authorization", "prefix": "Bearer " }
+    ],
+    "system": true
+  },
+  "settings": [{ "name": "topic", "about": "The topic the alerts go to", "required": true }]
+}

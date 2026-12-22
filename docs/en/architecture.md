@@ -1,0 +1,68 @@
+# Architecture
+
+What runs on a server, who may do what, and what happens to a push. For the
+crates and the rules of the code, see [ARCHITECTURE.md](../ARCHITECTURE.md).
+
+```
+ GitHub ──push──▶ hostrixd ───────────────────────────────┐
+                  │ detect → build (sandbox) → artifact    │
+ visitor ─443──▶  │ proxy ─▶ instances (native or Docker)  │
+                  │ database · secrets · backups           │
+ dashboard,       │ monitor → repair → alerts ─▶ plugins   │
+ CLI, SDK ─API─▶  └───────┬───────────────────────┬────────┘
+                          │ socket                │ mutual TLS
+                    hostrix-agent (root)     hostrix-node (others)
+```
+
+## The programs
+
+| Program | Runs as | What it does |
+| --- | --- | --- |
+| `hostrixd` | `hostrix`, no privilege | All of HOSTRIX: the API, the dashboard, the proxy, the builds, the deployments, the watch, the backups |
+| `hostrix-agent` | root, few capabilities | Only what needs root: the firewall, the bans, the systemd services of the applications, the updates |
+| `hostrix-node` | `hostrix`, no privilege | On [another machine](servers.md): it dials out to hostrixd, and listens on nothing |
+| `hostrix` | you | The [command line](cli.md), on your computer |
+
+Two parts in hostrixd, which speak only through an interface: the **Control
+Plane** decides (API, database, deployments), the **Data Plane** runs the
+instances (ports, processes, containers, health).
+
+## From a push to a release
+
+1. GitHub calls `/webhooks/github`; its signature is checked, the deployment is
+   queued.
+2. The commit is fetched, the kind of project detected, its needs compared with
+   what is set.
+3. It is built in a sandbox: no secret but those of the builds, its processor,
+   memory and time limited.
+4. The result is an artifact, kept with its checksum: the same commit is not
+   built twice, and a rollback builds nothing.
+5. New instances start beside the ones that serve, and must answer.
+6. The proxy goes from one to the other at once, or by steps (canary); the
+   former finish their requests, then stop.
+7. At the first failure, nothing changes for the visitors.
+
+## What is kept, and where
+
+| Where | What |
+| --- | --- |
+| `/etc/hostrix` | The configuration and its secrets: yours, never rewritten |
+| `/var/lib/hostrix/db` | The database, encrypted: applications, users, releases, audit log |
+| `/var/lib/hostrix/secrets` | The keys: without them, neither the database nor the secrets read |
+| `/var/lib/hostrix/volumes` | The files of the applications |
+| `/var/lib/hostrix/backups` | The backups of this server, to be sent elsewhere too |
+| `/var/lib/hostrix/plugins` | The packages of the plugins, and what was approved |
+
+Builds, repositories and artifacts can be made again from the commits.
+
+## What is trusted
+
+- **The applications** are not: each is limited, kept from the files of HOSTRIX
+  and, if asked, from the others ([how](operations.md#applications-kept-apart)).
+- **A build** is not: it runs the code of its dependencies, in a sandbox.
+- **A plugin** is not: signed, approved, in a sandbox without a network
+  ([how](operations.md#plugins)).
+- **A node** is known by its certificate, and can be revoked; it takes only
+  updates signed by a key of the releases.
+- **A user** has a role, on the server, an organisation or one application
+  ([which](operations.md#users-and-security)); what they do is in the audit log.

@@ -19,10 +19,10 @@
 #   hostrix-agent, hostrix-node and hostrix (CycloneDX, scripts/sbom.sh), kept with
 #   the archive;
 # - fuzz: the manifests, the webhooks, the API, the files read for the
-#   needs of a project and the frames of the agent protocol given anything,
-#   a minute each, by cargo-fuzz (libFuzzer, nightly Rust; fuzz/), from the
-#   seeds of crates/hostrix-fuzz; an input that breaks one is kept as an
-#   artifact;
+#   needs of a project, the frames of the agent protocol and the packages and
+#   messages of the plugins given anything, a minute each, by cargo-fuzz
+#   (libFuzzer, nightly Rust; fuzz/), from the seeds of crates/hostrix-fuzz;
+#   an input that breaks one is kept as an artifact;
 # - test: what is written in Rythme (.rythme-version, scripts/install-rythme.sh):
 #   the tools of tools/ (`rythme check`, `rythme fmt --check`, `rythme test`),
 #   then the site: `facile check`, `rythme fmt --check`, `facile test`, the
@@ -188,7 +188,7 @@ jobs:
         run: ripsecrets
 
   fuzz:
-    name: Fuzzing (manifests, webhooks, API, needs, protocol)
+    name: Fuzzing (manifests, webhooks, API, needs, protocol, plugins)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -203,7 +203,7 @@ jobs:
       - name: A minute each, from the seeds
         working-directory: fuzz
         run: |
-          for target in manifest webhook api needs protocol; do
+          for target in manifest webhook api needs protocol plugin; do
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
             # The target said: a cargo-fuzz built for musl would take musl.

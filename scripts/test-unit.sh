@@ -1,14 +1,16 @@
 #!/bin/sh
 # Tries for real, under systemd and with what packaging/hostrixd.service says,
-# what hostrixd needs of the kernel: the sandbox of the builds, and their
-# limits in the cgroup it is delegated. Run by the CI, with sudo; tries as the
-# user who runs it, in /var/lib/hostrix/unit-test, removed at the end.
+# what hostrixd needs of the kernel: the sandboxes of the builds and of the
+# plugins, and their limits in the cgroup it is delegated. Run by the CI, with
+# sudo; tries as the user who runs it, in /var/lib/hostrix/unit-test, removed
+# at the end.
 set -eu
 cd "$(dirname "$0")/.."
 unit=packaging/hostrixd.service
 dir=/var/lib/hostrix/unit-test
 
-programs=$(cargo test --locked --no-run --message-format=json -p hostrix-build-isolation |
+programs=$(cargo test --locked --no-run --message-format=json \
+  -p hostrix-build-isolation -p hostrix-plugins |
   jq -r 'select(.profile.test == true and .executable != null) | .executable')
 [ -n "$programs" ] || { echo "no test was built" >&2; exit 1; }
 [ ! -e "$dir" ] || { echo "$dir is there already" >&2; exit 1; }
@@ -32,7 +34,8 @@ for program in $programs; do
 done
 
 for test in delegated_limits_hold_for_real \
-  a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix; do
+  a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix \
+  in_the_unit_the_limits_hold; do
   found=0
   for program in "$dir"/tests-*; do
     name=$("$program" --list 2>/dev/null | sed -n "s/^\(.*$test\): test\$/\1/p")

@@ -102,6 +102,12 @@ pub enum Symptom {
     NodeLost,
     /// A node back after an incident waits for a person.
     NodeHeld,
+    /// A plugin does not do its work: its last run failed, its package is
+    /// damaged, or nothing can isolate it.
+    PluginDown,
+    /// A plugin does not run until a person decides: revoked, changed since
+    /// it was approved, not configured whole, or not installed.
+    PluginHeld,
     /// A rule a person added holds: a measure stayed at its level.
     RuleHeld,
 }

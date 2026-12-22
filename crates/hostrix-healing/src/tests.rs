@@ -161,6 +161,8 @@ fn no_symptom_leads_to_a_loss_without_a_person() {
         Symptom::ArtifactDamaged,
         Symptom::NodeLost,
         Symptom::NodeHeld,
+        Symptom::PluginDown,
+        Symptom::PluginHeld,
         Symptom::RuleHeld,
     ];
     let mut toml = String::new();
@@ -773,6 +775,67 @@ async fn a_rule_of_a_person_that_holds_is_an_incident_nothing_repairs() {
         (over.ended_at.unwrap() - over.started_at).num_seconds(),
         420
     );
+    assert!(stores.repairs().recent(5).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_plugin_that_fails_is_an_incident_and_one_held_waits_for_a_person() {
+    let k = kept().await;
+    let (w, stores) = (&k.w, &k.w.stores);
+    let began = w.clock.now();
+    let pager = |symptom| Check {
+        subject: "plugin pager".into(),
+        level: Level::Warning,
+        message: "its last run failed".into(),
+        ..seen(Fault::Process, symptom, began)
+    };
+    // Held: nothing broke, someone has to decide.
+    k.recorder
+        .look(&w.report(vec![pager(Symptom::PluginHeld)]))
+        .await
+        .unwrap();
+    assert!(stores.incidents().open().await.unwrap().is_empty());
+    k.recorder
+        .look(&w.report(vec![pager(Symptom::PluginDown)]))
+        .await
+        .unwrap();
+    let open = stores.incidents().open().await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(
+        (
+            open[0].subject.as_str(),
+            open[0].fault.as_str(),
+            open[0].symptom.as_str(),
+            open[0].suggested.as_str()
+        ),
+        ("plugin pager", "process", "plugin_down", "[]")
+    );
+    // Revoked meanwhile: what broke is no longer what keeps it from running.
+    w.clock.advance(Duration::from_secs(120));
+    k.recorder
+        .look(&w.report(vec![pager(Symptom::PluginHeld)]))
+        .await
+        .unwrap();
+    assert!(stores.incidents().open().await.unwrap().is_empty());
+
+    // HOSTRIX does nothing about either, whatever their fault allows for an
+    // application: a person is told, once.
+    for symptom in [Symptom::PluginDown, Symptom::PluginHeld] {
+        let decided = w
+            .healer
+            .look(&w.report(vec![pager(symptom)]))
+            .await
+            .unwrap();
+        assert_eq!(decided[0].0.actions, [], "{symptom:?}");
+        assert!(
+            matches!(decided[0].1, Decision::Person(_)),
+            "{symptom:?}: {:?}",
+            decided[0].1
+        );
+    }
+    let said = w.alerts();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("plugin pager: a person must look at it"));
     assert!(stores.repairs().recent(5).await.unwrap().is_empty());
 }
 

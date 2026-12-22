@@ -98,6 +98,7 @@ async fn journey(ports: u16, healing: &str) -> Journey {
             ),
             proxy: proxy.clone(),
             storage: storage_of(&config),
+            cgroups: None,
         },
     )
     .unwrap();

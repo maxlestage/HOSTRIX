@@ -368,7 +368,7 @@ Incidents are kept a year, or until their application is deleted.
 | `developer` | As a viewer, and create, configure and deploy applications, their domains and secrets; make API tokens |
 | `operator` | As a viewer, and deploy, restart, scale, manage domains, and run the server (nodes, alerts, clean-ups); neither the settings of the applications nor their secrets |
 | `security` | As a viewer, and manage secrets, see the users and lock them out, read the audit log |
-| `admin` | Everything but the owners: also delete applications, manage users, organisations and who has access to what |
+| `admin` | Everything but the owners: also delete applications, manage users, organisations, plugins and who has access to what |
 | `owner` | Everything, owners included |
 
 `GET /v1/roles` lists every role with its permissions, and every permission
@@ -484,6 +484,119 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   network cut if `[builds] network = "none"`.
 - hostrixd runs without any privilege; the database and the secrets are
   encrypted; the API answers only on `127.0.0.1` by default.
+
+## Plugins
+
+An external plugin is a program written by someone else that takes the alerts
+somewhere HOSTRIX does not know. (E-mail, Slack, Discord and webhooks are
+built in: `hostrix plugins` lists all that is.) It is trusted as little as
+possible:
+
+- **signed**: only the publishers named in `[[plugins.publishers]]`, each for
+  the plugins named there. That file is the only place to add one;
+- **approved**: an administrator reads what it asks for, and approves that. A
+  version that asks for more must be approved again;
+- **shut in**: each alert starts it anew, in a sandbox (bubblewrap) with no
+  network, no file of the server, its memory, processor and time limited, and
+  nothing kept from one run to the next. Without the sandbox, it does not run;
+- **without the secrets**: it asks hostrixd for its HTTPS requests. hostrixd
+  makes them, only to the hosts approved, and adds the secrets itself.
+
+### Installing one
+
+1. In `hostrix.toml`, then restart hostrixd:
+
+   ```toml
+   [plugins]
+   enabled = true
+
+   [[plugins.publishers]]
+   name = "acme"
+   keys = ["<the public key they publish>"]
+   plugins = ["ntfy"]
+
+   [plugins.given.ntfy]
+   settings = { topic = "alerts" }
+   hosts = { server = "ntfy.example.org" }
+
+   [[alerts.channels]]
+   name = "phone"
+   kind = "plugin"
+   plugin = "ntfy"
+   ```
+
+   and the secret in `/etc/hostrix/hostrix.env`:
+   `HOSTRIX_PLUGINS__GIVEN__NTFY__SECRETS__TOKEN=…`
+2. The package, on the server:
+
+   ```sh
+   sudo install -o hostrix -g hostrix -m 0600 ntfy-1.0.0.hostrix-plugin \
+     /var/lib/hostrix/plugins/incoming/
+   ```
+3. From your computer, read what it may do, then approve it:
+
+   ```sh
+   hostrix plugins install ntfy                      # installs nothing yet
+   hostrix plugins install ntfy --accept <digest>
+   ```
+
+A new version goes the same way; the one before runs until it is approved.
+`admin` and `owner` install, enable, remove and revoke; `operator` may also
+stop one (`hostrix plugins disable`). All of it is in the audit log.
+
+| Status | What it means | What to do |
+| --- | --- | --- |
+| `enabled` | It runs | |
+| `disabled` | Somebody stopped it | `hostrix plugins enable` |
+| `incomplete` | A setting, a secret or a host is missing in `[plugins.given]` | Add it, restart hostrixd |
+| `changed` | What it may do is no longer what was approved, or its publisher is not trusted any more | Read it and approve it again |
+| `damaged` | Its package is gone, or is not what was signed | Remove it, install it again |
+| `revoked` | Its key, its name or its version is revoked | Remove it |
+
+A key that leaked: `hostrix plugins revoke key:<public key> --reason "…"
+--confirm key:<public key>`, at once, then take it out of `publishers`: a
+server rebuilt from a backup has no plugin approved, and no revocation either.
+
+### What an approval gives
+
+- **What the plugin reads goes to the hosts approved**: titles, messages, names
+  of applications, extracts of errors.
+- A host approved receives the secret and may answer it: HOSTRIX hides it in
+  what the plugin reads, but not if it comes back written another way.
+- A plugin can say it is done without having sent anything: keep a built-in
+  channel for what is critical.
+- Some systems refuse bubblewrap its namespaces (AppArmor, on Ubuntu):
+  `hostrix plugins` and `hostrixd --doctor` then say why no plugin runs.
+
+### Writing one
+
+In any language: a folder with `plugin.json` and its files. A complete one, in
+Python, is in [`examples/plugins/ntfy`](../../examples/plugins/ntfy).
+
+```sh
+hostrix plugin key acme.key                        # once; keep it secret
+hostrix plugin try ntfy --setting topic=alerts     # here, without its sandbox
+PLUGIN_KEY=$(cat acme.key) hostrix plugin pack ntfy
+hostrix plugin read ntfy-1.0.0.hostrix-plugin --key <public key>
+```
+
+It reads a line of JSON on its input and writes one for each thing it asks:
+
+| Who | Line | Meaning |
+| --- | --- | --- |
+| hostrixd | `{"hostrix":1,"op":"trial","settings":{…}}` | When it is installed: answer `done`, ask nothing |
+| hostrixd | `{"hostrix":1,"op":"notify","settings":{…},"notification":{"at","severity","title","message","app","server"}}` | An alert; `severity`: `info`, `warning` or `critical` |
+| plugin | `{"op":"https","method","host","path","headers","body"}` | A request to a host of its manifest, written as there |
+| hostrixd | `{"op":"answer","status","headers","body","cut"}` or `{"op":"answer","error":{"code","message"}}` | What came of it |
+| plugin | `{"op":"done"}` or `{"op":"failed","message"}` | The end |
+
+- Permissions: `alerts` (needed by a channel), `https` (hosts and methods),
+  `secrets` (which host, and where: `header`, `path`, `json` or `form`), and
+  `system` for a program that needs `/usr`, like Python. A program linked
+  statically needs nothing.
+- Limits: 16 files and 64 MiB, 5 requests of 10 s and 128 KiB, HTTPS on port
+  443, half a processor, 128 processes. It writes only in `/tmp` (16 MiB).
+- A host written `$server` is given by who installs it.
 
 ## Firewall
 

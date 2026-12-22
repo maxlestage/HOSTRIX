@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex};
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_core::clock::ManualClock;
+use hostrix_core::error::ErrorKind;
 use hostrix_core::id::BuildId;
 
 use super::*;
 
 /// A cgroup v2 tree in a temporary folder: the files the kernel would
 /// show, written by hand.
-fn fake_cgroups(controllers: &str) -> tempfile::TempDir {
+pub(crate) fn fake_cgroups(controllers: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("cgroup.controllers"), controllers).unwrap();
     std::fs::write(dir.path().join("cgroup.subtree_control"), "").unwrap();
@@ -76,6 +77,46 @@ fn the_limits_are_written_to_the_cgroup() {
         std::fs::read_to_string(unlimited.path().join("memory.max")).unwrap(),
         "max"
     );
+}
+
+#[test]
+fn a_cgroup_has_the_group_and_the_name_it_is_given() {
+    let root = fake_cgroups("cpu memory pids");
+    let limits = Limits {
+        cpu_millis: Some(500),
+        memory_mib: Some(128),
+        pids: 128,
+        timeout: Duration::from_secs(20),
+    };
+    let cgroup = Cgroup::create_in(root.path(), "plugins", "pushover-1", &limits).unwrap();
+    assert_eq!(cgroup.path(), root.path().join("plugins/pushover-1"));
+    let read = |name: &str| std::fs::read_to_string(cgroup.path().join(name)).unwrap();
+    assert_eq!(read("cpu.max"), "50000 100000");
+    assert_eq!(read("memory.max"), "134217728");
+    assert_eq!(read("memory.swap.max"), "0");
+    assert_eq!(read("pids.max"), "128");
+    assert!(!root.path().join("builds").exists());
+
+    // The kernel says what it killed, not only that the limit was met.
+    assert!(!cgroup.out_of_memory(), "nothing said");
+    let events = cgroup.path().join("memory.events");
+    std::fs::write(&events, "max 3\noom 1\noom_kill 0\n").unwrap();
+    assert!(!cgroup.out_of_memory(), "nothing killed");
+    std::fs::write(&events, "max 3\noom 1\noom_kill 2\n").unwrap();
+    assert!(cgroup.out_of_memory());
+
+    // A name, never a path out of the group.
+    for (group, name) in [
+        ("plugins", "../builds"),
+        ("plugins", ".."),
+        ("plugins", "."),
+        ("plugins", ""),
+        ("..", "pushover-1"),
+        ("/tmp", "pushover-1"),
+    ] {
+        let error = Cgroup::create_in(root.path(), group, name, &limits).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{group} {name}");
+    }
 }
 
 #[test]
@@ -361,7 +402,7 @@ async fn jailed(
 
 /// Bubblewrap here, able to make namespaces without privilege; none
 /// otherwise (skipped, unless `BWRAP_REQUIRED` is set: the CI).
-fn bubblewrap() -> Option<PathBuf> {
+pub(crate) fn bubblewrap() -> Option<PathBuf> {
     let found = Jail::find().filter(|bwrap| {
         std::process::Command::new(bwrap)
             .args(["--unshare-user", "--ro-bind", "/", "/", "true"])

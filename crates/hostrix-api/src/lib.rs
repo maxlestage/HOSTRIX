@@ -88,6 +88,7 @@ pub mod network;
 pub mod nodes;
 pub mod openapi;
 pub mod organizations;
+pub mod plugins;
 pub mod recovery;
 pub mod repairs;
 pub mod reports;
@@ -683,6 +684,36 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "GET",
+        "/v1/plugins",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/plugins",
+        Access::Needs(Permission::ManagePlugins),
+    ),
+    route(
+        "POST",
+        "/v1/plugins/:name/enable",
+        Access::Needs(Permission::ManagePlugins),
+    ),
+    route(
+        "POST",
+        "/v1/plugins/:name/disable",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/plugins/:name",
+        Access::Needs(Permission::ManagePlugins),
+    ),
+    route(
+        "POST",
+        "/v1/plugin-revocations",
+        Access::Needs(Permission::ManagePlugins),
+    ),
+    route(
         "POST",
         "/v1/apps/:id/placement",
         Access::Needs(Permission::Deploy),
@@ -848,6 +879,8 @@ pub struct ApiState {
     pub nodes: Option<hostrix_nodes::Registry>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
+    /// The external plugins, when the server holds some or may.
+    pub plugins: Option<Arc<hostrix_plugins::Plugins>>,
     /// The logs of the applications.
     pub logs: Option<hostrix_logs::LogStore>,
     /// The canary releases under way (those of the deployer).
@@ -896,6 +929,7 @@ impl ApiState {
             backups: None,
             nodes: None,
             updates: None,
+            plugins: None,
             logs: None,
             metrics: None,
             runtimes: None,
@@ -1251,6 +1285,7 @@ pub fn app(state: ApiState) -> App {
     templates::routes(&mut app);
     nodes::routes(&mut app);
     updates::routes(&mut app);
+    plugins::routes(&mut app);
     network::routes(&mut app);
     logs::routes(&mut app);
     live::routes(&mut app);

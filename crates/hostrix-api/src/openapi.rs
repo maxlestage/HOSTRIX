@@ -602,7 +602,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "at": { "type": "string", "format": "date-time" },
                 "level": { "type": "string", "enum": ["ok", "warning", "critical"], "description": "The worst of the checks." },
                 "checks": { "type": "array", "items": object(&["subject", "fault", "symptom", "app", "level", "message", "since"], json!({
-                    "subject": { "type": "string", "description": "app <name>, requests <name>, memory <name>, artifact <name>, certificate <domain>, node <name>, proxy, backups, disk, memory, processors, integrity" },
+                    "subject": { "type": "string", "description": "app <name>, requests <name>, memory <name>, artifact <name>, certificate <domain>, node <name>, plugin <name>, proxy, backups, disk, memory, processors, integrity" },
                     "fault": { "type": "string", "enum": ["process", "http", "tcp", "memory", "cpu", "disk", "proxy", "certificate", "backup", "corruption", "node"], "description": "What kind of trouble it looks for, or found." },
                     "symptom": { "type": ["string", "null"], "description": "What exactly is seen (crash_loop, stopped, no_connection, not_routed…); null when it is fine." },
                     "since": { "type": "string", "format": "date-time", "description": "Since when it is at this level, as far as the server saw." },
@@ -1199,6 +1199,74 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Plugins",
+        object(
+            &["enabled", "ready", "why_not", "adapters", "plugins", "packages", "revocations"],
+            json!({
+                "enabled": { "type": "boolean", "description": "Whether the configuration lets external plugins run (`[plugins] enabled`)." },
+                "ready": { "type": "boolean", "description": "Whether they can run on this server." },
+                "why_not": { "type": ["string", "null"], "description": "Why not, and what to do." },
+                "adapters": { "type": "array", "description": "What is built in, by kind.", "items": object(&["kind", "name", "about"], json!({
+                    "kind": { "type": "string", "description": "`channel`, `destination`, `issuer of certificates`." },
+                    "name": { "type": "string" },
+                    "about": { "type": "string" }
+                })) },
+                "plugins": { "type": "array", "items": schema("Plugin"), "description": "Those installed, by name." },
+                "packages": { "type": "array", "description": "The packages of `<data_dir>/plugins/incoming`, by file: the first 50.", "items": object(
+                    &["file", "name", "version", "digest", "summary", "key", "publisher", "permissions", "new_permissions", "installed", "problem"],
+                    json!({
+                        "file": { "type": "string" },
+                        "name": { "type": ["string", "null"], "description": "Null, as all that follows, when no known key signed it: nothing it says is repeated." },
+                        "version": nullable("string"),
+                        "digest": { "type": ["string", "null"], "description": "What identifies it: 64 hexadecimal digits, to approve it." },
+                        "summary": nullable("string"),
+                        "key": { "type": ["string", "null"], "description": "The public key it is signed with." },
+                        "publisher": { "type": ["string", "null"], "description": "Whose key that is, when it is trusted for this plugin." },
+                        "permissions": { "type": "array", "items": { "type": "string" }, "description": "All it asks for, like `https:POST:api.pushover.net`." },
+                        "new_permissions": { "type": "array", "items": { "type": "string" }, "description": "Those the version installed does not have." },
+                        "installed": { "type": "boolean", "description": "Whether it is the one installed." },
+                        "problem": { "type": ["string", "null"], "description": "Why it cannot be installed as it is." }
+                    }),
+                ) },
+                "revocations": { "type": "array", "items": schema("PluginRevocation") }
+            }),
+        ),
+    )
+    .schema(
+        "Plugin",
+        object(
+            &["name", "version", "kind", "summary", "publisher", "key", "digest", "permissions", "status", "problem", "approved_by", "approved_at", "last_run_at", "last_error"],
+            json!({
+                "name": { "type": "string" },
+                "version": { "type": "string" },
+                "kind": { "type": "string", "enum": ["channel"], "description": "What it does: a channel of the alerts." },
+                "summary": { "type": "string", "description": "Empty when its package does not read." },
+                "publisher": { "type": "string", "description": "Who signed it (`[[plugins.publishers]]`)." },
+                "key": { "type": "string", "description": "With which public key." },
+                "digest": { "type": "string", "description": "What identifies its package." },
+                "permissions": { "type": "array", "items": { "type": "string" }, "description": "What was approved: `alerts:read`, `https:<method>:<host>`, `secret:<name>:<host>:<place>`, `system:read`." },
+                "status": { "type": "string", "enum": ["enabled", "disabled", "incomplete", "changed", "damaged", "revoked"], "description": "Only an `enabled` one runs. `incomplete`: the configuration lacks something it needs; `changed`: what it may do is no longer what was approved; `damaged`: its package is not what was signed." },
+                "problem": { "type": ["string", "null"], "description": "Why it does not run, when it does not." },
+                "approved_by": id("usr"),
+                "approved_at": date(),
+                "last_run_at": { "type": ["string", "null"], "format": DATE, "description": "Since hostrixd started." },
+                "last_error": { "type": ["string", "null"], "description": "Why that run failed, when it did." }
+            }),
+        ),
+    )
+    .schema(
+        "PluginRevocation",
+        object(
+            &["what", "reason", "by", "at"],
+            json!({
+                "what": { "type": "string", "description": "`key:<64 hexadecimal digits>`, `plugin:<name>` or `version:<name>@<N.N.N>`." },
+                "reason": { "type": "string" },
+                "by": id("usr"),
+                "at": date()
+            }),
+        ),
+    )
+    .schema(
         "TemplateSummary",
         object(
             &["name", "title", "stack", "files"],
@@ -1603,6 +1671,7 @@ pub fn spec() -> OpenApi {
             .tag("github", "Repositories of the GitHub App")
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
+            .tag("plugins", "The external plugins: approved, run apart, stopped")
             .security_scheme(
                 "bearer",
                 json!({ "type": "http", "scheme": "bearer", "description": "A session or an API token." }),
@@ -3334,6 +3403,97 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response_json(202, "Begun", schema("Updates"))
                 .response_json(409, "Not newer, or one is under way", schema("Problem"))
                 .response_json(503, "This server does not prepare its updates", schema("Problem")),
+        ),
+        ("GET", "/v1/plugins") => ok(
+            op.summary("The adapters built in and the external plugins")
+                .description(
+                    "Whether external plugins run here and why not, those installed and where each \
+                     is, the packages waiting to be approved with what they ask for, and what is \
+                     revoked. Without any external plugin, the adapters alone.",
+                )
+                .tag("plugins")
+                .operation_id("listPlugins"),
+            "The plugins",
+            schema("Plugins"),
+        ),
+        ("POST", "/v1/plugins") => invalid(
+            op.summary("Installs a plugin")
+                .description(
+                    "A package put on the server in `<data_dir>/plugins/incoming` (none is sent \
+                     here), signed by a publisher the configuration trusts for this name. \
+                     `permissions` approves what it asks for: all of it and nothing else. It is \
+                     tried first, in its sandbox and without the network. 400 when no package \
+                     has this digest, when it does not open, or when the trial fails; 409 when its \
+                     publisher is not trusted for it, it is revoked, what is approved is not what \
+                     it asks for, the configuration lacks something it needs, or it is a step \
+                     back without `older`. Audited, before the trial and once installed.",
+                )
+                .tag("plugins")
+                .operation_id("installPlugin")
+                .body(body(&["digest", "permissions"], json!({
+                    "digest": { "type": "string", "description": "Of `packages`, in `GET /v1/plugins`." },
+                    "permissions": { "type": "array", "items": { "type": "string" }, "description": "Those of the package, as they were read." },
+                    "older": { "type": "boolean", "description": "Accepts a version older than one installed before." }
+                })))
+                .response_json(201, "Installed, and enabled", schema("Plugin"))
+                .response_json(409, "It may not be installed, and why", schema("Problem"))
+                .response_json(503, "This server does not run external plugins, or cannot now: why", schema("Problem")),
+        ),
+        ("POST", "/v1/plugins/:name/enable") => missing(ok(
+            op.summary("Lets a plugin run again")
+                .description(
+                    "409 when something else than a person holds it: it is revoked, its package or \
+                     what it may do changed, the configuration lacks something it needs. Audited.",
+                )
+                .tag("plugins")
+                .operation_id("enablePlugin")
+                .path_param("name", "The plugin, like `pushover`", json!({ "type": "string" }))
+                .response_json(409, "It cannot run, and why", schema("Problem"))
+                .response_json(503, "This server does not run external plugins, or cannot now: why", schema("Problem")),
+            "The plugin",
+            schema("Plugin"),
+        )),
+        ("POST", "/v1/plugins/:name/disable") => missing(ok(
+            op.summary("Stops a plugin")
+                .description(
+                    "At once, in the middle of what it does, until it is enabled again. 503 with \
+                     `not kept after a restart` when it is stopped but the disk refused to keep it. \
+                     Audited.",
+                )
+                .tag("plugins")
+                .operation_id("disablePlugin")
+                .path_param("name", "The plugin, like `pushover`", json!({ "type": "string" }))
+                .response_json(503, "This server does not run external plugins, or cannot now: why", schema("Problem")),
+            "The plugin",
+            schema("Plugin"),
+        )),
+        ("DELETE", "/v1/plugins/:name") => missing(ok(
+            op.summary("Removes a plugin")
+                .description(
+                    "Stopped at once, its package deleted. The versions that were installed are \
+                     remembered: an older one still needs `older`. Audited.",
+                )
+                .tag("plugins")
+                .operation_id("removePlugin")
+                .path_param("name", "The plugin, like `pushover`", json!({ "type": "string" }))
+                .response_json(503, "This server does not run external plugins, or cannot now: why", schema("Problem")),
+            "Removed",
+            object(&["removed"], json!({ "removed": { "type": "string" } })),
+        )),
+        ("POST", "/v1/plugin-revocations") => invalid(
+            op.summary("Revokes a key, a plugin or a version")
+                .description(
+                    "Final: what runs of it stops at once, and it is never installed nor enabled \
+                     again on this server. To stop a plugin for a while, disable it. Audited.",
+                )
+                .tag("plugins")
+                .operation_id("revokePlugin")
+                .body(body(&["what", "reason"], json!({
+                    "what": { "type": "string", "description": "`key:<64 hexadecimal digits>`, `plugin:<name>` or `version:<name>@<N.N.N>`." },
+                    "reason": { "type": "string", "description": "Why, for who reads it later." }
+                })))
+                .response_json(201, "Revoked", schema("PluginRevocation"))
+                .response_json(503, "This server does not run external plugins, or cannot now: why", schema("Problem")),
         ),
         ("GET", "/v1/nodes") => ok(
             op.summary("The nodes of the cluster")

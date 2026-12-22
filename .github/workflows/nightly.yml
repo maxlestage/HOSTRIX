@@ -1,7 +1,7 @@
 # Every night, on master, what a push does too briefly or cannot do:
 #
-# - fuzzing: the manifests, the webhooks, the API, the needs and the agent
-#   protocol, ten minutes each (a push gives them one), from the seeds of
+# - fuzzing: the manifests, the webhooks, the API, the needs, the agent
+#   protocol and the plugins, ten minutes each (a push gives them one), from the seeds of
 #   crates/hostrix-fuzz; an input that breaks one is kept as an artifact for
 #   a month;
 # - the load: a hundred applications on a real hostrixd, deployed at once, asked
@@ -52,7 +52,7 @@ jobs:
       - name: Ten minutes each, from the seeds
         working-directory: fuzz
         run: |
-          for target in manifest webhook api needs protocol; do
+          for target in manifest webhook api needs protocol plugin; do
             mkdir -p "corpus/$target"
             cp ../crates/hostrix-fuzz/seeds/"$target"/* "corpus/$target/"
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" "corpus/$target" \

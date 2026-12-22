@@ -16,7 +16,10 @@ hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-detector = { workspace = true }
 hostrix-manifest = { workspace = true }
+hostrix-plugin-protocol = { workspace = true }
+hostrix-update = { workspace = true }
 hostrix-webhooks = { workspace = true }
+async-trait = { workspace = true }
 paquets = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

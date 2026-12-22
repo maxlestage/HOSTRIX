@@ -6,6 +6,8 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod common;
+
 const BIN: &str = env!("CARGO_BIN_EXE_hostrixd");
 
 fn hostrixd() -> Command {
@@ -758,6 +760,7 @@ fn the_doctor_examines_the_server_and_changes_nothing() {
         "storage",
         "database",
         "backups",
+        "plugins",
         "agents",
         "versions",
     ] {
@@ -830,4 +833,151 @@ fn the_unit_leaves_hostrixd_its_cgroup_and_its_namespaces() {
     ] {
         assert!(!unit.lines().any(|l| l.starts_with(key)), "{key}");
     }
+}
+
+/// Answers 200 to whatever is sent to it, and gives back what that was.
+fn hook() -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (send, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let _ = send.send(String::from_utf8(body).unwrap());
+            let _ = reader
+                .into_inner()
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        }
+    });
+    (format!("http://{address}/in"), received)
+}
+
+#[cfg(unix)]
+#[test]
+fn without_a_cgroup_the_plugins_wait_and_the_rest_works() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hostrix.toml");
+    let data = dir.path().join("data");
+    let (key, _) = hostrix_update::ReleaseKey::generate().unwrap();
+    let (address, received) = hook();
+    std::fs::write(
+        &file,
+        format!(
+            r#"
+[paths]
+data_dir = {:?}
+[log]
+format = "json"
+[api]
+listen = "127.0.0.1:0"
+[proxy]
+http_port = 24311
+app_port_start = 24320
+app_port_end = 24329
+[network]
+service_port_start = 24330
+service_port_end = 24339
+[plugins]
+enabled = true
+[[plugins.publishers]]
+name = "acme"
+keys = ["{}"]
+plugins = ["pager"]
+[[alerts.channels]]
+name = "phone"
+kind = "plugin"
+plugin = "pager"
+[[alerts.channels]]
+name = "hook"
+kind = "webhook"
+url = "{address}"
+"#,
+            data.display().to_string(),
+            key.public()
+        ),
+    )
+    .unwrap();
+    let password = "correct horse battery staple";
+    let mut owner = common::hostrixd(&file)
+        .args(["--create-owner", "max@example.com"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(owner.stdin.take().unwrap(), "{password}").unwrap();
+    assert!(owner.wait().unwrap().success());
+
+    // As started by hand, wherever the tests run.
+    let mut command = common::hostrixd(&file);
+    command.env_remove("INVOCATION_ID");
+    let (guard, api) = common::start_command(command);
+    let ask = |method: &str, path: &str, token: &str, body: &serde_json::Value| {
+        let headers = [("authorization", token)];
+        let (status, text) = common::api(&api, method, path, &headers, &body.to_string());
+        let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+        (status, answer)
+    };
+    let nothing = serde_json::json!({});
+    let (status, signed) = ask(
+        "POST",
+        "/v1/auth/sign-in",
+        "",
+        &serde_json::json!({ "email": "max@example.com", "password": password }),
+    );
+    assert_eq!(status, 201, "{signed}");
+    let token = format!("Bearer {}", signed["token"].as_str().unwrap());
+
+    // It says that they are on, that none runs, and why.
+    let (status, all) = ask("GET", "/v1/plugins", &token, &nothing);
+    assert_eq!(status, 200, "{all}");
+    assert_eq!(all["enabled"], true, "{all}");
+    assert_eq!(all["ready"], false, "{all}");
+    let why = all["why_not"].as_str().unwrap();
+    assert!(
+        why.contains("not started by systemd") || why.contains("bubblewrap"),
+        "{why}"
+    );
+    assert!(data.join("plugins/incoming").is_dir());
+    let install = serde_json::json!({ "digest": "0".repeat(64), "permissions": [] });
+    let (status, refused) = ask("POST", "/v1/plugins", &token, &install);
+    assert_eq!(status, 503, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains(why),
+        "{refused}"
+    );
+
+    // The channel that goes through one says so; the other sends.
+    let (status, sent) = ask("POST", "/v1/alerts/test", &token, &nothing);
+    assert_eq!(status, 200, "{sent}");
+    assert_eq!(sent[0]["channel"], "phone");
+    let error = sent[0]["error"].as_str().unwrap();
+    assert!(error.contains("the plugin pager does not run"), "{error}");
+    assert_eq!(sent[1]["channel"], "hook");
+    assert!(sent[1]["error"].is_null(), "{sent}");
+    let body = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(serde_json::from_str::<serde_json::Value>(&body).is_ok());
+
+    // And the state of the server says it too.
+    let (_, state) = ask("GET", "/v1/status", &token, &nothing);
+    let checks = state["checks"].as_array().unwrap();
+    let pager = checks.iter().find(|c| c["subject"] == "plugin pager");
+    let pager = pager.unwrap_or_else(|| panic!("nothing about the plugin: {state}"));
+    assert_eq!(pager["symptom"], "plugin_down", "{pager}");
+    assert_eq!(pager["message"], why);
+    common::stop(guard);
 }

@@ -73,6 +73,11 @@ servidor; `--server` gana sobre ellos.
 | `recovery [<app>] [--rpo <horas>] [--rto <minutos>]` | Lo que se perdería y lo que tarda una restauración, medidos frente a los objetivos; fija los de una aplicación (`--as-server` los olvida) |
 | `status`, `incidents [--app] [--open]`, `nodes` | El estado del servidor, lo que fue mal, el clúster |
 | `updates` | La versión de HOSTRIX que funciona, y cómo fue su última actualización: la copia, cada nodo |
+| `plugins` | Los plugins externos: los instalados, los que esperan en el servidor, lo integrado |
+| `plugins install <nombre> [--accept <huella>]` | Dice quién firmó un paquete y qué podrá hacer; con su huella, lo aprueba y lo instala |
+| `plugins enable\|disable <nombre>`, `plugins remove <nombre> --confirm <nombre>` | Deja funcionar uno, lo para, lo elimina |
+| `plugins revoke <qué> --reason <por qué> --confirm <qué>` | Una clave, un plugin o una versión que nunca volverá a funcionar allí |
+| `plugin key\|pack\|read\|try` | Para escribir un plugin, en su ordenador: ver [Plugins](operations.md#escribir-uno) |
 | `report [--days] [--format markdown\|csv]` | El informe del periodo |
 | `doctor` | Si este ordenador puede hablar con el servidor: el archivo de los tokens, TLS, las versiones de ambos, la cuenta, cuánto le queda al token, el estado |
 | `api <MÉTODO> <ruta> [--data JSON] [-q nombre=valor]` | Cualquier ruta de la [API](api.md) |

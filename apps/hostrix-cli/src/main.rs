@@ -23,6 +23,7 @@
 //!   only what was asked for.
 
 mod config;
+mod plugins;
 
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
@@ -345,6 +346,17 @@ enum Command {
     ///
     /// It is installed on the server, by root: hostrix-agent --update.
     Updates,
+    /// The external plugins: those installed, those waiting on the server.
+    Plugins {
+        #[command(subcommand)]
+        action: Option<plugins::Action>,
+    },
+    /// Writes a plugin: its key, its package, a try on this computer. No
+    /// server is needed.
+    Plugin {
+        #[command(subcommand)]
+        action: plugins::Author,
+    },
     /// The report of the last days: usage and incidents.
     Report {
         /// How many days back.
@@ -668,6 +680,9 @@ async fn run(cli: Cli) -> Done {
         clap_complete::generate(shell, &mut Cli::command(), "hostrix", &mut script);
         return write(&String::from_utf8_lossy(&script));
     }
+    if let Command::Plugin { action } = cli.command {
+        return plugins::author(action, cli.json).await;
+    }
     let file = config::path(cli.config.as_deref());
     let servers = match &file {
         Some(file) => config::load(file).map_err(Failure::usage)?,
@@ -680,7 +695,7 @@ async fn run(cli: Cli) -> Done {
         asked: cli.server,
     };
     match cli.command {
-        Command::Completions { .. } => Ok(()),
+        Command::Completions { .. } | Command::Plugin { .. } => Ok(()),
         Command::Login {
             url,
             name,
@@ -902,6 +917,7 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Logout
         | Command::Servers
         | Command::Use { .. }
+        | Command::Plugin { .. }
         | Command::Completions { .. } => Ok(()),
         Command::Whoami => out.show(&hostrix.me().await?, |me| {
             format!(
@@ -1111,6 +1127,7 @@ async fn served(session: &Session, command: Command) -> Done {
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
         Command::Updates => out.show(&hostrix.updates().await?, updates_text),
+        Command::Plugins { action } => plugins::plugins(&hostrix, out, action).await,
         Command::Recovery {
             app,
             rpo,

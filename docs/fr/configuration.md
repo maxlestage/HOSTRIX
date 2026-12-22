@@ -9,7 +9,12 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 
 - Tout réglage peut aussi être donné en variable : `HOSTRIX_<SECTION>__<CLÉ>`,
   deux tirets bas entre section et clé (`HOSTRIX_API__LISTEN=127.0.0.1:9000`,
-  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Les secrets sont mieux donnés ainsi.
+  `HOSTRIX_BACKUPS__S3__SECRET_ACCESS_KEY=…`). Les secrets sont mieux
+  donnés ainsi.
+- `hostrix.env`, à côté de `hostrix.toml`, prend les mêmes réglages, un par
+  ligne : c'est la place des secrets. Les variables du processus passent avant
+  lui. Pour le créer :
+  `sudo install -m 0640 -g hostrix /dev/null /etc/hostrix/hostrix.env`.
 - Une clé inconnue est une erreur, et tous les problèmes sont signalés d'un
   coup : `hostrixd --check-config` (code de sortie 2 si quelque chose ne va pas).
 - `hostrixd --print-config` affiche la configuration en vigueur, secrets masqués.
@@ -173,9 +178,23 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `server_name` | `hostrix` | Nommé dans chaque alerte |
 | `cooldown_minutes` | `15` | La même alerte n'est pas renvoyée avant ce délai |
 | `smtp.host`, `smtp.port`, `smtp.security`, `smtp.username`, `smtp.password`, `smtp.from` | aucune | Le serveur de courrier des canaux e-mail (`starttls`, `tls` ou `none`) |
-| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`), `to` ou `url`, `secret` pour les webhooks signés |
+| `[[alerts.channels]]` | aucun | `name`, `kind` (`email`, `slack`, `discord`, `webhook`, `plugin`), `to`, `url` ou `plugin` (le nom d'un [plugin](#plugins) installé), `secret` pour les webhooks signés |
 | `[[alerts.rules]]` | aucune | `min_severity` et `channels` ; sans règle, avertissements et alertes critiques vont partout |
 | `[[alerts.thresholds]]` | aucune | Vos propres alertes sur une durée : `name`, `on` (`server` par défaut, `apps`, ou le nom d'une application), `metric`, `above`, `for_minutes` (1 à 1440), `severity` (`warning` par défaut, ou `critical`) ; voir [Exploitation](operations.md) |
+
+## `[plugins]`
+
+Des canaux d'alerte écrits par d'autres : voir [Plugins](operations.md#plugins).
+Ce qui change ici compte au redémarrage de hostrixd.
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `enabled` | `false` | Si les plugins externes tournent ; `false` les arrête tous |
+| `timeout_secs` | `20` | Le temps que peut prendre une exécution (5 à 60) |
+| `memory_mib` | `128` | La mémoire d'une exécution, sans compter les fichiers du plugin (32 à 1024) |
+| `private_hosts` | aucun | Les noms qui peuvent mener à une adresse privée (un ntfy chez vous) : refusée partout ailleurs |
+| `[[plugins.publishers]]` | aucun | À qui l'on fait confiance : `name`, `keys` (clés publiques, deux pendant un changement), `plugins` (les seuls noms qu'il peut signer) |
+| `[plugins.given.<plugin>]` | aucun | Ce qu'un plugin reçoit : `settings` (il les lit : jamais un secret), `secrets` (il ne les voit jamais ; plutôt par `HOSTRIX_PLUGINS__GIVEN__<PLUGIN>__SECRETS__<NOM>`), `hosts` (ce qu'est `$server` dans son manifeste) |
 
 ## `[repositories]`
 
@@ -185,6 +204,8 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `max_cache_mib` | `10240` | Au-delà de cette taille, les moins récemment utilisés partent d'abord |
 
 ## `[cluster]`
+
+**Aucun déploiement ne va encore sur les nœuds** : voir [Plusieurs serveurs](servers.md).
 
 Les nœuds de la grappe se connectent au Control Plane en TLS mutuel : chacun
 est enregistré (`POST /v1/nodes`), reçoit une fois son certificat et ses clés,

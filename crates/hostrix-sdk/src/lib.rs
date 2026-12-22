@@ -47,8 +47,9 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
-    LogLine, LogQuery, Me, NewApp, Node, Recovery, RecoveryOverview, Release, Restarting,
-    Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates,
+    LogLine, LogQuery, Me, NewApp, Node, Plugin, PluginRevocation, Plugins, Recovery,
+    RecoveryOverview, Release, Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token,
+    Updates,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -586,6 +587,73 @@ impl Client {
     /// backup made first, each node of the cluster.
     pub async fn updates(&self) -> Result<Updates> {
         self.get(&["v1", "updates"], &[]).await
+    }
+
+    /// What is built in, the external plugins installed, the packages
+    /// waiting on the server and what is revoked.
+    pub async fn plugins(&self) -> Result<Plugins> {
+        self.get(&["v1", "plugins"], &[]).await
+    }
+
+    /// Installs the package `digest`, waiting on the server, approving
+    /// `permissions`: all those it asks for, as they were read. `older`
+    /// accepts a version before the one installed.
+    pub async fn install_plugin(
+        &self,
+        digest: &str,
+        permissions: &[String],
+        older: bool,
+    ) -> Result<Plugin> {
+        self.call(
+            Method::POST,
+            &["v1", "plugins"],
+            &[],
+            Some(
+                &serde_json::json!({ "digest": digest, "permissions": permissions, "older": older }),
+            ),
+        )
+        .await
+    }
+
+    /// Lets a plugin run again.
+    pub async fn enable_plugin(&self, name: &str) -> Result<Plugin> {
+        self.call(
+            Method::POST,
+            &["v1", "plugins", name, "enable"],
+            &[],
+            NOTHING,
+        )
+        .await
+    }
+
+    /// Stops a plugin, at once.
+    pub async fn disable_plugin(&self, name: &str) -> Result<Plugin> {
+        self.call(
+            Method::POST,
+            &["v1", "plugins", name, "disable"],
+            &[],
+            NOTHING,
+        )
+        .await
+    }
+
+    /// Stops a plugin and deletes its package.
+    pub async fn remove_plugin(&self, name: &str) -> Result<()> {
+        self.send(Method::DELETE, &["v1", "plugins", name], &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Never lets `what` run again there: `key:<64 hexadecimal digits>`,
+    /// `plugin:<name>` or `version:<name>@<version>`.
+    pub async fn revoke_plugin(&self, what: &str, reason: &str) -> Result<PluginRevocation> {
+        self.call(
+            Method::POST,
+            &["v1", "plugin-revocations"],
+            &[],
+            Some(&serde_json::json!({ "what": what, "reason": reason })),
+        )
+        .await
     }
 
     /// What would be lost of the server and of each application, and how

@@ -42,6 +42,7 @@ hostrix-native = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-update = { workspace = true }
+hostrix-plugins = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-scheduler = { workspace = true }
@@ -66,6 +67,8 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+hostrix-plugin-protocol = { workspace = true }
+hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-git = { workspace = true, features = ["testing"] }
 toml = { workspace = true }
 hostrix-webhooks = { workspace = true }

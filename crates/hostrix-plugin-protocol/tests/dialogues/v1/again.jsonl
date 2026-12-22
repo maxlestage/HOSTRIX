@@ -1,0 +1,9 @@
+{"hostrixd":{"hostrix":1,"op":"notify","settings":{},"notification":{"at":"2026-12-22T08:30:00Z","severity":"info","title":"Certificate renewed","message":"example.org","app":null,"server":"paris"}}}
+{"plugin":{"op":"https","method":"GET","host":"ntfy.example.org","path":"/v1/health"}}
+{"hostrixd":{"op":"answer","error":{"code":"unavailable","message":"ntfy.example.org did not answer"}}}
+{"plugin":{"op":"https","method":"GET","host":"ntfy.example.org","path":"/v1/health"}}
+{"hostrixd":{"op":"answer","error":{"code":"timeout","message":"ntfy.example.org did not answer within 10 s"}}}
+{"plugin":{"op":"https","method":"PUT","host":"ntfy.example.org","path":"/alerts","headers":{"title":"Certificate renewed"},"body":"example.org"}}
+{"hostrixd":{"op":"answer","status":200,"headers":{},"body":"{\"id\":\"","cut":true}}
+{"plugin":{"op":"done"}}
+{"ended":null}

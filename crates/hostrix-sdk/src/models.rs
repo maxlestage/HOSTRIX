@@ -835,3 +835,108 @@ impl fmt::Debug for Enrollment {
             .finish_non_exhaustive()
     }
 }
+
+/// What is built in HOSTRIX, as a plugin of its kind would be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginAdapter {
+    /// Its kind (`channel`…).
+    pub kind: String,
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub about: String,
+}
+
+/// An external plugin installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plugin {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// What it does (`channel`).
+    pub kind: String,
+    /// What it is.
+    pub summary: String,
+    /// Who signed it.
+    pub publisher: String,
+    /// With which public key.
+    pub key: String,
+    /// What identifies its package.
+    pub digest: String,
+    /// What was approved.
+    pub permissions: Vec<String>,
+    /// `enabled` (the only one that runs), `disabled`, `incomplete`,
+    /// `changed`, `damaged` or `revoked`.
+    pub status: String,
+    /// Why it does not run, when it does not.
+    pub problem: Option<String>,
+    /// Who approved it.
+    pub approved_by: String,
+    /// When.
+    pub approved_at: DateTime<Utc>,
+    /// Its last run since hostrixd started.
+    pub last_run_at: Option<DateTime<Utc>>,
+    /// Why that run failed, when it did.
+    pub last_error: Option<String>,
+}
+
+/// A package waiting on the server. One that no known key signed says
+/// nothing but its file and its problem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPackage {
+    /// Its file.
+    pub file: String,
+    /// The name of the plugin.
+    pub name: Option<String>,
+    /// Its version.
+    pub version: Option<String>,
+    /// What identifies it, to approve it.
+    pub digest: Option<String>,
+    /// What it is.
+    pub summary: Option<String>,
+    /// The public key it is signed with.
+    pub key: Option<String>,
+    /// Whose key that is.
+    pub publisher: Option<String>,
+    /// All it asks for.
+    pub permissions: Vec<String>,
+    /// Those the version installed does not have.
+    pub new_permissions: Vec<String>,
+    /// Whether it is the one installed.
+    pub installed: bool,
+    /// Why it cannot be installed as it is.
+    pub problem: Option<String>,
+}
+
+/// What never runs again on a server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginRevocation {
+    /// `key:…`, `plugin:<name>` or `version:<name>@<version>`.
+    pub what: String,
+    /// Why.
+    pub reason: String,
+    /// Who decided.
+    pub by: String,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// `GET /v1/plugins`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plugins {
+    /// Whether the configuration lets external plugins run.
+    pub enabled: bool,
+    /// Whether they can.
+    pub ready: bool,
+    /// Why not, and what to do.
+    pub why_not: Option<String>,
+    /// What is built in.
+    pub adapters: Vec<PluginAdapter>,
+    /// The plugins installed.
+    pub plugins: Vec<Plugin>,
+    /// The packages waiting.
+    pub packages: Vec<PluginPackage>,
+    /// What is revoked.
+    pub revocations: Vec<PluginRevocation>,
+}

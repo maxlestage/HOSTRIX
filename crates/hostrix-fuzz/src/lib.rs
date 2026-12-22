@@ -11,6 +11,9 @@
 //! - [`protocol`]: frames of the protocol between the Control Plane and
 //!   its nodes (whoever reaches a node sends some): read, then opened, never
 //!   accepted without the key, always with it;
+//! - [`plugin`]: the package of a plugin (whoever offers one writes it),
+//!   never accepted without its signature, and what a plugin says while it
+//!   runs;
 //! - [`Api::request`]: a request to the API (whoever reaches the server
 //!   sends one), signed in or not, on any route, with any body.
 //!
@@ -20,7 +23,7 @@
 //! thousands of inputs derived from them (stable Rust, every push); by
 //! cargo-fuzz (`fuzz/`, nightly), guided by what the code covers, in the CI.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use hostrix_database::{Database, DatabaseOptions, migrations, stores::Stores};
 use hostrix_detector::Analysis;
@@ -100,6 +103,105 @@ pub fn protocol(data: &[u8]) {
         fresh.open(&sealed, NOW).is_ok(),
         "a sealed message was refused"
     );
+}
+
+/// Who makes the requests a plugin asks for: nobody.
+struct Nobody {
+    asked: usize,
+}
+
+#[async_trait::async_trait]
+impl hostrix_plugin_protocol::Broker for Nobody {
+    async fn https(
+        &mut self,
+        ask: hostrix_plugin_protocol::Ask,
+    ) -> hostrix_core::HostrixResult<hostrix_plugin_protocol::Answer> {
+        self.asked += 1;
+        Err(hostrix_core::HostrixError::Unavailable(ask.host))
+    }
+}
+
+/// The package of a plugin, given anything: refused, since nobody signed
+/// it. Then signed as it is: what opens holds what it says, and nothing that
+/// leaves its folder. Then `data` as all that a plugin writes in a run.
+/// Whether the package opened, once signed.
+pub fn plugin(data: &[u8]) -> bool {
+    use hostrix_plugin_protocol::{Call, MAX_REQUESTS, Manifest, Package, talk};
+    use hostrix_update::{Keys, ReleaseKey, sha256};
+    /// Where the length of the manifest is: after the first line.
+    const LENGTH: usize = 17;
+    static KEY: OnceLock<Option<(ReleaseKey, Keys)>> = OnceLock::new();
+    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        let (key, _) = ReleaseKey::generate().ok()?;
+        let keys = Keys::parse(&[key.public()]).ok()?;
+        Some((key, keys))
+    });
+    let runtime = RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .ok()
+    });
+    let (Some((key, keys)), Some(runtime)) = (key, runtime) else {
+        return false;
+    };
+
+    assert!(
+        Package::open(data, keys).is_err(),
+        "a package nobody signed was accepted"
+    );
+    let _ = Manifest::read(data);
+
+    // The same, its manifest signed, wherever it says it ends.
+    let mut opened = false;
+    let mut signed = data.to_vec();
+    let length = data
+        .get(LENGTH..LENGTH + 4)
+        .and_then(|length| length.try_into().ok())
+        .and_then(|length| usize::try_from(u32::from_be_bytes(length)).ok());
+    let end = length.and_then(|length| (LENGTH + 4).checked_add(length));
+    if let Some(end) = end
+        && let Some(manifest) = data.get(LENGTH + 4..end)
+        && data.len() >= end + 64
+    {
+        let signature = key.sign_for(b"hostrix plugin\n", manifest);
+        signed[end..end + 64].copy_from_slice(&signature);
+        if let Ok(package) = Package::open(&signed, keys) {
+            opened = true;
+            assert_eq!(package.digest, sha256(manifest));
+            assert_eq!(package.files.len(), package.manifest.files.len());
+            for ((path, contents), file) in package.files.iter().zip(&package.manifest.files) {
+                assert!(*path == file.path && sha256(contents) == file.sha256);
+                assert!(
+                    path.split('/').all(|part| !["", ".", ".."].contains(&part)),
+                    "{path:?} leaves the folder of the plugin"
+                );
+            }
+            let given = [("server".to_owned(), "ntfy.example.org".to_owned())].into();
+            for permission in package.manifest.permissions(&given).unwrap_or_default() {
+                assert!(
+                    permission.bytes().all(|b| b.is_ascii_graphic()),
+                    "{permission:?} is not what it looks like"
+                );
+            }
+        }
+    }
+
+    let mut broker = Nobody { asked: 0 };
+    let call = Call::Trial {
+        settings: Default::default(),
+    };
+    let mut said = data;
+    let ended = runtime.block_on(talk(&mut tokio::io::sink(), &mut said, &call, &mut broker));
+    assert!(broker.asked <= MAX_REQUESTS, "too many requests were made");
+    if let Err(error) = ended {
+        assert!(
+            !error.to_string().contains(char::is_control),
+            "{error:?} is shown as the plugin wrote it"
+        );
+    }
+    opened
 }
 
 /// The files read for the needs of a project, the first byte choosing which.

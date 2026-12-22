@@ -10,7 +10,7 @@
 //! | **Viewer** | see the applications, their deployments, logs and metrics |
 //! | **Billing** | see the applications and what they use, not their logs |
 //! | **Developer** | what a viewer does, and create, change and deploy applications, manage domains and secrets, make API tokens |
-//! | **Operator** | what a viewer does, and deploy, restart and roll back, manage domains, the nodes, the alerts and the repairs; neither secrets nor settings of applications |
+//! | **Operator** | what a viewer does, and deploy, restart and roll back, manage domains, the nodes, the alerts and the repairs, stop a plugin; neither secrets nor settings of applications, nor letting a plugin run |
 //! | **Security** | what a viewer does, and read the audit log, see the users and lock one out, replace secrets |
 //! | **Admin** | everything but naming owners |
 //! | **Owner** | everything: the installation is theirs |
@@ -70,6 +70,8 @@ pub enum Resource {
     Audit,
     /// The server itself: its nodes, its alerts, its repairs.
     Server,
+    /// The plugins: which code of others runs here, and what it may do.
+    Plugins,
     /// The organisations: which exist, and what each may have.
     Organizations,
 }
@@ -135,7 +137,12 @@ pub enum Permission {
     /// Read the audit log.
     ViewAudit,
     /// Run the server: its nodes, its alerts, the repairs that delete.
+    /// Stopping a plugin takes no more than this.
     ManageSettings,
+    /// Let the code of others run on the server: install, enable, remove and
+    /// revoke plugins. Apart from [`ManageSettings`](Self::ManageSettings):
+    /// whoever keeps the server running may stop a plugin, not start one.
+    ManagePlugins,
     /// Make and remove organisations, and set what each may have.
     ManageOrganizations,
     /// Name, change and remove owners.
@@ -144,7 +151,7 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Permission; 17] = [
+    pub const ALL: [Permission; 18] = [
         Permission::ViewApps,
         Permission::ViewLogs,
         Permission::ViewMetrics,
@@ -160,6 +167,7 @@ impl Permission {
         Permission::LockUsers,
         Permission::ViewAudit,
         Permission::ManageSettings,
+        Permission::ManagePlugins,
         Permission::ManageOrganizations,
         Permission::ManageOwners,
     ];
@@ -182,6 +190,7 @@ impl Permission {
             Permission::LockUsers => "lock_users",
             Permission::ViewAudit => "view_audit",
             Permission::ManageSettings => "manage_settings",
+            Permission::ManagePlugins => "manage_plugins",
             Permission::ManageOrganizations => "manage_organizations",
             Permission::ManageOwners => "manage_owners",
         }
@@ -205,6 +214,7 @@ impl Permission {
             }
             Permission::ViewAudit => Resource::Audit,
             Permission::ManageSettings => Resource::Server,
+            Permission::ManagePlugins => Resource::Plugins,
             Permission::ManageOrganizations => Resource::Organizations,
             Permission::ManageOwners => Resource::Owners,
         }
@@ -225,6 +235,7 @@ impl Permission {
             | Permission::ManageAccess
             | Permission::ManageUsers
             | Permission::ManageSettings
+            | Permission::ManagePlugins
             | Permission::ManageOrganizations
             | Permission::ManageOwners => Action::Manage,
             Permission::Deploy => Action::Run,
@@ -251,6 +262,7 @@ impl Permission {
             | Permission::ManageUsers
             | Permission::LockUsers
             | Permission::ManageSettings
+            | Permission::ManagePlugins
             | Permission::ManageOrganizations
             | Permission::ManageOwners => Reach::Installation,
         }
@@ -326,6 +338,7 @@ pub const fn granted(role: Role) -> &'static [Permission] {
             LockUsers,
             ViewAudit,
             ManageSettings,
+            ManagePlugins,
             ManageOrganizations,
         ],
         Role::Owner => &Permission::ALL,
