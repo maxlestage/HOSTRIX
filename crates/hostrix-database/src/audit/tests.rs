@@ -234,3 +234,189 @@ async fn a_long_log_is_checked_in_chunks() {
     let v = s.audit().verify().await.unwrap();
     assert_eq!((v.entries, v.head.seq), (1_203, 1_203));
 }
+
+mod copied_apart {
+    use super::archive::AuditArchive;
+    use super::*;
+
+    fn conflict(result: HostrixResult<impl std::fmt::Debug>) -> String {
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Conflict, "{error}");
+        error.to_string()
+    }
+
+    #[tokio::test]
+    async fn the_copy_follows_the_log_and_is_only_added_to() {
+        let (dir, clock, s) = stores().await;
+        let archive = AuditArchive::new(dir.path().join("audit"));
+        // Nothing yet: nothing to copy, nothing to check against.
+        let synced = archive.sync(s.audit()).await.unwrap();
+        assert_eq!((synced.added, synced.head.seq), (0, 0));
+        assert!(synced.files.is_empty());
+        assert_eq!(archive.verify_log(s.audit()).await.unwrap().entries, 0);
+
+        let entries = fill(&s, &clock, 5).await;
+        let synced = archive.sync(s.audit()).await.unwrap();
+        assert_eq!(synced.added, 5);
+        assert_eq!(synced.head, s.audit().head().await.unwrap());
+        assert_eq!(synced.files, archive.files().unwrap());
+        assert_eq!(synced.files.len(), 1);
+        let name = synced.files[0].file_name().unwrap().to_str().unwrap();
+        assert_eq!(name, "audit-000000000001.jsonl");
+        // One entry a line, as it is in the log; readable by its owner only.
+        let text = std::fs::read_to_string(&synced.files[0]).unwrap();
+        let lines: Vec<AuditEntry> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines, entries);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&synced.files[0])
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Sent away, a file says which copy it is of.
+        let away = archive.name_away(&synced.files[0]).unwrap();
+        let lineage = archive.lineage().unwrap().unwrap();
+        assert_eq!(away, format!("audit-{lineage}-000000000001.jsonl"));
+        assert_eq!(archive.matches(s.audit()).await.unwrap().entries, 5);
+        // Again: nothing new, nothing written.
+        let again = archive.sync(s.audit()).await.unwrap();
+        assert_eq!((again.added, again.files.len()), (0, 0));
+        // More: added after what is there.
+        fill(&s, &clock, 3).await;
+        assert_eq!(archive.sync(s.audit()).await.unwrap().added, 3);
+        assert_eq!(archive.verify().unwrap().entries, 8);
+        assert_eq!(archive.verify_log(s.audit()).await.unwrap().entries, 8);
+        // What the log has more than its copy is no fault.
+        fill(&s, &clock, 2).await;
+        assert_eq!(archive.verify_log(s.audit()).await.unwrap().entries, 10);
+    }
+
+    #[tokio::test]
+    async fn a_log_rewritten_or_cut_no_longer_matches_its_copy() {
+        let (dir, clock, s) = stores().await;
+        let archive = AuditArchive::new(dir.path().join("audit"));
+        fill(&s, &clock, 6).await;
+        archive.sync(s.audit()).await.unwrap();
+
+        // The end removed, and the chain still sound by itself: only the
+        // copy knows.
+        for seq in [5, 6] {
+            AuditEntry::delete_by_key(s.db(), seq).await.unwrap();
+        }
+        assert_eq!(s.audit().verify().await.unwrap().entries, 4);
+        let said = conflict(archive.verify_log(s.audit()).await);
+        assert!(
+            said.contains("ends at entry 4 but had reached entry 6"),
+            "{said}"
+        );
+        let said = conflict(archive.sync(s.audit()).await);
+        assert!(
+            said.contains("ends at entry 4 but had reached entry 6"),
+            "{said}"
+        );
+        // Other entries written in their place: a chain sound by itself,
+        // and not the one that was copied.
+        fill(&s, &clock, 3).await;
+        assert_eq!(s.audit().verify().await.unwrap().entries, 7);
+        let said = conflict(archive.verify_log(s.audit()).await);
+        assert!(said.contains("rewritten up to entry 6"), "{said}");
+        let said = conflict(archive.sync(s.audit()).await);
+        assert!(said.contains("rewritten up to entry 6"), "{said}");
+        // Nothing was added to the copy meanwhile.
+        assert_eq!(archive.verify().unwrap().entries, 6);
+
+        // The copy is never written over: set aside whole, it stays the
+        // proof of what the log held; a new one starts, told apart.
+        let before = archive.lineage().unwrap().unwrap();
+        clock.advance(Duration::from_secs(90));
+        let aside = archive.set_aside(s.now()).unwrap().unwrap();
+        let kept = aside.file_name().unwrap().to_str().unwrap();
+        assert!(kept.starts_with("audit-until-6-"), "{kept}");
+        assert_eq!(AuditArchive::new(&aside).verify().unwrap().entries, 6);
+        assert_eq!(archive.lineage().unwrap(), None);
+        assert_eq!(archive.sync(s.audit()).await.unwrap().added, 7);
+        assert_ne!(archive.lineage().unwrap().unwrap(), before);
+        assert_eq!(archive.verify_log(s.audit()).await.unwrap().entries, 7);
+        // Nothing to set aside where there is nothing.
+        let nothing = AuditArchive::new(dir.path().join("nothing"));
+        assert_eq!(nothing.set_aside(s.now()).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn the_copy_itself_is_checked() {
+        let (dir, clock, s) = stores().await;
+        let archive = AuditArchive::new(dir.path().join("audit"));
+        fill(&s, &clock, 4).await;
+        let file = archive.sync(s.audit()).await.unwrap().files[0].clone();
+        let sound = std::fs::read_to_string(&file).unwrap();
+
+        // A line changed, a line removed, a line that is not an entry.
+        let changed = sound.replacen("instance.restart", "instance.nothing", 1);
+        std::fs::write(&file, &changed).unwrap();
+        let said = conflict(archive.verify());
+        assert!(
+            said.contains("at entry 1, its content was changed"),
+            "{said}"
+        );
+        let without: String = sound.lines().skip(1).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, without).unwrap();
+        let said = conflict(archive.verify_log(s.audit()).await);
+        assert!(said.contains("entry 2 comes next instead"), "{said}");
+        std::fs::write(&file, format!("{sound}not an entry\n")).unwrap();
+        let said = conflict(archive.sync(s.audit()).await);
+        assert!(said.contains("entry 5 cannot be read"), "{said}");
+
+        // A last line cut short (the server stopped while writing): not an
+        // entry, and written again whole.
+        let cut = &sound[..sound.len() - 40];
+        std::fs::write(&file, cut).unwrap();
+        assert_eq!(archive.verify().unwrap().entries, 3);
+        assert_eq!(archive.verify_log(s.audit()).await.unwrap().entries, 4);
+        let synced = archive.sync(s.audit()).await.unwrap();
+        assert_eq!((synced.added, synced.head.seq), (1, 4));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), sound);
+    }
+
+    #[tokio::test]
+    async fn a_full_file_is_closed_and_the_next_one_opened() {
+        let (dir, clock, s) = stores().await;
+        let archive = AuditArchive::new(dir.path().join("audit")).with_segment(4);
+        let n = 7;
+        fill(&s, &clock, n).await;
+        let synced = archive.sync(s.audit()).await.unwrap();
+        assert_eq!(synced.added, n as u64);
+        let names: Vec<String> = archive
+            .files()
+            .unwrap()
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            ["audit-000000000001.jsonl", "audit-000000000005.jsonl"]
+        );
+        let first = std::fs::read_to_string(&archive.files().unwrap()[0]).unwrap();
+        assert_eq!(first.lines().count(), 4);
+        assert_eq!(
+            archive.verify_log(s.audit()).await.unwrap().entries,
+            n as u64
+        );
+        // Only the open file changes from now on.
+        fill(&s, &clock, 1).await;
+        let synced = archive.sync(s.audit()).await.unwrap();
+        assert_eq!(synced.files, [archive.files().unwrap()[1].clone()]);
+        // An entry moved to the other file is not where it belongs.
+        let files = archive.files().unwrap();
+        let second = std::fs::read_to_string(&files[1]).unwrap();
+        std::fs::write(&files[0], format!("{first}{second}")).unwrap();
+        std::fs::remove_file(&files[1]).unwrap();
+        let error = archive.verify().unwrap_err().to_string();
+        assert!(error.contains("it is in the wrong file"), "{error}");
+    }
+}

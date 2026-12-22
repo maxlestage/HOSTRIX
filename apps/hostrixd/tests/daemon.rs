@@ -240,6 +240,12 @@ fn starts_then_stops_cleanly_on_sigterm() {
         head.contains("\"seq\": 2"),
         "start and stop are audited: {head}"
     );
+    // The log is copied apart from the database, entry by entry.
+    let copy =
+        std::fs::read_to_string(dir.path().join("backups/audit/audit-000000000001.jsonl")).unwrap();
+    let copied: Vec<&str> = copy.lines().collect();
+    assert_eq!(copied.len(), 2, "{copy}");
+    assert!(copied[0].contains("system.start") && copied[1].contains("system.stop"));
 
     // The disk of the database is lost: the backup is restored, once.
     let backup = dir.path().join("backups/database");
@@ -454,6 +460,32 @@ fn a_lost_server_comes_back_from_its_backup() {
     assert!(stdout.contains("proved to restore"), "{stdout}");
     let listed = run(&["--list-backups"]);
     assert!(String::from_utf8_lossy(&listed.stdout).contains(&name));
+    // The audit log went with it, apart: its copy is listed beside the
+    // backups, and comes back readable.
+    let copies = run(&["--audit-copies"]);
+    let copies = String::from_utf8_lossy(&copies.stdout).into_owned();
+    let copy = copies
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .find(|n| n.starts_with("audit-") && n.ends_with("-000000000001.jsonl"))
+        .unwrap_or_else(|| panic!("no copy of the audit log: {copies}"))
+        .to_owned();
+    let sealed = std::fs::read(dir.path().join("disk2").join(format!("{copy}.hxa"))).unwrap();
+    assert!(!sealed.windows(14).any(|w| w == b"user.bootstrap"));
+    let fetched = run(&["--fetch-audit-copy", &copy]);
+    assert!(
+        fetched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fetched.stdout)
+    );
+    let entries = std::fs::read_to_string(data.join("backups/audit-fetched").join(&copy)).unwrap();
+    assert!(entries.contains("user.bootstrap"), "{entries}");
+    // A name that is not one of them is refused, nothing written elsewhere.
+    assert!(
+        !run(&["--fetch-audit-copy", "../../etc/passwd"])
+            .status
+            .success()
+    );
 
     // The disk is lost, but for the keys (kept elsewhere by the owner).
     for gone in ["db", "volumes", "snapshots"] {

@@ -217,8 +217,8 @@ pub(crate) async fn speaks_http(port: u16) -> Result<(), String> {
 }
 
 /// What is kept on this server, read again to see that it is still what was
-/// written: the database page by page, the audit log, and the artifact of
-/// each release running.
+/// written: the database page by page, the audit log (and against its copy
+/// kept apart), and the artifact of each release running.
 #[derive(Clone)]
 pub struct Integrity {
     /// The database.
@@ -227,6 +227,9 @@ pub struct Integrity {
     pub stores: Stores,
     /// The artifacts of the native releases.
     pub artifacts: ArtifactStore,
+    /// The copy of the audit log kept apart from the database, if any: the
+    /// log is checked against it too.
+    pub audit_copy: Option<hostrix_database::audit::archive::AuditArchive>,
 }
 
 impl Integrity {
@@ -245,7 +248,11 @@ impl Integrity {
             Ok(Err(error)) => tracing::warn!(%error, "the database was not checked"),
             Err(error) => tracing::warn!(%error, "the database was not checked"),
         }
-        if let Err(error) = self.stores.audit().verify().await {
+        let audit = match &self.audit_copy {
+            Some(copy) => copy.verify_log(self.stores.audit()).await,
+            None => self.stores.audit().verify().await,
+        };
+        if let Err(error) = audit {
             damaged(
                 Symptom::AuditBroken,
                 None,

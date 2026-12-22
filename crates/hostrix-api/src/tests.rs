@@ -1797,6 +1797,32 @@ mod github_webhooks {
         let body = push("max/shop", "refs/heads/main");
         let (status, answer) = deliver(&client, "e-1", "push", &body, signed(&body)).await;
         assert_eq!((status, answer["published"].as_u64()), (202, Some(2)));
+        // What it sets off is traced back to who pushed, for each
+        // application.
+        let said = |action: &'static str| {
+            let stores = stores.clone();
+            async move {
+                let query = hostrix_database::audit::AuditQuery {
+                    action: Some(action.into()),
+                    ..Default::default()
+                };
+                stores.audit().list(&query).await.unwrap()
+            }
+        };
+        let pushes = said("github.push").await;
+        assert_eq!(pushes.len(), 2);
+        for entry in &pushes {
+            assert_eq!(
+                entry.actor(),
+                hostrix_database::audit::Actor::Webhook("github".into())
+            );
+            assert_eq!(entry.target.as_deref(), Some("max/shop"));
+            let details: Value = serde_json::from_str(&entry.details).unwrap();
+            assert_eq!(details["pusher"], "max");
+            assert_eq!(details["commit"], commit);
+            assert_eq!(details["branch"], "main");
+            assert_eq!(details["deploy"], entry.app == Some(shop.id), "{details}");
+        }
         let events = drain(&mut sub);
         assert_eq!(events.len(), 2);
         for event in &events {
@@ -1851,6 +1877,14 @@ mod github_webhooks {
         let (_, answer) = deliver(&client, "e-5", "release", &body, signed(&body)).await;
         assert_eq!(answer["published"], 0);
         assert!(drain(&mut sub).is_empty());
+        // One entry for each application concerned; none for the push to a
+        // repository of no application, nor for the release only edited.
+        assert_eq!(said("github.push").await.len(), 2);
+        assert_eq!(said("github.pull_request").await.len(), 2);
+        assert_eq!(said("github.release").await.len(), 2);
+        let fork: Value =
+            serde_json::from_str(&said("github.pull_request").await[0].details).unwrap();
+        assert_eq!(fork["from_fork"], true, "{fork}");
 
         // The App removed from an account is in the audit log.
         let removed = br#"{"action":"deleted","installation":{"id":77,"account":{"login":"max"}}}"#;
@@ -3467,6 +3501,9 @@ async fn alerts_are_listed_and_tested() {
     assert_eq!(tested[0]["channel"], "ops");
     assert_eq!(tested[0]["error"], Value::Null);
     assert_eq!(tested[0]["notification"]["server"], "vps-1");
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert_eq!(log[0].action, "alerts.test");
+    assert_eq!(log[0].details, r#"{"failed":0,"sent":1}"#);
     let listed: Value = client
         .get("/v1/alerts")
         .header("authorization", &token)
@@ -5828,5 +5865,197 @@ mod organizations {
             ]
         );
         assert!(!entries.to_string().contains("hxi_"), "no token in the log");
+    }
+}
+
+mod audited {
+    use hostrix_database::audit::archive::AuditArchive;
+    use hostrix_database::audit::{Actor, AuditQuery};
+
+    use super::*;
+
+    #[test]
+    fn every_route_says_what_it_leaves_in_the_audit_log() {
+        let mut quiet = Vec::new();
+        for spec in ROUTES {
+            match (spec.method, spec.audit) {
+                ("GET", Audit::Reads) => {}
+                ("GET", other) => panic!("{} reads: {other:?}", spec.path),
+                (_, Audit::Reads) => panic!("{} {} is not a GET", spec.method, spec.path),
+                (_, Audit::Writes) => {}
+                (_, Audit::Nothing(why) | Audit::Sometimes(why)) => {
+                    assert!(why.len() >= 30, "{} {}: says why", spec.method, spec.path);
+                    quiet.push(spec.path);
+                }
+            }
+            // The route is found again from a path as it is asked.
+            assert_eq!(
+                route_of(spec.method, &concrete(spec.path)),
+                Some(spec),
+                "{} {}",
+                spec.method,
+                spec.path
+            );
+        }
+        // Each route that may change something without an entry is known:
+        // one more is a decision, not an oversight.
+        assert_eq!(
+            quiet,
+            [
+                "/v1/me/totp/setup",
+                "/v1/invitations/look",
+                "/v1/apps/:id/placement",
+                "/v1/events/ticket",
+                "/v1/webhooks/github",
+            ]
+        );
+        assert_eq!(route_of("GET", "/v1/nothing"), None);
+        assert_eq!(route_of("PUT", "/v1/audit"), None);
+        assert_eq!(
+            route_of("get", "/v1/audit/integrity/").map(|r| r.path),
+            Some("/v1/audit/integrity")
+        );
+        assert_eq!(route_of("GET", "/v1/apps//secrets"), None);
+    }
+
+    #[tokio::test]
+    async fn what_each_route_leaves_is_said_in_the_description() {
+        let (_dir, client, _roles) = client_with_every_role().await;
+        let doc: Value = client.get(openapi::PATH).await.json();
+        let of = |path: &str, method: &str| doc["paths"][path][method].clone();
+        assert_eq!(of("/v1/apps", "post")["x-hostrix-audit"], "always");
+        assert_eq!(of("/v1/apps", "get")["x-hostrix-audit"], Value::Null);
+        let look = of("/v1/invitations/look", "post");
+        assert_eq!(look["x-hostrix-audit"], "never");
+        assert!(
+            look["x-hostrix-audit-note"]
+                .as_str()
+                .unwrap()
+                .contains("only reads")
+        );
+        let hook = of("/v1/webhooks/github", "post");
+        assert_eq!(hook["x-hostrix-audit"], "sometimes");
+        assert!(
+            hook["x-hostrix-audit-note"]
+                .as_str()
+                .unwrap()
+                .contains("github.push")
+        );
+        // Who may call it is still said beside.
+        assert_eq!(
+            of("/v1/apps", "post")["x-hostrix-permission"],
+            "manage_apps"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_its_route_forgot_is_written_all_the_same() {
+        let (_dir, state, _roles) = state_with_every_role().await;
+        let spec = route_of("POST", "/v1/apps").unwrap();
+        let before = state.stores.audit().head().await.unwrap().seq;
+        unaudited_change(
+            &state.stores,
+            spec,
+            "/v1/apps",
+            Some("203.0.113.7".into()),
+            201,
+        )
+        .await;
+        let log = state
+            .stores
+            .audit()
+            .list(&AuditQuery::default())
+            .await
+            .unwrap();
+        assert_eq!(log[0].seq, before + 1);
+        assert_eq!(log[0].action, "api.change");
+        assert_eq!(log[0].actor(), Actor::System("api".into()));
+        assert_eq!(log[0].target.as_deref(), Some("POST /v1/apps"));
+        assert_eq!(log[0].ip.as_deref(), Some("203.0.113.7"));
+        assert_eq!(log[0].details, r#"{"route":"/v1/apps","status":201}"#);
+    }
+
+    #[tokio::test]
+    async fn the_log_is_checked_whole_and_against_its_copy() {
+        let (dir, mut state, roles) = state_with_every_role().await;
+        let token = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+        let stores = state.stores.clone();
+        let archive = AuditArchive::new(dir.path().join("backups/audit"));
+        state.audit_copy = Some(archive.clone());
+        let with_copy = TestClient::new(app(state));
+        let doc: Value = with_copy.get(openapi::PATH).await.json();
+        let check = async |client: &TestClient| {
+            let res = client
+                .get("/v1/audit/integrity")
+                .header("authorization", &token(Role::Owner))
+                .await;
+            assert_eq!(res.status(), 200);
+            let found: Value = res.json();
+            documented::conforms(&doc, "GET", "/v1/audit/integrity", 200, &found);
+            found
+        };
+
+        // Nothing copied yet: the chain alone is read.
+        let entries = stores.audit().head().await.unwrap().seq;
+        assert!(entries > 0, "accounts made and signed in");
+        let found = check(&with_copy).await;
+        assert_eq!(found["intact"], true, "{found}");
+        assert_eq!(found["entries"], entries);
+        assert_eq!(found["head"]["seq"], entries);
+        assert_eq!(found["copy"]["entries"], 0);
+        assert_eq!(found["copy"]["started"], Value::Null);
+
+        // Copied: the log is the one of its copy, which may be behind.
+        archive.sync(stores.audit()).await.unwrap();
+        let made = with_copy
+            .post("/v1/apps")
+            .header("authorization", &token(Role::Owner))
+            .json(&serde_json::json!({ "name": "shop" }))
+            .await;
+        assert_eq!(made.status(), 201);
+        let found = check(&with_copy).await;
+        assert_eq!(found["intact"], true, "{found}");
+        assert_eq!(found["entries"], entries + 1);
+        assert_eq!(found["copy"]["entries"], entries);
+        assert_eq!(found["copy"]["head"]["seq"], entries);
+        assert!(found["copy"]["started"].is_string(), "{found}");
+        assert_eq!(found["problems"], serde_json::json!([]));
+
+        // Without a copy (a server that keeps none), the chain alone.
+        let mut alone = ApiState::new(stores.clone());
+        alone.rate_limit = (10_000, 10_000);
+        let found = check(&TestClient::new(app(alone))).await;
+        assert_eq!(
+            (&found["intact"], &found["copy"]),
+            (&Value::Bool(true), &Value::Null)
+        );
+
+        // The copy says something else than the log: said, not an error.
+        let file = archive.files().unwrap()[0].clone();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let other: String = text.lines().skip(1).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, other).unwrap();
+        let found = check(&with_copy).await;
+        assert_eq!(found["intact"], false, "{found}");
+        assert_eq!(found["copy"], Value::Null);
+        assert_eq!(found["entries"], entries + 1, "the chain itself is whole");
+        let problems = found["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 1, "{found}");
+        assert!(
+            problems[0]
+                .as_str()
+                .unwrap()
+                .contains("the copy of the audit log is broken"),
+            "{found}"
+        );
+
+        // Reading the audit is not for everyone.
+        for (role, allowed) in [(Role::Developer, false), (Role::Security, true)] {
+            let res = with_copy
+                .get("/v1/audit/integrity")
+                .header("authorization", &token(role))
+                .await;
+            assert_eq!(res.status() == 200, allowed, "{role:?}");
+        }
     }
 }

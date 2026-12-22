@@ -19,8 +19,12 @@
 //!   snapshots on the server itself are pruned too;
 //! - **fetched back** ([`Backups::fetch`]): downloaded, checked,
 //!   decrypted and unpacked into a snapshot, from which the database and
-//!   the volumes restore.
+//!   the volumes restore;
+//! - the **audit log** is copied apart from the database and sent to the
+//!   same destinations, beside the backups and never deleted with them
+//!   ([`AuditCopy`]).
 
+pub mod audit;
 pub mod crypt;
 pub mod keys;
 pub mod manifest;
@@ -40,6 +44,7 @@ use hostrix_snapshot::Snapshots;
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
 
+pub use audit::{AuditCopy, Copied, SetAside};
 pub use crypt::BackupKey;
 pub use keys::{KEY_FILES, KEYS_SUFFIX};
 pub use manifest::{MANIFEST, Manifest};
@@ -49,6 +54,9 @@ pub use target::{BackupTarget, DirectoryTarget, S3Target, Stored};
 pub const PREFIX: &str = "hostrix-";
 /// The end of the name of every backup.
 pub const SUFFIX: &str = ".hxb";
+/// What ends the name of a file kept beside the backups, encrypted as they
+/// are.
+pub const ASIDE_SUFFIX: &str = ".hxa";
 
 /// What a backup did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +451,117 @@ impl Backups {
         });
         tracing::info!(name = %report.name, bytes, sent = report.sent_to.len(), "backup done");
         Ok(report)
+    }
+
+    /// Sends the file `from` of the server to every destination as
+    /// `<name>.hxa`, encrypted with the backup key: kept beside the backups,
+    /// apart from them, and never deleted with the old ones (the copy of
+    /// the audit log). Sent again, it replaces what was there. Answers the
+    /// destinations reached; an error when none was.
+    pub async fn send_aside(&self, name: &str, from: &Path) -> HostrixResult<Vec<String>> {
+        if self.targets.is_empty() {
+            return Err(HostrixError::Config(
+                "no backup destination is configured".into(),
+            ));
+        }
+        let stored = format!("{name}{ASIDE_SUFFIX}");
+        tokio::fs::create_dir_all(&self.work).await?;
+        let sealed = self.work.join(&stored);
+        let prepared = {
+            let (key, stored, from, sealed) = (
+                self.key.clone(),
+                stored.clone(),
+                from.to_path_buf(),
+                sealed.clone(),
+            );
+            tokio::task::spawn_blocking(move || crypt::seal_file(&key, &stored, &from, &sealed))
+                .await
+                .map_err(|e| HostrixError::other(format!("sealing {name} stopped: {e}")))?
+        };
+        if let Err(error) = prepared {
+            let _ = tokio::fs::remove_file(&sealed).await;
+            return Err(error);
+        }
+        let mut reached = Vec::new();
+        let mut failed = Vec::new();
+        for target in &self.targets {
+            match target.put(&stored, &sealed).await {
+                Ok(()) => reached.push(target.describe()),
+                Err(error) => {
+                    tracing::warn!(target = target.describe(), %error, file = %stored, "not sent");
+                    failed.push(format!("{}: {error}", target.describe()));
+                }
+            }
+        }
+        let _ = tokio::fs::remove_file(&sealed).await;
+        if reached.is_empty() {
+            return Err(HostrixError::Unavailable(format!(
+                "{stored} reached no destination: {}",
+                failed.join("; ")
+            )));
+        }
+        Ok(reached)
+    }
+
+    /// The files kept beside the backups on the first destination that
+    /// answers, by name (as given to [`Backups::send_aside`]).
+    pub async fn list_aside(&self) -> HostrixResult<Vec<Stored>> {
+        let mut last_error = None;
+        for target in &self.targets {
+            match target.list().await {
+                Ok(found) => {
+                    let mut aside: Vec<Stored> = found
+                        .into_iter()
+                        .filter_map(|stored| {
+                            let name = stored.name.strip_suffix(ASIDE_SUFFIX)?.to_owned();
+                            Some(Stored {
+                                name,
+                                bytes: stored.bytes,
+                            })
+                        })
+                        .collect();
+                    aside.sort_by(|a, b| a.name.cmp(&b.name));
+                    return Ok(aside);
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error
+            .unwrap_or_else(|| HostrixError::Config("no backup destination is configured".into())))
+    }
+
+    /// Brings back into `to` a file sent with [`Backups::send_aside`], from
+    /// the first destination that holds it: decrypted, refused when damaged.
+    pub async fn fetch_aside(&self, name: &str, to: &Path) -> HostrixResult<()> {
+        let stored = format!("{name}{ASIDE_SUFFIX}");
+        tokio::fs::create_dir_all(&self.work).await?;
+        let sealed = self.work.join(format!("{stored}.fetched"));
+        let mut last_error = None;
+        for target in &self.targets {
+            match target.get(&stored, &sealed).await {
+                Ok(()) => {
+                    let opened = {
+                        let (key, stored, sealed, to) = (
+                            self.key.clone(),
+                            stored.clone(),
+                            sealed.clone(),
+                            to.to_path_buf(),
+                        );
+                        tokio::task::spawn_blocking(move || {
+                            crypt::open_file(&key, &stored, &sealed, &to)
+                        })
+                        .await
+                        .map_err(|e| HostrixError::other(format!("opening {name} stopped: {e}")))?
+                    };
+                    let _ = tokio::fs::remove_file(&sealed).await;
+                    return opened;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        let _ = tokio::fs::remove_file(&sealed).await;
+        Err(last_error
+            .unwrap_or_else(|| HostrixError::Config("no backup destination is configured".into())))
     }
 
     /// Keeps the newest `keep` backups on `target`; how many were deleted.

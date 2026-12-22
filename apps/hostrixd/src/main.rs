@@ -28,6 +28,7 @@ use clap::Parser;
 use hostrix_api::ApiState;
 use hostrix_config::{HostrixConfig, LogFormat};
 use hostrix_contracts::prelude::*;
+use hostrix_database::audit::archive::AuditArchive;
 use hostrix_database::audit::{Actor, AuditHead, NewEntry};
 use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
@@ -71,6 +72,14 @@ struct Cli {
     /// --list-backups, the database directory being empty, then exits.
     #[arg(long, value_name = "NAME")]
     restore_backup: Option<String>,
+    /// Lists the copies of the audit log kept beside the backups (on the
+    /// first destination that answers), then exits.
+    #[arg(long)]
+    audit_copies: bool,
+    /// Brings back one copy of the audit log of --audit-copies, decrypted,
+    /// into the folder backups/audit-fetched of the data, then exits.
+    #[arg(long, value_name = "NAME")]
+    fetch_audit_copy: Option<String>,
     /// Checks the data of the server (hostrixd stopped): every page of the
     /// database, the chain of the audit log, the volumes. Exits with 0 when
     /// all is sound, 1 otherwise.
@@ -158,6 +167,9 @@ fn main() -> ExitCode {
     }
     if cli.restore_snapshot {
         return restore_snapshot_command(&config);
+    }
+    if cli.audit_copies || cli.fetch_audit_copy.is_some() {
+        return audit_copies_command(&config, path.as_deref(), cli.fetch_audit_copy.as_deref());
     }
     if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
         return backup_command(
@@ -317,6 +329,12 @@ fn audit_head_file(config: &HostrixConfig) -> PathBuf {
     config.paths.backups().join("audit-head.json")
 }
 
+/// The copy of the audit log, kept apart from the database: files of their
+/// own next to the backups, only ever added to.
+fn audit_archive(config: &HostrixConfig) -> AuditArchive {
+    AuditArchive::new(config.paths.backups().join("audit"))
+}
+
 fn read_audit_head(config: &HostrixConfig) -> Option<AuditHead> {
     let text = std::fs::read_to_string(audit_head_file(config)).ok()?;
     serde_json::from_str(&text).ok()
@@ -370,6 +388,11 @@ impl Deployments for DbDeployments {
 
 /// How long the incidents over, and their repairs, are kept.
 const INCIDENTS_KEPT_DAYS: i64 = 365;
+/// How often the audit log is copied apart from the database (and at each
+/// stop).
+const AUDIT_COPY_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
+/// How long the last copy may take to be sent away at a stop.
+const AUDIT_COPY_AT_STOP: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Every day at 04:17 UTC.
 const CLEANUP_SCHEDULE: &str = "17 4 * * *";
@@ -862,6 +885,14 @@ fn integrity_command(config: &HostrixConfig) -> ExitCode {
                         println!("audit log: broken: {error}");
                     }
                 }
+                match audit_archive(config).matches(stores.audit()).await {
+                    Ok(v) if v.entries == 0 => println!("audit copy: none yet"),
+                    Ok(v) => println!("audit copy: matches the log ({} entries)", v.entries),
+                    Err(error) => {
+                        sound = false;
+                        println!("audit copy: differs: {error}");
+                    }
+                }
                 let _ = database.close();
             }
         }
@@ -1115,8 +1146,24 @@ fn backup_command(
         if now {
             let database = Arc::new(Database::open(database_options(config))?);
             let made = backups.run(&database).await;
+            // The audit log goes with it, beside the backup.
+            let copied = hostrix_backup::AuditCopy::new(
+                audit_archive(config),
+                Stores::new(Arc::clone(&database), Arc::clone(&clock)),
+                EventBus::new(16, 16),
+                Arc::clone(&clock),
+            )
+            .sent_with(backups.clone())
+            .sync()
+            .await;
             database.close()?;
             let report = made?;
+            match copied {
+                Ok(copied) => {
+                    tracing::info!(entries = copied.head.seq, sent = copied.sent, "audit log copied");
+                }
+                Err(e) => tracing::error!(error = %e, "the audit log was not copied"),
+            }
             let drill = backups
                 .drill(&report.name, &|dir: &std::path::Path| {
                     let mut options = database_options(config);
@@ -1187,6 +1234,72 @@ fn backup_command(
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "the backup command failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--audit-copies` and `--fetch-audit-copy`: the copies of the audit log
+/// kept beside the backups, listed, or one brought back decrypted.
+fn audit_copies_command(
+    config: &HostrixConfig,
+    config_file: Option<&std::path::Path>,
+    fetch: Option<&str>,
+) -> ExitCode {
+    if !config.backups.is_configured() {
+        tracing::error!("no backup destination is configured ([backups] dir or s3)");
+        return ExitCode::from(2);
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
+    let done = runtime.block_on(async {
+        let backups = backups(
+            config,
+            config_file,
+            storage_of(config),
+            Arc::new(hostrix_snapshot::NoFreezer),
+            &EventBus::new(16, 16),
+            &clock,
+        )?;
+        match fetch {
+            None => {
+                for stored in backups.list_aside().await? {
+                    println!("{}\t{} KiB", stored.name, stored.bytes.div_ceil(1024));
+                }
+            }
+            Some(name) => {
+                // A name of --audit-copies, never a path.
+                let plain = name.starts_with("audit-")
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'));
+                if !plain {
+                    return Err(HostrixError::invalid(format!(
+                        "`{name}` is not a copy of the audit log: see --audit-copies"
+                    )));
+                }
+                let dir = config.paths.backups().join("audit-fetched");
+                std::fs::create_dir_all(&dir)?;
+                let to = dir.join(name);
+                backups.fetch_aside(name, &to).await?;
+                println!("{}", to.display());
+            }
+        }
+        HostrixResult::Ok(())
+    });
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "the copies of the audit log were not read");
             ExitCode::FAILURE
         }
     }
@@ -1394,6 +1507,17 @@ async fn run(
             unsound.push(format!("the audit log is broken: {e}"));
         }
     }
+    // The copy kept apart: a log that is no longer the one that was copied
+    // is said, and its copy kept aside as the proof of what it held.
+    let audit_archive = audit_archive(&config);
+    match hostrix_backup::audit::at_start(&audit_archive, &stores).await {
+        Ok(None) => {}
+        Ok(Some(aside)) => {
+            tracing::error!(reason = %aside.reason, kept = ?aside.kept, "AUDIT LOG DOES NOT MATCH ITS COPY");
+            unsound.push(aside.to_string());
+        }
+        Err(e) => tracing::error!(error = %e, "the copy of the audit log was not checked"),
+    }
     stores
         .audit()
         .record(
@@ -1438,6 +1562,7 @@ async fn run(
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped.clone()));
 
     let mut api_state = ApiState::new(stores.clone());
+    api_state.audit_copy = Some(audit_archive.clone());
     api_state.public_url = config.api.public_url.clone();
     api_state.rate_limit = (
         config.api.rate_limit_per_second,
@@ -1596,6 +1721,12 @@ async fn run(
     )?;
     // The backups of the whole server, when a destination is configured.
     let mut backed_up: Option<Arc<dyn hostrix_monitor::BackupSource>> = None;
+    let mut audit_copy = hostrix_backup::AuditCopy::new(
+        audit_archive.clone(),
+        stores.clone(),
+        events.clone(),
+        Arc::clone(&clock),
+    );
     if config.backups.is_configured() {
         let freezer: Arc<dyn hostrix_snapshot::Freezer> = match &deployer.engine {
             Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
@@ -1612,6 +1743,8 @@ async fn run(
         )?
         .with_every(every);
         backed_up = Some(Arc::new(backups.clone()));
+        // The copy of the audit log goes where the backups go.
+        audit_copy = audit_copy.sent_with(backups.clone());
         // A change of runtime is preceded by a backup.
         deployer.safeguard = Some(Arc::new(BackupFirst {
             backups: backups.clone(),
@@ -1619,6 +1752,8 @@ async fn run(
         }));
         tokio::spawn(backups.run_every(Arc::clone(&database), every, stopped.clone()));
     }
+    let audit_copy = Arc::new(audit_copy);
+    tokio::spawn(Arc::clone(&audit_copy).run(AUDIT_COPY_EVERY, stopped.clone()));
     // Volumes over their quota are said; those of a deleted application go.
     // What the server and its applications use, every 15 seconds.
     let metrics = hostrix_metrics::SystemProbe::new().map(|probe| {
@@ -1682,6 +1817,7 @@ async fn run(
             database: Arc::clone(&database),
             stores: stores.clone(),
             artifacts: deployer.artifacts.clone(),
+            audit_copy: Some(audit_archive.clone()),
         });
     let monitor = Arc::new(monitor);
     api_state.monitor = Some(Arc::clone(&monitor));
@@ -1877,6 +2013,9 @@ async fn run(
             message: format!("hostrixd {} started", hostrix_core::version()),
         },
     ));
+    // Listening for the signals before saying so: a stop asked as soon as
+    // hostrixd is ready is a clean one.
+    let shutdown = Shutdown::listen()?;
     tracing::info!(
         version = hostrix_core::version(),
         data_dir = %paths.data_dir.display(),
@@ -1888,7 +2027,7 @@ async fn run(
     );
 
     let (signal, restoring) = tokio::select! {
-        signal = shutdown_signal() => (signal?, false),
+        signal = shutdown.asked() => (signal?, false),
         () = restarting.notified() => ("restore of the database", true),
     };
     tracing::info!(signal, "stopping: the running tasks finish first");
@@ -1917,6 +2056,18 @@ async fn run(
         )
         .await?;
     write_audit_head(&config, &stores.audit().head().await?)?;
+    // The last entries reach the copy before the server is gone.
+    match tokio::time::timeout(AUDIT_COPY_AT_STOP, audit_copy.sync()).await {
+        Ok(Ok(copied)) => {
+            tracing::info!(
+                entries = copied.head.seq,
+                sent = copied.sent,
+                "audit log copied"
+            );
+        }
+        Ok(Err(e)) => tracing::error!(error = %e, "the audit log was not copied"),
+        Err(_) => tracing::warn!("the copy of the audit log was not sent in time"),
+    }
     // Not when it is damaged: it would replace the snapshot to put back.
     if database.backup_report().target.is_some() && !restoring {
         match database.backup_now().await {
@@ -1935,23 +2086,49 @@ async fn run(
     Ok(())
 }
 
-/// Waits for SIGTERM (systemd) or Ctrl-C, and says which.
-async fn shutdown_signal() -> HostrixResult<&'static str> {
+/// The signals that stop hostrixd, listened for from the moment it is made:
+/// made before hostrixd says it is ready, so that a stop asked right then is
+/// a clean one.
+struct Shutdown {
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = signal(SignalKind::terminate()).context("listening for SIGTERM")?;
-        tokio::select! {
-            _ = term.recv() => Ok("SIGTERM"),
-            r = tokio::signal::ctrl_c() => r.map(|()| "SIGINT").context("listening for Ctrl-C"),
+    term: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+}
+
+impl Shutdown {
+    fn listen() -> HostrixResult<Self> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            Ok(Shutdown {
+                term: signal(SignalKind::terminate()).context("listening for SIGTERM")?,
+                interrupt: signal(SignalKind::interrupt()).context("listening for Ctrl-C")?,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Shutdown {})
         }
     }
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c()
-            .await
-            .map(|()| "Ctrl-C")
-            .context("listening for Ctrl-C")
+
+    /// Waits for SIGTERM (systemd) or Ctrl-C, and says which.
+    async fn asked(mut self) -> HostrixResult<&'static str> {
+        #[cfg(unix)]
+        {
+            tokio::select! {
+                _ = self.term.recv() => Ok("SIGTERM"),
+                _ = self.interrupt.recv() => Ok("SIGINT"),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = &mut self;
+            tokio::signal::ctrl_c()
+                .await
+                .map(|()| "Ctrl-C")
+                .context("listening for Ctrl-C")
+        }
     }
 }
 

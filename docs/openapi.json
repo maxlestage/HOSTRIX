@@ -358,6 +358,82 @@
         ],
         "type": "object"
       },
+      "AuditHead": {
+        "properties": {
+          "hash": {
+            "description": "Its hash.",
+            "type": "string"
+          },
+          "seq": {
+            "description": "The number of the last entry (0 when there is none).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "hash"
+        ],
+        "type": "object"
+      },
+      "AuditIntegrity": {
+        "properties": {
+          "copy": {
+            "description": "The copy kept apart from the database; `null` when there is none, or when it could not be checked (`problems` says why).",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "entries": {
+                    "type": "integer"
+                  },
+                  "head": {
+                    "$ref": "#/components/schemas/AuditHead"
+                  },
+                  "started": {
+                    "description": "When this copy was started: a copy the log no longer continued is kept aside, and a new one starts.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "entries",
+                  "head",
+                  "started"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "head": {
+            "$ref": "#/components/schemas/AuditHead"
+          },
+          "intact": {
+            "description": "The log is whole, and still the one that was copied.",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "intact",
+          "entries",
+          "head",
+          "copy",
+          "problems"
+        ],
+        "type": "object"
+      },
       "AutoscalePolicy": {
         "properties": {
           "bounds": {
@@ -3487,6 +3563,7 @@
         "tags": [
           "system"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -3688,6 +3765,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -3790,6 +3868,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -4024,6 +4103,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -4226,6 +4306,7 @@
         "tags": [
           "access"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -4363,6 +4444,7 @@
         "tags": [
           "access"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -4602,6 +4684,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -4828,6 +4911,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -5174,6 +5258,7 @@
         "tags": [
           "domains"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_domains",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -5277,6 +5362,7 @@
         "tags": [
           "domains"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_domains",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -5397,6 +5483,7 @@
         "tags": [
           "domains"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_domains",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -5656,6 +5743,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -5758,6 +5846,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -5874,6 +5963,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -6010,6 +6100,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -6153,6 +6244,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -6292,6 +6384,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -6951,6 +7044,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -7137,6 +7231,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -7272,6 +7367,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -7458,6 +7554,8 @@
         "tags": [
           "nodes"
         ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "it only plans where a release would run: nothing is placed",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -7639,6 +7737,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -7769,6 +7868,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -7963,6 +8063,7 @@
         "tags": [
           "github"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -8094,6 +8195,7 @@
         "tags": [
           "github"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -8206,6 +8308,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -8339,6 +8442,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -8549,6 +8653,7 @@
         "tags": [
           "secrets"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_secrets",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -8807,6 +8912,7 @@
         "tags": [
           "secrets"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_secrets",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -8956,6 +9062,7 @@
         "tags": [
           "secrets"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_secrets",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -9102,6 +9209,7 @@
         "tags": [
           "secrets"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_secrets",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -9324,6 +9432,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -9540,6 +9649,7 @@
         "tags": [
           "apps"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -9678,6 +9788,75 @@
         ]
       }
     },
+    "/v1/audit/integrity": {
+      "get": {
+        "description": "The whole chain is read again: every number, every link, every hash. Then it is checked against its copy, kept apart from the database in files of its own and sent with the backups: entries removed from the end, a log rewritten or a database put back from an older backup are found. A broken log is an answer (`intact` false, `problems` says what), not an error.",
+        "operationId": "checkAudit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditIntegrity"
+                }
+              }
+            },
+            "description": "What was found"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Whether the audit log is whole, and still the one that was copied",
+        "tags": [
+          "users"
+        ],
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/auth/sign-in": {
       "post": {
         "description": "With two-factor authentication and no `code`, the answer is a `401` whose `code` is `totp_required`. Repeated failures lock the account or the address for a while (`429` with `Retry-After`).",
@@ -9769,7 +9948,8 @@
         "summary": "Opens a session",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/auth/sign-out": {
@@ -9823,7 +10003,8 @@
         "summary": "Ends the session that signs the request",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/events": {
@@ -10023,6 +10204,8 @@
         "tags": [
           "events"
         ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "a ticket of one minute to follow the events: it only reads",
         "x-hostrix-permission": "view_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -10484,7 +10667,8 @@
         "summary": "Accepts an invitation",
         "tags": [
           "organizations"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/invitations/look": {
@@ -10565,7 +10749,9 @@
         "summary": "What an invitation is, for who holds its token",
         "tags": [
           "organizations"
-        ]
+        ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "it only reads an invitation: a `POST` keeps its token out of the address"
       }
     },
     "/v1/me": {
@@ -10743,7 +10929,8 @@
         "summary": "Forgets a device and ends its sessions",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/password": {
@@ -10826,7 +11013,8 @@
         "summary": "Changes one's password; the other sessions end",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/recovery-codes": {
@@ -10910,7 +11098,8 @@
         "summary": "New recovery codes; the old ones stop working",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/sessions": {
@@ -11015,7 +11204,8 @@
         "summary": "Ends one's sessions but this one",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/sessions/{id}": {
@@ -11081,7 +11271,8 @@
         "summary": "Ends one of one's sessions",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/totp/disable": {
@@ -11158,7 +11349,8 @@
         "summary": "Turns two-factor authentication off",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/totp/enable": {
@@ -11246,7 +11438,8 @@
         "summary": "Turns two-factor authentication on; the other sessions end",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "always"
       }
     },
     "/v1/me/totp/setup": {
@@ -11297,7 +11490,9 @@
         "summary": "Starts two-factor authentication: a new secret",
         "tags": [
           "auth"
-        ]
+        ],
+        "x-hostrix-audit": "never",
+        "x-hostrix-audit-note": "it only proposes a secret: `enable` is what turns the second factor on"
       }
     },
     "/v1/metrics": {
@@ -11594,6 +11789,7 @@
         "tags": [
           "nodes"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -11694,6 +11890,7 @@
         "tags": [
           "nodes"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -11794,6 +11991,7 @@
         "tags": [
           "nodes"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -11926,6 +12124,7 @@
         "tags": [
           "nodes"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -12036,6 +12235,7 @@
         "tags": [
           "nodes"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -12222,6 +12422,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_organizations",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -12333,6 +12534,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_organizations",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -12539,6 +12741,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -12758,6 +12961,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -12848,6 +13052,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -13030,6 +13235,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -13173,6 +13379,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -13394,6 +13601,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -13496,6 +13704,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -13795,6 +14004,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -13947,6 +14157,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_access",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -14089,6 +14300,7 @@
         "tags": [
           "organizations"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_organizations",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -14318,6 +14530,7 @@
         "tags": [
           "system"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "deploy",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
@@ -14806,6 +15019,7 @@
         "tags": [
           "auth"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_own_tokens",
         "x-hostrix-reach": "personal",
         "x-hostrix-roles": [
@@ -14891,6 +15105,7 @@
         "tags": [
           "auth"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_own_tokens",
         "x-hostrix-reach": "personal",
         "x-hostrix-roles": [
@@ -15093,6 +15308,7 @@
         "tags": [
           "users"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_users",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -15222,6 +15438,7 @@
         "tags": [
           "users"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_users",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -15413,6 +15630,7 @@
         "tags": [
           "users"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "lock_users",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -15517,6 +15735,7 @@
         "tags": [
           "users"
         ],
+        "x-hostrix-audit": "always",
         "x-hostrix-permission": "manage_users",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
@@ -15645,7 +15864,9 @@
         "summary": "A delivery of the GitHub App",
         "tags": [
           "webhooks"
-        ]
+        ],
+        "x-hostrix-audit": "sometimes",
+        "x-hostrix-audit-note": "a push, a pull request or a release of the repository of an application (`github.push`, `github.pull_request`, `github.release`), and the App installed, removed or suspended (`github.installation.*`); a ping, a delivery already received or one that concerns no application changes nothing"
       }
     }
   },
