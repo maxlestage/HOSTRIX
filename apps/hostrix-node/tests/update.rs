@@ -86,9 +86,18 @@ impl Precaution for Backup {
     }
 }
 
-/// This program, saying it is `version` (as long as its own).
-fn said(version: &str) -> Vec<u8> {
-    let mut bytes = std::fs::read(env!("CARGO_BIN_EXE_hostrix-node")).unwrap();
+/// This program, saying it is `version` (as long as its own); without its
+/// symbols, as one published: hundreds of MiB otherwise.
+fn said(version: &str, dir: &Path) -> Vec<u8> {
+    let stripped = dir.join("hostrix-node.stripped");
+    let done = Command::new("strip")
+        .arg("-o")
+        .arg(&stripped)
+        .arg(env!("CARGO_BIN_EXE_hostrix-node"))
+        .status()
+        .unwrap();
+    assert!(done.success(), "strip (binutils) failed");
+    let mut bytes = std::fs::read(&stripped).unwrap();
     let own = concat!("hostrix-node/", env!("CARGO_PKG_VERSION")).as_bytes();
     let new = format!("hostrix-node/{version}").into_bytes();
     assert_eq!(own.len(), new.len());
@@ -290,7 +299,7 @@ async fn nodes_are_updated_one_by_one_and_a_bad_program_goes_back() {
 
     // A newer release, signed: one node, then the other.
     let releases = world.dir.path().join("releases");
-    publish(&releases, &key, "9.9.9", &said("9.9.9"));
+    publish(&releases, &key, "9.9.9", &said("9.9.9", world.dir.path()));
     let rollout = Rollout::new(
         Arc::new(DirReleases(releases.clone())),
         keys,
