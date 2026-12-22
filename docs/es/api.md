@@ -67,12 +67,19 @@ roles descritos en [Operaciones](operations.md#usuarios-y-seguridad)).
 | `POST /v1/me/totp/enable` | con sesión |
 | `POST /v1/me/totp/disable` | con sesión |
 | `POST /v1/me/recovery-codes` | con sesión |
+| `POST /v1/me/password` | con sesión |
+| `GET /v1/me/sessions` | con sesión |
+| `POST /v1/me/sessions/end-others` | con sesión |
+| `DELETE /v1/me/sessions/:id` | con sesión |
+| `GET /v1/me/devices` | con sesión |
+| `DELETE /v1/me/devices/:id` | con sesión |
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |
 | `GET /v1/users` | view_users |
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
+| `POST /v1/users/:id/totp/reset` | manage_users |
 | `GET /v1/audit` | view_audit |
 | `GET /v1/apps` | view_apps |
 | `POST /v1/apps` | manage_apps |

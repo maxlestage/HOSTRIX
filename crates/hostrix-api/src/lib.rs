@@ -129,6 +129,12 @@ pub const ROUTES: &[RouteSpec] = &[
     route("POST", "/v1/me/totp/enable", Access::Signed),
     route("POST", "/v1/me/totp/disable", Access::Signed),
     route("POST", "/v1/me/recovery-codes", Access::Signed),
+    route("POST", "/v1/me/password", Access::Signed),
+    route("GET", "/v1/me/sessions", Access::Signed),
+    route("POST", "/v1/me/sessions/end-others", Access::Signed),
+    route("DELETE", "/v1/me/sessions/:id", Access::Signed),
+    route("GET", "/v1/me/devices", Access::Signed),
+    route("DELETE", "/v1/me/devices/:id", Access::Signed),
     route(
         "GET",
         "/v1/tokens",
@@ -149,6 +155,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "PATCH",
         "/v1/users/:id",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "POST",
+        "/v1/users/:id/totp/reset",
         Access::Needs(Permission::ManageUsers),
     ),
     route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
@@ -556,9 +567,16 @@ impl IntoResponse for ApiError {
             }
             _ => self.0.to_string(),
         };
+        // A name of its own: whoever asked sends it again with the code.
+        let code = match &self.0 {
+            HostrixError::Unauthenticated(why) if why == hostrix_auth::TOTP_REQUIRED => {
+                "totp_required"
+            }
+            _ => kind.code(),
+        };
         Problem::new(status)
             .detail(detail)
-            .extension("code", kind.code())
+            .extension("code", code)
             .extension("retryable", kind.is_retryable())
             .into_response()
     }

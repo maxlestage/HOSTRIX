@@ -295,7 +295,7 @@ async fn two_factor_authentication_through_the_api() {
     let enabled = client
         .post("/v1/me/totp/enable")
         .header("authorization", &session)
-        .json(&serde_json::json!({ "secret": secret, "code": code }))
+        .json(&serde_json::json!({ "password": PASSWORD, "secret": secret, "code": code }))
         .await;
     assert_eq!(enabled.status(), 200, "{}", enabled.text());
     let codes = enabled.json::<Value>()["recovery_codes"]
@@ -337,7 +337,161 @@ async fn two_factor_authentication_through_the_api() {
         .header("authorization", &session)
         .json(&serde_json::json!({ "password": PASSWORD }))
         .await;
+    assert_eq!(off.status(), 401);
+    assert_eq!(off.json::<Value>()["code"], "totp_required");
+    let me: Value = client
+        .get("/v1/me")
+        .header("authorization", &session)
+        .await
+        .json();
+    assert_eq!(me["user"]["two_factor"], true);
+    let off = client
+        .post("/v1/me/totp/disable")
+        .header("authorization", &session)
+        .json(&serde_json::json!({ "password": PASSWORD, "code": codes[1] }))
+        .await;
     assert_eq!(off.status(), 204);
+}
+
+#[tokio::test]
+async fn sessions_and_devices_through_the_api() {
+    let (_dir, client) = client_with_owner().await;
+    let here = format!("Bearer {}", sign_in(&client).await);
+    let opened = client
+        .post("/v1/auth/sign-in")
+        .header("user-agent", "Mozilla/5.0 (Android 15) Firefox/132.0")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": PASSWORD }))
+        .await
+        .json::<Value>();
+    assert_eq!(opened["new_device"], true);
+    let kept = opened["device_token"].as_str().unwrap();
+    let phone = format!("Bearer {}", opened["token"].as_str().unwrap());
+    let known = client
+        .post("/v1/auth/sign-in")
+        .header("user-agent", "Mozilla/5.0 (Android 15) Firefox/133.0")
+        .json(&serde_json::json!({ "email": "max@example.com", "password": PASSWORD, "device": kept }))
+        .await
+        .json::<Value>();
+    assert_eq!(known["new_device"], false);
+    assert!(known.get("device_token").is_none());
+
+    let sessions = client
+        .get("/v1/me/sessions")
+        .header("authorization", &here)
+        .await;
+    assert!(!sessions.text().contains("hash"), "{}", sessions.text());
+    let sessions: Vec<Value> = sessions.json();
+    assert_eq!(sessions.len(), 3);
+    assert_eq!(sessions.iter().filter(|s| s["current"] == true).count(), 1);
+    let devices: Vec<Value> = client
+        .get("/v1/me/devices")
+        .header("authorization", &here)
+        .await
+        .json();
+    assert_eq!(devices.len(), 2);
+    let phone_id = devices
+        .iter()
+        .find(|d| d["name"] == "Firefox on Android")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let revoked: Value = client
+        .delete(&format!("/v1/me/devices/{phone_id}"))
+        .header("authorization", &here)
+        .await
+        .json();
+    assert_eq!(revoked["sessions"], 2);
+    let after = client.get("/v1/me").header("authorization", &phone).await;
+    assert_eq!(after.status(), 401);
+
+    // One session, then all the others.
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        others.push(format!("Bearer {}", sign_in(&client).await));
+    }
+    let sessions: Vec<Value> = client
+        .get("/v1/me/sessions")
+        .header("authorization", &others[0])
+        .await
+        .json();
+    let first = sessions.iter().find(|s| s["current"] == true).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ended = client
+        .delete(&format!("/v1/me/sessions/{first}"))
+        .header("authorization", &here)
+        .await;
+    assert_eq!(ended.status(), 204);
+    let ended: Value = client
+        .post("/v1/me/sessions/end-others")
+        .header("authorization", &here)
+        .await
+        .json();
+    assert_eq!(ended["sessions"], 2);
+
+    // The password, from the session that stays.
+    let changed = client
+        .post("/v1/me/password")
+        .header("authorization", &here)
+        .json(&serde_json::json!({ "password": PASSWORD, "new": "a brand new passphrase" }))
+        .await;
+    assert_eq!(changed.status(), 204, "{}", changed.text());
+    let still = client.get("/v1/me").header("authorization", &here).await;
+    assert_eq!(still.status(), 200);
+
+    // Not with an API token.
+    let token: Value = client
+        .post("/v1/tokens")
+        .header("authorization", &here)
+        .json(&serde_json::json!({ "name": "ci" }))
+        .await
+        .json();
+    let token = format!("Bearer {}", token["token"].as_str().unwrap());
+    let refused = client
+        .get("/v1/me/sessions")
+        .header("authorization", &token)
+        .await;
+    assert_eq!(refused.status(), 403);
+}
+
+#[tokio::test]
+async fn a_lost_second_factor_is_reset_by_someone_above() {
+    let (_dir, state, sessions) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let client = TestClient::new(app(state));
+    let of = |role: Role| &sessions.iter().find(|(r, _)| *r == role).unwrap().1;
+    let mut ids = std::collections::HashMap::new();
+    for mut user in stores.users().list().await.unwrap() {
+        user.totp_secret = Some("JBSWY3DPEHPK3PXP".into());
+        ids.insert(user.role, user.id);
+        stores.users().update(user).await.unwrap();
+    }
+    let reset = async |by: Role, whom: Role| {
+        client
+            .post(&format!("/v1/users/{}/totp/reset", ids[&whom]))
+            .header("authorization", of(by))
+            .await
+            .status()
+            .as_u16()
+    };
+    assert_eq!(reset(Role::Developer, Role::Viewer).await, 403);
+    assert_eq!(reset(Role::Admin, Role::Owner).await, 403);
+    assert_eq!(reset(Role::Admin, Role::Admin).await, 400, "one's own");
+    assert_eq!(reset(Role::Admin, Role::Developer).await, 204);
+    assert_eq!(
+        reset(Role::Admin, Role::Developer).await,
+        409,
+        "off already"
+    );
+    let developer = stores.users().get(ids[&Role::Developer]).await.unwrap();
+    assert!(developer.totp_secret.is_none());
+    let ended = client
+        .get("/v1/me")
+        .header("authorization", of(Role::Developer))
+        .await;
+    assert_eq!(ended.status(), 401);
 }
 
 /// An API with one signed-in user of each role; their session headers, lowest role first.
@@ -390,7 +544,11 @@ async fn state_with_every_role() -> (tempfile::TempDir, ApiState, Vec<(Role, Str
 }
 
 fn concrete(path: &str) -> String {
-    if path.contains("/repairs/") || path.contains("/incidents/") {
+    if path.contains("/me/sessions/:id") {
+        path.replace(":id", &SessionId::new().to_string())
+    } else if path.contains("/me/devices/:id") {
+        path.replace(":id", &DeviceId::new().to_string())
+    } else if path.contains("/repairs/") || path.contains("/incidents/") {
         path.replace(":id", "1")
     } else if path.starts_with("/v1/nodes/") {
         path.replace(":name", "paris-1")
@@ -1306,7 +1464,7 @@ mod documented {
         let (_dir, doc) = document().await;
         let user = serde_json::json!({ "$ref": "#/components/schemas/User" });
         let good = serde_json::json!({
-            "id": "usr_1", "email": "a@b.c", "name": "A", "role": "admin",
+            "id": "usr_1", "email": "a@b.c", "name": "A", "two_factor": false, "role": "admin",
             "created_at": "2026-01-01T00:00:00Z"
         });
         assert!(validate(&doc, &user, &good, "body").is_ok());

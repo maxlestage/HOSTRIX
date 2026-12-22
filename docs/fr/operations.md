@@ -142,8 +142,21 @@ la suppression de leur application.
 
 - Les mots de passe sont hachés avec Argon2id ; les tentatives de connexion
   sont limitées.
-- Authentification à deux facteurs (TOTP), avec codes de secours : dans le
-  tableau de bord, ou `POST /v1/me/totp/setup` puis `/v1/me/totp/enable`.
+- Authentification à deux facteurs (TOTP), avec dix codes de secours :
+  `POST /v1/me/totp/setup` puis `/v1/me/totp/enable`. Changer le mot de passe,
+  le second facteur ou les codes de secours redemande le mot de passe, et un
+  code quand la double authentification est active ; les autres sessions se
+  terminent quand le mot de passe change ou qu'elle est activée.
+- Téléphone **et** codes de secours perdus : un admin la désactive pour
+  quelqu'un avec `POST /v1/users/:id/totp/reset` (pour un owner : un autre
+  owner). Le seul owner, sur le serveur, hostrixd arrêté :
+  `hostrixd --reset-two-factor vous@example.com`. Le mot de passe reste
+  demandé.
+- Où vous êtes connecté : `GET /v1/me/sessions` et `GET /v1/me/devices`.
+  `DELETE` termine une session, ou oublie un appareil et termine ses sessions ;
+  `POST /v1/me/sessions/end-others` les termine toutes sauf celle-ci. Une
+  connexion depuis un autre appareil est écrite dans le journal d'audit
+  (`new_device`).
 - Jetons d'API (`POST /v1/tokens`), chacun avec son expiration, révocables.
 - Chaque changement est écrit dans un **journal d'audit** chaîné par
   empreintes : une entrée modifiée ou supprimée est détectée au démarrage

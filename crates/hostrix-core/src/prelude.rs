@@ -3,7 +3,7 @@
 pub use crate::clock::{Clock, SharedClock, SystemClock, Timestamp};
 pub use crate::error::{ErrorKind, HostrixError, HostrixResult, ResultExt};
 pub use crate::id::{
-    ApiTokenId, AppId, BuildId, DeploymentId, DomainId, EnvironmentId, EventId, InstanceId,
-    ReleaseId, SecretId, SessionId, SnapshotId, TaskId, UserId,
+    ApiTokenId, AppId, BuildId, DeploymentId, DeviceId, DomainId, EnvironmentId, EventId,
+    InstanceId, ReleaseId, SecretId, SessionId, SnapshotId, TaskId, UserId,
 };
 pub use crate::secret::Secret;

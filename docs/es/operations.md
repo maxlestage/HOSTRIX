@@ -137,8 +137,21 @@ incidentes se guardan un año, o hasta que se borra su aplicación.
 
 - Las contraseñas se guardan con Argon2id; los intentos de inicio de sesión
   están limitados.
-- Autenticación en dos pasos (TOTP), con códigos de recuperación: en el panel,
-  o `POST /v1/me/totp/setup` y después `/v1/me/totp/enable`.
+- Autenticación en dos pasos (TOTP), con diez códigos de recuperación:
+  `POST /v1/me/totp/setup` y después `/v1/me/totp/enable`. Cambiar la
+  contraseña, el segundo factor o los códigos de recuperación pide de nuevo la
+  contraseña, y un código si la autenticación en dos pasos está activa; las
+  demás sesiones terminan al cambiar la contraseña o al activarla.
+- Teléfono **y** códigos de recuperación perdidos: un admin la desactiva para
+  alguien con `POST /v1/users/:id/totp/reset` (la de un owner: otro owner). El
+  único owner, en el servidor, con hostrixd detenido:
+  `hostrixd --reset-two-factor usted@example.com`. La contraseña se sigue
+  pidiendo.
+- Dónde tiene sesión abierta: `GET /v1/me/sessions` y `GET /v1/me/devices`.
+  `DELETE` termina una sesión, u olvida un dispositivo y termina sus sesiones;
+  `POST /v1/me/sessions/end-others` las termina todas menos esta. Un inicio de
+  sesión desde otro dispositivo queda en el registro de auditoría
+  (`new_device`).
 - Tokens de API (`POST /v1/tokens`), cada uno con su caducidad, revocables.
 - Cada cambio se escribe en un **registro de auditoría** encadenado por
   huellas: una entrada modificada o borrada se detecta al arrancar

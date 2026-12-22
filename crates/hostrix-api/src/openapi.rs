@@ -100,12 +100,13 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "User",
         object(
-            &["id", "email", "name", "role", "created_at"],
+            &["id", "email", "name", "role", "two_factor", "created_at"],
             json!({
                 "id": id("usr"),
                 "email": { "type": "string" },
                 "name": { "type": "string" },
                 "role": roles,
+                "two_factor": { "type": "boolean", "description": "Whether two-factor authentication is on." },
                 "created_at": date()
             }),
         ),
@@ -113,13 +114,48 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "SignedIn",
         object(
-            &["token", "session", "user"],
+            &["token", "session", "user", "new_device"],
             json!({
                 "token": { "type": "string", "description": "The session token, shown only now." },
                 "session": object(&["id", "expires_at"], json!({ "id": id("ses"), "expires_at": date() })),
-                "user": schema("User")
+                "user": schema("User"),
+                "new_device": { "type": "boolean", "description": "Another device than those the user already had." },
+                "device_token": { "type": "string", "description": "For a device not known yet: to keep, and to send as `device` at the next sign-ins." }
             }),
         ),
+    )
+    .schema(
+        "Session",
+        object(
+            &["id", "current", "device", "name", "ip", "created_at", "last_seen_at", "expires_at"],
+            json!({
+                "id": id("ses"),
+                "current": { "type": "boolean", "description": "Whether it signs this very request." },
+                "device": { "type": ["string", "null"] },
+                "name": { "type": "string", "description": "What it was opened with (`Safari on iPhone`)." },
+                "ip": { "type": ["string", "null"] },
+                "created_at": date(),
+                "last_seen_at": date(),
+                "expires_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "Device",
+        object(
+            &["id", "name", "created_at", "last_seen_at", "last_ip"],
+            json!({
+                "id": id("dev"),
+                "name": { "type": "string" },
+                "created_at": date(),
+                "last_seen_at": date(),
+                "last_ip": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
+        "SessionsEnded",
+        object(&["sessions"], json!({ "sessions": { "type": "integer" } })),
     )
     .schema(
         "Me",
@@ -950,7 +986,8 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["email", "password"], json!({
                     "email": { "type": "string" },
                     "password": { "type": "string" },
-                    "code": { "type": "string", "description": "A TOTP code or a recovery code." }
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." },
+                    "device": { "type": "string", "description": "The `device_token` this device was given, if it kept one." }
                 }))),
             "The session",
             "SignedIn",
@@ -975,10 +1012,11 @@ fn describe(method: &str, path: &str) -> Operation {
             schema("TotpSetup"),
         ),
         ("POST", "/v1/me/totp/enable") => invalid(ok(
-            op.summary("Turns two-factor authentication on")
+            op.summary("Turns two-factor authentication on; the other sessions end")
                 .tag("auth")
                 .operation_id("totpEnable")
-                .body(body(&["secret", "code"], json!({
+                .body(body(&["password", "secret", "code"], json!({
+                    "password": { "type": "string" },
                     "secret": { "type": "string" },
                     "code": { "type": "string" }
                 }))),
@@ -989,16 +1027,65 @@ fn describe(method: &str, path: &str) -> Operation {
             op.summary("Turns two-factor authentication off")
                 .tag("auth")
                 .operation_id("totpDisable")
-                .body(body(&["password"], json!({ "password": { "type": "string" } })))
+                .body(body(&["password"], json!({
+                    "password": { "type": "string" },
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." }
+                })))
                 .response(204, "Off"),
         ),
         ("POST", "/v1/me/recovery-codes") => invalid(ok(
             op.summary("New recovery codes; the old ones stop working")
                 .tag("auth")
                 .operation_id("recoveryCodes")
-                .body(body(&["password"], json!({ "password": { "type": "string" } }))),
+                .body(body(&["password"], json!({
+                    "password": { "type": "string" },
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." }
+                }))),
             "The codes, shown only now",
             schema("RecoveryCodes"),
+        )),
+        ("POST", "/v1/me/password") => invalid(
+            op.summary("Changes one's password; the other sessions end")
+                .tag("auth")
+                .operation_id("changePassword")
+                .body(body(&["password", "new"], json!({
+                    "password": { "type": "string", "description": "The current one." },
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." },
+                    "new": { "type": "string", "minLength": 12 }
+                })))
+                .response(204, "Changed"),
+        ),
+        ("GET", "/v1/me/sessions") => ok(
+            op.summary("One's open sessions").tag("auth").operation_id("listSessions"),
+            "The sessions, newest first",
+            list_of("Session"),
+        ),
+        ("POST", "/v1/me/sessions/end-others") => ok(
+            op.summary("Ends one's sessions but this one")
+                .tag("auth")
+                .operation_id("endOtherSessions"),
+            "How many ended",
+            schema("SessionsEnded"),
+        ),
+        ("DELETE", "/v1/me/sessions/:id") => missing(
+            op.summary("Ends one of one's sessions")
+                .tag("auth")
+                .operation_id("endSession")
+                .path_param("id", "The session", id("ses"))
+                .response(204, "Ended"),
+        ),
+        ("GET", "/v1/me/devices") => ok(
+            op.summary("The devices one signed in from").tag("auth").operation_id("listDevices"),
+            "The devices, the last used first",
+            list_of("Device"),
+        ),
+        ("DELETE", "/v1/me/devices/:id") => missing(ok(
+            op.summary("Forgets a device and ends its sessions")
+                .tag("auth")
+                .operation_id("revokeDevice")
+                .path_param("id", "The device", id("dev")),
+            "How many sessions ended",
+            schema("SessionsEnded"),
         )),
         ("GET", "/v1/tokens") => ok(
             op.summary("One's API tokens").tag("auth").operation_id("listTokens"),
@@ -1058,6 +1145,18 @@ fn describe(method: &str, path: &str) -> Operation {
             "The user",
             schema("User"),
         ))),
+        ("POST", "/v1/users/:id/totp/reset") => missing(invalid(
+            op.summary("Turns off the two-factor authentication of a user who lost it")
+                .description(
+                    "For someone who lost both their phone and their recovery codes: their \
+                     sessions end, and they sign in with their password. From a session only.",
+                )
+                .tag("users")
+                .operation_id("resetTotp")
+                .path_param("id", "The user", id("usr"))
+                .response(204, "Off"),
+        ))
+        .response_json(409, "It is off already", schema("Problem")),
         ("GET", "/v1/audit") => invalid(ok(
             op.summary("The audit log, newest first")
                 .tag("users")

@@ -21,6 +21,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Sessions and devices are listed and ended one by one (`/v1/me/sessions`,
+  `/v1/me/devices`), the password changes through the API (`/v1/me/password`),
+  and a lost second factor is reset by an admin or with
+  `hostrixd --reset-two-factor`.
+- Changed: `POST /v1/me/totp/enable` asks the password, and
+  `/v1/me/totp/disable` and `/v1/me/recovery-codes` ask a code too; turning
+  two-factor authentication on ends the other sessions.
 - The whole recovery is proved on real processes behind the real proxy: a release
   that hangs taken back alone, or once a person agrees, and a crash loop with
   nothing behind left to a person.

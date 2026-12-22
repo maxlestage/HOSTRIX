@@ -123,6 +123,8 @@ ids! {
     SnapshotId => "snp",
     /// A secret.
     SecretId => "sec",
+    /// A device someone signs in from.
+    DeviceId => "dev",
     /// A signed-in session.
     SessionId => "ses",
     /// An API token.

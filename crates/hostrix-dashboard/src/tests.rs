@@ -11,6 +11,7 @@ struct Fake {
     live: Mutex<Option<OnLive>>,
     live_path: Mutex<Option<String>>,
     kept: Mutex<Option<String>>,
+    device: Mutex<Option<String>>,
     now: Mutex<f64>,
 }
 
@@ -69,6 +70,14 @@ impl Platform for Fake {
 
     fn recall(&self) -> Option<String> {
         self.kept.lock().unwrap().clone()
+    }
+
+    fn keep_device(&self, token: &str) {
+        *self.device.lock().unwrap() = Some(token.to_owned());
+    }
+
+    fn device(&self) -> Option<String> {
+        self.device.lock().unwrap().clone()
     }
 
     fn now(&self) -> f64 {
@@ -186,6 +195,38 @@ fn signing_in_opens_the_overview_and_the_live_stream() {
     fake.say(Live::Opened);
     frame(&ctx, &mut dashboard);
     assert_eq!(dashboard.live_state, LiveState::On);
+}
+
+#[test]
+fn the_device_says_it_is_known_at_its_next_sign_in() {
+    let fake = server();
+    let user = serde_json::json!({"id": "usr_1", "email": "max@example.com", "name": "Max", "role": "owner"});
+    fake.ok(
+        "/v1/auth/sign-in",
+        serde_json::json!({"token": "hxs_1", "user": user, "device_token": "hxd_mine"}),
+    );
+    fake.ok(
+        "/v1/auth/sign-in",
+        serde_json::json!({"token": "hxs_2", "user": user}),
+    );
+    let mut dashboard = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        dashboard.sign_in();
+        frame(&ctx, &mut dashboard);
+        assert!(dashboard.signed_in());
+        dashboard.sign_out();
+    }
+    let sent: Vec<serde_json::Value> = fake
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.path == "/v1/auth/sign-in")
+        .map(|c| serde_json::from_str(c.body.as_deref().unwrap()).unwrap())
+        .collect();
+    assert!(sent[0].get("device").is_none());
+    assert_eq!(sent[1]["device"], "hxd_mine", "kept after the sign-out");
 }
 
 #[test]

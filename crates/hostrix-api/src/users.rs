@@ -3,6 +3,8 @@
 //! - `GET /v1/users`: every user.
 //! - `POST /v1/users` `{email, name, role, password}`: a new user.
 //! - `PATCH /v1/users/:id` `{name?, role?, disabled?}`: changes a user.
+//! - `POST /v1/users/:id/totp/reset`: turns off the two-factor authentication
+//!   of someone who lost both their phone and their recovery codes.
 //! - `GET /v1/audit?limit=&before=&app=&action=`: the audit log, newest first.
 
 use hostrix_contracts::prelude::*;
@@ -12,7 +14,7 @@ use hostrix_permissions::{Permission, check_user_change};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{UserView, body, require};
+use crate::auth::{UserView, body, require, session_principal};
 use crate::{ApiError, state};
 
 async fn list_users(req: Request) -> Result<Json<Vec<UserView>>, ApiError> {
@@ -105,6 +107,26 @@ async fn change_user(req: Request) -> Result<Json<UserView>, ApiError> {
     Ok(Json(UserView::from(&user)))
 }
 
+async fn reset_totp(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageUsers).await?;
+    // A token that leaked does not take the second factor of anyone away.
+    session_principal(&req).await?;
+    let given = req.param("id").unwrap_or_default();
+    let id: UserId = given
+        .parse()
+        .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
+    let state = state(&req);
+    let user = state.stores.users().get(id).await?;
+    check_user_change(who.user.role, user.role, user.role)?;
+    if id == who.user.id {
+        return Err(ApiError(HostrixError::invalid(
+            "your own is turned off with POST /v1/me/totp/disable, with your password and a code",
+        )));
+    }
+    state.auth.reset_totp(id, Actor::User(who.user.id)).await?;
+    Ok(Response::new().status(204))
+}
+
 async fn audit(
     req: &Request,
     actor: UserId,
@@ -190,6 +212,11 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/users"));
     app.patch("/v1/users/:id", change_user)
         .doc(crate::openapi::operation("PATCH", "/v1/users/:id"));
+    app.post("/v1/users/:id/totp/reset", reset_totp)
+        .doc(crate::openapi::operation(
+            "POST",
+            "/v1/users/:id/totp/reset",
+        ));
     app.get("/v1/audit", list_audit)
         .doc(crate::openapi::operation("GET", "/v1/audit"));
 }

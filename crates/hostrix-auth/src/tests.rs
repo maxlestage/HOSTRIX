@@ -213,17 +213,22 @@ async fn a_new_password_ends_the_other_sessions() {
         .unwrap();
 
     let wrong = auth
-        .change_password(owner.id, "not the password", "a brand new passphrase", None)
+        .change_password(
+            owner.id,
+            &Proof::new("not the password"),
+            "a brand new passphrase",
+            None,
+        )
         .await;
     assert_eq!(wrong.unwrap_err().kind(), ErrorKind::Unauthenticated);
     let same = auth
-        .change_password(owner.id, PASSWORD, PASSWORD, None)
+        .change_password(owner.id, &Proof::new(PASSWORD), PASSWORD, None)
         .await;
     assert_eq!(same.unwrap_err().kind(), ErrorKind::InvalidInput);
 
     auth.change_password(
         owner.id,
-        PASSWORD,
+        &Proof::new(PASSWORD),
         "a brand new passphrase",
         Some(here.session.id),
     )
@@ -402,7 +407,9 @@ async fn two_factor_authentication_guards_the_sign_in() {
     );
 
     // A wrong first code does not turn it on.
-    let wrong = auth.enable_totp(owner.id, &secret, "000000").await;
+    let wrong = auth
+        .enable_totp(owner.id, &Proof::new(PASSWORD), &secret, "000000", None)
+        .await;
     assert_eq!(wrong.unwrap_err().kind(), ErrorKind::InvalidInput);
     assert!(
         auth.sign_in(SignIn::new("max@example.com", PASSWORD))
@@ -411,7 +418,13 @@ async fn two_factor_authentication_guards_the_sign_in() {
     );
 
     let codes = auth
-        .enable_totp(owner.id, &secret, &app_code(&auth, &secret))
+        .enable_totp(
+            owner.id,
+            &Proof::new(PASSWORD),
+            &secret,
+            &app_code(&auth, &secret),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(codes.len(), RECOVERY_CODES);
@@ -421,7 +434,13 @@ async fn two_factor_authentication_guards_the_sign_in() {
             .all(|c| c.len() == 11 && c.as_bytes()[5] == b'-')
     );
     let again = auth
-        .enable_totp(owner.id, &secret, &app_code(&auth, &secret))
+        .enable_totp(
+            owner.id,
+            &Proof::new(PASSWORD),
+            &secret,
+            &app_code(&auth, &secret),
+            None,
+        )
         .await;
     assert_eq!(again.unwrap_err().kind(), ErrorKind::Conflict);
 
@@ -483,9 +502,14 @@ async fn two_factor_authentication_guards_the_sign_in() {
         9
     );
 
-    // New codes replace the old ones.
+    // New codes replace the old ones; the password alone does not make them.
+    let err = auth
+        .regenerate_recovery_codes(owner.id, &Proof::new(PASSWORD))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), unauthenticated(TOTP_REQUIRED).to_string());
     let fresh = auth
-        .regenerate_recovery_codes(owner.id, PASSWORD)
+        .regenerate_recovery_codes(owner.id, &Proof::new(PASSWORD).code(codes[2].clone()))
         .await
         .unwrap();
     assert!(
@@ -497,13 +521,24 @@ async fn two_factor_authentication_guards_the_sign_in() {
         .await
         .unwrap();
 
-    // Turned off with the password, the password alone works again.
+    // Turned off with the password and a code, the password alone works again.
     assert!(
-        auth.disable_totp(owner.id, "not the password")
-            .await
-            .is_err()
+        auth.disable_totp(
+            owner.id,
+            &Proof::new("not the password").code(fresh[1].clone())
+        )
+        .await
+        .is_err()
     );
-    auth.disable_totp(owner.id, PASSWORD).await.unwrap();
+    assert!(
+        auth.disable_totp(owner.id, &Proof::new(PASSWORD))
+            .await
+            .is_err(),
+        "a code too"
+    );
+    auth.disable_totp(owner.id, &Proof::new(PASSWORD).code(fresh[1].clone()))
+        .await
+        .unwrap();
     auth.sign_in(SignIn::new("max@example.com", PASSWORD))
         .await
         .unwrap();
@@ -516,7 +551,7 @@ async fn two_factor_authentication_guards_the_sign_in() {
         0
     );
     assert_eq!(
-        auth.disable_totp(owner.id, PASSWORD)
+        auth.disable_totp(owner.id, &Proof::new(PASSWORD))
             .await
             .unwrap_err()
             .kind(),
@@ -567,4 +602,212 @@ async fn repeated_failures_lock_the_account_even_for_the_right_password() {
     auth.sign_in(SignIn::new("max@example.com", PASSWORD))
         .await
         .unwrap();
+}
+
+/// A sign-in from an iPhone that kept `device`.
+fn from_phone(device: Option<&str>) -> SignIn {
+    let mut attempt = SignIn::new("max@example.com", PASSWORD);
+    attempt.user_agent = Some(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Version/18.1 Safari/604.1".into(),
+    );
+    attempt.ip = Some("203.0.113.7".into());
+    attempt.device = device.map(|d| Secret::new(d.to_owned()));
+    attempt
+}
+
+#[tokio::test]
+async fn a_device_is_recognised_until_it_is_revoked() {
+    let (_dir, clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let ana = auth
+        .create_user("ana@example.com", "Ana", Role::Developer, PASSWORD)
+        .await
+        .unwrap();
+    let laptop = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    assert!(laptop.device.is_some());
+    assert!(
+        laptop.new_device.is_none(),
+        "the first one surprises nobody"
+    );
+
+    let phone = auth.sign_in(from_phone(None)).await.unwrap();
+    let token = phone.device.unwrap().expose().clone();
+    assert!(token.starts_with(DEVICE_PREFIX));
+    assert_eq!(phone.new_device.unwrap().name, "Safari on iPhone");
+    // It signs nobody in.
+    assert!(auth.authenticate(&token).await.is_err());
+
+    // Known at its next sign-in: no other token, no other device.
+    clock.advance(Duration::from_secs(3600));
+    let again = auth.sign_in(from_phone(Some(&token))).await.unwrap();
+    assert!(again.device.is_none() && again.new_device.is_none());
+    let devices = auth.devices(owner.id).await.unwrap();
+    assert_eq!(devices.len(), 2);
+    assert_eq!(devices[0].name, "Safari on iPhone", "the last used first");
+    assert_eq!(devices[0].last_ip.as_deref(), Some("203.0.113.7"));
+    assert!(devices[0].last_seen_at > devices[0].created_at);
+
+    // The one of somebody else is not theirs.
+    let mut hers = from_phone(Some(&token));
+    hers.email = "ana@example.com".into();
+    assert!(auth.sign_in(hers).await.unwrap().device.is_some());
+    assert_eq!(auth.devices(ana.id).await.unwrap().len(), 1);
+    let not_hers = auth.revoke_device(ana.id, devices[0].id).await;
+    assert_eq!(not_hers.unwrap_err().kind(), ErrorKind::NotFound);
+
+    // Revoked: both its sessions end, the laptop stays, and it is new again.
+    assert_eq!(
+        auth.revoke_device(owner.id, devices[0].id).await.unwrap(),
+        2
+    );
+    assert!(auth.authenticate(phone.token.expose()).await.is_err());
+    assert!(auth.authenticate(again.token.expose()).await.is_err());
+    assert!(auth.authenticate(laptop.token.expose()).await.is_ok());
+    assert_eq!(auth.devices(owner.id).await.unwrap().len(), 1);
+    let back = auth.sign_in(from_phone(Some(&token))).await.unwrap();
+    assert!(back.device.is_some() && back.new_device.is_some());
+}
+
+#[tokio::test]
+async fn sessions_are_listed_and_ended_one_by_one() {
+    let (_dir, _clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let ana = auth
+        .create_user("ana@example.com", "Ana", Role::Admin, PASSWORD)
+        .await
+        .unwrap();
+    let here = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let phone = auth.sign_in(from_phone(None)).await.unwrap();
+    let open = auth.sessions(owner.id).await.unwrap();
+    assert_eq!(open.len(), 2);
+    assert!(open.iter().all(|o| o.device.is_some()));
+
+    // Of somebody else: not said to exist.
+    let not_hers = auth.end_session(ana.id, phone.session.id).await;
+    assert_eq!(not_hers.unwrap_err().kind(), ErrorKind::NotFound);
+    auth.end_session(owner.id, phone.session.id).await.unwrap();
+    assert!(auth.authenticate(phone.token.expose()).await.is_err());
+    assert!(auth.authenticate(here.token.expose()).await.is_ok());
+    let twice = auth.end_session(owner.id, phone.session.id).await;
+    assert_eq!(twice.unwrap_err().kind(), ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn an_open_session_alone_does_not_change_what_protects_the_account() {
+    let (_dir, clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let here = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let elsewhere = auth.sign_in(from_phone(None)).await.unwrap();
+    let secret = auth
+        .begin_totp(owner.id)
+        .await
+        .unwrap()
+        .secret
+        .expose()
+        .clone();
+    let code = app_code(&auth, &secret);
+    let stolen = auth
+        .enable_totp(
+            owner.id,
+            &Proof::new("a wrong guess!!"),
+            &secret,
+            &code,
+            None,
+        )
+        .await;
+    assert_eq!(stolen.unwrap_err().kind(), ErrorKind::Unauthenticated);
+    auth.enable_totp(
+        owner.id,
+        &Proof::new(PASSWORD),
+        &secret,
+        &code,
+        Some(here.session.id),
+    )
+    .await
+    .unwrap();
+    assert!(auth.authenticate(here.token.expose()).await.is_ok());
+    assert!(
+        auth.authenticate(elsewhere.token.expose()).await.is_err(),
+        "opened without a second factor"
+    );
+
+    // Guessing the password from a session is slowed down as a sign-in is.
+    clock.advance(Duration::from_secs(30));
+    for _ in 0..5 {
+        let guess = auth
+            .disable_totp(owner.id, &Proof::new("a wrong guess!!").code("000000"))
+            .await;
+        assert_eq!(guess.unwrap_err().kind(), ErrorKind::Unauthenticated);
+    }
+    let right = Proof::new(PASSWORD).code(app_code(&auth, &secret));
+    let locked = auth.disable_totp(owner.id, &right).await;
+    assert_eq!(locked.unwrap_err().kind(), ErrorKind::LimitExceeded);
+    clock.advance(Duration::from_secs(61));
+    let right = Proof::new(PASSWORD).code(app_code(&auth, &secret));
+    auth.change_password(owner.id, &right, "a brand new passphrase", None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn whoever_lost_everything_gets_their_second_factor_reset() {
+    let (_dir, _clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let by = || Actor::System("hostrixd".into());
+    let off = auth.reset_totp(owner.id, by()).await;
+    assert_eq!(off.unwrap_err().kind(), ErrorKind::Conflict);
+    let session = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let secret = auth
+        .begin_totp(owner.id)
+        .await
+        .unwrap()
+        .secret
+        .expose()
+        .clone();
+    let code = app_code(&auth, &secret);
+    auth.enable_totp(
+        owner.id,
+        &Proof::new(PASSWORD),
+        &secret,
+        &code,
+        Some(session.session.id),
+    )
+    .await
+    .unwrap();
+    auth.reset_totp(owner.id, by()).await.unwrap();
+    assert!(auth.authenticate(session.token.expose()).await.is_err());
+    // The password is still asked, and is enough again.
+    assert!(
+        auth.sign_in(SignIn::new("max@example.com", "a wrong guess!!"))
+            .await
+            .is_err()
+    );
+    auth.sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    assert!(actions(&auth).await.iter().any(|a| a == "user.totp_reset"));
 }

@@ -35,6 +35,9 @@ pub struct SignedIn {
     pub token: String,
     /// Who.
     pub user: User,
+    /// The token of this device, when the server did not know it.
+    #[serde(default)]
+    pub device_token: Option<String>,
 }
 
 /// A check of the server's report.

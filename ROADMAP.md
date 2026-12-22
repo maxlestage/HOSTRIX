@@ -255,7 +255,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 27.5 Parcours de récupération : incident simulé, détection, diagnostic, action autorisée, récupération, vérification
 
 ### Phase 28 · Security 2.0
-- [ ] 28.1 MFA TOTP, codes de secours, révocation des sessions et des appareils
+- [x] 28.1 MFA TOTP, codes de secours, révocation des sessions et des appareils
 - [ ] 28.2 RBAC complet : rôles Operator, Security et Billing en plus ; permissions par organisation, projet, application, environnement, ressource et action
 - [ ] 28.3 Organisations : membres, invitations, projets, quotas
 - [ ] 28.4 Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes

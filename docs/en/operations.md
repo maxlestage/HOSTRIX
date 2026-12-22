@@ -133,8 +133,19 @@ Incidents are kept a year, or until their application is deleted.
 | `owner` | Everything, owners included |
 
 - Passwords are hashed with Argon2id; sign-in attempts are limited.
-- Two-factor authentication (TOTP), with recovery codes: in the dashboard, or
-  `POST /v1/me/totp/setup` then `/v1/me/totp/enable`.
+- Two-factor authentication (TOTP), with ten recovery codes:
+  `POST /v1/me/totp/setup` then `/v1/me/totp/enable`. Changing the password,
+  the second factor or the recovery codes asks the password again, and a code
+  when two-factor authentication is on; the other sessions end when the
+  password changes or two-factor authentication is turned on.
+- Phone **and** recovery codes lost: an admin turns it off for someone with
+  `POST /v1/users/:id/totp/reset` (an owner's: another owner). The only owner,
+  on the server, hostrixd stopped: `hostrixd --reset-two-factor
+  you@example.com`. The password is still asked.
+- Where you are signed in: `GET /v1/me/sessions` and `GET /v1/me/devices`.
+  `DELETE` ends one session, or forgets a device and ends its sessions;
+  `POST /v1/me/sessions/end-others` ends all but this one. A sign-in from
+  another device is written in the audit log (`new_device`).
 - API tokens (`POST /v1/tokens`), each with its expiry, revocable.
 - Every change is written in an **audit log** chained by hashes: an entry
   changed or removed is detected at startup ("audit log intact"). Read it with
