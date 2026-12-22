@@ -4168,6 +4168,8 @@ async fn the_dashboard_is_served_beside_the_api() {
     std::fs::write(files.join("index.html"), "<canvas id=\"hostrix\"></canvas>").unwrap();
     std::fs::write(files.join("hostrix_dashboard_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
     std::fs::write(files.join("hostrix_dashboard.js"), "export default 1;").unwrap();
+    let worker = include_str!("../../hostrix-dashboard/web/sw.js");
+    std::fs::write(files.join("sw.js"), worker).unwrap();
     std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
     let mut state = ApiState::new(stores.clone());
     state.dashboard_dir = Some(files);
@@ -4198,6 +4200,20 @@ async fn the_dashboard_is_served_beside_the_api() {
             .unwrap()
             .contains("javascript")
     );
+
+    // What keeps the dashboard installed: a script of this origin, asked
+    // again each time, which leaves every path of the API alone.
+    let kept = client.get("/sw.js").await;
+    assert!(kept.header("content-type").unwrap().contains("javascript"));
+    assert_eq!(kept.header("cache-control"), Some("no-cache"));
+    assert!(csp.contains("default-src 'self'"), "{csp}");
+    for path in ["/health", "/v1", "/v1/", "/api", "/api/"] {
+        assert!(crate::dashboard::of_the_api(path), "{path}");
+        assert!(
+            worker.contains(&format!("\"{path}\"")),
+            "{path} is not left alone"
+        );
+    }
 
     // The API stays the API, with its own policy.
     let info = client.get("/v1/info").await;
@@ -7640,4 +7656,100 @@ async fn a_report_of_the_period_is_taken_away_in_three_forms() {
         .await
         .text();
     assert!(text.contains("The hours of use are not kept on this server"));
+}
+
+#[tokio::test]
+async fn the_runtimes_and_the_database_of_the_server() {
+    let (dir, mut state, roles) = state_with_every_role().await;
+    // Two versions of Node.js ready, one of Go half installed.
+    let runtimes = dir.path().join("runtimes");
+    for (runtime, version, complete) in [
+        ("node", "20.18.0", true),
+        ("node", "22.11.0", true),
+        ("go", "1.23.4", false),
+    ] {
+        let home = runtimes.join(runtime).join(version);
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        if complete {
+            std::fs::write(home.join(hostrix_dependency::install::COMPLETE), "").unwrap();
+        }
+    }
+    state.runtimes = Some(hostrix_dependency::Installer::new(
+        &runtimes,
+        Arc::new(hostrix_dependency::install::HttpFetch::new().unwrap()),
+    ));
+    state.engine = Some(
+        hostrix_database::capabilities::check(&dir.path().join("engine-check"))
+            .await
+            .unwrap(),
+    );
+    let client = TestClient::new(app(state));
+    let doc: Value = client.get(openapi::PATH).await.json();
+    let (viewer, guest) = (&roles[0].1, &roles[4].1);
+
+    let res = client
+        .get("/v1/runtimes")
+        .header("authorization", viewer)
+        .await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/runtimes", 200, &body);
+    let list = body.as_array().unwrap();
+    assert_eq!(list.len(), 12, "every runtime HOSTRIX knows");
+    let of = |name: &str| list.iter().find(|r| r["runtime"] == name).unwrap();
+    assert_eq!(
+        of("node")["versions"],
+        serde_json::json!(["22.11.0", "20.18.0"]),
+        "the newest first"
+    );
+    assert_eq!(
+        of("node")["tools"],
+        serde_json::json!(["node", "npm", "npx"])
+    );
+    assert_eq!(
+        of("go")["versions"],
+        serde_json::json!([]),
+        "half installed is not ready"
+    );
+    assert_eq!(of("node")["installs"], false, "no source was given here");
+
+    let res = client
+        .get("/v1/database")
+        .header("authorization", viewer)
+        .await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json();
+    documented::conforms(&doc, "GET", "/v1/database", 200, &body);
+    assert!(!body["nuage"].as_str().unwrap().is_empty());
+    assert!(!body["memoire"].as_str().unwrap().is_empty());
+    assert_eq!(
+        body["capabilities"],
+        serde_json::json!([
+            "transactions",
+            "integrity",
+            "durability",
+            "encryption",
+            "snapshots"
+        ]),
+        "in the order they are checked"
+    );
+    assert_eq!(body["encrypted"], true);
+    assert!(body["tables"].as_u64().unwrap() > 10, "{body}");
+    assert_eq!(
+        body["backup"],
+        serde_json::json!({
+            "configured": false, "last_at": null, "last_snapshot_at": null,
+            "last_error": null, "restored": false
+        })
+    );
+    // Where things are on the disk is said to nobody.
+    let text = body.to_string();
+    assert!(!text.contains(dir.path().to_str().unwrap()), "{text}");
+
+    // A guest sees neither.
+    for path in ["/v1/runtimes", "/v1/database"] {
+        let res = client.get(path).header("authorization", guest).await;
+        assert_eq!(res.status(), 403, "{path}");
+        assert_eq!(client.get(path).await.status(), 401, "{path}");
+    }
 }

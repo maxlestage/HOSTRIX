@@ -4,7 +4,9 @@
 //! API's.
 //!
 //! Its pages get a policy of their own: scripts and WebAssembly of this
-//! origin only, requests to this origin only, never in a frame.
+//! origin only, requests to this origin only, never in a frame. Its
+//! `sw.js` (what keeps the dashboard opening once installed, without the
+//! network) is of this origin too, and leaves these paths of the API alone.
 
 use std::path::PathBuf;
 
@@ -30,7 +32,7 @@ impl DashboardFiles {
     }
 }
 
-fn of_the_api(path: &str) -> bool {
+pub(crate) fn of_the_api(path: &str) -> bool {
     path == "/health"
         || path == "/v1"
         || path.starts_with("/v1/")
@@ -43,15 +45,15 @@ impl Middleware for DashboardFiles {
         if of_the_api(req.path()) {
             return next.run(req);
         }
-        let page = req.path() == "/" || req.path().ends_with(".html");
+        // The page and what keeps it installed are asked again each time.
+        let page = req.path() == "/" || req.path().ends_with(".html") || req.path() == "/sw.js";
         Box::pin(async move {
             let mut res = self.files.handle(req, next).await;
             let status = res.status_code();
             if status.is_success() || status.as_u16() == 304 {
                 let headers = res.headers_mut();
                 headers.insert("content-security-policy", HeaderValue::from_static(POLICY));
-                // The page is asked again each time; the files it names
-                // change with it.
+                // The files the page names change with it.
                 headers.insert(
                     "cache-control",
                     HeaderValue::from_static(if page {

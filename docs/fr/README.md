@@ -50,7 +50,7 @@ pare-feu et les mises à jour.
 - **hostrix-agent** (root, droits réseau seulement) : le pare-feu nftables, le
   bannissement des attaquants SSH, les mises à jour de HOSTRIX lui-même.
 - **Le tableau de bord** : Egui compilé en WebAssembly, servi par hostrixd,
-  utilisable sur un téléphone.
+  utilisable et installable sur un téléphone, en français, anglais et espagnol.
 
 La conception est décrite dans [ARCHITECTURE.md](../ARCHITECTURE.md) ; le
 contrat de l'API dans [openapi.json](../openapi.json).

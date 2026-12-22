@@ -233,9 +233,13 @@ impl Dashboard {
                 self.said = match parse::<model::DomainChecked>(&answer) {
                     Load::Loaded(checked) => match checked.verification {
                         Some(v) if !v.verified => Some((true, v.hint.unwrap_or_default())),
-                        Some(_) => {
-                            Some((true, format!("{} points here.", checked.domain.hostname)))
-                        }
+                        Some(_) => Some((
+                            true,
+                            crate::i18n::fill(
+                                crate::i18n::t("{} points here."),
+                                &[&checked.domain.hostname],
+                            ),
+                        )),
                         None => None,
                     },
                     _ => None,
@@ -267,11 +271,11 @@ impl Dashboard {
                     role: "developer".into(),
                     ..crate::UserForm::default()
                 };
-                self.said = Some((true, "The user was created.".into()));
+                self.said = Some((true, crate::i18n::t("The user was created.").into()));
                 self.users = Load::Loading;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
             }
-            _ => {}
+            other => self.more_data(other, answer),
         }
     }
 }

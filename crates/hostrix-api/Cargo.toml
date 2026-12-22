@@ -30,6 +30,7 @@ hostrix-storage = { workspace = true }
 hostrix-templates = { workspace = true }
 chrono = { workspace = true }
 hostrix-database = { workspace = true }
+hostrix-dependency = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-github = { workspace = true }
 hostrix-webhooks = { workspace = true }

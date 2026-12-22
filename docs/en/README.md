@@ -49,7 +49,7 @@ running as root, `hostrix-agent`, for the firewall and the updates.
 - **hostrix-agent** (root, network rights only): the nftables firewall, the
   bans of SSH attackers, the updates of HOSTRIX itself.
 - **The dashboard**: Egui compiled to WebAssembly, served by hostrixd, usable on
-  a phone.
+  a phone and installable there, in English, French and Spanish.
 
 The design is described in [ARCHITECTURE.md](../ARCHITECTURE.md); the API
 contract in [openapi.json](../openapi.json).

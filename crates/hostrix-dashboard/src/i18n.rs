@@ -1,0 +1,579 @@
+//! The texts of the dashboard, in English, French and Spanish.
+//!
+//! The English text is the key: [`t`] answers it in the language of the
+//! frame being drawn ([`speak`], set by the dashboard at each frame), and
+//! as it is when nothing translates it. What the server says itself (the
+//! message of a check, of an error, of an incident) stays as the API
+//! wrote it, in English.
+//!
+//! A test reads the sources: every text given to [`t`] or [`n`] has its
+//! French and its Spanish here, and nothing here is left unused.
+
+use std::cell::Cell;
+
+/// A language of the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lang {
+    /// English.
+    #[default]
+    En,
+    /// French.
+    Fr,
+    /// Spanish.
+    Es,
+}
+
+impl Lang {
+    /// Every language, in the order they are offered.
+    pub const ALL: [Lang; 3] = [Lang::En, Lang::Fr, Lang::Es];
+
+    /// Its code: `en`, `fr`, `es`.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Fr => "fr",
+            Lang::Es => "es",
+        }
+    }
+
+    /// Its name, in itself.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Lang::En => "English",
+            Lang::Fr => "Français",
+            Lang::Es => "Español",
+        }
+    }
+
+    /// The language of a tag of a browser (`fr`, `fr-FR`, `es_MX`…), when
+    /// it is one of these.
+    pub fn from_tag(tag: &str) -> Option<Lang> {
+        let primary = tag
+            .split(['-', '_'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        Lang::ALL.into_iter().find(|lang| lang.code() == primary)
+    }
+}
+
+thread_local! {
+    /// The language of the frame being drawn.
+    static CURRENT: Cell<Lang> = const { Cell::new(Lang::En) };
+}
+
+/// Speaks `lang` from now on, on this thread.
+pub fn speak(lang: Lang) {
+    CURRENT.with(|current| current.set(lang));
+}
+
+/// The language spoken on this thread.
+pub fn spoken() -> Lang {
+    CURRENT.with(Cell::get)
+}
+
+fn translated(text: &str) -> Option<&'static str> {
+    let lang = spoken();
+    if lang == Lang::En {
+        return None;
+    }
+    TEXTS
+        .iter()
+        .chain(WORDS)
+        .find(|row| row.0 == text)
+        .map(|row| if lang == Lang::Fr { row.1 } else { row.2 })
+}
+
+/// `text` in the language spoken.
+pub fn t(text: &'static str) -> &'static str {
+    translated(text).unwrap_or(text)
+}
+
+/// A word the server sent (a state, a role), in the language spoken when
+/// it is one this file knows; as it is otherwise.
+pub fn tw(word: &str) -> &str {
+    translated(word).unwrap_or(word)
+}
+
+/// Marks `text` as one to translate later with [`t`]: a title kept in a
+/// table, say.
+pub const fn n(text: &'static str) -> &'static str {
+    text
+}
+
+/// `template` with each `{}` replaced by the next of `values`.
+pub fn fill(template: &str, values: &[&str]) -> String {
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut values = values.iter();
+    let mut rest = template;
+    while let Some(at) = rest.find("{}") {
+        out.push_str(&rest[..at]);
+        out.push_str(values.next().copied().unwrap_or_default());
+        rest = &rest[at + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The texts of the interface: English, French, Spanish.
+pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
+    ("no window", "aucune fenêtre", "ninguna ventana"),
+    (
+        "the request cannot be made",
+        "la requête ne peut pas être faite",
+        "la petición no se puede hacer",
+    ),
+    ("the network failed", "le réseau a échoué", "la red falló"),
+    ("not a response", "pas une réponse", "no es una respuesta"),
+    ("{} d {} h", "{} j {} h", "{} d {} h"),
+    ("{} h {} min", "{} h {} min", "{} h {} min"),
+    ("{} min", "{} min", "{} min"),
+    ("{} s", "{} s", "{} s"),
+    (
+        "the server answered oddly: {}",
+        "le serveur a répondu bizarrement : {}",
+        "el servidor respondió de forma extraña: {}",
+    ),
+    (
+        "Your session ended: sign in again.",
+        "Votre session est terminée : reconnectez-vous.",
+        "Su sesión terminó: inicie sesión de nuevo.",
+    ),
+    ("Nothing ran.", "Rien n'a tourné.", "Nada se ejecutó."),
+    (
+        "CPU {} % (at most {} %) · memory {} (at most {}) · volumes {}",
+        "CPU {} % (au plus {} %) · mémoire {} (au plus {}) · volumes {}",
+        "CPU {} % (como máximo {} %) · memoria {} (como máximo {}) · volúmenes {}",
+    ),
+    ("{} request(s)", "{} requête(s)", "{} petición(es)"),
+    ("{} % available", "{} % disponible", "{} % disponible"),
+    ("{} failed", "{} en échec", "{} fallida(s)"),
+    (
+        "network in {}, out {}",
+        "réseau entrant {}, sortant {}",
+        "red entrante {}, saliente {}",
+    ),
+    ("no request", "aucune requête", "ninguna petición"),
+    (
+        " ({} unanswered)",
+        " ({} sans réponse)",
+        " ({} sin respuesta)",
+    ),
+    (
+        "v{} · {} kept",
+        "v{} · {} gardée(s)",
+        "v{} · {} guardada(s)",
+    ),
+    (
+        "{} deployment(s) asked.",
+        "{} déploiement(s) demandé(s).",
+        "{} despliegue(s) pedido(s).",
+    ),
+    (
+        "{} restart(s) asked.",
+        "{} redémarrage(s) demandé(s).",
+        "{} reinicio(s) pedido(s).",
+    ),
+    ("Refused: {}", "Refusé : {}", "Rechazado: {}"),
+    (
+        "Asked: the node follows.",
+        "Demandé : le nœud suit.",
+        "Pedido: el nodo lo sigue.",
+    ),
+    (
+        "The test was sent to every channel.",
+        "Le test a été envoyé à chaque canal.",
+        "La prueba se envió a cada canal.",
+    ),
+    (
+        "{} channel(s) failed: see below.",
+        "{} canal(aux) en échec : voir ci-dessous.",
+        "{} canal(es) fallaron: vea abajo.",
+    ),
+    ("{} points here.", "{} pointe ici.", "{} apunta aquí."),
+    (
+        "The user was created.",
+        "L'utilisateur a été créé.",
+        "El usuario fue creado.",
+    ),
+    ("live", "en direct", "en directo"),
+    ("connecting", "connexion", "conectando"),
+    ("offline", "hors ligne", "sin conexión"),
+    ("Sign out", "Se déconnecter", "Cerrar sesión"),
+    ("Sign in", "Se connecter", "Iniciar sesión"),
+    (
+        "The server cannot be reached: {}",
+        "Le serveur est injoignable : {}",
+        "No se alcanza el servidor: {}",
+    ),
+    ("Try again", "Réessayer", "Reintentar"),
+    (
+        "Up for {}",
+        "En marche depuis {}",
+        "En marcha desde hace {}",
+    ),
+    ("E-mail", "E-mail", "Correo"),
+    ("Password", "Mot de passe", "Contraseña"),
+    (
+        "Code (two-factor authentication)",
+        "Code (double authentification)",
+        "Código (autenticación en dos pasos)",
+    ),
+    ("Signing in…", "Connexion…", "Iniciando sesión…"),
+    ("Loading…", "Chargement…", "Cargando…"),
+    ("The server", "Le serveur", "El servidor"),
+    ("Refresh", "Actualiser", "Actualizar"),
+    (
+        "Something needs attention now",
+        "Quelque chose demande de l'attention maintenant",
+        "Algo necesita atención ahora",
+    ),
+    (
+        "Something needs attention soon",
+        "Quelque chose demandera bientôt de l'attention",
+        "Algo necesitará atención pronto",
+    ),
+    ("Everything is fine", "Tout va bien", "Todo va bien"),
+    ("Domains", "Domaines", "Dominios"),
+    ("None yet.", "Aucun pour l'instant.", "Ninguno todavía."),
+    ("verified", "vérifié", "verificado"),
+    ("not pointing here", "ne pointe pas ici", "no apunta aquí"),
+    ("Applications", "Applications", "Aplicaciones"),
+    ("Overview", "Vue d'ensemble", "Resumen"),
+    ("Logs", "Journaux", "Registros"),
+    ("Monitoring", "Supervision", "Supervisión"),
+    ("Domains & SSL", "Domaines et SSL", "Dominios y SSL"),
+    ("Secrets", "Secrets", "Secretos"),
+    ("Deployments", "Déploiements", "Despliegues"),
+    (
+        "{} — deploying",
+        "{} — déploiement en cours",
+        "{} — desplegando",
+    ),
+    ("{} of 19: {}", "{} sur 19 : {}", "{} de 19: {}"),
+    (
+        "None yet: push to its branch.",
+        "Aucun pour l'instant : poussez sur sa branche.",
+        "Ninguno todavía: haga push a su rama.",
+    ),
+    ("Dark", "Sombre", "Oscuro"),
+    ("Light", "Clair", "Claro"),
+    (
+        "Search: applications, nodes, pages",
+        "Rechercher : applications, nœuds, pages",
+        "Buscar: aplicaciones, nodos, páginas",
+    ),
+    ("Nothing found.", "Rien trouvé.", "Nada encontrado."),
+    (
+        "Clear the search",
+        "Effacer la recherche",
+        "Borrar la búsqueda",
+    ),
+    (
+        "No application yet: create one with the API or the CLI.",
+        "Aucune application pour l'instant : créez-en une avec l'API ou la CLI.",
+        "Ninguna aplicación todavía: cree una con la API o la CLI.",
+    ),
+    (
+        "No longer a favorite",
+        "Retirer des favoris",
+        "Quitar de favoritos",
+    ),
+    (
+        "Keep first, as a favorite",
+        "Garder en tête, en favori",
+        "Mantener primero, como favorito",
+    ),
+    (
+        "Deploying: step {} of 19, {}",
+        "Déploiement : étape {} sur 19, {}",
+        "Desplegando: paso {} de 19, {}",
+    ),
+    ("Select none", "Ne rien sélectionner", "No seleccionar nada"),
+    ("Select all", "Tout sélectionner", "Seleccionar todo"),
+    (
+        "{} answer(s) awaited…",
+        "{} réponse(s) attendue(s)…",
+        "{} respuesta(s) en espera…",
+    ),
+    (
+        "{} selected:",
+        "{} sélectionnée(s) :",
+        "{} seleccionada(s):",
+    ),
+    ("Restart", "Redémarrer", "Reiniciar"),
+    ("Deploy", "Déployer", "Desplegar"),
+    ("Nodes", "Nœuds", "Nodos"),
+    (
+        "This server runs alone: no node. A cluster starts with [cluster] in its configuration.",
+        "Ce serveur tourne seul : aucun nœud. Un cluster commence par [cluster] dans sa configuration.",
+        "Este servidor funciona solo: ningún nodo. Un clúster empieza con [cluster] en su configuración.",
+    ),
+    ("never", "jamais", "nunca"),
+    (
+        "{} instance(s) · last heard {}",
+        "{} instance(s) · entendu pour la dernière fois {}",
+        "{} instancia(s) · oído por última vez {}",
+    ),
+    ("Drain", "Vider", "Vaciar"),
+    (
+        "Takes no new instance: {}",
+        "Ne prend aucune nouvelle instance : {}",
+        "No toma ninguna instancia nueva: {}",
+    ),
+    ("Ended: {}", "Fin : {}", "Fin: {}"),
+    ("Reintegrate", "Réintégrer", "Reintegrar"),
+    ("Alerts", "Alertes", "Alertas"),
+    ("Incidents", "Incidents", "Incidentes"),
+    ("No incident.", "Aucun incident.", "Ningún incidente."),
+    ("lasted {}", "a duré {}", "duró {}"),
+    ("going on", "en cours", "en curso"),
+    ("Notifications", "Notifications", "Notificaciones"),
+    (
+        "No channel to show: none is configured ([alerts] in the configuration), or this account may not see them.",
+        "Aucun canal à montrer : aucun n'est configuré ([alerts] dans la configuration), ou ce compte ne peut pas les voir.",
+        "Ningún canal que mostrar: ninguno está configurado ([alerts] en la configuración), o esta cuenta no puede verlos.",
+    ),
+    ("Sent to: {}", "Envoyées à : {}", "Enviadas a: {}"),
+    ("Send a test", "Envoyer un test", "Enviar una prueba"),
+    ("sent", "envoyée", "enviada"),
+    ("Runtimes", "Runtimes", "Runtimes"),
+    (
+        "None installed yet: the first build that asks for it installs it.",
+        "Aucune version installée pour l'instant : le premier build qui la demande l'installe.",
+        "Ninguna versión instalada todavía: el primer build que la pida la instala.",
+    ),
+    ("Ready: {}", "Prêtes : {}", "Listas: {}"),
+    (
+        "Not installed by HOSTRIX any more.",
+        "N'est plus installé par HOSTRIX.",
+        "HOSTRIX ya no lo instala.",
+    ),
+    (
+        "Taken from the server or from a container: {}",
+        "Pris sur le serveur ou dans un conteneur : {}",
+        "Tomados del servidor o de un contenedor: {}",
+    ),
+    (
+        "The database of HOSTRIX, inside hostrixd: nothing else to run.",
+        "La base de données de HOSTRIX, dans hostrixd : rien d'autre à faire tourner.",
+        "La base de datos de HOSTRIX, dentro de hostrixd: nada más que ejecutar.",
+    ),
+    (
+        "{} table(s) · {} MiB",
+        "{} table(s) · {} Mio",
+        "{} tabla(s) · {} MiB",
+    ),
+    (
+        "Encrypted at rest",
+        "Chiffrée au repos",
+        "Cifrada en reposo",
+    ),
+    ("Not encrypted", "Non chiffrée", "Sin cifrar"),
+    (
+        "Checked at start",
+        "Vérifié au démarrage",
+        "Comprobado al arrancar",
+    ),
+    (
+        "Nothing was checked.",
+        "Rien n'a été vérifié.",
+        "Nada fue comprobado.",
+    ),
+    ("Backup", "Sauvegarde", "Copia de seguridad"),
+    (
+        "No backup destination is configured ([backups] in the configuration).",
+        "Aucune destination de sauvegarde n'est configurée ([backups] dans la configuration).",
+        "Ningún destino de copia está configurado ([backups] en la configuración).",
+    ),
+    (
+        "Everything reached it at {}",
+        "Tout y est arrivé le {}",
+        "Todo llegó allí el {}",
+    ),
+    (
+        "Nothing reached it yet.",
+        "Rien n'y est encore arrivé.",
+        "Nada ha llegado allí todavía.",
+    ),
+    (
+        "Restored from it at this start.",
+        "Restaurée depuis elle à ce démarrage.",
+        "Restaurada desde ella en este arranque.",
+    ),
+    (
+        "Search the logs",
+        "Chercher dans les journaux",
+        "Buscar en los registros",
+    ),
+    ("Search", "Chercher", "Buscar"),
+    ("Live", "En direct", "En directo"),
+    ("Nothing yet.", "Rien pour l'instant.", "Nada todavía."),
+    ("Last hour", "Dernière heure", "Última hora"),
+    ("Last 7 days", "7 derniers jours", "Últimos 7 días"),
+    (
+        "Nothing kept yet.",
+        "Rien de gardé pour l'instant.",
+        "Nada guardado todavía.",
+    ),
+    ("CPU, by day", "CPU, par jour", "CPU, por día"),
+    ("Memory, by day", "Mémoire, par jour", "Memoria, por día"),
+    ("Requests", "Requêtes", "Peticiones"),
+    (
+        "No request came for it yet.",
+        "Aucune requête n'est encore arrivée pour elle.",
+        "Todavía no llegó ninguna petición para ella.",
+    ),
+    (
+        "Answered within: half {} · 95 % {} · 99 % {}",
+        "Répondu en : la moitié {} · 95 % {} · 99 % {}",
+        "Respondido en: la mitad {} · 95 % {} · 99 % {}",
+    ),
+    (
+        "Now: {} under way · {} upgraded connection(s)",
+        "Maintenant : {} en cours · {} connexion(s) WebSocket",
+        "Ahora: {} en curso · {} conexión(es) WebSocket",
+    ),
+    (
+        "Requests per second",
+        "Requêtes par seconde",
+        "Peticiones por segundo",
+    ),
+    (
+        "Failed, in percent",
+        "En échec, en pourcentage",
+        "Fallidas, en porcentaje",
+    ),
+    (
+        "Nothing runs: nothing to measure.",
+        "Rien ne tourne : rien à mesurer.",
+        "Nada se ejecuta: nada que medir.",
+    ),
+    (
+        "{} instance(s) · CPU {} % · memory {} · volumes {}",
+        "{} instance(s) · CPU {} % · mémoire {} · volumes {}",
+        "{} instancia(s) · CPU {} % · memoria {} · volúmenes {}",
+    ),
+    (
+        "Network: in {}/s, out {}/s",
+        "Réseau : entrant {}/s, sortant {}/s",
+        "Red: entrante {}/s, saliente {}/s",
+    ),
+    ("CPU", "CPU", "CPU"),
+    ("Memory", "Mémoire", "Memoria"),
+    ("Add", "Ajouter", "Añadir"),
+    (
+        "No domain yet.",
+        "Aucun domaine pour l'instant.",
+        "Ningún dominio todavía.",
+    ),
+    ("points here", "pointe ici", "apunta aquí"),
+    ("HTTPS until {}", "HTTPS jusqu'au {}", "HTTPS hasta el {}"),
+    (
+        "certificate coming",
+        "certificat en cours",
+        "certificado en camino",
+    ),
+    (
+        "certificate failed",
+        "certificat en échec",
+        "certificado fallido",
+    ),
+    ("no certificate", "pas de certificat", "sin certificado"),
+    ("Check the DNS", "Vérifier le DNS", "Comprobar el DNS"),
+    ("Remove", "Retirer", "Quitar"),
+    (
+        "Values never come back: set a new one to change it. A secret goes to the instances; the API gives it to the builds.",
+        "Les valeurs ne reviennent jamais : définissez-en une nouvelle pour la changer. Un secret va aux instances ; l'API le donne aux builds.",
+        "Los valores nunca vuelven: defina uno nuevo para cambiarlo. Un secreto va a las instancias; la API lo da a los builds.",
+    ),
+    (
+        "NAME (like API_TOKEN)",
+        "NOM (comme API_TOKEN)",
+        "NOMBRE (como API_TOKEN)",
+    ),
+    ("value", "valeur", "valor"),
+    ("Set", "Définir", "Definir"),
+    (
+        "No secret yet.",
+        "Aucun secret pour l'instant.",
+        "Ningún secreto todavía.",
+    ),
+    (
+        "revoked: set it again",
+        "révoqué : définissez-le à nouveau",
+        "revocado: defínalo de nuevo",
+    ),
+    ("Delete", "Supprimer", "Eliminar"),
+    (
+        "CPU {} % · load {} {} {}",
+        "CPU {} % · charge {} {} {}",
+        "CPU {} % · carga {} {} {}",
+    ),
+    ("Memory {} of {}", "Mémoire {} sur {}", "Memoria {} de {}"),
+    ("Disk {} of {}", "Disque {} sur {}", "Disco {} de {}"),
+    ("CPU, last hour", "CPU, dernière heure", "CPU, última hora"),
+    (
+        "Memory, last hour",
+        "Mémoire, dernière heure",
+        "Memoria, última hora",
+    ),
+    ("Users", "Utilisateurs", "Usuarios"),
+    ("A new user", "Un nouvel utilisateur", "Un nuevo usuario"),
+    ("e-mail", "e-mail", "correo"),
+    ("name", "nom", "nombre"),
+    (
+        "first password (12 characters or more)",
+        "premier mot de passe (12 caractères ou plus)",
+        "primera contraseña (12 caracteres o más)",
+    ),
+    ("guest", "invité", "invitado"),
+    ("viewer", "lecteur", "lector"),
+    ("billing", "facturation", "facturación"),
+    ("developer", "développeur", "desarrollador"),
+    ("operator", "opérateur", "operador"),
+    ("security", "sécurité", "seguridad"),
+    ("admin", "administrateur", "administrador"),
+    ("Create", "Créer", "Crear"),
+    ("Server", "Serveur", "Servidor"),
+    ("Application", "Application", "Aplicación"),
+    ("Node", "Nœud", "Nodo"),
+    ("Page", "Page", "Página"),
+];
+
+/// The words the server sends that are shown as they are: states, roles,
+/// what was checked.
+pub(crate) static WORDS: &[(&str, &str, &str)] = &[
+    ("owner", "propriétaire", "propietario"),
+    ("ok", "ok", "ok"),
+    ("warning", "avertissement", "advertencia"),
+    ("critical", "critique", "crítico"),
+    ("queued", "en attente", "en cola"),
+    ("running", "en cours", "en curso"),
+    ("succeeded", "réussi", "correcto"),
+    ("failed", "en échec", "fallido"),
+    ("cancelled", "annulé", "cancelado"),
+    ("registered", "enregistré", "registrado"),
+    ("online", "en ligne", "en línea"),
+    ("lost", "perdu", "perdido"),
+    ("revoked", "révoqué", "revocado"),
+    ("drained", "vidé", "vaciado"),
+    (
+        "back after an incident",
+        "de retour après un incident",
+        "de vuelta tras un incidente",
+    ),
+    ("repair", "réparation", "reparación"),
+    ("deployment", "déploiement", "despliegue"),
+    ("by_itself", "de lui-même", "por sí solo"),
+    ("gone", "ce n'est plus là", "ya no está"),
+    ("recovery", "reprise", "recuperación"),
+    ("encryption", "chiffrement", "cifrado"),
+    ("durability", "durabilité", "durabilidad"),
+    ("transactions", "transactions", "transacciones"),
+    ("integrity", "intégrité", "integridad"),
+    ("snapshots", "instantanés", "instantáneas"),
+    ("push", "push", "push"),
+    ("manual", "manuel", "manual"),
+    ("rollback", "retour en arrière", "vuelta atrás"),
+];

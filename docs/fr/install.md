@@ -84,6 +84,26 @@ puis <http://localhost:7070>. Pour l'atteindre plutôt sur un domaine à lui,
 placez-le derrière un proxy qui transmet ce domaine à `127.0.0.1:7070`, et
 réglez `api.public_url` et `api.trust_proxy = true`.
 
+Ce qu'il montre et ce qu'il fait :
+
+- **Des pages** : la vue d'ensemble, les applications (déploiements, journaux,
+  supervision, domaines, secrets), les nœuds d'un cluster (vider, réintégrer),
+  les alertes (incidents, ce qui est parti vers chaque canal, un test), le
+  serveur, les runtimes installés, NUAGE (la base embarquée, son chiffrement,
+  sa sauvegarde), les utilisateurs.
+- **Un seul champ de recherche** pour les applications, les nœuds et les pages.
+- **Les favoris** (l'étoile) passent en tête de la liste ; **cochez plusieurs
+  applications** pour les redémarrer ou les déployer (leur environnement
+  `production`) d'un coup.
+- **Français, anglais ou espagnol**, **sombre ou clair** : la langue est celle
+  du navigateur tant que vous n'avez pas choisi. Les messages du serveur
+  lui-même (vérifications, erreurs, incidents) restent en anglais. Ces choix
+  et les favoris sont gardés par le navigateur, pas par le serveur.
+- **Installé comme une application**, depuis le menu du navigateur (« Ajouter
+  à l'écran d'accueil ») : il faut HTTPS, ou `localhost`. Il s'ouvre alors même
+  sans réseau, pour dire que le serveur est injoignable ; rien de ce que
+  répond l'API n'est gardé sur l'appareil.
+
 ## Mises à niveau
 
 - Relancer l'installateur met à niveau les programmes, le tableau de bord et les

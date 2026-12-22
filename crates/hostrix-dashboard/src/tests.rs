@@ -13,6 +13,9 @@ struct Fake {
     kept: Mutex<Option<String>>,
     device: Mutex<Option<String>>,
     now: Mutex<f64>,
+    preferences: Mutex<HashMap<String, String>>,
+    language: Mutex<Option<String>>,
+    page: Mutex<Option<(bool, Lang)>>,
 }
 
 impl Fake {
@@ -26,6 +29,20 @@ impl Fake {
     }
 
     fn ok(&self, path: &str, json: serde_json::Value) {
+        for (route, schema) in [
+            ("/v1/nodes", "Node"),
+            ("/v1/incidents?limit=50", "Incident"),
+            ("/v1/runtimes", "RuntimeInfo"),
+            ("/v1/database", "DatabaseInfo"),
+            ("/v1/alerts/test", "Delivery"),
+        ] {
+            if path == route {
+                match json.as_array() {
+                    Some(items) => items.iter().for_each(|item| fits(schema, item)),
+                    None => fits(schema, &json),
+                }
+            }
+        }
         self.answer(path, Ok(json.to_string()));
     }
 
@@ -82,6 +99,26 @@ impl Platform for Fake {
 
     fn now(&self) -> f64 {
         *self.now.lock().unwrap()
+    }
+
+    fn keep(&self, key: &str, value: Option<&str>) {
+        let mut preferences = self.preferences.lock().unwrap();
+        match value {
+            Some(value) => preferences.insert(key.to_owned(), value.to_owned()),
+            None => preferences.remove(key),
+        };
+    }
+
+    fn kept(&self, key: &str) -> Option<String> {
+        self.preferences.lock().unwrap().get(key).cloned()
+    }
+
+    fn language(&self) -> Option<String> {
+        self.language.lock().unwrap().clone()
+    }
+
+    fn page(&self, light: bool, lang: Lang) {
+        *self.page.lock().unwrap() = Some((light, lang));
     }
 }
 
@@ -846,4 +883,605 @@ fn made_for_fingers_and_small_screens() {
         assert!(used.max.x <= 320.5, "{used:?}");
     }
     assert!(dashboard.signed_in());
+}
+
+/// The texts given to `t(…)`, `n(…)` in `source`.
+fn texts_of(source: &str) -> Vec<String> {
+    let bytes = source.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(next) = source[at..].find("(") {
+        let open = at + next;
+        at = open + 1;
+        // `t(` or `n(`, and not the end of a longer name.
+        let Some(name) = open.checked_sub(1).map(|i| bytes[i]) else {
+            continue;
+        };
+        let before = open.checked_sub(2).map(|i| bytes[i]);
+        if !matches!(name, b't' | b'n')
+            || before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            continue;
+        }
+        let rest = source[at..].trim_start();
+        let Some(rest) = rest.strip_prefix('"') else {
+            continue;
+        };
+        let mut text = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => break,
+                '\\' => text.extend(chars.next()),
+                c => text.push(c),
+            }
+        }
+        found.push(text);
+    }
+    found
+}
+
+#[test]
+fn every_text_has_its_french_and_its_spanish() {
+    use crate::i18n::{TEXTS, WORDS};
+    let sources = [
+        include_str!("lib.rs"),
+        include_str!("model.rs"),
+        include_str!("more.rs"),
+        include_str!("pages.rs"),
+        include_str!("ui.rs"),
+        include_str!("ui_more.rs"),
+        include_str!("ui_pages.rs"),
+        include_str!("web.rs"),
+    ];
+    let used: std::collections::BTreeSet<String> =
+        sources.iter().flat_map(|s| texts_of(s)).collect();
+    assert!(
+        used.len() > 150,
+        "the sources were not read: {}",
+        used.len()
+    );
+    assert!(used.contains("Overview") && used.contains("{} selected:"));
+    let known: std::collections::BTreeSet<&str> = TEXTS.iter().map(|row| row.0).collect();
+    assert_eq!(known.len(), TEXTS.len(), "a text is there twice");
+    let missing: Vec<&String> = used
+        .iter()
+        .filter(|text| !known.contains(text.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "not translated: {missing:?}");
+    let unused: Vec<&&str> = known.iter().filter(|text| !used.contains(**text)).collect();
+    assert!(unused.is_empty(), "translated and not used: {unused:?}");
+    for (english, french, spanish) in TEXTS.iter().chain(WORDS) {
+        assert!(!french.is_empty() && !spanish.is_empty(), "{english}");
+        // What is filled in is filled in every language.
+        let holes = |text: &str| text.matches("{}").count();
+        assert_eq!(holes(english), holes(french), "{english}");
+        assert_eq!(holes(english), holes(spanish), "{english}");
+        // What is in brackets is a name of the configuration: kept.
+        for kept in ["[cluster]", "[alerts]", "[backups]", "HOSTRIX", "API_TOKEN"] {
+            if english.contains(kept) {
+                assert!(french.contains(kept) && spanish.contains(kept), "{english}");
+            }
+        }
+    }
+    assert_eq!(i18n::fill("{} of {}: {}", &["3", "19"]), "3 of 19: ");
+    assert_eq!(Lang::from_tag("fr-FR"), Some(Lang::Fr));
+    assert_eq!(Lang::from_tag("es_MX"), Some(Lang::Es));
+    assert_eq!(Lang::from_tag("EN"), Some(Lang::En));
+    assert_eq!(Lang::from_tag("de-DE"), None);
+}
+
+#[test]
+fn the_language_and_the_colors_are_those_of_the_person() {
+    let fake = server();
+    // The browser asks for French: French, before anyone chose.
+    *fake.language.lock().unwrap() = Some("fr-CA".into());
+    let mut dashboard = Dashboard::new(fake.clone());
+    assert_eq!(dashboard.lang, Lang::Fr);
+    assert!(!dashboard.light);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(i18n::t("Sign in"), "Se connecter");
+    assert_eq!(i18n::tw("owner"), "propriétaire");
+    assert_eq!(i18n::tw("a word of the server"), "a word of the server");
+    assert_eq!(uptime(90_000), "1 j 1 h");
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+
+    // Chosen: kept by the browser, beyond the tab and the session.
+    dashboard.set_lang(Lang::Es);
+    dashboard.set_light(true);
+    frame(&ctx, &mut dashboard);
+    assert_eq!(i18n::t("Sign in"), "Iniciar sesión");
+    assert_eq!(ctx.theme(), egui::Theme::Light);
+    assert_ne!(ui::muted(), egui::Color32::from_rgb(148, 163, 184));
+    // The page around follows, and the whole screen is painted: under the
+    // rest, in the colors of the style sheet.
+    assert_eq!(*fake.page.lock().unwrap(), Some((true, Lang::Es)));
+    let style = include_str!("../web/dashboard.css");
+    for (light, hex) in [(false, "#0b1120"), (true, "#f8fafc")] {
+        dashboard.set_light(light);
+        assert_eq!(first_fill(&ctx, &mut dashboard), hex);
+        assert!(style.contains(&format!("background: {hex};")), "{hex}");
+    }
+    let again = Dashboard::new(fake.clone());
+    assert_eq!((again.lang, again.light), (Lang::Es, true));
+    assert_eq!(fake.kept("hostrix.lang").as_deref(), Some("es"));
+    assert_eq!(fake.kept("hostrix.theme").as_deref(), Some("light"));
+    assert!(
+        fake.kept.lock().unwrap().is_none(),
+        "no credential among them"
+    );
+
+    // Back to dark, in English: what the tests of this thread expect.
+    dashboard.set_light(false);
+    dashboard.set_lang(Lang::En);
+    frame(&ctx, &mut dashboard);
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(i18n::t("Sign in"), "Sign in");
+    assert_eq!(ui::muted(), egui::Color32::from_rgb(148, 163, 184));
+    // Every letter of every language is in the fonts the page carries. (Its
+    // signs, ★ ☆ ● ←, are not: there the browser draws them itself.)
+    for (english, french, spanish) in i18n::TEXTS.iter().chain(i18n::WORDS) {
+        for text in [english, french, spanish] {
+            let font = egui::FontId::proportional(16.0);
+            let drawn = ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, text));
+            assert!(drawn, "a letter of {text:?} cannot be drawn");
+        }
+    }
+}
+
+/// The color of the first shape of a frame, when it covers the screen.
+fn first_fill(ctx: &egui::Context, dashboard: &mut Dashboard) -> String {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 640.0));
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| dashboard.show(ui));
+    output.textures_delta.clear();
+    match &output.shapes[0].shape {
+        egui::Shape::Rect(rect) if rect.rect.contains_rect(screen) => {
+            let [r, g, b, a] = rect.fill.to_array();
+            assert_eq!(a, 255, "the page is opaque");
+            format!("#{r:02x}{g:02x}{b:02x}")
+        }
+        other => panic!("the screen is not painted first: {other:?}"),
+    }
+}
+
+/// Signed in, with three applications.
+fn with_apps(fake: &Arc<Fake>) -> (Dashboard, egui::Context) {
+    signed(fake);
+    fake.ok(
+        "/v1/apps",
+        serde_json::json!([
+            {"id": "app_1", "name": "shop", "repository": "max/shop", "branch": "main", "mode": "native"},
+            {"id": "app_2", "name": "blog", "repository": null, "branch": "main", "mode": null},
+            {"id": "app_3", "name": "api", "repository": "max/backend", "branch": "release", "mode": null}
+        ]),
+    );
+    let mut dashboard = Dashboard::new(fake.clone());
+    let ctx = egui::Context::default();
+    dashboard.form.email = "max@example.com".into();
+    dashboard.form.password = "x".into();
+    dashboard.sign_in();
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    (dashboard, ctx)
+}
+
+#[test]
+fn favorites_come_first_and_several_applications_are_acted_on_at_once() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    dashboard.open(Screen::Apps);
+    frame(&ctx, &mut dashboard);
+    let names = |d: &Dashboard| -> Vec<String> {
+        d.apps_in_order().iter().map(|a| a.name.clone()).collect()
+    };
+    assert_eq!(names(&dashboard), ["api", "blog", "shop"]);
+    dashboard.toggle_favorite("shop");
+    assert_eq!(names(&dashboard), ["shop", "api", "blog"]);
+    assert!(dashboard.is_favorite("shop") && !dashboard.is_favorite("blog"));
+    assert_eq!(fake.kept("hostrix.favorites").as_deref(), Some("shop"));
+    // Kept by the browser: there at the next visit.
+    assert!(Dashboard::new(fake.clone()).is_favorite("shop"));
+    dashboard.toggle_favorite("blog");
+    assert_eq!(fake.kept("hostrix.favorites").as_deref(), Some("blog,shop"));
+    dashboard.toggle_favorite("blog");
+    dashboard.toggle_favorite("shop");
+    assert_eq!(fake.kept("hostrix.favorites"), None);
+
+    // Two ticked, restarted together: one accepted, one refused.
+    dashboard.act_on_selected("restart");
+    assert!(dashboard.grouped_progress().is_none(), "nothing is ticked");
+    dashboard.toggle_selected("shop");
+    dashboard.toggle_selected("blog");
+    dashboard.toggle_selected("api");
+    dashboard.toggle_selected("api");
+    fake.ok("/v1/apps/shop/restart", serde_json::json!({"version": 3}));
+    fake.answer(
+        "/v1/apps/blog/restart",
+        Err(Failure {
+            status: 409,
+            message: r#"{"detail": "nothing is deployed"}"#.into(),
+        }),
+    );
+    dashboard.act_on_selected("restart");
+    assert_eq!(dashboard.grouped_progress(), Some(("restart", 2)));
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.grouped_progress(), None);
+    assert_eq!(
+        dashboard.said,
+        Some((
+            false,
+            "1 restart(s) asked. Refused: blog: nothing is deployed".into()
+        ))
+    );
+    assert!(dashboard.selected.is_empty());
+    assert_eq!(last_call(&fake, "/v1/apps/shop/restart").method, "POST");
+
+    // All of them, deployed.
+    dashboard.select_all();
+    assert_eq!(dashboard.selected.len(), 3);
+    for name in ["shop", "blog", "api"] {
+        fake.ok(
+            &format!("/v1/apps/{name}/environments/production/deploy"),
+            serde_json::json!({"status": "queued"}),
+        );
+    }
+    dashboard.act_on_selected("deploy");
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        dashboard.said,
+        Some((true, "3 deployment(s) asked.".into()))
+    );
+    let call = last_call(&fake, "/v1/apps/api/environments/production/deploy");
+    assert_eq!((call.method, call.body.as_deref()), ("POST", Some("{}")));
+    assert_eq!(call.token.as_deref(), Some("hxs_secret"));
+    dashboard.select_all();
+    dashboard.select_all();
+    assert!(dashboard.selected.is_empty(), "all ticked, then none");
+}
+
+#[test]
+fn everything_is_searched_from_one_field() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    fake.ok(
+        "/v1/nodes",
+        serde_json::json!([
+            {"name": "paris-1", "state": "online", "instances": 2, "held": null,
+             "software": "0.9.0", "last_seen_at": "2026-12-20T18:00:00Z", "labels": {},
+             "capacity": {}, "protocol": 1, "registered_at": "2026-12-01T00:00:00Z"}
+        ]),
+    );
+    assert!(dashboard.found().is_empty(), "nothing is searched yet");
+    dashboard.search = "sho".into();
+    // On the overview, the applications were not asked yet: they are, once.
+    dashboard.search_changed();
+    dashboard.search_changed();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(fake.paths().iter().filter(|p| *p == "/v1/apps").count(), 1);
+    let found = dashboard.found();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].label.as_str(), found[0].kind, &found[0].screen),
+        ("shop", "Application", &Screen::App("shop".into()))
+    );
+    // By repository or branch, whatever the case; nodes and pages too.
+    dashboard.search = "BACKEND".into();
+    assert_eq!(dashboard.found()[0].label, "api");
+    dashboard.search = "paris".into();
+    assert_eq!(dashboard.found()[0].screen, Screen::Nodes);
+    dashboard.search = "nuage".into();
+    assert_eq!(dashboard.found()[0].screen, Screen::Database);
+    dashboard.search = "a".into();
+    let kinds: Vec<&str> = dashboard.found().iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            "Application",
+            "Application",
+            "Application",
+            "Node",
+            "Page",
+            "Page",
+            "Page"
+        ],
+        "applications first, then nodes, then pages"
+    );
+    // A page is found by its title in the language shown, or in English.
+    dashboard.set_lang(Lang::Fr);
+    for wanted in ["nœud", "nodes"] {
+        dashboard.search = wanted.into();
+        let found = dashboard.found();
+        assert_eq!(found.last().unwrap().screen, Screen::Nodes, "{wanted}");
+        assert_eq!(found.last().unwrap().label, "Nœuds");
+    }
+    dashboard.set_lang(Lang::En);
+    dashboard.search = "zzz".into();
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.found().is_empty());
+    // Opening what was found ends the search.
+    dashboard.search = "run".into();
+    let screen = dashboard.found()[0].screen.clone();
+    dashboard.open(screen);
+    assert_eq!(dashboard.screen, Screen::Runtimes);
+    assert!(dashboard.search.is_empty());
+}
+
+#[test]
+fn the_nodes_the_alerts_the_runtimes_and_the_database_have_their_pages() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+
+    // One server, no cluster: said plainly, not as an error.
+    fake.answer(
+        "/v1/nodes",
+        Err(Failure {
+            status: 503,
+            message: r#"{"detail": "this server has no cluster"}"#.into(),
+        }),
+    );
+    dashboard.open(Screen::Nodes);
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.nodes, Load::Loaded(Vec::new()));
+    // A cluster: its nodes, drained and taken back.
+    let nodes = serde_json::json!([
+        {"name": "paris-1", "state": "online", "instances": 2, "held": null,
+             "software": "0.9.0", "last_seen_at": "2026-12-20T18:00:00Z", "labels": {},
+             "capacity": {}, "protocol": 1, "registered_at": "2026-12-01T00:00:00Z"},
+        {"name": "lyon 2", "state": "lost", "instances": 0, "held": "drained",
+         "software": null, "last_seen_at": null, "labels": {}, "capacity": {},
+         "protocol": null, "registered_at": "2026-12-01T00:00:00Z"}
+    ]);
+    fake.ok("/v1/nodes", nodes.clone());
+    dashboard.open(Screen::Nodes);
+    frame(&ctx, &mut dashboard);
+    let Load::Loaded(list) = &dashboard.nodes else {
+        panic!("{:?}", dashboard.nodes)
+    };
+    assert_eq!(list[1].held.as_deref(), Some("drained"));
+    fake.ok("/v1/nodes/paris-1/drain", serde_json::json!({}));
+    fake.ok("/v1/nodes", nodes.clone());
+    dashboard.drain_node("paris-1");
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        dashboard.said,
+        Some((true, "Asked: the node follows.".into()))
+    );
+    assert_eq!(last_call(&fake, "/v1/nodes/paris-1/drain").method, "POST");
+    fake.answer(
+        "/v1/nodes/lyon%202/reintegrate",
+        Err(Failure {
+            status: 409,
+            message: r#"{"detail": "it is revoked"}"#.into(),
+        }),
+    );
+    dashboard.reintegrate_node("lyon 2");
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.said, Some((false, "it is revoked".into())));
+
+    // The incidents, and the channels when the account may see them.
+    fake.ok(
+        "/v1/incidents?limit=50",
+        serde_json::json!([
+            {"id": 2, "subject": "app shop", "app": "app_1", "node": "local", "fault": "crash",
+             "symptom": "crash_loop", "level": "critical", "message": "3 restarts in a minute",
+             "confidence": 90, "times": 1, "started_at": "2026-12-20T17:58:00Z",
+             "ended_at": null, "lasted_secs": null, "how": null, "outcome": null},
+            {"id": 1, "subject": "disk", "app": null, "node": "local", "fault": "disk",
+             "symptom": "disk_full", "level": "warning", "message": "91 % used",
+             "confidence": 100, "times": 2, "started_at": "2026-12-19T10:00:00Z",
+             "ended_at": "2026-12-19T10:30:00Z", "lasted_secs": 1800, "how": "repair",
+             "outcome": "12 GiB freed"}
+        ]),
+    );
+    fake.answer(
+        "/v1/alerts",
+        Err(Failure {
+            status: 403,
+            message: r#"{"detail": "this takes manage_settings"}"#.into(),
+        }),
+    );
+    dashboard.open(Screen::Alerts);
+    frame(&ctx, &mut dashboard);
+    let Load::Loaded(incidents) = &dashboard.incidents else {
+        panic!("{:?}", dashboard.incidents)
+    };
+    assert_eq!((incidents.len(), incidents[1].lasted_secs), (2, Some(1800)));
+    assert_eq!(
+        dashboard.alerts,
+        Load::Loaded(model::Alerts::default()),
+        "not theirs to see: nothing shown, no error"
+    );
+    fake.ok("/v1/incidents?limit=50", serde_json::json!([]));
+    let alerts = serde_json::json!({
+        "channels": ["email", "webhook ops"],
+        "deliveries": [
+            {"at": "2026-12-20T18:00:00Z", "channel": "email", "error": null,
+             "notification": {"title": "shop is down"}},
+            {"at": "2026-12-20T18:00:00Z", "channel": "webhook ops",
+             "error": "the server answered 500", "notification": {"title": "shop is down"}}
+        ]
+    });
+    fake.ok("/v1/alerts", alerts.clone());
+    dashboard.open(Screen::Alerts);
+    frame(&ctx, &mut dashboard);
+    assert!(matches!(&dashboard.alerts, Load::Loaded(a) if a.channels.len() == 2));
+    fake.ok("/v1/alerts/test", alerts["deliveries"].clone());
+    fake.ok("/v1/alerts", alerts);
+    dashboard.test_alerts();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        dashboard.said,
+        Some((false, "1 channel(s) failed: see below.".into()))
+    );
+
+    // The runtimes and the database.
+    fake.ok(
+        "/v1/runtimes",
+        serde_json::json!([
+            {"runtime": "node", "installs": true, "versions": ["22.11.0", "20.18.0"], "tools": ["node", "npm", "npx"]},
+            {"runtime": "go", "installs": true, "versions": [], "tools": ["go"]},
+            {"runtime": "php", "installs": false, "versions": [], "tools": ["php"]}
+        ]),
+    );
+    dashboard.open(Screen::Runtimes);
+    frame(&ctx, &mut dashboard);
+    assert!(matches!(&dashboard.runtimes, Load::Loaded(r) if r[0].versions[0] == "22.11.0"));
+    fake.ok(
+        "/v1/database",
+        serde_json::json!({
+            "nuage": "0.4.2", "memoire": "0.3.1",
+            "capabilities": ["transactions", "integrity", "durability", "encryption", "snapshots"],
+            "encrypted": true, "tables": 31, "size_mib": 12,
+            "backup": {"configured": true, "last_at": "2026-12-20T17:00:00Z",
+                       "last_snapshot_at": null, "last_error": null, "restored": false}
+        }),
+    );
+    dashboard.open(Screen::Database);
+    frame(&ctx, &mut dashboard);
+    assert!(
+        matches!(&dashboard.database, Load::Loaded(db) if db.tables == 31 && db.backup.configured)
+    );
+
+    // Every page, in every language and both colors, fits a phone: nothing
+    // sideways. The search too.
+    fake.ok("/v1/nodes", nodes);
+    dashboard.open(Screen::Nodes);
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        for light in [false, true] {
+            dashboard.set_light(light);
+            for (screen, _) in more::PAGES {
+                // Shown with what is already loaded: nothing is asked again.
+                dashboard.screen = screen.clone();
+                dashboard.search.clear();
+                frame_at(&ctx, &mut dashboard, 320.0);
+                let used = frame_at(&ctx, &mut dashboard, 320.0);
+                assert!(used.max.x <= 320.5, "{lang:?} {screen:?}: {used:?}");
+            }
+            dashboard.search = "a".into();
+            frame_at(&ctx, &mut dashboard, 320.0);
+            let used = frame_at(&ctx, &mut dashboard, 320.0);
+            assert!(used.max.x <= 320.5, "{lang:?} search: {used:?}");
+        }
+    }
+    dashboard.set_lang(Lang::En);
+    dashboard.set_light(false);
+    frame(&ctx, &mut dashboard);
+
+    // Signing out forgets what was shown, not what the person prefers.
+    dashboard.toggle_favorite("shop");
+    dashboard.sign_out();
+    assert_eq!(dashboard.nodes, Load::NotAsked);
+    assert_eq!(dashboard.database, Load::NotAsked);
+    assert!(dashboard.selected.is_empty() && dashboard.search.is_empty());
+    assert!(dashboard.is_favorite("shop"));
+}
+
+#[test]
+fn installed_it_opens_without_the_network() {
+    let worker = include_str!("../web/sw.js");
+    let start = include_str!("../web/start.js");
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../web/manifest.webmanifest")).unwrap();
+    let build = include_str!("../../../scripts/build-dashboard.sh");
+    let page = include_str!("../web/index.html");
+    assert!(start.contains(r#"navigator.serviceWorker.register("sw.js")"#));
+    assert!(page.contains(r#"<link rel="manifest" href="manifest.webmanifest">"#));
+    // What a browser asks of an application it installs.
+    assert_eq!(manifest["id"], "/");
+    assert_eq!(manifest["start_url"], "/");
+    assert_eq!(manifest["display"], "standalone");
+    let icons = manifest["icons"].as_array().unwrap();
+    for size in ["192x192", "512x512"] {
+        assert!(icons.iter().any(|i| i["sizes"] == size), "{size}");
+    }
+    assert!(icons.iter().any(|i| i["purpose"] == "maskable"));
+    // Every file kept is one the build puts in the folder.
+    let files = worker
+        .split_once("const FILES = [")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .map(|(list, _)| list)
+        .unwrap();
+    let kept: Vec<&str> = files
+        .split(',')
+        .map(|f| f.trim().trim_matches('"'))
+        .filter(|f| !f.is_empty())
+        .collect();
+    assert!(kept.contains(&"./") && kept.contains(&"hostrix_dashboard_bg.wasm"));
+    for file in kept {
+        let built = match file {
+            // The page; what wasm-bindgen writes from the name of the crate.
+            "./" => build.contains("web/index.html"),
+            "hostrix_dashboard.js" | "hostrix_dashboard_bg.wasm" => {
+                build.contains("hostrix_dashboard.wasm")
+            }
+            file => build.contains(file.rsplit('/').next().unwrap()),
+        };
+        assert!(built, "{file} is kept and not built");
+    }
+    assert!(build.contains("web/sw.js"));
+    // Only what is read is kept, and nothing of the API.
+    assert!(worker.contains(r#"request.method !== "GET""#));
+    assert!(worker.contains("ofTheApi(url.pathname)"));
+}
+
+/// The contract of the API, as it is published.
+fn contract() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../docs/openapi.json")).unwrap()
+}
+
+/// Checks that `value` is one the API can answer as `schema`: its fields,
+/// all of them, and the values they can take.
+fn fits(schema: &str, value: &serde_json::Value) {
+    let contract = contract();
+    let schema_of = &contract["components"]["schemas"][schema];
+    let properties = schema_of["properties"].as_object().unwrap();
+    let value = value.as_object().unwrap();
+    for required in schema_of["required"].as_array().unwrap() {
+        let field = required.as_str().unwrap();
+        assert!(value.contains_key(field), "{schema}: no {field}");
+    }
+    for (field, given) in value {
+        let property = properties
+            .get(field)
+            .unwrap_or_else(|| panic!("{schema}: {field} does not exist"));
+        if let Some(allowed) = property["enum"].as_array() {
+            assert!(allowed.contains(given), "{schema}.{field}: {given}");
+        }
+    }
+}
+
+#[test]
+fn the_words_of_the_server_are_those_of_its_contract() {
+    let contract = contract();
+    let schemas = &contract["components"]["schemas"];
+    // Every word the pages show translated, for every value it can take.
+    for (schema, field) in [
+        ("Node", "state"),
+        ("Deployment", "status"),
+        ("Deployment", "trigger"),
+        ("Incident", "how"),
+        ("User", "role"),
+        ("DatabaseInfo", "capabilities"),
+    ] {
+        let property = &schemas[schema]["properties"][field];
+        let words = property["enum"]
+            .as_array()
+            .or_else(|| property["items"]["enum"].as_array())
+            .unwrap_or_else(|| panic!("{schema}.{field} lists no values"));
+        for word in words.iter().filter_map(|w| w.as_str()) {
+            assert!(
+                i18n::TEXTS
+                    .iter()
+                    .chain(i18n::WORDS)
+                    .any(|row| row.0 == word),
+                "{schema}.{field} can be {word:?}: not translated"
+            );
+        }
+    }
 }

@@ -87,7 +87,6 @@ Each crate, its layer, its dependencies and its dependents:
 
 ## State
 
-Every crate is implemented and tested, except `hostrix-sdk`, still a
-skeleton. The phases and what remains are in [ROADMAP.md](../ROADMAP.md); the
-user documentation is in [docs/en](en/README.md), [docs/fr](fr/README.md) and
-[docs/es](es/README.md).
+Every crate is implemented and tested. The phases and what remains are in
+[ROADMAP.md](../ROADMAP.md); the user documentation is in
+[docs/en](en/README.md), [docs/fr](fr/README.md) and [docs/es](es/README.md).

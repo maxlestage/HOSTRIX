@@ -3,30 +3,84 @@
 
 use egui::{Color32, RichText};
 
+use crate::i18n::{fill, n, t, tw};
 use crate::model::{AppDetail, LiveDeployment};
 use crate::ui_pages::{server, users};
 use crate::{ACCENT, AppTab, Dashboard, LiveState, Load, Screen};
 
 /// The widest the column grows.
 const COLUMN: f32 = 760.0;
-pub(crate) const AMBER: Color32 = Color32::from_rgb(245, 158, 11);
-pub(crate) const RED: Color32 = Color32::from_rgb(239, 68, 68);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
+
+thread_local! {
+    /// Whether the frame being drawn is light.
+    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The colors of the frame being drawn: light, or dark.
+pub(crate) fn paint_light(light: bool) {
+    LIGHT.with(|l| l.set(light));
+}
+
+/// `dark` on a dark page, `light` on a light one.
+fn either(dark: Color32, light: Color32) -> Color32 {
+    if LIGHT.with(std::cell::Cell::get) {
+        light
+    } else {
+        dark
+    }
+}
+
+/// The page itself: the same colors as `dashboard.css`.
+pub(crate) fn background() -> Color32 {
+    either(
+        Color32::from_rgb(11, 17, 32),
+        Color32::from_rgb(248, 250, 252),
+    )
+}
+
+/// The color of HOSTRIX, readable on the page.
+pub(crate) fn accent() -> Color32 {
+    either(ACCENT, Color32::from_rgb(4, 120, 87))
+}
+
+/// What needs attention soon.
+pub(crate) fn amber() -> Color32 {
+    either(
+        Color32::from_rgb(245, 158, 11),
+        Color32::from_rgb(180, 83, 9),
+    )
+}
+
+/// What is wrong.
+pub(crate) fn red() -> Color32 {
+    either(
+        Color32::from_rgb(239, 68, 68),
+        Color32::from_rgb(185, 28, 28),
+    )
+}
+
+/// What matters less.
+pub(crate) fn muted() -> Color32 {
+    either(
+        Color32::from_rgb(148, 163, 184),
+        Color32::from_rgb(71, 85, 105),
+    )
+}
 
 /// What the last action said.
 pub(crate) fn said(d: &Dashboard, ui: &mut egui::Ui) {
     if let Some((fine, text)) = &d.said
         && !text.is_empty()
     {
-        ui.colored_label(if *fine { AMBER } else { RED }, text);
+        ui.colored_label(if *fine { amber() } else { red() }, text);
     }
 }
 
 pub(crate) fn level_color(level: &str) -> Color32 {
     match level {
-        "critical" | "failed" | "cancelled" => RED,
-        "warning" | "running" | "queued" => AMBER,
-        _ => ACCENT,
+        "critical" | "failed" | "cancelled" => red(),
+        "warning" | "running" | "queued" => amber(),
+        _ => accent(),
     }
 }
 
@@ -51,12 +105,20 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                             header(d, ui);
                             ui.separator();
                             if d.signed_in() {
+                                if crate::ui_more::search(d, ui) {
+                                    crate::ui_more::found(d, ui);
+                                    return;
+                                }
                                 match d.screen.clone() {
                                     Screen::Overview => overview(d, ui),
-                                    Screen::Apps => apps(d, ui),
+                                    Screen::Apps => crate::ui_more::apps(d, ui),
                                     Screen::App(name) => app(d, ui, &name),
                                     Screen::Server => server(d, ui),
                                     Screen::Users => users(d, ui),
+                                    Screen::Nodes => crate::ui_more::nodes(d, ui),
+                                    Screen::Alerts => crate::ui_more::alerts(d, ui),
+                                    Screen::Runtimes => crate::ui_more::runtimes(d, ui),
+                                    Screen::Database => crate::ui_more::database(d, ui),
                                 }
                             } else {
                                 sign_in(d, ui);
@@ -69,49 +131,37 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
 
 fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        ui.heading(RichText::new("HOSTRIX").color(ACCENT).strong());
+        ui.heading(RichText::new("HOSTRIX").color(accent()).strong());
         if let Load::Loaded(info) = &d.info {
-            ui.label(RichText::new(&info.version).small().color(MUTED));
+            ui.label(RichText::new(&info.version).small().color(muted()));
         }
         if d.signed_in() {
             let (dot, text) = match d.live_state {
-                LiveState::On => (ACCENT, "live"),
-                LiveState::Connecting => (AMBER, "connecting"),
-                LiveState::Off | LiveState::Closed(_) => (MUTED, "offline"),
+                LiveState::On => (accent(), t("live")),
+                LiveState::Connecting => (amber(), t("connecting")),
+                LiveState::Off | LiveState::Closed(_) => (muted(), t("offline")),
             };
             ui.label(RichText::new(format!("● {text}")).small().color(dot));
         }
     });
+    crate::ui_more::preferences(d, ui);
     if !d.signed_in() {
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        let on_overview = d.screen == Screen::Overview;
-        if ui.selectable_label(on_overview, "Overview").clicked() {
-            d.open(Screen::Overview);
-        }
-        let on_apps = matches!(d.screen, Screen::Apps | Screen::App(_));
-        if ui.selectable_label(on_apps, "Applications").clicked() {
-            d.open(Screen::Apps);
-        }
-        if ui
-            .selectable_label(d.screen == Screen::Server, "Server")
-            .clicked()
-        {
-            d.open(Screen::Server);
-        }
-        if ui
-            .selectable_label(d.screen == Screen::Users, "Users")
-            .clicked()
-        {
-            d.open(Screen::Users);
+        for (screen, title) in crate::more::PAGES {
+            let on = d.screen == screen
+                || (screen == Screen::Apps && matches!(d.screen, Screen::App(_)));
+            if ui.selectable_label(on, t(title)).clicked() {
+                d.open(screen);
+            }
         }
     });
     ui.horizontal_wrapped(|ui| {
         if let Load::Loaded(me) = &d.me {
-            ui.label(RichText::new(format!("{} · {}", me.name, me.role)).color(MUTED));
+            ui.label(RichText::new(format!("{} · {}", me.name, tw(&me.role))).color(muted()));
         }
-        if ui.button("Sign out").clicked() {
+        if ui.button(t("Sign out")).clicked() {
             d.sign_out();
         }
     });
@@ -119,33 +169,34 @@ fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
 
 fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add_space(8.0);
-    ui.label(RichText::new("Sign in").size(20.0).strong());
+    ui.label(RichText::new(t("Sign in")).size(20.0).strong());
     if let Some(notice) = &d.notice {
-        ui.colored_label(AMBER, notice);
+        ui.colored_label(amber(), notice);
     }
     match &d.info {
         Load::Failed(why) => {
-            ui.colored_label(RED, format!("The server cannot be reached: {why}"));
-            if ui.button("Try again").clicked() {
+            ui.colored_label(red(), fill(t("The server cannot be reached: {}"), &[why]));
+            if ui.button(t("Try again")).clicked() {
                 d.ask_info();
             }
         }
         Load::Loaded(info) => {
             ui.label(
-                RichText::new(format!("Up for {}", crate::uptime(info.uptime_secs))).color(MUTED),
+                RichText::new(fill(t("Up for {}"), &[&crate::uptime(info.uptime_secs)]))
+                    .color(muted()),
             );
         }
         _ => {}
     }
     ui.add_space(8.0);
     let width = ui.available_width();
-    ui.label("E-mail");
+    ui.label(t("E-mail"));
     ui.add(
         egui::TextEdit::singleline(&mut d.form.email)
             .hint_text("you@example.com")
             .desired_width(width),
     );
-    ui.label("Password");
+    ui.label(t("Password"));
     let password = ui.add(
         egui::TextEdit::singleline(&mut d.form.password)
             .password(true)
@@ -153,7 +204,7 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     );
     let mut submit = password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if d.form.needs_code {
-        ui.label("Code (two-factor authentication)");
+        ui.label(t("Code (two-factor authentication)"));
         let code = ui.add(
             egui::TextEdit::singleline(&mut d.form.code)
                 .hint_text("123456")
@@ -166,9 +217,9 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     let button = ui.add_enabled(
         ready,
         egui::Button::new(if d.form.sending {
-            "Signing in…"
+            t("Signing in…")
         } else {
-            "Sign in"
+            t("Sign in")
         })
         .min_size(egui::vec2(width, 36.0)),
     );
@@ -176,7 +227,7 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
         d.sign_in();
     }
     if let Some(error) = &d.form.error {
-        ui.colored_label(RED, error);
+        ui.colored_label(red(), error);
     }
 }
 
@@ -185,12 +236,12 @@ pub(crate) fn loading<T>(ui: &mut egui::Ui, load: &Load<T>) -> bool {
         Load::NotAsked | Load::Loading => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Loading…");
+                ui.label(t("Loading…"));
             });
             true
         }
         Load::Failed(why) => {
-            ui.colored_label(RED, why);
+            ui.colored_label(red(), why);
             true
         }
         Load::Loaded(_) => false,
@@ -199,8 +250,8 @@ pub(crate) fn loading<T>(ui: &mut egui::Ui, load: &Load<T>) -> bool {
 
 fn overview(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("The server").size(18.0).strong());
-        if ui.small_button("Refresh").clicked() {
+        ui.label(RichText::new(t("The server")).size(18.0).strong());
+        if ui.small_button(t("Refresh")).clicked() {
             d.open(Screen::Overview);
         }
     });
@@ -211,9 +262,9 @@ fn overview(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     };
     let summary = match status.level.as_str() {
-        "critical" => "Something needs attention now",
-        "warning" => "Something needs attention soon",
-        _ => "Everything is fine",
+        "critical" => t("Something needs attention now"),
+        "warning" => t("Something needs attention soon"),
+        _ => t("Everything is fine"),
     };
     ui.label(
         RichText::new(summary)
@@ -239,88 +290,42 @@ fn running_for<'a>(d: &'a Dashboard, app_id: &str) -> impl Iterator<Item = &'a L
         .filter(move |l| l.app.as_deref() == Some(app_id) && l.done.is_none())
 }
 
-fn apps(d: &mut Dashboard, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Applications").size(18.0).strong());
-        if ui.small_button("Refresh").clicked() {
-            d.open(Screen::Apps);
-        }
-    });
-    if loading(ui, &d.apps) {
-        return;
-    }
-    let Load::Loaded(list) = &d.apps else { return };
-    if list.is_empty() {
-        ui.label("No application yet: create one with the API or the CLI.");
-        return;
-    }
-    let mut chosen = None;
-    for app in list {
-        let response = egui::Frame::group(ui.style())
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(&app.name).strong().size(16.0));
-                if let Some(repository) = &app.repository {
-                    ui.label(RichText::new(format!("{repository} · {}", app.branch)).color(MUTED));
-                }
-                for live in running_for(d, &app.id) {
-                    ui.label(
-                        RichText::new(format!(
-                            "Deploying: step {} of 19, {}",
-                            live.reached(),
-                            live.current()
-                        ))
-                        .color(AMBER),
-                    );
-                }
-            })
-            .response
-            .interact(egui::Sense::click());
-        if response.clicked() {
-            chosen = Some(app.name.clone());
-        }
-    }
-    if let Some(name) = chosen {
-        d.open(Screen::App(name));
-    }
-}
-
 fn domains(ui: &mut egui::Ui, detail: &AppDetail) {
-    ui.label(RichText::new("Domains").strong());
+    ui.label(RichText::new(t("Domains")).strong());
     if detail.domains.is_empty() {
-        ui.label(RichText::new("None yet.").color(MUTED));
+        ui.label(RichText::new(t("None yet.")).color(muted()));
     }
     for domain in &detail.domains {
         ui.horizontal_wrapped(|ui| {
             ui.label(&domain.hostname);
             let (text, color) = if domain.verified {
-                ("verified", ACCENT)
+                (t("verified"), accent())
             } else {
-                ("not pointing here", AMBER)
+                (t("not pointing here"), amber())
             };
             ui.label(RichText::new(text).small().color(color));
             if domain.tls == "active" {
-                ui.label(RichText::new("HTTPS").small().color(ACCENT));
+                ui.label(RichText::new("HTTPS").small().color(accent()));
             }
         });
     }
 }
 
 fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
-    if ui.button("← Applications").clicked() {
+    if ui.button(format!("← {}", t("Applications"))).clicked() {
         d.open(Screen::Apps);
         return;
     }
     ui.label(RichText::new(name).size(20.0).strong());
     ui.horizontal_wrapped(|ui| {
         for (tab, label) in [
-            (AppTab::Overview, "Overview"),
-            (AppTab::Logs, "Logs"),
-            (AppTab::Metrics, "Monitoring"),
-            (AppTab::Domains, "Domains & SSL"),
-            (AppTab::Secrets, "Secrets"),
+            (AppTab::Overview, n("Overview")),
+            (AppTab::Logs, n("Logs")),
+            (AppTab::Metrics, n("Monitoring")),
+            (AppTab::Domains, n("Domains & SSL")),
+            (AppTab::Secrets, n("Secrets")),
         ] {
-            if ui.selectable_label(d.app_tab == tab, label).clicked() && d.app_tab != tab {
+            if ui.selectable_label(d.app_tab == tab, t(label)).clicked() && d.app_tab != tab {
                 d.open_tab(tab);
             }
         }
@@ -339,30 +344,31 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
     }
     let Load::Loaded(detail) = &d.app else { return };
     if let Some(repository) = &detail.app.repository {
-        ui.label(RichText::new(format!("{repository} · {}", detail.app.branch)).color(MUTED));
+        ui.label(RichText::new(format!("{repository} · {}", detail.app.branch)).color(muted()));
     }
     ui.add_space(8.0);
     domains(ui, detail);
     ui.add_space(8.0);
 
-    ui.label(RichText::new("Deployments").strong());
+    ui.label(RichText::new(t("Deployments")).strong());
     let app_id = detail.app.id.clone();
     for live in running_for(d, &app_id) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("{} — deploying", short(&live.commit))).color(AMBER));
+            ui.label(
+                RichText::new(fill(t("{} — deploying"), &[short(&live.commit)])).color(amber()),
+            );
             ui.add(
-                egui::ProgressBar::new(f32::from(live.reached()) / 19.0).text(format!(
-                    "{} of 19: {}",
-                    live.reached(),
-                    live.current()
+                egui::ProgressBar::new(f32::from(live.reached()) / 19.0).text(fill(
+                    t("{} of 19: {}"),
+                    &[&live.reached().to_string(), live.current()],
                 )),
             );
         });
     }
     match &d.deployments {
         Load::Loaded(list) if list.is_empty() => {
-            ui.label(RichText::new("None yet: push to its branch.").color(MUTED));
+            ui.label(RichText::new(t("None yet: push to its branch.")).color(muted()));
         }
         Load::Loaded(list) => {
             for deployment in list {
@@ -370,12 +376,12 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(&deployment.status)
+                            RichText::new(tw(&deployment.status))
                                 .color(level_color(&deployment.status))
                                 .strong(),
                         );
                         ui.label(RichText::new(short(&deployment.commit)).monospace());
-                        ui.label(RichText::new(&deployment.trigger).color(MUTED));
+                        ui.label(RichText::new(tw(&deployment.trigger)).color(muted()));
                         ui.label(
                             RichText::new(
                                 deployment
@@ -385,11 +391,11 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
                                     .replace('T', " "),
                             )
                             .small()
-                            .color(MUTED),
+                            .color(muted()),
                         );
                     });
                     if let Some(error) = &deployment.error {
-                        ui.label(RichText::new(error).color(RED));
+                        ui.label(RichText::new(error).color(red()));
                     }
                 });
             }

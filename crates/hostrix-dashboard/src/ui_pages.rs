@@ -3,9 +3,10 @@
 
 use egui::{Color32, RichText};
 
+use crate::i18n::{fill, n, t, tw};
 use crate::model::bytes;
-use crate::ui::{AMBER, MUTED, RED, level_color, loading, said};
-use crate::{ACCENT, Dashboard, Load};
+use crate::ui::{accent, amber, level_color, loading, muted, red, said};
+use crate::{Dashboard, Load};
 
 /// A curve of `values` (the oldest first), `max` at the top.
 fn curve(ui: &mut egui::Ui, values: &[f64], max: f64, color: Color32) {
@@ -18,7 +19,7 @@ fn curve(ui: &mut egui::Ui, values: &[f64], max: f64, color: Color32) {
     painter.rect_stroke(
         rect,
         4.0,
-        egui::Stroke::new(1.0, Color32::from_gray(60)),
+        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
         egui::StrokeKind::Inside,
     );
     if values.len() < 2 || max <= 0.0 {
@@ -42,11 +43,11 @@ fn curve(ui: &mut egui::Ui, values: &[f64], max: f64, color: Color32) {
     painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, color)));
 }
 
-fn title(ui: &mut egui::Ui, text: &str) -> bool {
+pub(crate) fn title(ui: &mut egui::Ui, text: &str) -> bool {
     let mut refresh = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(text).size(18.0).strong());
-        refresh = ui.small_button("Refresh").clicked();
+        refresh = ui.small_button(t("Refresh")).clicked();
     });
     refresh
 }
@@ -55,17 +56,17 @@ pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         let search = ui.add(
             egui::TextEdit::singleline(&mut d.log_query)
-                .hint_text("Search the logs")
+                .hint_text(t("Search the logs"))
                 .desired_width(180.0),
         );
         if (search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            || ui.button("Search").clicked()
+            || ui.button(t("Search")).clicked()
         {
             d.following = false;
             d.search_logs();
         }
         let mut follow = d.following;
-        if ui.checkbox(&mut follow, "Live").changed() {
+        if ui.checkbox(&mut follow, t("Live")).changed() {
             d.set_following(follow);
         }
     });
@@ -74,7 +75,7 @@ pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     let Load::Loaded(lines) = &d.logs else { return };
     if lines.is_empty() {
-        ui.label(RichText::new("Nothing yet.").color(MUTED));
+        ui.label(RichText::new(t("Nothing yet.")).color(muted()));
         return;
     }
     egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -85,7 +86,7 @@ pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
                     RichText::new(line.at.get(11..19).unwrap_or(&line.at))
                         .monospace()
                         .small()
-                        .color(MUTED),
+                        .color(muted()),
                 );
                 ui.label(RichText::new(&line.line).monospace().small());
             });
@@ -94,7 +95,7 @@ pub(crate) fn logs(d: &mut Dashboard, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn app_metrics(d: &mut Dashboard, ui: &mut egui::Ui) {
-    if title(ui, "Last hour") {
+    if title(ui, t("Last hour")) {
         d.open_tab(crate::AppTab::Metrics);
         return;
     }
@@ -107,12 +108,12 @@ pub(crate) fn app_metrics(d: &mut Dashboard, ui: &mut egui::Ui) {
 
 /// What the application shown used over the last days.
 fn app_usage(d: &Dashboard, ui: &mut egui::Ui) {
-    ui.label(RichText::new("Last 7 days").strong());
+    ui.label(RichText::new(t("Last 7 days")).strong());
     let usage = match &d.app_usage {
         Load::Loaded(usage) => usage,
         // A server that does not keep them says why.
         Load::Failed(why) => {
-            ui.label(RichText::new(why).color(MUTED));
+            ui.label(RichText::new(why).color(muted()));
             return;
         }
         Load::NotAsked | Load::Loading => {
@@ -121,37 +122,42 @@ fn app_usage(d: &Dashboard, ui: &mut egui::Ui) {
         }
     };
     let Some(total) = &usage.total else {
-        ui.label(RichText::new("Nothing kept yet.").color(MUTED));
+        ui.label(RichText::new(t("Nothing kept yet.")).color(muted()));
         return;
     };
     ui.label(crate::model::used_line(total));
     ui.label(crate::model::asked_line(total));
     let cpu: Vec<f64> = usage.points.iter().map(|p| p.cpu_percent_avg).collect();
-    ui.label(RichText::new("CPU, by day").color(MUTED));
-    curve(ui, &cpu, cpu.iter().copied().fold(100.0, f64::max), ACCENT);
+    ui.label(RichText::new(t("CPU, by day")).color(muted()));
+    curve(
+        ui,
+        &cpu,
+        cpu.iter().copied().fold(100.0, f64::max),
+        accent(),
+    );
     #[allow(clippy::cast_precision_loss)]
     let memory: Vec<f64> = usage
         .points
         .iter()
         .map(|p| p.memory_bytes_avg as f64)
         .collect();
-    ui.label(RichText::new("Memory, by day").color(MUTED));
+    ui.label(RichText::new(t("Memory, by day")).color(muted()));
     curve(
         ui,
         &memory,
         memory.iter().copied().fold(1.0, f64::max) * 1.2,
-        AMBER,
+        amber(),
     );
 }
 
 /// The requests the proxy counted for the application shown.
 fn app_traffic(d: &Dashboard, ui: &mut egui::Ui) {
-    ui.label(RichText::new("Requests").strong());
+    ui.label(RichText::new(t("Requests")).strong());
     let traffic = match &d.app_traffic {
         Load::Loaded(traffic) => traffic,
         // A server that does not count them says why.
         Load::Failed(why) => {
-            ui.label(RichText::new(why).color(MUTED));
+            ui.label(RichText::new(why).color(muted()));
             return;
         }
         Load::NotAsked | Load::Loading => {
@@ -160,37 +166,39 @@ fn app_traffic(d: &Dashboard, ui: &mut egui::Ui) {
         }
     };
     let Some(window) = &traffic.window else {
-        ui.label(RichText::new("No request came for it yet.").color(MUTED));
+        ui.label(RichText::new(t("No request came for it yet.")).color(muted()));
         return;
     };
     ui.label(crate::model::traffic_line(window));
-    ui.label(format!(
-        "Answered within: half {} · 95 % {} · 99 % {}",
-        crate::model::latency(window.p50_ms),
-        crate::model::latency(window.p95_ms),
-        crate::model::latency(window.p99_ms),
+    ui.label(fill(
+        t("Answered within: half {} · 95 % {} · 99 % {}"),
+        &[
+            &crate::model::latency(window.p50_ms),
+            &crate::model::latency(window.p95_ms),
+            &crate::model::latency(window.p99_ms),
+        ],
     ));
     if let Some(now) = &traffic.latest {
-        ui.label(format!(
-            "Now: {} under way · {} upgraded connection(s)",
-            now.under_way, now.upgraded
+        ui.label(fill(
+            t("Now: {} under way · {} upgraded connection(s)"),
+            &[&now.under_way.to_string(), &now.upgraded.to_string()],
         ));
     }
     let rate: Vec<f64> = traffic.points.iter().map(|p| p.requests_per_sec).collect();
-    ui.label(RichText::new("Requests per second").color(MUTED));
+    ui.label(RichText::new(t("Requests per second")).color(muted()));
     curve(
         ui,
         &rate,
         rate.iter().copied().fold(1.0, f64::max) * 1.2,
-        ACCENT,
+        accent(),
     );
     let failed: Vec<f64> = traffic
         .points
         .iter()
         .map(|p| p.error_percent.unwrap_or(0.0))
         .collect();
-    ui.label(RichText::new("Failed, in percent").color(MUTED));
-    curve(ui, &failed, 100.0, AMBER);
+    ui.label(RichText::new(t("Failed, in percent")).color(muted()));
+    curve(ui, &failed, 100.0, amber());
 }
 
 /// What the instances of the application shown use.
@@ -202,34 +210,44 @@ fn app_resources(d: &Dashboard, ui: &mut egui::Ui) {
         return;
     };
     let Some(now) = &history.latest else {
-        ui.label(RichText::new("Nothing runs: nothing to measure.").color(MUTED));
+        ui.label(RichText::new(t("Nothing runs: nothing to measure.")).color(muted()));
         return;
     };
-    ui.label(format!(
-        "{} instance(s) · CPU {:.0} % · memory {} · volumes {}",
-        now.instances,
-        now.cpu_percent,
-        bytes(now.memory_bytes),
-        bytes(now.disk_bytes)
+    ui.label(fill(
+        t("{} instance(s) · CPU {} % · memory {} · volumes {}"),
+        &[
+            &now.instances.to_string(),
+            &format!("{:.0}", now.cpu_percent),
+            &bytes(now.memory_bytes),
+            &bytes(now.disk_bytes),
+        ],
     ));
     if let (Some(rx), Some(tx)) = (now.net_rx_per_sec, now.net_tx_per_sec) {
-        ui.label(format!("Network: in {}/s, out {}/s", bytes(rx), bytes(tx)));
+        ui.label(fill(
+            t("Network: in {}/s, out {}/s"),
+            &[&bytes(rx), &bytes(tx)],
+        ));
     }
     let cpu: Vec<f64> = history.points.iter().map(|p| p.cpu_percent).collect();
-    ui.label(RichText::new("CPU").color(MUTED));
-    curve(ui, &cpu, cpu.iter().copied().fold(100.0, f64::max), ACCENT);
+    ui.label(RichText::new(t("CPU")).color(muted()));
+    curve(
+        ui,
+        &cpu,
+        cpu.iter().copied().fold(100.0, f64::max),
+        accent(),
+    );
     #[allow(clippy::cast_precision_loss)]
     let memory: Vec<f64> = history
         .points
         .iter()
         .map(|p| p.memory_bytes as f64)
         .collect();
-    ui.label(RichText::new("Memory").color(MUTED));
+    ui.label(RichText::new(t("Memory")).color(muted()));
     curve(
         ui,
         &memory,
         memory.iter().copied().fold(1.0, f64::max) * 1.2,
-        AMBER,
+        amber(),
     );
 }
 
@@ -241,7 +259,7 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
                 .desired_width(180.0),
         );
         if (typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            || ui.button("Add").clicked()
+            || ui.button(t("Add")).clicked()
         {
             d.add_domain();
         }
@@ -253,7 +271,7 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     };
     if list.is_empty() {
-        ui.label(RichText::new("No domain yet.").color(MUTED));
+        ui.label(RichText::new(t("No domain yet.")).color(muted()));
     }
     let (mut verify, mut remove) = (None, None);
     for domain in list {
@@ -262,34 +280,34 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.label(RichText::new(&domain.hostname).strong());
             ui.horizontal_wrapped(|ui| {
                 let (dns, color) = if domain.verified {
-                    ("points here", ACCENT)
+                    (t("points here"), accent())
                 } else {
-                    ("not pointing here", AMBER)
+                    (t("not pointing here"), amber())
                 };
                 ui.label(RichText::new(dns).color(color));
                 let (tls, color) = match domain.tls.as_str() {
                     "active" => (
-                        format!(
-                            "HTTPS until {}",
-                            domain
+                        fill(
+                            t("HTTPS until {}"),
+                            &[domain
                                 .tls_expires_at
                                 .as_deref()
-                                .and_then(|t| t.get(..10))
-                                .unwrap_or("?")
+                                .and_then(|at| at.get(..10))
+                                .unwrap_or("?")],
                         ),
-                        ACCENT,
+                        accent(),
                     ),
-                    "pending" => ("certificate coming".to_owned(), AMBER),
-                    "failed" => ("certificate failed".to_owned(), RED),
-                    _ => ("no certificate".to_owned(), MUTED),
+                    "pending" => (t("certificate coming").to_owned(), amber()),
+                    "failed" => (t("certificate failed").to_owned(), red()),
+                    _ => (t("no certificate").to_owned(), muted()),
                 };
                 ui.label(RichText::new(tls).color(color));
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Check the DNS").clicked() {
+                if ui.small_button(t("Check the DNS")).clicked() {
                     verify = Some(domain.hostname.clone());
                 }
-                if ui.small_button("Remove").clicked() {
+                if ui.small_button(t("Remove")).clicked() {
                     remove = Some(domain.hostname.clone());
                 }
             });
@@ -305,28 +323,27 @@ pub(crate) fn domains(d: &mut Dashboard, ui: &mut egui::Ui) {
 
 pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.label(
-        RichText::new(
-            "Values never come back: set a new one to change it. A secret goes to the \
-             instances; the API gives it to the builds.",
-        )
-        .color(MUTED),
+        RichText::new(t(
+            "Values never come back: set a new one to change it. A secret goes to the instances; the API gives it to the builds.",
+        ))
+        .color(muted()),
     );
     let width = ui.available_width();
     ui.add(
         egui::TextEdit::singleline(&mut d.secret_form.0)
-            .hint_text("NAME (like API_TOKEN)")
+            .hint_text(t("NAME (like API_TOKEN)"))
             .desired_width(width),
     );
     ui.add(
         egui::TextEdit::singleline(&mut d.secret_form.1)
             .password(true)
-            .hint_text("value")
+            .hint_text(t("value"))
             .desired_width(width),
     );
     if ui
         .add_enabled(
             !d.secret_form.0.trim().is_empty() && !d.secret_form.1.is_empty(),
-            egui::Button::new("Set"),
+            egui::Button::new(t("Set")),
         )
         .clicked()
     {
@@ -340,17 +357,17 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
         return;
     };
     if list.is_empty() {
-        ui.label(RichText::new("No secret yet.").color(MUTED));
+        ui.label(RichText::new(t("No secret yet.")).color(muted()));
     }
     let mut delete = None;
     for secret in list {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&secret.name).monospace().strong());
-            ui.label(RichText::new(crate::model::secret_line(secret)).color(MUTED));
+            ui.label(RichText::new(crate::model::secret_line(secret)).color(muted()));
             if secret.revoked {
-                ui.label(RichText::new("revoked: set it again").color(RED));
+                ui.label(RichText::new(t("revoked: set it again")).color(red()));
             }
-            if ui.small_button("Delete").clicked() {
+            if ui.small_button(t("Delete")).clicked() {
                 delete = Some(secret.name.clone());
             }
         });
@@ -361,7 +378,7 @@ pub(crate) fn secrets(d: &mut Dashboard, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
-    if title(ui, "The server") {
+    if title(ui, t("The server")) {
         d.open(crate::Screen::Server);
         return;
     }
@@ -369,40 +386,42 @@ pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
         && let Load::Loaded(history) = &d.host_metrics
         && let Some(now) = &history.latest
     {
-        ui.label(format!(
-            "CPU {:.0} % · load {:.2} {:.2} {:.2}",
-            now.cpu_percent, now.load[0], now.load[1], now.load[2]
+        ui.label(fill(
+            t("CPU {} % · load {} {} {}"),
+            &[
+                &format!("{:.0}", now.cpu_percent),
+                &format!("{:.2}", now.load[0]),
+                &format!("{:.2}", now.load[1]),
+                &format!("{:.2}", now.load[2]),
+            ],
         ));
-        ui.label(format!(
-            "Memory {} of {}",
-            bytes(now.memory_used),
-            bytes(now.memory_total)
+        ui.label(fill(
+            t("Memory {} of {}"),
+            &[&bytes(now.memory_used), &bytes(now.memory_total)],
         ));
-        ui.label(format!(
-            "Disk {} of {}",
-            bytes(now.disk_used),
-            bytes(now.disk_total)
+        ui.label(fill(
+            t("Disk {} of {}"),
+            &[&bytes(now.disk_used), &bytes(now.disk_total)],
         ));
-        ui.label(format!(
-            "Network: in {}/s, out {}/s",
-            bytes(now.net_rx_per_sec),
-            bytes(now.net_tx_per_sec)
+        ui.label(fill(
+            t("Network: in {}/s, out {}/s"),
+            &[&bytes(now.net_rx_per_sec), &bytes(now.net_tx_per_sec)],
         ));
         let cpu: Vec<f64> = history.points.iter().map(|p| p.cpu_percent).collect();
-        ui.label(RichText::new("CPU, last hour").color(MUTED));
-        curve(ui, &cpu, 100.0, ACCENT);
+        ui.label(RichText::new(t("CPU, last hour")).color(muted()));
+        curve(ui, &cpu, 100.0, accent());
         #[allow(clippy::cast_precision_loss)]
         let memory: Vec<f64> = history
             .points
             .iter()
             .map(|p| p.memory_used as f64)
             .collect();
-        ui.label(RichText::new("Memory, last hour").color(MUTED));
+        ui.label(RichText::new(t("Memory, last hour")).color(muted()));
         #[allow(clippy::cast_precision_loss)]
-        curve(ui, &memory, now.memory_total as f64, AMBER);
+        curve(ui, &memory, now.memory_total as f64, amber());
     }
     ui.add_space(8.0);
-    ui.label(RichText::new("The server").strong());
+    ui.label(RichText::new(t("The server")).strong());
     if loading(ui, &d.status) {
         return;
     }
@@ -424,7 +443,7 @@ pub(crate) fn server(d: &mut Dashboard, ui: &mut egui::Ui) {
 }
 
 pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
-    if title(ui, "Users") {
+    if title(ui, t("Users")) {
         d.open(crate::Screen::Users);
         return;
     }
@@ -435,47 +454,50 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
         for user in list {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&user.name).strong());
-                ui.label(RichText::new(&user.email).color(MUTED));
-                ui.label(RichText::new(&user.role).color(ACCENT));
+                ui.label(RichText::new(&user.email).color(muted()));
+                ui.label(RichText::new(tw(&user.role)).color(accent()));
             });
         }
     }
     ui.add_space(8.0);
-    ui.label(RichText::new("A new user").strong());
+    ui.label(RichText::new(t("A new user")).strong());
     let width = ui.available_width();
     let form = &mut d.user_form;
     ui.add(
         egui::TextEdit::singleline(&mut form.email)
-            .hint_text("e-mail")
+            .hint_text(t("e-mail"))
             .desired_width(width),
     );
     ui.add(
         egui::TextEdit::singleline(&mut form.name)
-            .hint_text("name")
+            .hint_text(t("name"))
             .desired_width(width),
     );
     ui.add(
         egui::TextEdit::singleline(&mut form.password)
             .password(true)
-            .hint_text("first password (12 characters or more)")
+            .hint_text(t("first password (12 characters or more)"))
             .desired_width(width),
     );
     ui.horizontal_wrapped(|ui| {
         for role in [
-            "guest",
-            "viewer",
-            "billing",
-            "developer",
-            "operator",
-            "security",
-            "admin",
+            n("guest"),
+            n("viewer"),
+            n("billing"),
+            n("developer"),
+            n("operator"),
+            n("security"),
+            n("admin"),
         ] {
-            ui.radio_value(&mut form.role, role.to_owned(), role);
+            ui.radio_value(&mut form.role, role.to_owned(), t(role));
         }
     });
     let ready =
         !form.email.trim().is_empty() && !form.name.trim().is_empty() && !form.password.is_empty();
-    if ui.add_enabled(ready, egui::Button::new("Create")).clicked() {
+    if ui
+        .add_enabled(ready, egui::Button::new(t("Create")))
+        .clicked()
+    {
         d.create_user();
     }
 }

@@ -78,6 +78,7 @@ pub mod environments;
 pub mod events;
 pub mod github;
 pub mod incidents;
+pub mod inventory;
 pub mod live;
 pub mod logs;
 pub mod metrics;
@@ -461,6 +462,16 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/apps/:id/metrics/live",
         Access::Needs(Permission::ViewMetrics),
     ),
+    route(
+        "GET",
+        "/v1/runtimes",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "GET",
+        "/v1/database",
+        Access::Needs(Permission::ViewMetrics),
+    ),
     route("GET", "/v1/status", Access::Needs(Permission::ViewApps)),
     route("GET", "/v1/incidents", Access::Needs(Permission::ViewApps)),
     route(
@@ -784,6 +795,10 @@ pub struct ApiState {
     pub canaries: hostrix_release::canary::Canaries,
     /// What the server and its applications use.
     pub metrics: Option<std::sync::Arc<hostrix_metrics::Metrics>>,
+    /// Where the runtimes are installed.
+    pub runtimes: Option<hostrix_dependency::Installer>,
+    /// What was checked of the database engine at start.
+    pub engine: Option<hostrix_database::capabilities::Capabilities>,
     /// The requests the proxy recorded.
     pub traces: Option<hostrix_traces::Traces>,
     /// The state of the whole server.
@@ -822,6 +837,8 @@ impl ApiState {
             nodes: None,
             logs: None,
             metrics: None,
+            runtimes: None,
+            engine: None,
             traces: None,
             canaries: Default::default(),
             monitor: None,
@@ -1174,6 +1191,7 @@ pub fn app(state: ApiState) -> App {
     network::routes(&mut app);
     logs::routes(&mut app);
     live::routes(&mut app);
+    inventory::routes(&mut app);
     metrics::routes(&mut app);
     advice::routes(&mut app);
     traces::routes(&mut app);

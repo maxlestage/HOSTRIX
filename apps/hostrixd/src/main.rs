@@ -788,25 +788,34 @@ impl hostrix_deploy::room::Room for HostRoom {
 fn installer(
     config: &HostrixConfig,
 ) -> HostrixResult<Option<Arc<dyn hostrix_dependency::RuntimeProvider>>> {
-    use hostrix_dependency::Runtime;
-    use hostrix_dependency::install::{BucketReleases, GoReleases, HttpFetch, NodeReleases};
     if !config.runtimes.install {
         tracing::info!("runtimes: only those of the server ([runtimes] install = false)");
         return Ok(None);
     }
+    Ok(Some(Arc::new(runtimes(config)?)))
+}
+
+/// Where the runtimes are installed, and from where: nowhere when
+/// `[runtimes] install` is off, and then it only says what is there.
+fn runtimes(config: &HostrixConfig) -> HostrixResult<hostrix_dependency::Installer> {
+    use hostrix_dependency::Runtime;
+    use hostrix_dependency::install::{BucketReleases, GoReleases, HttpFetch, NodeReleases};
+    let installer =
+        hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?));
+    if !config.runtimes.install {
+        return Ok(installer);
+    }
     let bucket = &config.runtimes.rythme_facile_url;
-    Ok(Some(Arc::new(
-        hostrix_dependency::Installer::new(config.paths.runtimes(), Arc::new(HttpFetch::new()?))
-            .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
-            // Its lists of checksums are trusted only signed by its releasers.
-            .with_keyring(
-                Runtime::Node,
-                hostrix_dependency::signature::Keyring::node()?,
-            )
-            .with_source(Runtime::Go, Arc::new(GoReleases::default()))
-            .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
-            .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))),
-    )))
+    Ok(installer
+        .with_source(Runtime::Node, Arc::new(NodeReleases::default()))
+        // Its lists of checksums are trusted only signed by its releasers.
+        .with_keyring(
+            Runtime::Node,
+            hostrix_dependency::signature::Keyring::node()?,
+        )
+        .with_source(Runtime::Go, Arc::new(GoReleases::default()))
+        .with_source(Runtime::Rythme, Arc::new(BucketReleases::rythme(bucket)))
+        .with_source(Runtime::Facile, Arc::new(BucketReleases::facile(bucket))))
 }
 
 fn confiner(config: &HostrixConfig) -> HostrixResult<Option<Arc<dyn hostrix_build::Confiner>>> {
@@ -1684,6 +1693,8 @@ async fn run(
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped.clone()));
 
     let mut api_state = ApiState::new(stores.clone());
+    api_state.runtimes = Some(runtimes(&config)?);
+    api_state.engine = Some(capabilities);
     api_state.audit_copy = Some(audit_archive.clone());
     api_state.public_url = config.api.public_url.clone();
     api_state.rate_limit = (

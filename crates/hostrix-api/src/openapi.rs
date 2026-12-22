@@ -985,6 +985,42 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "RuntimeInfo",
+        object(
+            &["runtime", "installs", "versions", "tools"],
+            json!({
+                "runtime": { "type": "string", "description": "Its name: node, bun, deno, python, rust, go, ruby, php, java, dotnet, rythme, facile." },
+                "installs": { "type": "boolean", "description": "Whether HOSTRIX installs it itself, version by version." },
+                "versions": { "type": "array", "items": { "type": "string" }, "description": "The versions ready, the newest first." },
+                "tools": { "type": "array", "items": { "type": "string" }, "description": "The programs it brings." }
+            }),
+        ),
+    )
+    .schema(
+        "DatabaseInfo",
+        object(
+            &["nuage", "memoire", "capabilities", "encrypted", "tables", "size_mib", "backup"],
+            json!({
+                "nuage": { "type": "string", "description": "The version of NUAGE, the engine." },
+                "memoire": { "type": "string", "description": "The version of MEMOIRE, the models." },
+                "capabilities": { "type": "array", "items": { "type": "string", "enum": ["encryption", "durability", "transactions", "integrity", "snapshots"] }, "description": "What was checked of them at start; empty when nothing was." },
+                "encrypted": { "type": "boolean" },
+                "tables": { "type": "integer" },
+                "size_mib": { "type": "integer", "description": "What its folder weighs, in MiB." },
+                "backup": object(
+                    &["configured", "last_at", "last_snapshot_at", "last_error", "restored"],
+                    json!({
+                        "configured": { "type": "boolean", "description": "Whether a destination is configured." },
+                        "last_at": { "type": ["string", "null"], "format": "date-time", "description": "The last time everything reached it." },
+                        "last_snapshot_at": { "type": ["string", "null"], "format": "date-time" },
+                        "last_error": { "type": ["string", "null"], "description": "Why the last round failed, if it did." },
+                        "restored": { "type": "boolean", "description": "The database was restored from it at this start." }
+                    }),
+                )
+            }),
+        ),
+    )
+    .schema(
         "LiveMeasure",
         object(
             &["type", "sample"],
@@ -2680,6 +2716,30 @@ fn describe(method: &str, path: &str) -> Operation {
                     .extend(json!({ "x-hostrix-messages": schema("LogLine") })),
             ),
         )),
+        ("GET", "/v1/runtimes") => ok(
+            op.summary("The language runtimes of the server")
+                .description(
+                    "Every runtime HOSTRIX knows: whether it installs it itself, the versions \
+                     ready on this server (the newest first) and the programs it brings.",
+                )
+                .tag("system")
+                .operation_id("runtimes")
+                .response_json(503, "The server does not say what runtimes it holds", schema("Problem")),
+            "The runtimes",
+            list_of("RuntimeInfo"),
+        ),
+        ("GET", "/v1/database") => ok(
+            op.summary("The embedded database")
+                .description(
+                    "NUAGE (the engine) and MEMOIRE (the models): their versions, what was \
+                     checked of them at start, how many tables the database holds, its size, \
+                     and how its backup is. Where the backup goes is not said.",
+                )
+                .tag("system")
+                .operation_id("database"),
+            "The database",
+            schema("DatabaseInfo"),
+        ),
         ("GET", "/v1/metrics/live") => invalid(
             op.summary("What the server uses, as it is measured (WebSocket)")
                 .description(
