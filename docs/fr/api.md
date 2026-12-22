@@ -127,6 +127,8 @@ Ce que demande chaque route : **public**, **connecté**, ou une permission
 | `DELETE /v1/apps/:id/needs/:key` | manage_apps |
 | `GET /v1/metrics` | view_apps |
 | `GET /v1/status` | view_apps |
+| `GET /v1/incidents` | view_apps |
+| `GET /v1/incidents/:id` | view_apps |
 | `GET /v1/repairs` | view_apps |
 | `POST /v1/repairs/:id` | deploy, manage_settings ou manage_owners, selon ce que coûte la réparation |
 | `GET /v1/alerts` | manage_settings |

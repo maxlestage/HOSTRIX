@@ -115,6 +115,17 @@ HOSTRIX, hasta que alguien la despliegue, vuelva atrás o la arranque de nuevo
 se pone en cuarentena. Una vuelta atrás nunca pasa sola por encima de una migración
 destructiva, y se pregunta cuando `deployments.auto_rollback` está desactivado.
 
+## El historial de incidentes
+
+`GET /v1/incidents` lista lo que fue mal (`?app=shop`, `?open=true`), y
+`GET /v1/incidents/:id` cuenta uno entero: el nodo y la aplicación, desde cuándo, lo
+peor que llegó a ser, el diagnóstico y su confianza, lo medido en el cuarto de hora
+anterior, las últimas 50 líneas de la aplicación, cómo cambió, cada reparación
+pedida o hecha, cómo terminó y en cuánto tiempo. El final se distingue: una
+reparación de HOSTRIX (`repair`), una versión puesta en línea (`deployment`), o nada
+hecho (`by_itself`). De vuelta en menos de cinco minutos, es el mismo incidente. Los
+incidentes se guardan un año, o hasta que se borra su aplicación.
+
 ## Usuarios y seguridad
 
 | Rol | Puede |

@@ -13,7 +13,11 @@ hostrix-config = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 hostrix-database = { workspace = true }
+hostrix-events = { workspace = true }
+hostrix-logs = { workspace = true }
+hostrix-metrics = { workspace = true }
 hostrix-monitor = { workspace = true }
+hostrix-runtime = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
@@ -22,7 +26,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-hostrix-events = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

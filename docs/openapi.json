@@ -857,6 +857,7 @@
               "scale_requested",
               "canary_step",
               "repair_changed",
+              "incident_changed",
               "deploy_requested",
               "environment_deleted",
               "node_changed",
@@ -983,6 +984,178 @@
           "net_tx_per_sec"
         ],
         "type": "object"
+      },
+      "Incident": {
+        "properties": {
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidence": {
+            "description": "How sure the diagnosis was, in percent.",
+            "type": "integer"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fault": {
+            "type": "string"
+          },
+          "how": {
+            "description": "How it ended.",
+            "enum": [
+              "repair",
+              "deployment",
+              "by_itself",
+              "gone",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "lasted_secs": {
+            "description": "How long it took to end.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "level": {
+            "description": "As bad as it got.",
+            "enum": [
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "outcome": {
+            "description": "What ended it, in words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "subject": {
+            "description": "What was wrong, as in the status (app <name>…).",
+            "type": "string"
+          },
+          "symptom": {
+            "description": "What was seen first.",
+            "type": "string"
+          },
+          "times": {
+            "description": "How many times it came back before it was over.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "app",
+          "node",
+          "fault",
+          "symptom",
+          "level",
+          "message",
+          "confidence",
+          "times",
+          "started_at",
+          "ended_at",
+          "lasted_secs",
+          "how",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "IncidentDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Incident"
+          },
+          {
+            "properties": {
+              "logs": {
+                "description": "The last lines of the application when it began.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "metrics": {
+                "description": "The server when it began, and the application over the quarter of an hour before.",
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "repairs": {
+                "items": {
+                  "$ref": "#/components/schemas/Repair"
+                },
+                "type": "array"
+              },
+              "suggested": {
+                "description": "The repairs the diagnosis suggested.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "timeline": {
+                "items": {
+                  "properties": {
+                    "at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "level": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "level",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "suggested",
+              "timeline",
+              "metrics",
+              "logs",
+              "repairs"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Info": {
         "properties": {
@@ -7724,6 +7897,197 @@
         ],
         "x-hostrix-minimum-role": "developer",
         "x-hostrix-permission": "manage_apps"
+      }
+    },
+    "/v1/incidents": {
+      "get": {
+        "description": "The newest first: what was wrong, since when, as bad as it got, how it ended and how long it took. Kept a year.",
+        "operationId": "listIncidents",
+        "parameters": [
+          {
+            "description": "Only those of this application (its id or its name)",
+            "in": "query",
+            "name": "app",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only those not over",
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many (1 to 500, 50 by default)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Incident"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The incidents"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What went wrong on the server",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      }
+    },
+    "/v1/incidents/{id}": {
+      "get": {
+        "description": "With how it changed, what was measured in the quarter of an hour before, the last lines of the application when it began, and every repair asked or made.",
+        "operationId": "getIncident",
+        "parameters": [
+          {
+            "description": "The incident",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetail"
+                }
+              }
+            },
+            "description": "The incident"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "One incident, whole",
+        "tags": [
+          "system"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
       }
     },
     "/v1/info": {

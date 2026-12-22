@@ -125,6 +125,11 @@ impl Stores {
         NeedStore(self)
     }
 
+    /// The incidents.
+    pub fn incidents(&self) -> IncidentStore<'_> {
+        IncidentStore(self)
+    }
+
     /// The repairs, made or asked.
     pub fn repairs(&self) -> RepairStore<'_> {
         RepairStore(self)
@@ -509,6 +514,15 @@ impl AppStore<'_> {
                         .filter(StrategyChoice::APP.eq(id))
                         .execute(tx)
                         .await?;
+                    // They hold what it said: they go with it.
+                    IncidentRecord::delete_many()
+                        .filter(IncidentRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    RepairRecord::delete_many()
+                        .filter(RepairRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     Quarantine::delete_many()
                         .filter(Quarantine::APP.eq(id))
                         .execute(tx)
@@ -546,6 +560,92 @@ impl AppStore<'_> {
 
 /// The states of a node.
 pub const NODE_STATES: [&str; 4] = ["registered", "online", "lost", "revoked"];
+
+/// The incidents.
+#[derive(Debug, Clone, Copy)]
+pub struct IncidentStore<'a>(&'a Stores);
+
+impl IncidentStore<'_> {
+    /// Keeps a new incident.
+    pub async fn create(&self, mut incident: IncidentRecord) -> HostrixResult<IncidentRecord> {
+        incident.id = 0;
+        incident.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(incident)
+    }
+
+    /// The incident `id`.
+    pub async fn get(&self, id: i64) -> HostrixResult<IncidentRecord> {
+        IncidentRecord::query()
+            .filter(IncidentRecord::ID.eq(id))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| HostrixError::not_found("incident", id))
+    }
+
+    /// Records how an incident goes.
+    pub async fn save(&self, incident: &IncidentRecord) -> HostrixResult<()> {
+        incident.update(self.0.db()).await.map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Those not over, the oldest first.
+    pub async fn open(&self) -> HostrixResult<Vec<IncidentRecord>> {
+        IncidentRecord::query()
+            .filter(IncidentRecord::ENDED_AT.is_null())
+            .order_by(IncidentRecord::ID.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The last one about `subject`.
+    pub async fn last_of(&self, subject: &str) -> HostrixResult<Option<IncidentRecord>> {
+        IncidentRecord::query()
+            .filter(IncidentRecord::SUBJECT.eq(subject))
+            .order_by(IncidentRecord::ID.desc())
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The last ones, the newest first: of `app` when one is given, and only
+    /// those not over when `open`.
+    pub async fn recent(
+        &self,
+        app: Option<AppId>,
+        open: bool,
+        limit: u64,
+    ) -> HostrixResult<Vec<IncidentRecord>> {
+        let mut query = IncidentRecord::query();
+        if let Some(app) = app {
+            query = query.filter(IncidentRecord::APP.eq(app));
+        }
+        if open {
+            query = query.filter(IncidentRecord::ENDED_AT.is_null());
+        }
+        query
+            .order_by(IncidentRecord::ID.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// Forgets those over before `before`, and the repairs of that time.
+    pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        RepairRecord::delete_many()
+            .filter(RepairRecord::ENDED_AT.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        IncidentRecord::delete_many()
+            .filter(IncidentRecord::ENDED_AT.lt(before))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}
 
 /// The repairs, made or asked.
 #[derive(Debug, Clone, Copy)]

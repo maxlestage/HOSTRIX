@@ -119,6 +119,18 @@ jamais mise en quarantaine. Un retour arrière ne passe jamais seul par-dessus u
 migration destructive, et il est demandé quand `deployments.auto_rollback` est
 désactivé.
 
+## L'historique des incidents
+
+`GET /v1/incidents` liste ce qui a mal tourné (`?app=shop`, `?open=true`), et
+`GET /v1/incidents/:id` en raconte un en entier : le nœud et l'application, depuis
+quand, le pire atteint, le diagnostic et sa confiance, ce qui était mesuré dans le
+quart d'heure d'avant, les 50 dernières lignes de l'application, comment il a
+évolué, chaque réparation demandée ou faite, comment il s'est terminé et en combien
+de temps. La fin est distinguée : une réparation de HOSTRIX (`repair`), une version
+mise en ligne (`deployment`), ou rien de fait (`by_itself`). De retour en moins de
+cinq minutes, c'est le même incident. Les incidents sont gardés un an, ou jusqu'à
+la suppression de leur application.
+
 ## Utilisateurs et sécurité
 
 | Rôle | Peut |

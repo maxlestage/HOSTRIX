@@ -31,7 +31,7 @@ fn permission(risk: Risk) -> Permission {
 }
 
 #[derive(Debug, Serialize)]
-struct RepairView {
+pub(crate) struct RepairView {
     id: i64,
     subject: String,
     app: Option<AppId>,
