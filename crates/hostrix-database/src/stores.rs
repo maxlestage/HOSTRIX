@@ -110,6 +110,11 @@ impl Stores {
         AppLinkStore(self)
     }
 
+    /// What each application used, hour by hour.
+    pub fn usage(&self) -> AppUsageStore<'_> {
+        AppUsageStore(self)
+    }
+
     /// The devices people sign in from.
     pub fn devices(&self) -> DeviceStore<'_> {
         DeviceStore(self)
@@ -584,6 +589,10 @@ impl AppStore<'_> {
                         .await?;
                     AppLink::delete_many()
                         .filter(AppLink::TO_APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AppUsage::delete_many()
+                        .filter(AppUsage::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Preview::delete_many()
@@ -2930,8 +2939,10 @@ impl SecretRecordStore<'_> {
 
 mod links;
 mod organizations;
+mod usage;
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
+pub use usage::AppUsageStore;
 
 #[cfg(test)]
 mod tests;

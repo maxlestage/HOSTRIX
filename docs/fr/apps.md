@@ -402,6 +402,8 @@ supprimées après chaque déploiement.
 - `GET /v1/apps/:id/metrics` : processeur et mémoire, par instance.
 - `GET /v1/apps/:id/traffic` : les requêtes pour l'application, telles que le
   proxy les a comptées (voir ci-dessous).
+- `GET /v1/apps/:id/usage` : ce que l'application a utilisé ces derniers jours
+  (voir ci-dessous).
 - Dans le tableau de bord, la même chose, sur téléphone aussi.
 
 ### Les requêtes, vues du proxy
@@ -431,6 +433,32 @@ compte pas contre la disponibilité. Ce qui est compté est ce que le proxy de
 ce serveur a vu depuis son démarrage : un redémarrage de HOSTRIX recommence
 l'historique, et les requêtes qui atteignent une application sans passer par
 le proxy (le réseau interne entre applications) ne sont pas comptées.
+
+### Ce qu'une application a utilisé au fil des jours
+
+Les mesures ci-dessus vivent un jour, en mémoire. HOSTRIX les additionne aussi
+heure par heure et les écrit dans sa base, gardées `[metrics] keep_days` (90
+par défaut) : elles survivent à un redémarrage, sont sauvegardées avec le
+reste, et partent avec l'application quand elle est supprimée.
+`GET /v1/apps/:id/usage?days=7` répond les derniers jours (`days`, de 1 à
+730), un point par heure (`hour`, par défaut jusqu'à deux jours) ou par jour
+(`by=day`, jours en UTC), et `total` pour le tout en un seul :
+
+| Champ | Ce qu'il dit |
+| --- | --- |
+| `samples`, `hours` | Combien de fois ses instances ont été mesurées (toutes les 15 secondes tant qu'il en tourne), sur combien d'heures |
+| `cpu_percent_avg`, `cpu_percent_max` | Son processeur, en pourcentage d'un cœur : en moyenne sur les mesures, et le plus haut |
+| `memory_bytes_avg`, `memory_bytes_max` | Sa mémoire, de la même façon |
+| `instances_avg`, `instances_max` | Ses instances en marche |
+| `disk_bytes` | Ses volumes, à la dernière mesure |
+| `net_rx_bytes`, `net_tx_bytes` | Les octets reçus et envoyés par ses conteneurs (inconnus pour les processus) |
+| `requests`, `errors`, `unanswered`, `availability_percent`, `p50_ms`, `p95_ms`, `p99_ms` | Ses requêtes, comme ci-dessus |
+
+Seuls les heures et les jours dont quelque chose a été gardé ont un point :
+une application arrêtée, sans requête, laisse un trou. Les moyennes portent
+sur les mesures prises, c'est-à-dire pendant que des instances tournaient.
+Jusqu'à cinq minutes de mesures sont en mémoire avant d'être écrites ; elles
+sont écrites à l'arrêt de HOSTRIX, et perdues seulement s'il est tué.
 
 ## Volumes
 

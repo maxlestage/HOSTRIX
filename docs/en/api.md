@@ -144,6 +144,7 @@ exists or not.
 | `GET /v1/apps/:id/logs/follow` | view_logs |
 | `GET /v1/apps/:id/metrics` | view_metrics |
 | `GET /v1/apps/:id/traffic` | view_metrics |
+| `GET /v1/apps/:id/usage` | view_metrics |
 | `GET /v1/apps/:id/volumes` | view_apps |
 | `DELETE /v1/apps/:id/volumes/:name` | delete_apps |
 | `GET /v1/apps/:id/environments` | view_apps |

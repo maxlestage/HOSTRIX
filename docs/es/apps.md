@@ -390,6 +390,8 @@ entorno) y las que no tienen etiqueta se eliminan tras cada despliegue.
 - `GET /v1/apps/:id/metrics`: procesador y memoria, por instancia.
 - `GET /v1/apps/:id/traffic`: las peticiones para la aplicación, tal como el
   proxy las contó (ver abajo).
+- `GET /v1/apps/:id/usage`: lo que la aplicación usó en los últimos días (ver
+  abajo).
 - En el panel, lo mismo, también en el teléfono.
 
 ### Las peticiones, vistas desde el proxy
@@ -419,6 +421,32 @@ cuenta contra la disponibilidad. Lo contado es lo que el proxy de este
 servidor vio desde que arrancó: un reinicio de HOSTRIX vuelve a empezar el
 historial, y las peticiones que llegan a una aplicación sin pasar por el
 proxy (la red interna entre aplicaciones) no se cuentan.
+
+### Lo que una aplicación usó a lo largo de los días
+
+Las medidas de arriba viven un día, en memoria. HOSTRIX también las suma hora
+por hora y las escribe en su base de datos, conservadas `[metrics] keep_days`
+(90 por defecto): sobreviven a un reinicio, se guardan con las copias de
+seguridad, y se van con la aplicación cuando se elimina.
+`GET /v1/apps/:id/usage?days=7` responde los últimos días (`days`, de 1 a
+730), un punto por hora (`hour`, por defecto hasta dos días) o por día
+(`by=day`, días en UTC), y `total` para todo en uno solo:
+
+| Campo | Lo que dice |
+| --- | --- |
+| `samples`, `hours` | Cuántas veces se midieron sus instancias (cada 15 segundos mientras alguna funciona), en cuántas horas |
+| `cpu_percent_avg`, `cpu_percent_max` | Su procesador, en porcentaje de un núcleo: de media sobre las medidas, y el más alto |
+| `memory_bytes_avg`, `memory_bytes_max` | Su memoria, del mismo modo |
+| `instances_avg`, `instances_max` | Sus instancias en marcha |
+| `disk_bytes` | Sus volúmenes, en la última medida |
+| `net_rx_bytes`, `net_tx_bytes` | Los bytes recibidos y enviados por sus contenedores (desconocidos para los procesos) |
+| `requests`, `errors`, `unanswered`, `availability_percent`, `p50_ms`, `p95_ms`, `p99_ms` | Sus peticiones, como arriba |
+
+Solo las horas y los días de los que se guardó algo tienen un punto: una
+aplicación detenida, sin peticiones, deja un hueco. Las medias son sobre las
+medidas tomadas, es decir, mientras había instancias en marcha. Hasta cinco
+minutos de medidas están en memoria antes de escribirse; se escriben cuando
+HOSTRIX se detiene, y solo se pierden si se le mata.
 
 ## Volúmenes
 

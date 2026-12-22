@@ -151,6 +151,11 @@ health_timeout_secs = 60
 # at 90 % and past it.
 volume_quota_mib = 10240
 
+[metrics]
+# Days the hours of use of each application are kept (CPU, memory, volumes,
+# network, requests): what GET /v1/apps/:id/usage answers. 1 to 730.
+keep_days = 90
+
 [backups]
 # A snapshot of the database and of every volume, encrypted with the key in
 # data_dir/secrets/backup.key (keep a copy of it elsewhere), sent to each

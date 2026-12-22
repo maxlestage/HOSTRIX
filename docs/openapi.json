@@ -425,6 +425,53 @@
         ],
         "type": "object"
       },
+      "AppUsage": {
+        "properties": {
+          "by": {
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          "points": {
+            "description": "The hours or the days something was kept of, the oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "type": "array"
+          },
+          "since": {
+            "description": "From when (included).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "total": {
+            "description": "Everything as one; null when nothing was kept.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsagePoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "until": {
+            "description": "Until when (excluded): the end of the hour under way.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "since",
+          "until",
+          "total",
+          "points"
+        ],
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "action": {
@@ -3399,6 +3446,116 @@
           "p99_ms",
           "under_way",
           "upgraded"
+        ],
+        "type": "object"
+      },
+      "UsagePoint": {
+        "properties": {
+          "at": {
+            "description": "When it starts.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "availability_percent": {
+            "description": "The share of requests that did not fail; null without requests.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cpu_percent_avg": {
+            "description": "Of one CPU (200: two busy), on average over the measures.",
+            "type": "number"
+          },
+          "cpu_percent_max": {
+            "description": "The highest measured.",
+            "type": "number"
+          },
+          "disk_bytes": {
+            "description": "Its volumes, at the last measure.",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "Those answered 5xx, or not answered.",
+            "type": "integer"
+          },
+          "hours": {
+            "description": "The hours of it something was kept of.",
+            "type": "integer"
+          },
+          "instances_avg": {
+            "description": "Its live instances, on average over the measures.",
+            "type": "number"
+          },
+          "instances_max": {
+            "type": "integer"
+          },
+          "memory_bytes_avg": {
+            "type": "integer"
+          },
+          "memory_bytes_max": {
+            "type": "integer"
+          },
+          "net_rx_bytes": {
+            "description": "The bytes its containers received; 0 for processes.",
+            "type": "integer"
+          },
+          "net_tx_bytes": {
+            "description": "The bytes its containers sent.",
+            "type": "integer"
+          },
+          "p50_ms": {
+            "description": "As in TrafficPoint; null without requests.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p95_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p99_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "requests": {
+            "description": "The requests the proxy counted for it.",
+            "type": "integer"
+          },
+          "samples": {
+            "description": "How many times its instances were measured (every 15 seconds while some run).",
+            "type": "integer"
+          },
+          "unanswered": {
+            "description": "Among the errors, those no instance answered.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "hours",
+          "samples",
+          "instances_avg",
+          "instances_max",
+          "cpu_percent_avg",
+          "cpu_percent_max",
+          "memory_bytes_avg",
+          "memory_bytes_max",
+          "disk_bytes",
+          "net_rx_bytes",
+          "net_tx_bytes",
+          "requests",
+          "errors",
+          "unanswered",
+          "availability_percent",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms"
         ],
         "type": "object"
       },
@@ -10168,6 +10325,144 @@
           }
         },
         "summary": "The requests for an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_metrics",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/usage": {
+      "get": {
+        "description": "What its instances took of the machine and the requests the proxy counted for                          it, added up hour by hour and kept in the database (`[metrics] keep_days`, 90                          by default), so it survives a restart: the average and the highest of its CPU,                          memory and instances, its volumes, the bytes its containers exchanged, its                          requests, errors, availability and times to answer. `days` back from now (7 by                          default), a point by `hour` (the default up to two days) or by `day` (UTC);                          only the hours and days something was kept of have a point, and `total` is                          everything as one.",
+        "operationId": "appUsage",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many days back, today included: 1 to 730 (7 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 730,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A point by hour or by day",
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "enum": [
+                "hour",
+                "day"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppUsage"
+                }
+              }
+            },
+            "description": "What the application used"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no metrics, or not the hours of use"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What an application used over the days",
         "tags": [
           "apps"
         ],

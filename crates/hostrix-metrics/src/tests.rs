@@ -418,3 +418,289 @@ fn samples_of_traffic_add_up() {
     instant.seconds = 0.0;
     assert_eq!(instant.point().requests_per_sec, 0.0);
 }
+
+fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+    chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, day, hour, minute, 0)
+        .single()
+        .unwrap()
+}
+
+fn measured(at: DateTime<Utc>, instances: usize, cpu: f64, memory: u64) -> AppSample {
+    AppSample {
+        at,
+        instances,
+        cpu_percent: cpu,
+        memory_bytes: memory,
+        disk_bytes: memory * 10,
+        net_rx_per_sec: Some(100),
+        net_tx_per_sec: None,
+    }
+}
+
+fn asked(at: DateTime<Utc>, ok: u64, failed: u64) -> TrafficSample {
+    let mut counted = AppTraffic::default();
+    for _ in 0..ok {
+        counted.count(200, Duration::from_millis(20), false);
+    }
+    for _ in 0..failed {
+        counted.count(502, Duration::from_millis(900), true);
+    }
+    TrafficSample {
+        at,
+        seconds: 15.0,
+        counted,
+    }
+}
+
+#[test]
+fn what_is_measured_adds_up_by_the_hour_then_by_the_day() {
+    use crate::usage::{Gathering, gather, together};
+
+    let app = AppId::new();
+    let mut gathering = Gathering::default();
+    // Two measures in one hour, one in the next, one the day after.
+    gathering.measured(app, &measured(at(20, 10, 5), 1, 50.0, 1000), 15.0);
+    gathering.measured(app, &measured(at(20, 10, 35), 3, 150.0, 3000), 15.0);
+    gathering.measured(app, &measured(at(20, 11, 0), 2, 10.0, 500), 15.0);
+    gathering.measured(app, &measured(at(21, 0, 0), 1, 20.0, 800), 30.0);
+    // Requests: some in the first hour, some while nothing ran.
+    gathering.asked(app, &asked(at(20, 10, 59), 90, 10));
+    gathering.asked(app, &asked(at(20, 23, 30), 0, 4));
+    gathering.asked(app, &asked(at(20, 23, 45), 0, 0));
+    let other = AppId::new();
+    gathering.measured(other, &measured(at(20, 10, 0), 1, 1.0, 1), 15.0);
+    gathering.forget(other);
+
+    let hours = gathering.take();
+    assert!(gathering.take().is_empty(), "taken once");
+    assert_eq!(
+        hours.iter().map(|h| h.hour).collect::<Vec<_>>(),
+        [at(20, 10, 0), at(20, 11, 0), at(20, 23, 0), at(21, 0, 0)]
+    );
+
+    let by_hour = gather(&hours, Step::Hour);
+    assert_eq!(by_hour.len(), 4);
+    let ten = &by_hour[0];
+    assert_eq!((ten.at, ten.hours, ten.samples), (at(20, 10, 0), 1, 2));
+    assert_eq!((ten.instances_avg, ten.instances_max), (2.0, 3));
+    assert_eq!((ten.cpu_percent_avg, ten.cpu_percent_max), (100.0, 150.0));
+    assert_eq!((ten.memory_bytes_avg, ten.memory_bytes_max), (2000, 3000));
+    assert_eq!(ten.disk_bytes, 30_000, "the last measured");
+    // 100 bytes a second, over two measures of 15 seconds.
+    assert_eq!((ten.net_rx_bytes, ten.net_tx_bytes), (3000, 0));
+    assert_eq!((ten.requests, ten.errors, ten.unanswered), (100, 10, 10));
+    assert_eq!(ten.availability_percent, Some(90.0));
+    assert_eq!((ten.p50_ms, ten.p95_ms), (Some(25), Some(1000)));
+    // An hour with requests and nothing running: no average invented.
+    let night = &by_hour[2];
+    assert_eq!(
+        (night.samples, night.cpu_percent_avg, night.disk_bytes),
+        (0, 0.0, 0)
+    );
+    assert_eq!((night.requests, night.availability_percent), (4, Some(0.0)));
+    // An hour without requests says nothing of the availability.
+    assert_eq!(by_hour[1].availability_percent, None);
+    assert_eq!(by_hour[1].p95_ms, None);
+
+    let by_day = gather(&hours, Step::Day);
+    assert_eq!(by_day.len(), 2);
+    let first = &by_day[0];
+    assert_eq!((first.at, first.hours, first.samples), (at(20, 0, 0), 3, 3));
+    assert_eq!(first.cpu_percent_avg, 70.0);
+    assert_eq!(first.cpu_percent_max, 150.0);
+    assert_eq!(first.disk_bytes, 5000, "of the last hour that measured");
+    assert_eq!((first.requests, first.errors), (104, 14));
+    assert_eq!(by_day[1].net_rx_bytes, 3000, "30 seconds at 100 a second");
+
+    let all = together(at(20, 0, 0), &hours).unwrap();
+    assert_eq!((all.hours, all.samples, all.requests), (4, 4, 104));
+    assert_eq!(together(at(20, 0, 0), &[]), None);
+
+    // What could not be written comes back under what was gathered since.
+    let mut gathering = Gathering::default();
+    gathering.measured(app, &measured(at(20, 10, 40), 5, 10.0, 100), 15.0);
+    gathering.put_back(hours[0].clone());
+    gathering.put_back(hours[1].clone());
+    let back = gather(&gathering.take(), Step::Hour);
+    assert_eq!((back[0].samples, back[0].instances_max), (3, 5));
+    assert_eq!(back[0].disk_bytes, 1000, "the latest measure");
+    assert_eq!(back[1].samples, 1);
+}
+
+#[tokio::test]
+async fn the_hours_of_use_are_written_and_survive_a_restart() {
+    use hostrix_database::stores::{NewApp, Stores};
+    use hostrix_database::{Database, DatabaseOptions, migrations};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    options.sync = false;
+    let db = Database::open(options).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(SystemClock));
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let gone = stores.apps().create(NewApp::new("gone")).await.unwrap().id;
+
+    // A process of the application, measured as the test says.
+    let clock: Arc<dyn hostrix_core::clock::Clock> = Arc::new(SystemClock);
+    let native = hostrix_native::NativeRuntime::new(dir.path().join("logs"), Arc::clone(&clock));
+    let instances = Instances::new(
+        Arc::new(native),
+        hostrix_events::EventBus::new(16, 16),
+        clock,
+    );
+    let process = instances
+        .start(
+            &spec(
+                shop,
+                43510,
+                ExecutionMode::Native,
+                &dir.path().display().to_string(),
+                "exec sleep 30",
+            ),
+            &NullLogs,
+        )
+        .await
+        .unwrap();
+    let pid: u32 = process.status.handle.unwrap().parse().unwrap();
+    let processes = Arc::new(Mutex::new(HashMap::from([(
+        pid,
+        ProcessUse {
+            cpu_percent: 40.0,
+            memory_bytes: 4096,
+        },
+    )])));
+    let proxy = Counting::default();
+    let start = |keep: bool| {
+        let metrics = Metrics::new(
+            Box::new(Fake {
+                cpu: Arc::default(),
+                processes: processes.clone(),
+            }),
+            instances.clone(),
+            None,
+            None,
+            dir.path(),
+        )
+        .with_proxy(Arc::new(proxy.clone()));
+        if keep {
+            metrics.with_history(stores.clone(), 30)
+        } else {
+            metrics
+        }
+    };
+    let (since, until) = (
+        usage::hour_of(Utc::now()) - chrono::Duration::hours(1),
+        Utc::now() + chrono::Duration::hours(2),
+    );
+
+    // Not kept: said so, and nothing piles up.
+    let forgetful = start(false);
+    forgetful.sample().await;
+    assert_eq!(
+        forgetful
+            .usage(shop, since, until, Step::Hour)
+            .await
+            .unwrap(),
+        None
+    );
+    forgetful.keep_usage().await.unwrap();
+
+    let metrics = start(true);
+    metrics.sample().await;
+    proxy.answered(shop, 200, 4, false);
+    proxy.answered(shop, 503, 4, true);
+    proxy.answered(gone, 200, 4, false);
+    processes.lock().unwrap().get_mut(&pid).unwrap().cpu_percent = 60.0;
+    metrics.sample().await;
+    // An application deleted before its hour is written: nothing kept,
+    // and the others are written all the same.
+    stores.apps().delete(gone).await.unwrap();
+    let history = metrics
+        .usage(shop, since, until, Step::Hour)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (history.by, history.since, history.until),
+        (Step::Hour, since, until)
+    );
+    // The hour may turn between the two samples: the total says it all.
+    let total = history.total.unwrap();
+    assert_eq!(total.samples, 2);
+    assert_eq!((total.cpu_percent_avg, total.cpu_percent_max), (50.0, 60.0));
+    assert_eq!((total.memory_bytes_avg, total.instances_max), (4096, 1));
+    assert_eq!((total.requests, total.errors, total.unanswered), (2, 1, 1));
+    assert_eq!(total.availability_percent, Some(50.0));
+    assert!((1..=2).contains(&history.points.len()));
+    assert!(
+        metrics
+            .usage(gone, since, until, Step::Hour)
+            .await
+            .unwrap()
+            .unwrap()
+            .points
+            .is_empty()
+    );
+    // Asked twice, written once.
+    let again = metrics
+        .usage(shop, since, until, Step::Day)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.total.unwrap().samples, 2);
+
+    // Written from several places at once (the loop, the API): each
+    // measure is counted once.
+    for _ in 0..6 {
+        metrics.sample().await;
+    }
+    let asking = |by| metrics.usage(shop, since, until, by);
+    let (a, b, c, d) = tokio::join!(
+        asking(Step::Hour),
+        asking(Step::Day),
+        metrics.keep_usage(),
+        asking(Step::Hour)
+    );
+    c.unwrap();
+    for history in [a, b, d] {
+        assert!(history.unwrap().unwrap().total.unwrap().samples <= 8);
+    }
+    let after = asking(Step::Hour).await.unwrap().unwrap().total.unwrap();
+    assert_eq!(after.samples, 8);
+    processes.lock().unwrap().get_mut(&pid).unwrap().cpu_percent = 60.0;
+
+    // HOSTRIX restarts: what it measures next adds to the same hours.
+    drop(metrics);
+    let restarted = start(true);
+    restarted.sample().await;
+    proxy.answered(shop, 200, 4, false);
+    restarted.sample().await;
+    let total = restarted
+        .usage(shop, since, until, Step::Hour)
+        .await
+        .unwrap()
+        .unwrap()
+        .total
+        .unwrap();
+    assert_eq!((total.samples, total.requests, total.errors), (10, 3, 1));
+    assert_eq!(total.cpu_percent_max, 60.0);
+
+    // Forgotten with its application.
+    restarted.sample().await;
+    restarted.forget(shop);
+    stores.apps().delete(shop).await.unwrap();
+    restarted.keep_usage().await.unwrap();
+    assert!(
+        stores
+            .usage()
+            .of(shop, since, until)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    instances
+        .stop(process.id, Duration::from_secs(1))
+        .await
+        .unwrap();
+}

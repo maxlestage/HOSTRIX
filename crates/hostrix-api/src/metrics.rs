@@ -6,7 +6,9 @@
 //!   instances, CPU, memory, volumes, network of its containers);
 //! - `GET /v1/apps/:id/traffic?window=`: the requests for an application
 //!   as the proxy counted them (per second, time to answer, errors,
-//!   availability, requests and upgraded connections under way).
+//!   availability, requests and upgraded connections under way);
+//! - `GET /v1/apps/:id/usage?days=&by=`: what an application used over
+//!   the last days, by the hour or by the day, from the database.
 //!
 //! `window` is how far back, like `15m`, `1h` (by default) or `24h` (at
 //! most); the history comes averaged into at most 120 points.
@@ -15,7 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_contracts::prelude::*;
-use hostrix_metrics::{AppSample, History, HostSample, Metrics, TrafficHistory};
+use hostrix_metrics::{
+    AppSample, History, HostSample, Metrics, Step, TrafficHistory, UsageHistory, usage,
+};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 
@@ -73,6 +77,50 @@ async fn app_traffic(req: Request) -> Result<Json<TrafficHistory>, ApiError> {
         })
 }
 
+/// The most days a history of use goes back: what the settings may keep.
+const MAX_DAYS: i64 = 730;
+
+/// `days` (7 by default) and `by` (`hour` up to two days, `day` beyond).
+fn stretch(req: &Request) -> Result<(i64, Step), ApiError> {
+    let days = match req.query("days") {
+        None => 7,
+        Some(text) => text
+            .parse::<i64>()
+            .ok()
+            .filter(|days| (1..=MAX_DAYS).contains(days))
+            .ok_or_else(|| HostrixError::invalid("`days` is a number from 1 to 730"))?,
+    };
+    let by = match req.query("by") {
+        None if days <= 2 => Step::Hour,
+        None => Step::Day,
+        Some(text) => {
+            Step::parse(&text).ok_or_else(|| HostrixError::invalid("`by` is hour or day"))?
+        }
+    };
+    Ok((days, by))
+}
+
+async fn app_usage(req: Request) -> Result<Json<UsageHistory>, ApiError> {
+    let (_, app) = on_app(&req, Permission::ViewMetrics).await?;
+    let (days, by) = stretch(&req)?;
+    // The clock of the measures, which are taken as they come.
+    let now = chrono::Utc::now();
+    // Whole days when by the day (today and the days before), whole hours
+    // otherwise; the hour under way is in.
+    let since = match by {
+        Step::Day => usage::day_of(now) - chrono::Duration::days(days - 1),
+        Step::Hour => usage::hour_of(now) - chrono::Duration::hours(days * 24 - 1),
+    };
+    let until = usage::hour_of(now) + chrono::Duration::hours(1);
+    metrics(&req)?
+        .usage(app.id, since, until, by)
+        .await?
+        .map(Json)
+        .ok_or_else(|| {
+            HostrixError::Unavailable("this server does not keep the hours of use".into()).into()
+        })
+}
+
 /// Adds the routes of the metrics.
 pub fn routes(app: &mut App) {
     app.get("/v1/metrics", host)
@@ -81,4 +129,6 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/metrics"));
     app.get("/v1/apps/:id/traffic", app_traffic)
         .doc(crate::openapi::operation("GET", "/v1/apps/:id/traffic"));
+    app.get("/v1/apps/:id/usage", app_usage)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/usage"));
 }

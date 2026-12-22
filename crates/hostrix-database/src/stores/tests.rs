@@ -1159,3 +1159,87 @@ async fn an_application_reaches_another_only_when_allowed() {
     s.apps().delete(api).await.unwrap();
     assert!(links.all().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn what_an_application_used_adds_up_hour_by_hour() {
+    use crate::models::AppUsage;
+
+    let (_dir, _clock, s) = stores().await;
+    let shop = s.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let api = s.apps().create(NewApp::new("api")).await.unwrap().id;
+    let hour = |h: u32| {
+        chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 20, h, 0, 0)
+            .single()
+            .unwrap()
+    };
+    let gathered = |app, h, samples: i64, cpu: i64, requests: i64, latency: &str| AppUsage {
+        samples,
+        instances_sum: samples * 2,
+        instances_max: 2,
+        cpu_milli_sum: samples * cpu,
+        cpu_milli_max: cpu,
+        memory_sum: samples * 1000,
+        memory_max: 1000,
+        disk_bytes: cpu,
+        net_rx_bytes: 10,
+        net_tx_bytes: 20,
+        requests,
+        errors: requests / 10,
+        unanswered: 0,
+        latency: latency.into(),
+        ..AppUsage::nothing(app, hour(h))
+    };
+    let usage = s.usage();
+    // What is gathered of the same hour adds to it; the highest is kept.
+    usage
+        .add(&gathered(shop, 10, 20, 5000, 100, "90,10"))
+        .await
+        .unwrap();
+    let ten = usage
+        .add(&gathered(shop, 10, 10, 9000, 50, "0,40,10"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (ten.samples, ten.instances_sum, ten.instances_max),
+        (30, 60, 2)
+    );
+    assert_eq!((ten.cpu_milli_sum, ten.cpu_milli_max), (190_000, 9000));
+    assert_eq!(
+        (ten.memory_sum, ten.memory_max, ten.disk_bytes),
+        (30_000, 1000, 9000)
+    );
+    assert_eq!((ten.net_rx_bytes, ten.net_tx_bytes), (20, 40));
+    assert_eq!((ten.requests, ten.errors), (150, 15));
+    assert_eq!(ten.latency_counts(), [90, 50, 10]);
+    // Requests alone (nothing ran) keep the volumes last measured.
+    let ten = usage.add(&gathered(shop, 10, 0, 0, 7, "7")).await.unwrap();
+    assert_eq!((ten.samples, ten.disk_bytes, ten.requests), (30, 9000, 157));
+
+    usage.add(&gathered(shop, 11, 5, 1, 0, "")).await.unwrap();
+    usage.add(&gathered(shop, 9, 5, 1, 0, "")).await.unwrap();
+    usage.add(&gathered(api, 10, 5, 1, 0, "")).await.unwrap();
+    // The oldest first, the end left out, each application its own.
+    let hours = |rows: Vec<AppUsage>| rows.iter().map(|r| r.hour).collect::<Vec<_>>();
+    assert_eq!(
+        hours(usage.of(shop, hour(9), hour(11)).await.unwrap()),
+        [hour(9), hour(10)]
+    );
+    assert_eq!(usage.of(api, hour(0), hour(23)).await.unwrap().len(), 1);
+    assert_eq!(usage.of(shop, hour(10), hour(11)).await.unwrap(), [ten]);
+
+    // The old hours go; an application deleted takes its own with it, and
+    // nothing more is kept of it.
+    assert_eq!(usage.prune(hour(10)).await.unwrap(), 1);
+    assert_eq!(usage.of(shop, hour(0), hour(23)).await.unwrap().len(), 2);
+    s.apps().delete(shop).await.unwrap();
+    assert!(usage.of(shop, hour(0), hour(23)).await.unwrap().is_empty());
+    assert_eq!(usage.of(api, hour(0), hour(23)).await.unwrap().len(), 1);
+    assert_eq!(
+        usage
+            .add(&gathered(shop, 12, 1, 1, 0, ""))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+}

@@ -1122,3 +1122,113 @@ pub struct AppLink {
     /// Who allowed it.
     pub created_by: Option<UserId>,
 }
+
+/// What an application used during one hour: what its instances took of
+/// the machine, and the requests the proxy counted for it. Sums and
+/// highest values, so that what is gathered later of the same hour adds
+/// to it.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "app_usage", unique(app, hour))]
+pub struct AppUsage {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// When the hour starts.
+    #[memoire(index)]
+    pub hour: DateTime<Utc>,
+    /// How many times its instances were measured in the hour.
+    pub samples: i64,
+    /// Its live instances, added at each measure.
+    pub instances_sum: i64,
+    /// The most at once.
+    pub instances_max: i64,
+    /// Its CPU, in thousandths of a percent of one CPU, added at each
+    /// measure.
+    pub cpu_milli_sum: i64,
+    /// The highest measured.
+    pub cpu_milli_max: i64,
+    /// Its memory, in bytes, added at each measure.
+    pub memory_sum: i64,
+    /// The highest measured.
+    pub memory_max: i64,
+    /// Its volumes, in bytes, at the last measure.
+    pub disk_bytes: i64,
+    /// The bytes its containers received.
+    pub net_rx_bytes: i64,
+    /// The bytes its containers sent.
+    pub net_tx_bytes: i64,
+    /// The requests the proxy counted for it.
+    pub requests: i64,
+    /// Those answered 5xx, or not answered.
+    pub errors: i64,
+    /// Among them, those no instance answered.
+    pub unanswered: i64,
+    /// How many requests took up to each bound of latency the proxy counts
+    /// by, then more: numbers separated by commas; empty without requests.
+    pub latency: String,
+}
+
+impl AppUsage {
+    /// Nothing used by `app` in the hour starting at `hour`.
+    pub fn nothing(app: AppId, hour: DateTime<Utc>) -> Self {
+        AppUsage {
+            id: 0,
+            app,
+            hour,
+            samples: 0,
+            instances_sum: 0,
+            instances_max: 0,
+            cpu_milli_sum: 0,
+            cpu_milli_max: 0,
+            memory_sum: 0,
+            memory_max: 0,
+            disk_bytes: 0,
+            net_rx_bytes: 0,
+            net_tx_bytes: 0,
+            requests: 0,
+            errors: 0,
+            unanswered: 0,
+            latency: String::new(),
+        }
+    }
+
+    /// The counts of [`AppUsage::latency`].
+    pub fn latency_counts(&self) -> Vec<u64> {
+        self.latency
+            .split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect()
+    }
+
+    /// Adds what `more` gathered (of the same application; later, when the
+    /// hours are the same): sums added, highest values kept, the volumes
+    /// of `more` when it measured them.
+    pub fn add(&mut self, more: &AppUsage) {
+        self.samples += more.samples;
+        self.instances_sum += more.instances_sum;
+        self.instances_max = self.instances_max.max(more.instances_max);
+        self.cpu_milli_sum += more.cpu_milli_sum;
+        self.cpu_milli_max = self.cpu_milli_max.max(more.cpu_milli_max);
+        self.memory_sum += more.memory_sum;
+        self.memory_max = self.memory_max.max(more.memory_max);
+        if more.samples > 0 {
+            self.disk_bytes = more.disk_bytes;
+        }
+        self.net_rx_bytes += more.net_rx_bytes;
+        self.net_tx_bytes += more.net_tx_bytes;
+        self.requests += more.requests;
+        self.errors += more.errors;
+        self.unanswered += more.unanswered;
+        let (mine, theirs) = (self.latency_counts(), more.latency_counts());
+        let counts: Vec<String> = (0..mine.len().max(theirs.len()))
+            .map(|i| {
+                (mine.get(i).copied().unwrap_or(0) + theirs.get(i).copied().unwrap_or(0))
+                    .to_string()
+            })
+            .collect();
+        self.latency = counts.join(",");
+    }
+}

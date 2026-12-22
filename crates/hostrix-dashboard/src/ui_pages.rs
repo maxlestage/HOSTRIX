@@ -101,6 +101,47 @@ pub(crate) fn app_metrics(d: &mut Dashboard, ui: &mut egui::Ui) {
     app_resources(d, ui);
     ui.add_space(8.0);
     app_traffic(d, ui);
+    ui.add_space(8.0);
+    app_usage(d, ui);
+}
+
+/// What the application shown used over the last days.
+fn app_usage(d: &Dashboard, ui: &mut egui::Ui) {
+    ui.label(RichText::new("Last 7 days").strong());
+    let usage = match &d.app_usage {
+        Load::Loaded(usage) => usage,
+        // A server that does not keep them says why.
+        Load::Failed(why) => {
+            ui.label(RichText::new(why).color(MUTED));
+            return;
+        }
+        Load::NotAsked | Load::Loading => {
+            ui.spinner();
+            return;
+        }
+    };
+    let Some(total) = &usage.total else {
+        ui.label(RichText::new("Nothing kept yet.").color(MUTED));
+        return;
+    };
+    ui.label(crate::model::used_line(total));
+    ui.label(crate::model::asked_line(total));
+    let cpu: Vec<f64> = usage.points.iter().map(|p| p.cpu_percent_avg).collect();
+    ui.label(RichText::new("CPU, by day").color(MUTED));
+    curve(ui, &cpu, cpu.iter().copied().fold(100.0, f64::max), ACCENT);
+    #[allow(clippy::cast_precision_loss)]
+    let memory: Vec<f64> = usage
+        .points
+        .iter()
+        .map(|p| p.memory_bytes_avg as f64)
+        .collect();
+    ui.label(RichText::new("Memory, by day").color(MUTED));
+    curve(
+        ui,
+        &memory,
+        memory.iter().copied().fold(1.0, f64::max) * 1.2,
+        AMBER,
+    );
 }
 
 /// The requests the proxy counted for the application shown.

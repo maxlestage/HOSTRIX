@@ -12,7 +12,11 @@
 //!   proxy counted them ([`Metrics::with_proxy`]): how many per second,
 //!   how long until they were answered, how many failed, how available
 //!   the application was, and how many requests and upgraded connections
-//!   were under way ([`Metrics::traffic`], answered as [`TrafficPoint`]s).
+//!   were under way ([`Metrics::traffic`], answered as [`TrafficPoint`]s);
+//! - **what each application used over the days** ([`usage`]): the same,
+//!   added up hour by hour and written in the database
+//!   ([`Metrics::with_history`]), answered by the hour or by the day
+//!   ([`Metrics::usage`]).
 //!
 //! What the system says comes through the [`Probe`] port: [`SystemProbe`]
 //! reads it (`sysinfo`), the tests give their own. The history is kept in
@@ -28,10 +32,15 @@ use chrono::{DateTime, Utc};
 use hostrix_container::ContainerEngine;
 use hostrix_contracts::model::{AppTraffic, ExecutionMode, LATENCY_OVER_MS};
 use hostrix_contracts::ports::Proxy;
+use hostrix_core::error::{ErrorKind, HostrixResult};
 use hostrix_core::id::{AppId, InstanceId};
+use hostrix_database::stores::Stores;
 use hostrix_runtime::{Instances, is_alive};
 use hostrix_storage::Storage;
 use serde::{Deserialize, Serialize};
+
+pub mod usage;
+pub use usage::{Step, UsageHistory, UsagePoint};
 
 /// The most points a history answers.
 pub const POINTS: usize = 120;
@@ -493,6 +502,14 @@ pub struct Metrics {
     traffic: Mutex<HashMap<AppId, Ring<TrafficSample>>>,
     /// What the proxy had counted at the last sample, and when.
     last_traffic: Mutex<Option<(Instant, HashMap<AppId, AppTraffic>)>>,
+    /// Where the hours of use are written, and for how long they are kept.
+    history: Option<(Stores, chrono::Duration)>,
+    gathering: Mutex<usage::Gathering>,
+    /// One writing at a time: two would read the same hour and each write
+    /// it with only its own part added.
+    keeping: tokio::sync::Mutex<()>,
+    last_sample: Mutex<Option<Instant>>,
+    pruned: Mutex<Option<DateTime<Utc>>>,
 }
 
 impl std::fmt::Debug for Metrics {
@@ -531,7 +548,89 @@ impl Metrics {
             proxy: None,
             traffic: Mutex::default(),
             last_traffic: Mutex::default(),
+            history: None,
+            gathering: Mutex::default(),
+            keeping: tokio::sync::Mutex::default(),
+            last_sample: Mutex::default(),
+            pruned: Mutex::default(),
         }
+    }
+
+    /// The same, adding up hour by hour what each application uses and
+    /// writing it in `stores`, kept `keep_days` days ([`Metrics::usage`]).
+    #[must_use]
+    pub fn with_history(mut self, stores: Stores, keep_days: u32) -> Self {
+        self.history = Some((stores, chrono::Duration::days(i64::from(keep_days.max(1)))));
+        self
+    }
+
+    /// Writes the hours of use gathered since the last time, and forgets
+    /// those older than what is kept. What cannot be written now is kept
+    /// for the next time.
+    pub async fn keep_usage(&self) -> HostrixResult<()> {
+        let Some((stores, keep)) = &self.history else {
+            return Ok(());
+        };
+        let _one_at_a_time = self.keeping.lock().await;
+        let gathered = self
+            .gathering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let mut failed = None;
+        for hour in gathered {
+            match stores.usage().add(&hour).await {
+                Ok(_) => {}
+                // Deleted since: nothing is kept of it.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    self.gathering
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .put_back(hour);
+                    failed = Some(error);
+                }
+            }
+        }
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        // The old hours go, looked for once an hour.
+        let now = usage::hour_of(Utc::now());
+        let due = {
+            let mut pruned = self.pruned.lock().unwrap_or_else(PoisonError::into_inner);
+            let due = *pruned != Some(now);
+            *pruned = Some(now);
+            due
+        };
+        if due {
+            stores.usage().prune(now - *keep).await?;
+        }
+        Ok(())
+    }
+
+    /// What `app` used from `since` to `until`, a point by hour or by
+    /// day, with what was gathered up to now; `None` when the hours of use
+    /// are not kept.
+    pub async fn usage(
+        &self,
+        app: AppId,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+        by: Step,
+    ) -> HostrixResult<Option<UsageHistory>> {
+        let Some((stores, _)) = &self.history else {
+            return Ok(None);
+        };
+        self.keep_usage().await?;
+        let rows = stores.usage().of(app, since, until).await?;
+        Ok(Some(UsageHistory {
+            by,
+            since,
+            until,
+            total: usage::together(since, &rows),
+            points: usage::gather(&rows, by),
+        }))
     }
 
     /// The same, keeping also what `proxy` counts of the requests for
@@ -560,6 +659,10 @@ impl Metrics {
         let Some((then, before)) = before else { return };
         let seconds = (now - then).as_secs_f64();
         let mut traffic = self.traffic.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut gathering = self
+            .gathering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         for (app, counted) in counted {
             // Counted from nothing: new to the proxy, or forgotten by it
             // and back since.
@@ -568,14 +671,18 @@ impl Metrics {
                 .filter(|b| b.requests <= counted.requests)
                 .copied()
                 .unwrap_or_default();
+            let sample = TrafficSample {
+                at,
+                seconds,
+                counted: counted.since(&from),
+            };
+            if self.history.is_some() {
+                gathering.asked(app, &sample);
+            }
             traffic
                 .entry(app)
                 .or_insert_with(|| Ring::new(self.capacity))
-                .push(TrafficSample {
-                    at,
-                    seconds,
-                    counted: counted.since(&from),
-                });
+                .push(sample);
         }
     }
 
@@ -611,6 +718,16 @@ impl Metrics {
             .unwrap_or_else(PoisonError::into_inner)
             .processes(&pids);
         let now = Utc::now();
+        // What a sample stands for: the time since the one before.
+        let seconds = {
+            let at = Instant::now();
+            self.last_sample
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(at)
+                .map_or(Self::STEP, |before| at - before)
+                .as_secs_f64()
+        };
         for (app, instances) in by_app {
             let mut sample = AppSample {
                 at: now,
@@ -649,6 +766,12 @@ impl Metrics {
                         sample.net_tx_per_sec = Some(sample.net_tx_per_sec.unwrap_or(0) + tx);
                     }
                 }
+            }
+            if self.history.is_some() {
+                self.gathering
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .measured(app, &sample, seconds);
             }
             self.apps
                 .lock()
@@ -734,12 +857,21 @@ impl Metrics {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&app);
+        self.gathering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forget(app);
     }
 
-    /// Samples every [`Metrics::STEP`] until `stop` turns true.
+    /// How many samples between two writings of the hours of use.
+    const KEEP_EVERY: u32 = 20;
+
+    /// Samples every [`Metrics::STEP`] until `stop` turns true; the hours
+    /// of use are written every five minutes, and when it stops.
     pub async fn run(self: Arc<Self>, mut stop: tokio::sync::watch::Receiver<bool>) {
         let mut tick = tokio::time::interval(Self::STEP);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut sampled = 0;
         loop {
             let stopping = tokio::select! {
                 _ = tick.tick() => false,
@@ -749,6 +881,15 @@ impl Metrics {
                 break;
             }
             self.sample().await;
+            sampled += 1;
+            if sampled % Self::KEEP_EVERY == 0
+                && let Err(error) = self.keep_usage().await
+            {
+                tracing::warn!(%error, "the hours of use were not written: kept for the next time");
+            }
+        }
+        if let Err(error) = self.keep_usage().await {
+            tracing::warn!(%error, "the last hours of use were not written");
         }
     }
 }

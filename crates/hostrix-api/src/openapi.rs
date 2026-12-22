@@ -744,6 +744,50 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "AppUsage",
+        object(
+            &["by", "since", "until", "total", "points"],
+            json!({
+                "by": { "type": "string", "enum": ["hour", "day"] },
+                "since": { "type": "string", "format": "date-time", "description": "From when (included)." },
+                "until": { "type": "string", "format": "date-time", "description": "Until when (excluded): the end of the hour under way." },
+                "total": { "description": "Everything as one; null when nothing was kept.", "oneOf": [schema("UsagePoint"), { "type": "null" }] },
+                "points": { "type": "array", "items": schema("UsagePoint"), "description": "The hours or the days something was kept of, the oldest first." }
+            }),
+        ),
+    )
+    .schema(
+        "UsagePoint",
+        object(
+            &[
+                "at", "hours", "samples", "instances_avg", "instances_max", "cpu_percent_avg", "cpu_percent_max",
+                "memory_bytes_avg", "memory_bytes_max", "disk_bytes", "net_rx_bytes", "net_tx_bytes", "requests",
+                "errors", "unanswered", "availability_percent", "p50_ms", "p95_ms", "p99_ms",
+            ],
+            json!({
+                "at": { "type": "string", "format": "date-time", "description": "When it starts." },
+                "hours": { "type": "integer", "description": "The hours of it something was kept of." },
+                "samples": { "type": "integer", "description": "How many times its instances were measured (every 15 seconds while some run)." },
+                "instances_avg": { "type": "number", "description": "Its live instances, on average over the measures." },
+                "instances_max": { "type": "integer" },
+                "cpu_percent_avg": { "type": "number", "description": "Of one CPU (200: two busy), on average over the measures." },
+                "cpu_percent_max": { "type": "number", "description": "The highest measured." },
+                "memory_bytes_avg": { "type": "integer" },
+                "memory_bytes_max": { "type": "integer" },
+                "disk_bytes": { "type": "integer", "description": "Its volumes, at the last measure." },
+                "net_rx_bytes": { "type": "integer", "description": "The bytes its containers received; 0 for processes." },
+                "net_tx_bytes": { "type": "integer", "description": "The bytes its containers sent." },
+                "requests": { "type": "integer", "description": "The requests the proxy counted for it." },
+                "errors": { "type": "integer", "description": "Those answered 5xx, or not answered." },
+                "unanswered": { "type": "integer", "description": "Among the errors, those no instance answered." },
+                "availability_percent": { "type": ["number", "null"], "description": "The share of requests that did not fail; null without requests." },
+                "p50_ms": { "type": ["integer", "null"], "description": "As in TrafficPoint; null without requests." },
+                "p95_ms": { "type": ["integer", "null"] },
+                "p99_ms": { "type": ["integer", "null"] }
+            }),
+        ),
+    )
+    .schema(
         "TrafficPoint",
         object(
             &[
@@ -2268,6 +2312,21 @@ fn describe(method: &str, path: &str) -> Operation {
             ),
             "The requests for the application",
             schema("AppTraffic"),
+        ))),
+        ("GET", "/v1/apps/:id/usage") => missing(invalid(ok(
+            app_id(
+                op.summary("What an application used over the days")
+                    .description(
+                        "What its instances took of the machine and the requests the proxy counted for                          it, added up hour by hour and kept in the database (`[metrics] keep_days`, 90                          by default), so it survives a restart: the average and the highest of its CPU,                          memory and instances, its volumes, the bytes its containers exchanged, its                          requests, errors, availability and times to answer. `days` back from now (7 by                          default), a point by `hour` (the default up to two days) or by `day` (UTC);                          only the hours and days something was kept of have a point, and `total` is                          everything as one.",
+                    )
+                    .tag("apps")
+                    .operation_id("appUsage")
+                    .query("days", "How many days back, today included: 1 to 730 (7 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 730 }))
+                    .query("by", "A point by hour or by day", json!({ "type": "string", "enum": ["hour", "day"] }))
+                    .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
+            ),
+            "What the application used",
+            schema("AppUsage"),
         ))),
         ("GET", "/v1/apps/:id/logs") => missing(invalid(ok(
             app_id(

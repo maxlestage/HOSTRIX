@@ -61,6 +61,8 @@ pub struct HostrixConfig {
     pub updates: UpdatesSettings,
     /// The persistent volumes of the applications.
     pub storage: StorageSettings,
+    /// What is kept of what the applications use.
+    pub metrics: MetricsSettings,
     /// The backups of the whole server (database and volumes).
     pub backups: BackupsSettings,
     /// Who is told what happens, and how.
@@ -511,6 +513,21 @@ impl Default for StorageSettings {
         Self {
             volume_quota_mib: 10_240,
         }
+    }
+}
+
+/// What is kept of what the applications use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MetricsSettings {
+    /// Days the hours of use of each application are kept in the database
+    /// (CPU, memory, volumes, network, requests): 1 to 730.
+    pub keep_days: u32,
+}
+
+impl Default for MetricsSettings {
+    fn default() -> Self {
+        Self { keep_days: 90 }
     }
 }
 
@@ -1080,6 +1097,12 @@ impl HostrixConfig {
         }
         if self.storage.volume_quota_mib == 0 {
             out.push("storage.volume_quota_mib must be at least 1".into());
+        }
+        if !(1..=730).contains(&self.metrics.keep_days) {
+            out.push(format!(
+                "metrics.keep_days must be from 1 to 730 (it is {})",
+                self.metrics.keep_days
+            ));
         }
         let n = &self.network;
         if n.service_port_start > n.service_port_end {
@@ -1701,6 +1724,42 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("overlap"), "{err}");
+        // Applications reach each other until asked otherwise.
+        assert_eq!(config.network.between_apps, "open");
+        let kept_apart =
+            HostrixConfig::from_toml_str("[network]\nbetween_apps = \"restricted\"").unwrap();
+        assert_eq!(kept_apart.network.between_apps, "restricted");
+        let err = HostrixConfig::from_toml_str("[network]\nbetween_apps = \"closed\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is open or restricted"), "{err}");
+    }
+
+    #[test]
+    fn a_change_of_firewall_waits_an_hour_at_most_to_be_confirmed() {
+        assert_eq!(HostrixConfig::default().firewall.confirm_secs, 0);
+        let config = HostrixConfig::from_toml_str("[firewall]\nconfirm_secs = 120").unwrap();
+        assert_eq!(config.firewall.confirm_secs, 120);
+        let err = HostrixConfig::from_toml_str("[firewall]\nconfirm_secs = 7200")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is at most 3600"), "{err}");
+    }
+
+    #[test]
+    fn the_hours_of_use_are_kept_a_while() {
+        assert_eq!(HostrixConfig::default().metrics.keep_days, 90);
+        let config = HostrixConfig::from_toml_str("[metrics]\nkeep_days = 365").unwrap();
+        assert_eq!(config.metrics.keep_days, 365);
+        for wrong in [0, 731] {
+            let err = HostrixConfig::from_toml_str(&format!("[metrics]\nkeep_days = {wrong}"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("metrics.keep_days must be from 1 to 730"),
+                "{err}"
+            );
+        }
     }
 
     #[test]

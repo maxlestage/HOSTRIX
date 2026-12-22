@@ -478,6 +478,11 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/apps/:id/usage",
+        Access::Needs(Permission::ViewMetrics),
+    ),
+    route(
+        "GET",
         "/v1/apps/:id/logs",
         Access::Needs(Permission::ViewLogs),
     ),
