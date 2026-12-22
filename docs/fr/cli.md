@@ -71,6 +71,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `backups <app> [now\|policy\|off]` | Les sauvegardes propres à une application : sa politique et celles gardées ; une maintenant ; la fréquence, ce qui est gardé et où |
 | `backups <app> check [<nom>]` | L'une d'elles (la dernière) restaurée à part, pour savoir qu'elle peut l'être |
 | `backups <app> restorable`, `backups <app> restore <nom> --confirm <app>` | Les sauvegardes dont elle peut être restaurée ; ses volumes ramenés, ou un seul (`--volume`), ce qu'ils remplacent étant d'abord sauvegardé |
+| `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
 | `status`, `incidents [--app] [--open]`, `nodes` | L'état du serveur, ce qui s'est mal passé, le cluster |
 | `report [--days] [--format markdown\|csv]` | Le rapport de la période |
 | `doctor` | Si cet ordinateur peut parler au serveur : le fichier des jetons, TLS, les versions des deux, le compte, la durée qui reste au jeton, l'état |

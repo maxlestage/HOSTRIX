@@ -377,6 +377,16 @@ async fn applications_are_made_deployed_read_and_deleted() {
     assert_eq!((made.health.as_str(), made.error), ("fine", None));
     assert_eq!(made.backups[0].destinations, ["near"]);
     assert!(made.backups[0].bytes > 0);
+    let goals = hostrix
+        .set_app_recovery("shop", Some(4), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (goals.rpo.objective_hours, goals.rpo.met),
+        (Some(4), Some(true))
+    );
+    assert!(hostrix.app_recovery("shop").await.unwrap().rpo.own);
+    assert_eq!(hostrix.recovery().await.unwrap().apps, [goals]);
     let name = hostrix.check_app_backup("shop", None).await.unwrap();
     assert_eq!(name, made.backups[0].name);
     let check = loop {

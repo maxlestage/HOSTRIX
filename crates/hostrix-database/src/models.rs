@@ -1411,6 +1411,46 @@ pub struct BackupCheck {
     pub held: bool,
 }
 
+/// A backup that was made, remembered once it is no longer kept: how much
+/// could have been lost at any moment is measured from these.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "recovery_points")]
+pub struct RecoveryPoint {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application; `None`: the whole server.
+    #[memoire(index)]
+    pub app: Option<AppId>,
+    /// The backup.
+    #[memoire(unique)]
+    pub backup: String,
+    /// When it was taken.
+    #[memoire(index)]
+    pub taken_at: DateTime<Utc>,
+    /// How long it took, in seconds; 0 when it is not known.
+    pub took_secs: i64,
+}
+
+/// What may be lost of an application, and how long it may take to be
+/// back. What is `None` is as the server says; 0 is no objective.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "recovery_objectives")]
+pub struct RecoveryObjective {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(unique)]
+    pub app: AppId,
+    /// The hours of data that may be lost.
+    pub rpo_hours: Option<i64>,
+    /// The minutes a restore may take.
+    pub rto_minutes: Option<i64>,
+    /// When it was said.
+    pub updated_at: DateTime<Utc>,
+}
+
 /// The names in a list separated by commas, as kept in a column.
 pub fn names_in(list: &str) -> Vec<String> {
     list.split(',')

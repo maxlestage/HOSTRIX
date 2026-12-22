@@ -135,6 +135,41 @@ hostrix backups shop check      # the last one, now
 hostrix backups shop            # how the last one went, and how long it took
 ```
 
+### What may be lost, and how long it may take
+
+Two objectives, for the server and the applications that say nothing else:
+
+```toml
+[backups]
+every_hours = 24
+rpo_hours = 30      # at most 30 hours of data lost (RPO)
+rto_minutes = 20    # at most 20 minutes to restore (RTO)
+```
+
+or for one application (`0` is no objective, `--as-server` goes back to those of
+the server):
+
+```sh
+hostrix recovery shop --rpo 6 --rto 10
+hostrix recovery          # the server and each application, measured
+```
+
+- **Lost now**: the age of the newest backup that holds its data, its own or one
+  of the server; all of it since it exists when there is none. **At worst**: the
+  longest time without a backup over the last 30 days, those pruned since
+  counted.
+- **Last restore**: how long the last one really took, volumes brought back or a
+  control restore; of a backup of the server when the application was never
+  restored alone. Nothing is estimated: without a restore, it is not measured. A
+  whole server lost also takes the time of a new one.
+
+What would be lost over its objective is critical in the health of the server,
+and a backup is then made, as `[healing]` allows; a restore too long is a
+warning. An objective needs backups more often than it: every 6 hours at most
+for 8 hours, since a backup is as old as its period just before the next one.
+`GET /v1/recovery` and the report (`hostrix report`) hold the same, the dashboard
+shows it in the *Backups* tab of the application.
+
 ## Damaged data
 
 At each start, hostrixd reads every page of its database (checksums, order,

@@ -158,6 +158,7 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `keep` | `7` | Sauvegardes gardées sur chaque destination : les plus récentes |
 | `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | En plus, la dernière de chacun de ces jours, de ces semaines et de ces mois |
 | `check_every_hours` | `168` | Fréquence à laquelle une sauvegarde de chaque destination est restaurée à part, pour savoir qu'elle peut l'être ; `0` : jamais |
+| `rpo_hours`, `rto_minutes` | `0` | Les heures de données qui peuvent être perdues et les minutes que peut prendre une restauration, au plus, pour le serveur et les applications sans objectifs à elles : mesurées, et alertées quand elles sont dépassées ; `0` : pas d'objectif |
 | `dir` | aucune | Une destination dossier (un autre disque) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | aucune | Une destination compatible S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | aucune | D'autres destinations : un `name`, et soit `dir`, soit `s3.…` comme ci-dessus. `dir` et `s3` de `[backups]` se nomment `folder` et `bucket` |

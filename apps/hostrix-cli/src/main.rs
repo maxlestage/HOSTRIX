@@ -29,7 +29,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use hostrix_sdk::models::{AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Scale};
+use hostrix_sdk::models::{
+    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Scale,
+};
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -308,6 +310,34 @@ enum Command {
         /// How many.
         #[arg(long)]
         limit: Option<u32>,
+    },
+    /// What would be lost, and how long it would take to be back.
+    ///
+    /// Without an application: the server and each of them, against their
+    /// objectives (RPO, the hours of data that may be lost; RTO, the
+    /// minutes a restore may take).
+    Recovery {
+        /// The application.
+        app: Option<String>,
+        /// The hours of data that may be lost of it; 0: no objective.
+        #[arg(
+            long,
+            value_name = "HOURS",
+            requires = "app",
+            conflicts_with = "as_server"
+        )]
+        rpo: Option<u32>,
+        /// The minutes a restore of it may take; 0: no objective.
+        #[arg(
+            long,
+            value_name = "MINUTES",
+            requires = "app",
+            conflicts_with = "as_server"
+        )]
+        rto: Option<u32>,
+        /// Forgets its own objectives: those of the server count.
+        #[arg(long, requires = "app")]
+        as_server: bool,
     },
     /// The nodes of the cluster.
     Nodes,
@@ -1076,6 +1106,12 @@ async fn served(session: &Session, command: Command) -> Done {
         }
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
+        Command::Recovery {
+            app,
+            rpo,
+            rto,
+            as_server,
+        } => recovery(&hostrix, out, app.as_deref(), (rpo, rto), as_server).await,
         Command::Status => {
             let status = hostrix.status().await?;
             out.show(&status, |status| {
@@ -1441,6 +1477,77 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
         ));
     }
     text
+}
+
+async fn recovery(
+    hostrix: &Client,
+    out: &Out,
+    app: Option<&str>,
+    (rpo, rto): (Option<u32>, Option<u32>),
+    as_server: bool,
+) -> Done {
+    let Some(app) = app else {
+        return out.show(&hostrix.recovery().await?, |found| {
+            recovery_text(&found.server.iter().chain(&found.apps).collect::<Vec<_>>())
+        });
+    };
+    let found = if as_server {
+        hostrix.set_app_recovery(app, None, None).await?
+    } else if rpo.is_some() || rto.is_some() {
+        // What is not said stays as it is.
+        let now = hostrix.app_recovery(app).await?;
+        let kept = |own: bool, value: Option<i64>| {
+            own.then(|| u32::try_from(value.unwrap_or(0)).unwrap_or(0))
+        };
+        hostrix
+            .set_app_recovery(
+                app,
+                rpo.or(kept(now.rpo.own, now.rpo.objective_hours)),
+                rto.or(kept(now.rto.own, now.rto.objective_minutes)),
+            )
+            .await?
+    } else {
+        hostrix.app_recovery(app).await?
+    };
+    out.show(&found, |found| recovery_text(&[found]))
+}
+
+/// What would be lost and how long it would take, a line each.
+fn recovery_text(all: &[&Recovery]) -> String {
+    let lasted = |secs: Option<i64>| match secs {
+        None => "-".to_owned(),
+        Some(s) if s >= 86_400 => format!("{} d {} h", s / 86_400, s % 86_400 / 3600),
+        Some(s) if s >= 3600 => format!("{} h {} min", s / 3600, s % 3600 / 60),
+        Some(s) if s >= 60 => format!("{} min", s / 60),
+        Some(s) => format!("{s} s"),
+    };
+    let allowed = |value: Option<i64>, unit: &str, met: Option<bool>| match (value, met) {
+        (None, _) => "-".to_owned(),
+        (Some(value), Some(false)) => format!("{value} {unit}, OVER"),
+        (Some(value), _) => format!("{value} {unit}"),
+    };
+    let rows: Vec<Vec<String>> = all
+        .iter()
+        .map(|one| {
+            vec![
+                one.app.clone().unwrap_or_else(|| "(the server)".into()),
+                lasted(one.rpo.now_secs),
+                lasted(one.rpo.worst_secs),
+                allowed(one.rpo.objective_hours, "h", one.rpo.met),
+                lasted(one.rto.last_secs),
+                allowed(one.rto.objective_minutes, "min", one.rto.met),
+            ]
+        })
+        .collect();
+    let head = [
+        "WHAT",
+        "LOST NOW",
+        "AT WORST",
+        "ALLOWED",
+        "LAST RESTORE",
+        "ALLOWED",
+    ];
+    table(&head, &rows)
 }
 
 async fn domains(hostrix: &Client, out: &Out, app: &str, action: Option<DomainAction>) -> Done {

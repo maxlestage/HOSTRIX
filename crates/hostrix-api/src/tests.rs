@@ -3667,6 +3667,70 @@ async fn an_application_is_backed_up_as_asked() {
     let log = stores.audit().list(&Default::default()).await.unwrap();
     assert!(log.iter().any(|e| e.action == "app.restore"));
 
+    // What would be lost, and what may be.
+    let set = |token: &str, asked: Value| {
+        client
+            .put("/v1/apps/shop/recovery")
+            .header("authorization", token)
+            .json(&asked)
+    };
+    let goals = json!({ "rpo_hours": 4, "rto_minutes": 15 });
+    assert_eq!(set(vera, goals.clone()).await.status(), 403);
+    assert_eq!(set(max, json!({ "rpo_hours": -1 })).await.status(), 400);
+    let res = set(max, goals).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    let doc: Value = client.get(crate::openapi::PATH).await.json();
+    let shop: Value = res.json();
+    documented::conforms(&doc, "PUT", "/v1/apps/:id/recovery", 200, &shop);
+    assert_eq!(
+        (&shop["rpo"]["objective_hours"], &shop["rpo"]["met"]),
+        (&json!(4), &json!(true))
+    );
+    assert_eq!(shop["last"]["server"], false);
+    assert_eq!(
+        (&shop["rto"]["by"], &shop["rto"]["met"]),
+        (&json!("restore"), &json!(true)),
+        "the restore above"
+    );
+    let everything = async |token: &str| -> Value {
+        client
+            .get("/v1/recovery?days=7")
+            .header("authorization", token)
+            .await
+            .json()
+    };
+    let seen = everything(vera).await;
+    documented::conforms(&doc, "GET", "/v1/recovery", 200, &seen);
+    assert_eq!(
+        (&seen["days"], &seen["apps"][0]["app"]),
+        (&json!(7), &json!("shop"))
+    );
+    assert_eq!(
+        seen["server"]["last"],
+        Value::Null,
+        "none of the server yet"
+    );
+    let wrong = client
+        .get("/v1/apps/shop/recovery?days=0")
+        .header("authorization", vera)
+        .await;
+    assert_eq!(wrong.status(), 400);
+    let report = async |query: &str| {
+        client
+            .get(&format!("/v1/report{query}"))
+            .header("authorization", max)
+            .await
+    };
+    let told: Value = report("").await.json();
+    documented::conforms(&doc, "GET", "/v1/report", 200, &told);
+    assert_eq!(told["apps"][0]["recovery"]["rpo"]["objective_hours"], 4);
+    let text = report("?format=markdown").await.text();
+    assert!(
+        text.contains("| (the server) | not measured | - |"),
+        "{text}"
+    );
+    assert!(text.contains("| 4 h | 0 s | 15 min |"), "{text}");
+
     // Restored aside, to know that it can be.
     let check = |token: &str, asked: Value| {
         client
@@ -7762,10 +7826,10 @@ async fn a_report_of_the_period_is_taken_away_in_three_forms() {
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].starts_with("app,hours,instances_max,cpu_percent_avg,"));
     assert_eq!(lines.len(), 3);
-    assert_eq!(lines[1], "blog,,,,,,,,,,,,,1,0,300");
+    assert_eq!(lines[1], "blog,,,,,,,,,,,,,1,0,300,,,,");
     assert_eq!(
         lines[2],
-        "shop,1,2,50.0,120.0,300,400,5,200,10,2,95.000,5,1,1,3600"
+        "shop,1,2,50.0,120.0,300,400,5,200,10,2,95.000,5,1,1,3600,,,,"
     );
     let text = get("?format=csv&section=incidents", viewer).await.text();
     let lines: Vec<&str> = text.lines().collect();
@@ -7800,6 +7864,7 @@ async fn a_report_of_the_period_is_taken_away_in_three_forms() {
         "{text}"
     );
     assert!(text.contains("| blog | - | - | - | - | - | - | - | 1 |"));
+    assert!(text.contains("No backup destination is configured"));
     assert!(
         text.contains("| 1 h 0 min | critical | app shop | no instance runs | repair |"),
         "{text}"

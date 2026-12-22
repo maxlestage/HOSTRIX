@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
 
+pub mod backups;
 pub mod i18n;
 pub mod model;
 mod more;
@@ -226,6 +227,8 @@ pub enum AppTab {
     Domains,
     /// Its secrets.
     Secrets,
+    /// Its backups.
+    Backups,
 }
 
 /// What an answer is for.
@@ -241,6 +244,10 @@ pub(crate) enum Key {
     DomainChanged(String),
     Secrets(String),
     SecretChanged(String),
+    Backups(String),
+    Recovery(String),
+    /// A backup asked for, or (`true`) a control restore.
+    BackupAsked(String, bool),
     Users,
     UserCreated,
     Nodes,
@@ -357,6 +364,10 @@ pub struct Dashboard {
     pub app_traffic: Load<model::Traffic>,
     /// What the application used over the last days.
     pub app_usage: Load<model::Usage>,
+    /// The backups of the application shown.
+    pub backups: Load<backups::Backups>,
+    /// What would be lost of it, and how long it would take to be back.
+    pub recovery: Load<backups::Recovery>,
     /// What the server uses.
     pub host_metrics: Load<model::History<model::HostSample>>,
     /// Its domains.
@@ -476,6 +487,8 @@ impl Dashboard {
             app_metrics: Load::NotAsked,
             app_traffic: Load::NotAsked,
             app_usage: Load::NotAsked,
+            backups: Load::NotAsked,
+            recovery: Load::NotAsked,
             host_metrics: Load::NotAsked,
             domains: Load::NotAsked,
             new_domain: String::new(),
@@ -574,6 +587,8 @@ impl Dashboard {
         self.app_metrics = Load::NotAsked;
         self.app_traffic = Load::NotAsked;
         self.app_usage = Load::NotAsked;
+        self.backups = Load::NotAsked;
+        self.recovery = Load::NotAsked;
         self.host_metrics = Load::NotAsked;
         self.domains = Load::NotAsked;
         self.secrets = Load::NotAsked;

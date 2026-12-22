@@ -47,8 +47,8 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
-    LogLine, LogQuery, Me, NewApp, Node, Release, Restarting, Restorable, RollingBack, Scale,
-    SignedIn, Status, Token,
+    LogLine, LogQuery, Me, NewApp, Node, Recovery, RecoveryOverview, Release, Restarting,
+    Restorable, RollingBack, Scale, SignedIn, Status, Token,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -578,6 +578,35 @@ impl Client {
             &["v1", "apps", app, "backups", "restore"],
             &[],
             Some(&serde_json::json!({ "backup": backup, "volume": volume, "confirm": name })),
+        )
+        .await
+    }
+
+    /// What would be lost of the server and of each application, and how
+    /// long it would take to be back.
+    pub async fn recovery(&self) -> Result<RecoveryOverview> {
+        self.get(&["v1", "recovery"], &[]).await
+    }
+
+    /// The same, of one application.
+    pub async fn app_recovery(&self, app: &str) -> Result<Recovery> {
+        self.get(&["v1", "apps", app, "recovery"], &[]).await
+    }
+
+    /// Says what may be lost of an application, in hours, and how long a
+    /// restore may take, in minutes: 0 is no objective, `None` is as the
+    /// server says.
+    pub async fn set_app_recovery(
+        &self,
+        app: &str,
+        rpo_hours: Option<u32>,
+        rto_minutes: Option<u32>,
+    ) -> Result<Recovery> {
+        self.call(
+            Method::PUT,
+            &["v1", "apps", app, "recovery"],
+            &[],
+            Some(&serde_json::json!({ "rpo_hours": rpo_hours, "rto_minutes": rto_minutes })),
         )
         .await
     }

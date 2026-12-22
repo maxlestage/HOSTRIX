@@ -28,7 +28,8 @@ use crate::apps::{audit, on_app};
 use crate::auth::body;
 use crate::{ApiError, state};
 
-fn backups(req: &Request) -> Result<AppBackups, ApiError> {
+/// The backups of the applications, or that there is no destination.
+pub(crate) fn backups(req: &Request) -> Result<AppBackups, ApiError> {
     state(req).backups.clone().ok_or_else(|| {
         HostrixError::Unavailable(
             "no backup destination is configured ([backups] of hostrix.toml)".into(),

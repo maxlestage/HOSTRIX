@@ -12,6 +12,7 @@ use hostrix_snapshot::NoFreezer;
 use hostrix_storage::Storage;
 
 use super::*;
+use crate::recovery::{MeasuredBy, Objectives};
 use crate::{BackupKey, DirectoryTarget, Stored};
 
 /// A folder that can be made unreachable.
@@ -739,4 +740,150 @@ async fn a_backup_damaged_since_is_found_before_it_is_needed() {
     std::fs::create_dir_all(work.join("apps")).unwrap();
     apps.clear_scratch();
     assert!(!work.join("check-1").exists() && work.join("apps").exists());
+}
+
+#[tokio::test]
+async fn what_would_be_lost_and_how_long_it_takes_are_measured() {
+    let world = world().await;
+    let apps = world.apps.clone().with_objectives(Objectives {
+        rpo_hours: 30,
+        rto_minutes: 10,
+    });
+    let of_shop = async || apps.recovery(Some(world.shop), 30).await.unwrap();
+    const HOUR: i64 = 3600;
+
+    // Never backed up: all of it would be lost since it exists.
+    world.pass(20);
+    let now = of_shop().await;
+    assert_eq!(now.last, None);
+    assert_eq!(
+        (now.rpo.now_secs, now.rpo.met, now.rpo.own),
+        (Some(20 * HOUR), Some(true), false)
+    );
+    assert_eq!((now.rto.last_secs, now.rto.met), (None, None), "not known");
+    world.pass(11);
+    assert_eq!(of_shop().await.rpo.met, Some(false));
+    let server = apps.recovery(None, 30).await.unwrap();
+    assert_eq!(
+        (server.app, server.rpo.met),
+        (None, None),
+        "no backup known"
+    );
+
+    // One of the server holds it; then one of its own, more recent.
+    let whole = world.server.run(&world.database).await.unwrap().name;
+    world.pass(2);
+    let now = of_shop().await;
+    assert_eq!(
+        now.last.map(|l| (l.backup, l.server)),
+        Some((whole.clone(), true))
+    );
+    assert_eq!(
+        (now.rpo.now_secs, now.rpo.worst_secs, now.rpo.met),
+        (Some(2 * HOUR), Some(31 * HOUR), Some(true))
+    );
+    world.follow(6, 1, &["near"]).await;
+    let own = apps.run(world.shop).await.unwrap().name;
+    world.pass(1);
+    let now = of_shop().await;
+    assert_eq!(now.last.map(|l| (l.backup, l.server)), Some((own, false)));
+    assert_eq!((now.rpo.now_secs, now.rpo.every_hours), (Some(HOUR), 6));
+    let server = apps.recovery(None, 30).await.unwrap();
+    assert_eq!(server.rpo.now_secs, Some(3 * HOUR));
+
+    // The worst is over the period, a backup pruned since counted.
+    for _ in 0..3 {
+        world.pass(5 * 24);
+        apps.run(world.shop).await.unwrap();
+    }
+    let worst = async |days| {
+        let found = apps.recovery(Some(world.shop), days).await.unwrap();
+        found.rpo.worst_secs.unwrap()
+    };
+    world.pass(1);
+    assert_eq!(worst(30).await, (5 * 24 + 1) * HOUR);
+    assert_eq!(worst(0).await, HOUR);
+    assert_eq!(
+        world.stores.backups().of(world.shop).await.unwrap().len(),
+        1
+    );
+
+    // The time of a restore: of the server's, else its own.
+    let rto = async || {
+        let rto = of_shop().await.rto;
+        (rto.by, rto.last_secs, rto.met)
+    };
+    apps.check(&whole, "far").await.unwrap();
+    assert_eq!(rto().await.0, Some(MeasuredBy::ServerCheck));
+    let last = world.stores.backups().of(world.shop).await.unwrap()[0]
+        .name
+        .clone();
+    let check = apps.check(&last, "near").await.unwrap();
+    assert_eq!(rto().await.0, Some(MeasuredBy::Check));
+    world.pass(1);
+    apps.restore(world.shop, &last, None).await.unwrap();
+    let (by, _, met) = rto().await;
+    assert_eq!((by, met), (Some(MeasuredBy::Restore), Some(true)));
+    world.pass(1);
+    let slow = hostrix_database::models::BackupCheck {
+        took_secs: 601,
+        checked_at: world.clock.now(),
+        ..check
+    };
+    world.stores.backups().note_check(slow).await.unwrap();
+    assert_eq!(
+        rto().await,
+        (Some(MeasuredBy::Check), Some(601), Some(false))
+    );
+
+    // Its own objectives; 0 is none.
+    let backups = world.stores.backups();
+    backups
+        .set_objective(world.shop, Some(1), Some(0))
+        .await
+        .unwrap();
+    let now = of_shop().await;
+    assert_eq!((now.rpo.objective_hours, now.rpo.own), (Some(1), true));
+    assert_eq!((now.rto.objective_minutes, now.rto.met), (None, None));
+    backups.set_objective(world.shop, None, None).await.unwrap();
+    assert_eq!(of_shop().await.rpo.objective_hours, Some(30));
+    for (rpo, rto) in [(Some(-1), None), (None, Some(50_000))] {
+        assert!(backups.set_objective(world.shop, rpo, rto).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn backups_made_before_the_database_came_back_are_remembered() {
+    let world = world().await;
+    let whole = world.server.run(&world.database).await.unwrap().name;
+    let at = world.clock.now();
+    // As a new server finds it: a folder with a backup, nothing noted.
+    let lost = name_of(
+        "hostrix",
+        at + chrono::Duration::hours(5),
+        SnapshotId::new(),
+    );
+    std::fs::copy(
+        world.dir.path().join("near").join(&whole),
+        world.dir.path().join("near").join(&lost),
+    )
+    .unwrap();
+    // One of an application this server does not have is left out.
+    let other = name_of(&AppId::new().to_string(), at, SnapshotId::new());
+    std::fs::write(world.dir.path().join("near").join(&other), "x").unwrap();
+    world.pass(6);
+    assert_eq!(
+        world.apps.check_due().await.unwrap(),
+        0,
+        "no check asked for"
+    );
+    let found = world.apps.recovery(None, 30).await.unwrap();
+    assert_eq!(found.last.map(|l| l.backup), Some(lost));
+    assert_eq!(found.rpo.now_secs, Some(3600));
+    let unknown = world
+        .stores
+        .backups()
+        .unknown_points(std::slice::from_ref(&other))
+        .await;
+    assert_eq!(unknown.unwrap(), [other]);
 }

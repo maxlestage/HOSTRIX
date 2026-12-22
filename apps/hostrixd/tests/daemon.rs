@@ -694,7 +694,8 @@ fn the_doctor_examines_the_server_and_changes_nothing() {
     let file = dir.path().join("hostrix.toml");
     let data = dir.path().join("data");
     // Ports nobody listens on, so that what it says does not depend on
-    // what else runs here.
+    // what else runs here; those of the applications are below the ones the
+    // system picks.
     let free = || {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
@@ -703,6 +704,8 @@ fn the_doctor_examines_the_server_and_changes_nothing() {
         &file,
         format!(
             "[paths]\ndata_dir = {:?}\n[api]\nlisten = \"127.0.0.1:{}\"\n[proxy]\nhttp_port = {}\nhttps_port = {}\n\
+             app_port_start = 21000\napp_port_end = 21999\n\
+             [network]\nservice_port_start = 22000\nservice_port_end = 22999\n\
              [backups]\npassphrase = \"nobody should read this\"\ndir = {:?}\n",
             data.display().to_string(),
             free(),

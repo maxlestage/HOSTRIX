@@ -160,6 +160,7 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `keep` | `7` | Copias conservadas en cada destino: las más recientes |
 | `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | Además, la última de cada uno de estos días, semanas y meses |
 | `check_every_hours` | `168` | Cada cuánto se restaura aparte una copia de cada destino, para saber que se puede; `0`: nunca |
+| `rpo_hours`, `rto_minutes` | `0` | Las horas de datos que pueden perderse y los minutos que puede tardar una restauración, como máximo, para el servidor y las aplicaciones sin objetivos propios: medidos, y alertados cuando se superan; `0`: sin objetivo |
 | `dir` | ninguno | Un destino carpeta (otro disco) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | ninguno | Un destino compatible con S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | ninguno | Más destinos: un `name`, y `dir` o `s3.…` como arriba. `dir` y `s3` de `[backups]` se llaman `folder` y `bucket` |

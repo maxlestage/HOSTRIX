@@ -359,6 +359,20 @@ async fn a_person_works_on_a_server_from_a_terminal() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
     assert!(made.starts_with("fine: "), "{made}");
+    // What may be lost of it, one objective after the other.
+    ok!("recovery", "shop", "--rpo", "4");
+    let goals = ok!("recovery", "shop", "--rto", "15").out;
+    assert!(
+        goals.contains("4 h ") && goals.contains("15 min"),
+        "{goals}"
+    );
+    let all = ok!("recovery").out;
+    assert!(
+        all.contains("(the server)") && all.contains("shop"),
+        "{all}"
+    );
+    let forgotten = ok!("recovery", "shop", "--as-server").out;
+    assert!(!forgotten.contains("4 h"), "{forgotten}");
     // Restored aside: it can be.
     ok!("backups", "shop", "check");
     while !ok!("backups", "shop").out.contains("restores (1 files") {

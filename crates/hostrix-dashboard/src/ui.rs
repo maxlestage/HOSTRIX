@@ -324,6 +324,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
             (AppTab::Metrics, n("Monitoring")),
             (AppTab::Domains, n("Domains & SSL")),
             (AppTab::Secrets, n("Secrets")),
+            (AppTab::Backups, n("Backups")),
         ] {
             if ui.selectable_label(d.app_tab == tab, t(label)).clicked() && d.app_tab != tab {
                 d.open_tab(tab);
@@ -338,6 +339,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
         AppTab::Metrics => return crate::ui_pages::app_metrics(d, ui),
         AppTab::Domains => return crate::ui_pages::domains(d, ui),
         AppTab::Secrets => return crate::ui_pages::secrets(d, ui),
+        AppTab::Backups => return crate::backups::page(d, ui),
     }
     if loading(ui, &d.app) {
         return;

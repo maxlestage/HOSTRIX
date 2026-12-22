@@ -157,6 +157,7 @@ See [Operations](operations.md#backups).
 | `keep` | `7` | Backups kept on each destination: the newest |
 | `keep_daily`, `keep_weekly`, `keep_monthly` | `0` | Besides them, the last one of each of this many days, weeks and months |
 | `check_every_hours` | `168` | How often a backup of each destination is restored aside, to know that it can be; `0`: never |
+| `rpo_hours`, `rto_minutes` | `0` | The hours of data that may be lost and the minutes a restore may take, at most, for the server and the applications without objectives of their own: measured, and alerted when they are not met; `0`: no objective |
 | `dir` | none | A directory destination (another disk) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | none | An S3-compatible destination (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | none | More destinations: a `name`, and either `dir` or `s3.…` as above. `dir` and `s3` of `[backups]` are named `folder` and `bucket` |

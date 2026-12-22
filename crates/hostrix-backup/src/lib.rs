@@ -36,6 +36,7 @@ pub mod checks;
 pub mod crypt;
 pub mod keys;
 pub mod manifest;
+pub mod recovery;
 pub mod retention;
 pub mod target;
 
@@ -62,6 +63,7 @@ pub use checks::{FreeSpace, Outcome};
 pub use crypt::BackupKey;
 pub use keys::{KEY_FILES, KEYS_SUFFIX};
 pub use manifest::{MANIFEST, Manifest};
+pub use recovery::{Objectives, Recovery};
 pub use retention::Retention;
 pub use target::{BackupTarget, DirectoryTarget, S3Target, Stored};
 
@@ -354,7 +356,18 @@ impl Backups {
 
     /// Backs the server up now.
     pub async fn run(&self, database: &Database) -> HostrixResult<Report> {
+        let started = std::time::Instant::now();
         let outcome = self.run_once(database).await;
+        if let Ok(report) = &outcome {
+            let took = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
+            let at = taken_at(&report.name).unwrap_or_else(|| self.clock.now());
+            // The backup is made: that it is not noted does not undo it.
+            if let Err(error) =
+                hostrix_database::stores::note_point(database, None, &report.name, at, took).await
+            {
+                tracing::warn!(name = %report.name, %error, "the backup is not remembered");
+            }
+        }
         let mut state = self
             .state
             .lock()
@@ -408,8 +421,10 @@ impl Backups {
                 "no backup destination is configured".into(),
             ));
         }
+        // What is written from now on may not be in it.
+        let at = self.clock.now();
         let manifest = self.snapshots.take(database).await?;
-        let name = name_of("hostrix", manifest.taken_at, manifest.id);
+        let name = name_of("hostrix", at, manifest.id);
         let folder = self.snapshots.path(manifest.id);
         let (sealed, bytes) = self.seal(&name, folder, self.extras.clone()).await?;
 

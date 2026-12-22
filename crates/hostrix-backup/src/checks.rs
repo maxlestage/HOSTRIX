@@ -297,11 +297,9 @@ impl AppBackups {
         })
     }
 
-    /// Checks what is due, a few restores at a time; how many.
+    /// Lists what the destinations hold, and checks what is due, a few
+    /// restores at a time; how many.
     pub async fn check_due(&self) -> HostrixResult<usize> {
-        let Some(every) = self.checking.every else {
-            return Ok(0);
-        };
         let now = self.now();
         let mut due: Vec<(Option<DateTime<Utc>>, String, String)> = Vec::new();
         for destination in &self.destinations {
@@ -316,12 +314,22 @@ impl AppBackups {
                     continue;
                 }
             };
+            let owners = self.owners(&names).await?;
+            let theirs: Vec<String> = names
+                .iter()
+                .filter(|name| self.backup_owner(name).is_ok_and(|of| owners.contains(&of)))
+                .cloned()
+                .collect();
+            self.remember(&theirs).await?;
+            let Some(every) = self.checking.every else {
+                continue;
+            };
             let known = self
                 .stores
                 .backups()
                 .checks_on(&destination.name, &names)
                 .await?;
-            for app in self.owners(&names).await? {
+            for app in owners {
                 let known: Vec<&BackupCheck> = known.iter().filter(|c| c.app == app).collect();
                 let last = known.iter().max_by_key(|c| (c.checked_at, c.id));
                 let wait = |last: &BackupCheck| match Outcome::of(last) {
@@ -380,9 +388,6 @@ impl AppBackups {
 
     /// Checks what is due until `stop` turns true.
     pub async fn follow_checks(self, mut stop: tokio::sync::watch::Receiver<bool>) {
-        if self.checking.every.is_none() {
-            return;
-        }
         // Not while the server starts.
         let start = tokio::time::Instant::now() + CHECKS_EVERY / 4;
         let mut tick = tokio::time::interval_at(start, CHECKS_EVERY);

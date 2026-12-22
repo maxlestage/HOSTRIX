@@ -285,7 +285,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 31.1 Politique de sauvegarde par application : fréquence, rétentions courte et longue, plusieurs destinations
 - [x] 31.2 Restauration sélective (une application, un volume) en plus de la complète
 - [x] 31.3 Restauration de contrôle périodique dans un espace isolé, sans toucher la production
-- [ ] 31.4 RPO et RTO réglables, mesurés et rapportés
+- [x] 31.4 RPO et RTO réglables, mesurés et rapportés
 - [ ] 31.5 Mise à jour coordonnée : signatures vérifiées, sauvegarde d'abord, nœuds un par un puis Control Plane, versions incompatibles bloquées
 - [ ] 31.6 ⏸ Réplication des données et redondance du Control Plane, selon les capacités réelles de NUAGE
 

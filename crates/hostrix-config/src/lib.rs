@@ -506,6 +506,13 @@ pub struct BackupsSettings {
     /// Hours between two control restores of what each destination holds,
     /// aside; 0: never.
     pub check_every_hours: u32,
+    /// The objective of data loss (RPO): the hours that may be lost at
+    /// most, of the server and of the applications that say nothing else;
+    /// 0: none.
+    pub rpo_hours: u32,
+    /// The objective of recovery time (RTO): the minutes a restore may take
+    /// at most; 0: none.
+    pub rto_minutes: u32,
     /// A folder they are sent to (another disk, a mounted share): the
     /// destination named `folder`.
     pub dir: Option<PathBuf>,
@@ -529,6 +536,8 @@ impl Default for BackupsSettings {
             keep_weekly: 0,
             keep_monthly: 0,
             check_every_hours: 168,
+            rpo_hours: 0,
+            rto_minutes: 0,
             dir: None,
             s3: None,
             destinations: Vec::new(),
@@ -569,6 +578,13 @@ impl BackupsSettings {
     fn problems(&self, out: &mut Vec<String>) {
         if self.every_hours == 0 {
             out.push("backups.every_hours must be at least 1".into());
+        }
+        if self.rpo_hours > 0 && self.rpo_hours <= self.every_hours {
+            out.push(format!(
+                "backups.rpo_hours ({}) cannot be met with a backup every {} hours \
+                 (backups.every_hours): make them more often than what may be lost",
+                self.rpo_hours, self.every_hours
+            ));
         }
         if self.keep == 0 {
             out.push("backups.keep must be at least 1".into());

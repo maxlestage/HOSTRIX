@@ -462,6 +462,80 @@ pub struct Restorable {
     pub destinations: Vec<String>,
 }
 
+/// The newest backup that holds the data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastPoint {
+    /// Its name.
+    pub backup: String,
+    /// When it was taken: the data comes back as it was then.
+    pub taken_at: DateTime<Utc>,
+    /// Whether it is one of the whole server.
+    pub server: bool,
+}
+
+/// What would be lost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rpo {
+    /// The hours that may be lost; `None`: no objective.
+    pub objective_hours: Option<i64>,
+    /// Whether the objective is its own, not the server's.
+    pub own: bool,
+    /// How often a backup holding the data is made.
+    pub every_hours: i64,
+    /// What would be lost now, in seconds.
+    pub now_secs: Option<i64>,
+    /// The most that could have been lost over the period.
+    pub worst_secs: Option<i64>,
+    /// Whether it is met now.
+    pub met: Option<bool>,
+}
+
+/// How long it would take to be back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rto {
+    /// The minutes it may take; `None`: no objective.
+    pub objective_minutes: Option<i64>,
+    /// Whether the objective is its own, not the server's.
+    pub own: bool,
+    /// How long the last restore took, in seconds.
+    pub last_secs: Option<i64>,
+    /// When.
+    pub measured_at: Option<DateTime<Utc>>,
+    /// `restore`, `check` or `server_check`.
+    pub by: Option<String>,
+    /// The longest of the period.
+    pub worst_secs: Option<i64>,
+    /// Whether it is met.
+    pub met: Option<bool>,
+}
+
+/// What would be lost of an application or of the server, and how long it
+/// would take to be back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recovery {
+    /// The application; `None`: the server.
+    pub app: Option<String>,
+    /// The days the worst measures are taken over.
+    pub days: i64,
+    /// The newest backup.
+    pub last: Option<LastPoint>,
+    /// What would be lost.
+    pub rpo: Rpo,
+    /// How long it would take.
+    pub rto: Rto,
+}
+
+/// `GET /v1/recovery`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryOverview {
+    /// The days the worst measures are taken over.
+    pub days: i64,
+    /// The server, for who sees the whole installation.
+    pub server: Option<Recovery>,
+    /// The applications.
+    pub apps: Vec<Recovery>,
+}
+
 /// `GET /v1/apps/:id/backups`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBackups {

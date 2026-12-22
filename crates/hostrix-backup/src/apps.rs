@@ -161,6 +161,7 @@ pub struct AppBackups {
     pub(crate) destinations: Vec<Destination>,
     pub(crate) stores: Stores,
     pub(crate) checking: crate::checks::Checking,
+    pub(crate) objectives: crate::recovery::Objectives,
     running: Arc<Mutex<HashSet<AppId>>>,
     restarter: Option<Arc<dyn Restarter>>,
 }
@@ -224,6 +225,7 @@ impl AppBackups {
             destinations,
             stores,
             checking: Default::default(),
+            objectives: Default::default(),
             running: Arc::default(),
             restarter: None,
         }
@@ -396,7 +398,14 @@ impl AppBackups {
                 },
             );
         }
+        let (at, took) = (noted.taken_at, noted.took_secs);
         self.stores.backups().note(noted).await?;
+        if let Ok(report) = &outcome {
+            self.stores
+                .backups()
+                .note_point(Some(app.id), &report.name, at, took)
+                .await?;
+        }
         let mut report = outcome?;
         self.publish(
             app.id,

@@ -2012,7 +2012,11 @@ async fn run(
                 Some(room) => Arc::new(move || room.free_disk_mib().map(|mib| mib << 20)),
                 None => Arc::new(|| None),
             },
-        );
+        )
+        .with_objectives(hostrix_backup::Objectives {
+            rpo_hours: config.backups.rpo_hours,
+            rto_minutes: config.backups.rto_minutes,
+        });
         own.clear_scratch();
         tokio::spawn(own.clone().follow(stopped.clone()));
         tokio::spawn(own.clone().follow_checks(stopped.clone()));

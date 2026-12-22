@@ -908,6 +908,45 @@ async fn the_backups_of_an_application_are_checked_as_its_policy_says() {
     std::fs::write(&file, whole).unwrap();
     own.check(&kept, "near").await.unwrap();
     assert_eq!(seen().await.unwrap().level, Level::Ok);
+    // Its objectives: what would be lost, then how long it took.
+    let recovery = async || {
+        let report = monitor.check().await.unwrap();
+        report
+            .checks
+            .into_iter()
+            .find(|c| c.subject == "recovery of shop")
+    };
+    assert_eq!(recovery().await, None, "no objective, nothing to judge");
+    let goals = async |rpo, rto| {
+        w.stores
+            .backups()
+            .set_objective(w.app, Some(rpo), Some(rto))
+            .await
+            .unwrap();
+    };
+    goals(2, 10).await;
+    assert_eq!(recovery().await.unwrap().level, Level::Ok);
+    w.clock.advance(Duration::from_secs(3 * 3600));
+    let over = recovery().await.unwrap();
+    assert_eq!(
+        (over.level, over.symptom, over.app),
+        (Level::Critical, Some(Symptom::BackupLate), Some(w.app))
+    );
+    assert_eq!(over.message, "3 h of data would be lost, 2 h may be");
+    own.run(w.app).await.unwrap();
+    let mut slow = own.check(&kept, "near").await.unwrap();
+    slow.took_secs = 601;
+    w.clock.advance(Duration::from_secs(1));
+    slow.checked_at = w.clock.now();
+    w.stores.backups().note_check(slow).await.unwrap();
+    let over = recovery().await.unwrap();
+    assert_eq!((over.level, over.symptom), (Level::Warning, None));
+    assert_eq!(
+        over.message,
+        "the last restore took 11 min, 10 min may pass"
+    );
+    goals(0, 0).await;
+    assert_eq!(recovery().await, None);
     // Not everywhere, then nowhere.
     follow("").await;
     own.run(w.app).await.unwrap();

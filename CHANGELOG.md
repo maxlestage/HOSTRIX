@@ -12,6 +12,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- What may be lost (RPO) and how long a restore may take (RTO) are objectives,
+  of the server (`[backups] rpo_hours`, `rto_minutes`) and of each application
+  (`hostrix recovery <app> --rpo --rto`). They are measured on the backups and
+  the restores that really happened, held in the report and in
+  `GET /v1/recovery`, and a check of the health when they are not met.
+- The dashboard has a *Backups* tab for each application: how they go, what
+  would be lost, making or checking one now.
 - The backups that are kept are proved to restore, not only the one just made:
   every week (`[backups] check_every_hours`), one backup of the server and one
   of each application is restored aside from each destination, all of them in

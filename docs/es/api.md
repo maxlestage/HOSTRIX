@@ -240,6 +240,9 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/apps/:id/backups/check` | deploy |
 | `GET /v1/apps/:id/backups/restorable` | view_apps |
 | `POST /v1/apps/:id/backups/restore` | delete_apps |
+| `GET /v1/recovery` | view_apps |
+| `GET /v1/apps/:id/recovery` | view_apps |
+| `PUT /v1/apps/:id/recovery` | manage_apps |
 | `GET /v1/apps/:id/environments` | view_apps |
 | `POST /v1/apps/:id/environments` | manage_apps |
 | `PUT /v1/apps/:id/environments/:env` | manage_apps |

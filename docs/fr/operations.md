@@ -142,6 +142,43 @@ hostrix backups shop check      # la dernière, maintenant
 hostrix backups shop            # comment la dernière s'est passée, et en combien de temps
 ```
 
+### Ce qui peut être perdu, et en combien de temps on revient
+
+Deux objectifs, pour le serveur et les applications qui ne disent rien d'autre :
+
+```toml
+[backups]
+every_hours = 24
+rpo_hours = 30      # au plus 30 heures de données perdues (RPO)
+rto_minutes = 20    # au plus 20 minutes pour restaurer (RTO)
+```
+
+ou pour une application (`0` : pas d'objectif ; `--as-server` revient à ceux du
+serveur) :
+
+```sh
+hostrix recovery shop --rpo 6 --rto 10
+hostrix recovery          # le serveur et chaque application, mesurés
+```
+
+- **Perdu maintenant** : l'âge de la dernière sauvegarde qui contient ses
+  données, la sienne ou une du serveur ; tout depuis sa création quand il n'y en
+  a pas. **Au pire** : le plus long temps sans sauvegarde sur les 30 derniers
+  jours, celles supprimées depuis comprises.
+- **Dernière restauration** : le temps qu'a vraiment pris la dernière, volumes
+  ramenés ou restauration de contrôle ; celle d'une sauvegarde du serveur quand
+  l'application n'a jamais été restaurée seule. Rien n'est estimé : sans
+  restauration, ce n'est pas mesuré. Un serveur entier perdu prend en plus le
+  temps d'en obtenir un nouveau.
+
+Une perte possible au-delà de l'objectif est critique dans la santé du serveur,
+et une sauvegarde est alors faite, selon ce que permet `[healing]` ; une
+restauration trop longue est un avertissement. Un objectif demande des
+sauvegardes plus fréquentes que lui : toutes les 6 heures au plus pour 8 heures,
+car une sauvegarde a l'âge de sa période juste avant la suivante.
+`GET /v1/recovery` et le rapport (`hostrix report`) disent la même chose, et le
+tableau de bord le montre dans l'onglet *Sauvegardes* de l'application.
+
 ## Données endommagées
 
 À chaque démarrage, hostrixd lit chaque page de sa base (sommes de contrôle,

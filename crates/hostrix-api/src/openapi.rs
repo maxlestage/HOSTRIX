@@ -759,22 +759,24 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Report",
         object(
-            &["days", "since", "until", "usage_kept", "apps", "incidents"],
+            &["days", "since", "until", "usage_kept", "recovery", "apps", "incidents"],
             json!({
                 "days": { "type": "integer" },
                 "since": { "type": "string", "format": "date-time" },
                 "until": { "type": "string", "format": "date-time" },
                 "usage_kept": { "type": "boolean", "description": "Whether the hours of use are kept on this server." },
                 "apps": { "type": "array", "items": object(
-                    &["app", "usage", "incidents", "critical", "incident_secs"],
+                    &["app", "usage", "incidents", "critical", "incident_secs", "recovery"],
                     json!({
                         "app": { "type": "string" },
                         "usage": { "description": "Everything it used, as one; null when nothing was kept.", "oneOf": [schema("UsagePoint"), { "type": "null" }] },
                         "incidents": { "type": "integer", "description": "Its incidents going on in the period." },
                         "critical": { "type": "integer" },
-                        "incident_secs": { "type": "integer", "description": "How long they lasted within the period." }
+                        "incident_secs": { "type": "integer", "description": "How long they lasted within the period." },
+                        "recovery": { "description": "What would be lost, and how long it would take to be back; null without a backup destination.", "oneOf": [schema("Recovery"), { "type": "null" }] }
                     }),
                 ) },
+                "recovery": { "description": "The same of the server, for who sees the whole installation.", "oneOf": [schema("Recovery"), { "type": "null" }] },
                 "incidents": { "type": "array", "items": object(
                     &["id", "subject", "app", "level", "fault", "message", "started_at", "ended_at", "secs", "how"],
                     json!({
@@ -1087,6 +1089,38 @@ fn schemas(spec: OpenApi) -> OpenApi {
                     "took_secs": { "type": "integer" },
                     "error": { "type": ["string", "null"], "description": "Why it failed." }
                 })) }
+            }),
+        ),
+    )
+    .schema(
+        "Recovery",
+        object(
+            &["app", "days", "last", "rpo", "rto"],
+            json!({
+                "app": { "type": ["string", "null"], "description": "The application; null: the server." },
+                "days": { "type": "integer", "description": "The days `worst_secs` are taken over." },
+                "last": { "description": "The newest backup that holds its data; null when none is known.", "oneOf": [object(&["backup", "taken_at", "server"], json!({
+                    "backup": { "type": "string" },
+                    "taken_at": { "type": "string", "format": "date-time", "description": "The data would come back as it was then." },
+                    "server": { "type": "boolean", "description": "Whether it is one of the whole server." }
+                })), { "type": "null" }] },
+                "rpo": object(&["objective_hours", "own", "every_hours", "now_secs", "worst_secs", "met"], json!({
+                    "objective_hours": { "type": ["integer", "null"], "description": "The hours that may be lost; null: no objective." },
+                    "own": { "type": "boolean", "description": "Whether the objective is its own, not the server's." },
+                    "every_hours": { "type": "integer", "description": "How often a backup holding its data is made." },
+                    "now_secs": { "type": ["integer", "null"], "description": "What would be lost now." },
+                    "worst_secs": { "type": ["integer", "null"], "description": "The most that could have been lost at any moment of the period." },
+                    "met": { "type": ["boolean", "null"], "description": "Now; null without an objective or a measure." }
+                })),
+                "rto": object(&["objective_minutes", "own", "last_secs", "measured_at", "by", "worst_secs", "met"], json!({
+                    "objective_minutes": { "type": ["integer", "null"], "description": "The minutes a restore may take; null: no objective." },
+                    "own": { "type": "boolean" },
+                    "last_secs": { "type": ["integer", "null"], "description": "How long the last restore took; null when there was none." },
+                    "measured_at": { "type": ["string", "null"], "format": "date-time" },
+                    "by": { "type": ["string", "null"], "enum": ["restore", "check", "server_check", null], "description": "Volumes brought back, a control restore of one of its backups, or one of the whole server." },
+                    "worst_secs": { "type": ["integer", "null"] },
+                    "met": { "type": ["boolean", "null"] }
+                }))
             }),
         ),
     )
@@ -2633,6 +2667,57 @@ fn describe(method: &str, path: &str) -> Operation {
             "The report",
             schema("Report"),
         )),
+        ("GET", "/v1/recovery") => invalid(ok(
+            op.summary("What would be lost, and how long it would take to be back")
+                .description(
+                    "The server (for who sees the whole installation) and each application the \
+                     caller may see, each with its objectives (RPO, the hours of data that may be \
+                     lost; RTO, the minutes a restore may take) and what is measured: the age of \
+                     the newest backup holding its data, now and at worst over the last `days`; \
+                     how long its last restore took, a control restore included.",
+                )
+                .tag("apps")
+                .operation_id("recovery")
+                .query("days", "How many days back, for the worst measures: 1 to 365 (30 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 365 }))
+                .response_json(503, "No backup destination", schema("Problem")),
+            "The objectives, and the measures",
+            object(&["days", "server", "apps"], json!({
+                "days": { "type": "integer" },
+                "server": { "oneOf": [schema("Recovery"), { "type": "null" }] },
+                "apps": { "type": "array", "items": schema("Recovery") }
+            })),
+        )),
+        ("GET", "/v1/apps/:id/recovery") => missing(invalid(ok(
+            app_id(
+                op.summary("What would be lost of an application, and how long it would take")
+                    .description("As `GET /v1/recovery`, for one application.")
+                    .tag("apps")
+                    .operation_id("appRecovery")
+                    .query("days", "How many days back, for the worst measures: 1 to 365 (30 by default)", json!({ "type": "integer", "minimum": 1, "maximum": 365 }))
+                    .response_json(503, "No backup destination", schema("Problem")),
+            ),
+            "Its objectives, and the measures",
+            schema("Recovery"),
+        ))),
+        ("PUT", "/v1/apps/:id/recovery") => missing(invalid(ok(
+            app_id(
+                op.summary("Says what may be lost of an application, and how long it may take")
+                    .description(
+                        "Replaces its objectives. One that is not met is a check of the health of \
+                         the server, alerted as the others; a backup is then made when what would \
+                         be lost exceeds the objective, as `[healing]` allows. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("setAppRecovery")
+                    .body(body(&[], json!({
+                        "rpo_hours": { "type": ["integer", "null"], "minimum": 0, "maximum": 8760, "description": "The hours of data that may be lost; 0: no objective; null or not said: as the server." },
+                        "rto_minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": 43200, "description": "The minutes a restore may take; 0: no objective; null or not said: as the server." }
+                    })))
+                    .response_json(503, "No backup destination", schema("Problem")),
+            ),
+            "Its objectives, and the measures",
+            schema("Recovery"),
+        ))),
         ("GET", "/v1/advice") => invalid(ok(
             op.summary("Where something is advised, and what it frees")
                 .description(

@@ -3011,6 +3011,171 @@
         ],
         "type": "object"
       },
+      "Recovery": {
+        "properties": {
+          "app": {
+            "description": "The application; null: the server.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "description": "The days `worst_secs` are taken over.",
+            "type": "integer"
+          },
+          "last": {
+            "description": "The newest backup that holds its data; null when none is known.",
+            "oneOf": [
+              {
+                "properties": {
+                  "backup": {
+                    "type": "string"
+                  },
+                  "server": {
+                    "description": "Whether it is one of the whole server.",
+                    "type": "boolean"
+                  },
+                  "taken_at": {
+                    "description": "The data would come back as it was then.",
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "backup",
+                  "taken_at",
+                  "server"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rpo": {
+            "properties": {
+              "every_hours": {
+                "description": "How often a backup holding its data is made.",
+                "type": "integer"
+              },
+              "met": {
+                "description": "Now; null without an objective or a measure.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "now_secs": {
+                "description": "What would be lost now.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "objective_hours": {
+                "description": "The hours that may be lost; null: no objective.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "own": {
+                "description": "Whether the objective is its own, not the server's.",
+                "type": "boolean"
+              },
+              "worst_secs": {
+                "description": "The most that could have been lost at any moment of the period.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "objective_hours",
+              "own",
+              "every_hours",
+              "now_secs",
+              "worst_secs",
+              "met"
+            ],
+            "type": "object"
+          },
+          "rto": {
+            "properties": {
+              "by": {
+                "description": "Volumes brought back, a control restore of one of its backups, or one of the whole server.",
+                "enum": [
+                  "restore",
+                  "check",
+                  "server_check",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_secs": {
+                "description": "How long the last restore took; null when there was none.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "measured_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "met": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "objective_minutes": {
+                "description": "The minutes a restore may take; null: no objective.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "own": {
+                "type": "boolean"
+              },
+              "worst_secs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "objective_minutes",
+              "own",
+              "last_secs",
+              "measured_at",
+              "by",
+              "worst_secs",
+              "met"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "app",
+          "days",
+          "last",
+          "rpo",
+          "rto"
+        ],
+        "type": "object"
+      },
       "RecoveryCodes": {
         "properties": {
           "recovery_codes": {
@@ -3239,6 +3404,17 @@
                   "description": "Its incidents going on in the period.",
                   "type": "integer"
                 },
+                "recovery": {
+                  "description": "What would be lost, and how long it would take to be back; null without a backup destination.",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Recovery"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "usage": {
                   "description": "Everything it used, as one; null when nothing was kept.",
                   "oneOf": [
@@ -3256,7 +3432,8 @@
                 "usage",
                 "incidents",
                 "critical",
-                "incident_secs"
+                "incident_secs",
+                "recovery"
               ],
               "type": "object"
             },
@@ -3329,6 +3506,17 @@
             },
             "type": "array"
           },
+          "recovery": {
+            "description": "The same of the server, for who sees the whole installation.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Recovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "since": {
             "format": "date-time",
             "type": "string"
@@ -3347,6 +3535,7 @@
           "since",
           "until",
           "usage_kept",
+          "recovery",
           "apps",
           "incidents"
         ],
@@ -11053,6 +11242,272 @@
         ]
       }
     },
+    "/v1/apps/{id}/recovery": {
+      "get": {
+        "description": "As `GET /v1/recovery`, for one application.",
+        "operationId": "appRecovery",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many days back, for the worst measures: 1 to 365 (30 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 365,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recovery"
+                }
+              }
+            },
+            "description": "Its objectives, and the measures"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What would be lost of an application, and how long it would take",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Replaces its objectives. One that is not met is a check of the health of the server, alerted as the others; a backup is then made when what would be lost exceeds the objective, as `[healing]` allows. Audited.",
+        "operationId": "setAppRecovery",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "rpo_hours": {
+                    "description": "The hours of data that may be lost; 0: no objective; null or not said: as the server.",
+                    "maximum": 8760,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "rto_minutes": {
+                    "description": "The minutes a restore may take; 0: no objective; null or not said: as the server.",
+                    "maximum": 43200,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recovery"
+                }
+              }
+            },
+            "description": "Its objectives, and the measures"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Says what may be lost of an application, and how long it may take",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/apps/{id}/releases": {
       "get": {
         "description": "In production, the newest first (`limit`, 50 by default, 500 at most). Each carries its configuration as it was frozen when it was made (artifact and digest, mode and why, port, limits, health check, variables, names of the secrets, volumes, commit) and the SHA-256 of that configuration.",
@@ -18202,6 +18657,138 @@
         "x-hostrix-permission": "manage_organizations",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/recovery": {
+      "get": {
+        "description": "The server (for who sees the whole installation) and each application the caller may see, each with its objectives (RPO, the hours of data that may be lost; RTO, the minutes a restore may take) and what is measured: the age of the newest backup holding its data, now and at worst over the last `days`; how long its last restore took, a control restore included.",
+        "operationId": "recovery",
+        "parameters": [
+          {
+            "description": "How many days back, for the worst measures: 1 to 365 (30 by default)",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "maximum": 365,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apps": {
+                      "items": {
+                        "$ref": "#/components/schemas/Recovery"
+                      },
+                      "type": "array"
+                    },
+                    "days": {
+                      "type": "integer"
+                    },
+                    "server": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/Recovery"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "days",
+                    "server",
+                    "apps"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The objectives, and the measures"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No backup destination"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What would be lost, and how long it would take to be back",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]

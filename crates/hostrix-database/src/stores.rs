@@ -618,6 +618,14 @@ impl AppStore<'_> {
                         .filter(AppBackup::APP.eq(id))
                         .execute(tx)
                         .await?;
+                    RecoveryPoint::delete_many()
+                        .filter(RecoveryPoint::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    RecoveryObjective::delete_many()
+                        .filter(RecoveryObjective::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     BackupCheck::delete_many()
                         .filter(BackupCheck::APP.eq(id))
                         .execute(tx)
@@ -2995,7 +3003,7 @@ mod backups;
 mod links;
 mod organizations;
 mod usage;
-pub use backups::{AppBackupStore, Held};
+pub use backups::{AppBackupStore, Held, note_point};
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
 pub use usage::{AppUsageStore, InstancePeakStore};
