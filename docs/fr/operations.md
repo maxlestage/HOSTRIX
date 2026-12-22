@@ -245,6 +245,32 @@ root sur le serveur peut changer les deux. La copie envoyée ailleurs est celle
 qui lui échappe : envoyez-la vers un bucket qui garde les versions de ce qu'il
 reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
 
+## Ce que porte un serveur
+
+Mesuré sur un serveur de 4 processeurs et 16 Gio (`tools/load.py` : un vrai
+hostrixd, de petites applications natives, tous les commits poussés d'un coup) :
+
+| | 100 applications | 1 000 applications |
+| --- | ---: | ---: |
+| Toutes construites et déployées | 8 s | 76 s |
+| Requêtes par seconde à travers le proxy | 34 000 | 37 000 |
+| Requêtes perdues pendant qu'une sur dix est redéployée | 0 | 0 |
+| Mémoire de hostrixd, au plus | 450 Mio | 700 Mio |
+| Toutes répondent après un redémarrage de hostrixd | 6 s | moins d'une minute |
+
+- Ce que prennent vos applications s'y ajoute : leur mémoire est en général la
+  première limite, puis leurs constructions.
+- Après un redémarrage, les applications repartent plusieurs à la fois, deux
+  par processeur : une application lente à démarrer ne retient pas les autres.
+- Au-delà de 900 instances environ, élargissez `[proxy] app_port_start` et
+  `app_port_end`, ainsi que `[network] service_port_start` et
+  `service_port_end` (1 000 ports chacun par défaut) : une version remplacée
+  garde son port jusqu'à ce que la nouvelle serve.
+- La CI le lance chaque nuit avec cent applications, face à des limites
+  (`tools/lib/load.ry`). Sur une machine à vous, jamais celle qui sert :
+  `tools/load.py --apps 1000 --out load.json`, puis
+  `rythme tools/load_report.ry load.json`.
+
 ## Surveillance et alertes
 
 - `GET /v1/status` (et le tableau de bord) : tout ce qui peut aller mal, vérifié

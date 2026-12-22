@@ -5,6 +5,11 @@
 //! them, filtered by application or by kind. The last events are kept, so that
 //! a page opened late starts with what just happened.
 //!
+//! Two ways to listen. What only shows events takes [`EventBus::subscribe`]: too
+//! slow, it skips some. What has work to do for each of them (a push to
+//! deploy, an application deleted to clean up after) takes
+//! [`EventBus::every`]: it gets them all, however far behind it is.
+//!
 //! ```
 //! # tokio_test();
 //! # #[tokio::main(flavor = "current_thread")]
@@ -30,7 +35,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hostrix_contracts::prelude::*;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 /// Which events a subscriber wants.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -67,6 +72,8 @@ impl Filter {
 struct State {
     history: VecDeque<Arc<Event>>,
     published: u64,
+    /// Those that get every event they want.
+    every: Vec<(Filter, mpsc::UnboundedSender<Arc<Event>>)>,
 }
 
 /// The event bus. Cheap to share: `Arc<EventBus>`.
@@ -86,6 +93,7 @@ impl EventBus {
             state: Mutex::new(State {
                 history: VecDeque::with_capacity(history_len.min(4096)),
                 published: 0,
+                every: Vec::new(),
             }),
             history_len,
         })
@@ -95,10 +103,23 @@ impl EventBus {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Receives the events published from now on.
+    /// Receives the events published from now on; too slow, it misses some.
     pub fn subscribe(&self, filter: Filter) -> Subscription {
         Subscription {
-            rx: self.tx.subscribe(),
+            from: Source::Live(self.tx.subscribe()),
+            filter,
+            missed: 0,
+        }
+    }
+
+    /// Receives every event published from now on that passes `filter`,
+    /// however late it reads them: they wait in memory. For what has work to do
+    /// for each one, with a filter that keeps only those.
+    pub fn every(&self, filter: Filter) -> Subscription {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.state().every.push((filter.clone(), tx));
+        Subscription {
+            from: Source::Every(rx),
             filter,
             missed: 0,
         }
@@ -154,6 +175,14 @@ impl EventSink for EventBus {
             state.history.push_back(Arc::clone(&event));
         }
         state.published += 1;
+        // Those gone are forgotten.
+        state.every.retain(|(filter, tx)| {
+            if filter.matches(&event) {
+                tx.send(Arc::clone(&event)).is_ok()
+            } else {
+                !tx.is_closed()
+            }
+        });
         // Sent while the state is locked: `replay_and_subscribe` sees each event
         // either in the history or in its subscription, never both, never none.
         // No subscriber is not an error.
@@ -161,9 +190,17 @@ impl EventSink for EventBus {
     }
 }
 
+/// Where the events of a subscriber come from.
+enum Source {
+    /// All of them, the oldest lost when it is too slow.
+    Live(broadcast::Receiver<Arc<Event>>),
+    /// Those it wants, none lost.
+    Every(mpsc::UnboundedReceiver<Arc<Event>>),
+}
+
 /// The events of a subscriber.
 pub struct Subscription {
-    rx: broadcast::Receiver<Arc<Event>>,
+    from: Source,
     filter: Filter,
     missed: u64,
 }
@@ -172,8 +209,12 @@ impl Subscription {
     /// The next event that passes the filter; `None` once the bus is gone.
     /// A subscriber too slow to follow skips what it missed (see [`Subscription::missed`]).
     pub async fn next(&mut self) -> Option<Arc<Event>> {
+        let live = match &mut self.from {
+            Source::Live(live) => live,
+            Source::Every(every) => return every.recv().await,
+        };
         loop {
-            match self.rx.recv().await {
+            match live.recv().await {
                 Ok(event) if self.filter.matches(&event) => return Some(event),
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(n)) => self.missed += n,
@@ -184,8 +225,12 @@ impl Subscription {
 
     /// The next event already published, without waiting.
     pub fn try_next(&mut self) -> Option<Arc<Event>> {
+        let live = match &mut self.from {
+            Source::Live(live) => live,
+            Source::Every(every) => return every.try_recv().ok(),
+        };
         loop {
-            match self.rx.try_recv() {
+            match live.try_recv() {
                 Ok(event) if self.filter.matches(&event) => return Some(event),
                 Ok(_) => {}
                 Err(broadcast::error::TryRecvError::Lagged(n)) => self.missed += n,
@@ -194,7 +239,8 @@ impl Subscription {
         }
     }
 
-    /// How many events this subscriber missed because it was too slow.
+    /// How many events this subscriber missed because it was too slow (none for
+    /// [`EventBus::every`]).
     pub fn missed(&self) -> u64 {
         self.missed
     }
@@ -270,11 +316,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_subscriber_with_work_to_do_gets_every_event_it_wants() {
+        let bus = EventBus::new(2, 0);
+        let clock = ManualClock::default();
+        let app = AppId::new();
+        let mut work = bus.every(Filter::all().app(app));
+        for i in 0..1000 {
+            bus.publish(log(&clock, Some(app), &i.to_string()));
+            bus.publish(log(&clock, None, "another"));
+        }
+        for i in 0..1000 {
+            let event = work.next().await.unwrap();
+            let wanted = i.to_string();
+            assert!(matches!(&event.kind, EventKind::BuildLog { line, .. } if *line == wanted));
+        }
+        assert!(work.try_next().is_none());
+        assert_eq!(work.missed(), 0);
+        // Gone, it is forgotten, even when nothing it wants comes.
+        drop(work);
+        bus.publish(log(&clock, None, "another"));
+        assert!(bus.state().every.is_empty());
+    }
+
+    #[tokio::test]
     async fn ends_when_the_bus_is_gone() {
         let bus = EventBus::new(4, 4);
         let mut sub = bus.subscribe(Filter::all());
+        let mut work = bus.every(Filter::all());
         drop(bus);
         assert!(sub.next().await.is_none());
+        assert!(work.next().await.is_none());
     }
 
     #[tokio::test]

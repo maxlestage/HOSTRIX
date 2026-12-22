@@ -233,6 +233,32 @@ whoever is root on the server can change both. The copy sent away is the one
 out of their reach: send it to a bucket that keeps the versions of what it
 receives (the file being filled is sent again as it grows).
 
+## How much one server carries
+
+Measured on one server of 4 processors and 16 GiB (`tools/load.py`: a real
+hostrixd, small native applications, every commit pushed at once):
+
+| | 100 applications | 1,000 applications |
+| --- | ---: | ---: |
+| All built and deployed | 8 s | 76 s |
+| Requests per second through the proxy | 34,000 | 37,000 |
+| Requests lost while one in ten is redeployed | 0 | 0 |
+| Memory of hostrixd, at most | 450 MiB | 700 MiB |
+| All answering after a restart of hostrixd | 6 s | under a minute |
+
+- What your applications take comes on top: their memory is usually the first
+  limit, then their builds.
+- The applications start again several at once after a restart, two for each
+  processor: a slow one to start does not hold the others.
+- Past some 900 instances, widen `[proxy] app_port_start` and `app_port_end`,
+  and `[network] service_port_start` and `service_port_end` (1,000 ports each
+  by default): a release being replaced holds its port until the new one
+  serves.
+- The CI runs it every night with a hundred applications, against limits
+  (`tools/lib/load.ry`). On a machine of yours, never the one that serves:
+  `tools/load.py --apps 1000 --out load.json`, then
+  `rythme tools/load_report.ry load.json`.
+
 ## Monitoring and alerts
 
 - `GET /v1/status` (and the dashboard): everything that can be wrong, checked

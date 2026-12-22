@@ -351,7 +351,7 @@ impl CheckReporter {
             .kind("deployment_step")
             .kind("deployment_succeeded")
             .kind("deployment_failed");
-        self.run(bus.subscribe(filter))
+        self.run(bus.every(filter))
     }
 
     /// Shows the events of `events`. A failure to reach GitHub is logged:

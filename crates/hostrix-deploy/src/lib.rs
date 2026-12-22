@@ -2621,7 +2621,7 @@ impl Deployer {
     /// people ask (a switch of mode, a scale, a rollback…): for each
     /// application one at a time, in order.
     pub fn follow(self, bus: &Arc<EventBus>) -> tokio::task::JoinHandle<()> {
-        let mut subscription = bus.subscribe(
+        let mut subscription = bus.every(
             Filter::all()
                 .kind("git_pushed")
                 .kind("mode_switch_requested")

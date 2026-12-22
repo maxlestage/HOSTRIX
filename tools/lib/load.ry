@@ -1,0 +1,47 @@
+# What the load test measured (tools/load.py), put against what is accepted.
+
+# The limits: what is measured, how to read it, the least or the most accepted.
+# Wide on purpose: they hold on the small machines of the CI, and a change that
+# makes something several times slower goes past them. GitHub gives up on a
+# webhook after 10 s.
+fn _limits(apps) = [
+  ["applications answering" ["traffic" "answering"] :least apps]
+  ["requests lost" ["traffic" "wrong"] :most 0]
+  ["requests per second" ["traffic" "per_second"] :least 2000]
+  ["slowest answers, 1 in 100 (ms)" ["traffic" "p99_ms"] :most 250]
+  ["deployments per minute" ["deploy" "per_minute"] :least 60]
+  ["webhooks answered, 1 in 100 (ms)" ["deploy" "webhooks" "p99_ms"] :most 10000]
+  ["API while deploying, 1 in 100 (ms)" ["deploy" "api" "p99_ms"] :most 2000]
+  ["applications whose logs are found" ["logs" "found"] :least apps]
+  ["requests lost while redeploying" ["redeploy" "traffic" "wrong"] :most 0]
+  ["memory of hostrixd (MiB)" ["memory" "peak_mib"] :most 512 + apps]
+  ["applications back after a restart" ["restart" "answering"] :least apps]
+  ["all of them back (s)" ["restart" "all_answer_seconds"] :most 60 + apps // 5]
+]
+
+## Each limit with what was measured: `{name value sign limit good}`.
+fn verdicts(measures) = _limits(measures.apps).map(fn([name path kind limit])
+  value = dig(measures path)
+  good = match value
+    Some(n) -> if kind == :least then n >= limit else n <= limit
+    None -> false
+  end
+  {name: name value: value sign: if kind == :least then "≥" else "≤" limit: limit good: good}
+end)
+
+## The table of the verdicts, in Markdown.
+fn report(measures)
+  rows = verdicts(measures).map(fn(v) = "| {v.name} | {_shown(v.value)} | {v.sign} {format_number(v.limit)} | {if v.good then "yes" else "**no**"} |")
+  join([
+    "### {format_number(measures.apps)} applications on {measures.cpus} processors"
+    ""
+    "| Measure | Measured | Accepted | Good |"
+    "| --- | ---: | ---: | --- |"
+    ..rows
+  ] "\n")
+end
+
+fn _shown(value) = match value
+  Some(n) -> format_number(n)
+  None -> "missing"
+end

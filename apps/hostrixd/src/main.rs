@@ -1583,7 +1583,7 @@ async fn watch_storage(
     mut stop: watch::Receiver<bool>,
 ) {
     use hostrix_contracts::events::{Event, EventKind, Severity};
-    let mut deleted = events.subscribe(hostrix_events::Filter::all().kind("app_deleted"));
+    let mut deleted = events.every(hostrix_events::Filter::all().kind("app_deleted"));
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
     enum Next {
         Check,

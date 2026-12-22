@@ -13,6 +13,14 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- A push is never forgotten: past a thousand events waiting (some hundreds of
+  repositories pushed at once), those a deployment was to be made of could be
+  lost without a word. What has work to do now gets every event.
+- After a restart of the server, the applications start again two for each
+  processor at once, instead of four.
+- Load tests: a hundred, then a thousand applications on one server, their
+  measures against limits, every night (`tools/load.py`,
+  `tools/load_report.ry`).
 - HOSTRIX runs on Linux ARM64 too: `hostrix-linux-aarch64.tar.gz`, built and
   tested on a machine of that architecture, with the same filter of system
   calls around the builds. One signed `RELEASE` covers both archives. A cluster

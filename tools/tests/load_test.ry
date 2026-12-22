@@ -1,0 +1,29 @@
+use ../lib/load
+
+good = {
+  apps: 100
+  cpus: 4
+  deploy: {per_minute: 793 webhooks: {p99_ms: 303.4} api: {p99_ms: 292.1}}
+  traffic: {answering: 100 wrong: 0 per_second: 34470 p99_ms: 2.6}
+  logs: {found: 100}
+  redeploy: {traffic: {wrong: 0}}
+  memory: {peak_mib: 447}
+  restart: {answering: 100 all_answer_seconds: 6.1}
+}
+
+fn wrong(measures) = load.verdicts(measures).reject(fn(v) = v.good).map(fn(v) = v.name)
+
+test "what is accepted"
+  assert_eq(wrong(good) [])
+  assert(contains(load.report(good) "| requests per second | 34,470 | ≥ 2,000 | yes |") load.report(good))
+end
+
+test "a lost request, an application that does not come back"
+  assert_eq(wrong({..good redeploy: {traffic: {wrong: 1}}}) ["requests lost while redeploying"])
+  assert_eq(wrong({..good restart: {answering: 99 all_answer_seconds: 6.1}}) ["applications back after a restart"])
+end
+
+test "a measure that is missing is not a good one"
+  assert_eq(wrong(remove(good "memory")) ["memory of hostrixd (MiB)"])
+  assert(contains(load.report(remove(good "memory")) "| missing |"))
+end

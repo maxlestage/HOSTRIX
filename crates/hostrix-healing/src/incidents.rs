@@ -401,7 +401,7 @@ impl Recorder {
         bus: Arc<EventBus>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
-        let mut crashes = bus.subscribe(Filter::all().kind("crash_loop"));
+        let mut crashes = bus.every(Filter::all().kind("crash_loop"));
         enum Next {
             Report,
             Crash(Option<Arc<Event>>),

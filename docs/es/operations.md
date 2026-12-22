@@ -237,6 +237,32 @@ es root en el servidor puede cambiar las dos. La copia enviada fuera es la que
 queda fuera de su alcance: envíela a un bucket que guarde las versiones de lo
 que recibe (el archivo en curso se reenvía a medida que crece).
 
+## Lo que aguanta un servidor
+
+Medido en un servidor de 4 procesadores y 16 GiB (`tools/load.py`: un hostrixd
+real, pequeñas aplicaciones nativas, todos los commits enviados a la vez):
+
+| | 100 aplicaciones | 1000 aplicaciones |
+| --- | ---: | ---: |
+| Todas construidas y desplegadas | 8 s | 76 s |
+| Peticiones por segundo a través del proxy | 34 000 | 37 000 |
+| Peticiones perdidas mientras se redespliega una de cada diez | 0 | 0 |
+| Memoria de hostrixd, como mucho | 450 MiB | 700 MiB |
+| Todas responden tras reiniciar hostrixd | 6 s | menos de un minuto |
+
+- Lo que ocupan sus aplicaciones se suma: su memoria suele ser el primer
+  límite, luego sus construcciones.
+- Tras un reinicio, las aplicaciones arrancan varias a la vez, dos por
+  procesador: una lenta en arrancar no retiene a las demás.
+- A partir de unas 900 instancias, amplíe `[proxy] app_port_start` y
+  `app_port_end`, y `[network] service_port_start` y `service_port_end` (1000
+  puertos cada uno por defecto): una versión reemplazada conserva su puerto
+  hasta que la nueva sirve.
+- La CI lo ejecuta cada noche con cien aplicaciones, frente a límites
+  (`tools/lib/load.ry`). En una máquina suya, nunca la que sirve:
+  `tools/load.py --apps 1000 --out load.json`, y luego
+  `rythme tools/load_report.ry load.json`.
+
 ## Vigilancia y alertas
 
 - `GET /v1/status` (y el panel): todo lo que puede ir mal, comprobado cada
