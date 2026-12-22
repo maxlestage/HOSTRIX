@@ -21,6 +21,10 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The crates reviewed (`docs/architecture/crates.md`): each one's layer,
   dependencies and dependents, checked by a test; an unused configuration
   type removed from `hostrix-core`, outdated descriptions rewritten.
+- Destructive database migrations (a table or column dropped or renamed, a type
+  changed, rows deleted) are found in the files of a project at each deployment:
+  the release that makes one is no longer reversible, a rollback over it is
+  refused unless forced, and the automatic rollback alerts instead.
 - Canary deployments of production (`strategy = "canary"`, `[canary]`): a share
   of the traffic, watched, then more; back as soon as too many requests fail or
   are too slow; `GET`/`POST /v1/apps/:id/canary` to follow it and decide; the

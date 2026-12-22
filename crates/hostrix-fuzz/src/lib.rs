@@ -122,6 +122,10 @@ pub fn needs(data: &[u8]) {
     let mut input = Input(data);
     let file = NEED_FILES[usize::from(input.byte()) % NEED_FILES.len()];
     let text = String::from_utf8_lossy(input.rest());
+    // The same text as a migration: read to its end, whatever it holds.
+    for name in ["1.sql", "1.py", "1.js", "1.rb"] {
+        let _ = hostrix_detector::migrations::read(name, &text);
+    }
     let (variables, volumes) = hostrix_detector::needs::read_file(file, &text);
     for (name, _) in &variables {
         assert!(

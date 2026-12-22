@@ -167,6 +167,41 @@ back, as a rollback does meanwhile. The next deployments of the application wait
 for the end; those of the others do not. Without a domain, or with nothing
 running before, there is no traffic to share: the release takes it all.
 
+## Database migrations and going back
+
+HOSTRIX does not run the migrations of an application, it reads them: at each
+deployment, those that are new since the release running. One that drops or
+renames a table or a column, changes the type of a column, or deletes rows is
+**destructive**: the release before could not live with it. The release that
+makes it is marked `"reversible": false`, an alert says so, and:
+
+- a rollback over it is refused (409) with the names of the migrations;
+  `{"force": true}` goes back all the same, for a person who knows the earlier
+  release still works;
+- the automatic rollback of a release that crashes in a loop does not go over it:
+  it alerts instead;
+- `GET /v1/apps/:id/releases` says for each release why it can no longer be gone
+  back to (`blocked`).
+
+They are found in the folders `migrations`, `migration`, `migrate` and
+`alembic/versions`, in SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…) or in
+the code of Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM and Entity
+Framework; what undoes them (`down`) does not count.
+
+```toml
+[migrations]
+paths = ["sql/changes"]   # other folders to read
+destructive = true        # this one is, though its files do not show it
+```
+
+It is a reading, not a proof: a migration the application makes in its own code
+is not seen (say it with `destructive`), and one that is judged wrongly is
+excused by the comment `hostrix: reversible` in its file. The first deployment
+after this version of HOSTRIX is installed only takes note of the migrations
+already there. With `zero_downtime`, `blue_green` and `canary`, the old release
+also serves for a while after the migration: drop a column only once no release
+running reads it.
+
 ## How the proxy spreads the requests
 
 `[routing] balance`: `round_robin` (the default, each instance in turn) or

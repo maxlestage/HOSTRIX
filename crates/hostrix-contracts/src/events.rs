@@ -132,6 +132,9 @@ pub enum EventKind {
     RollbackRequested {
         /// The version to go back to (`None`: the one before the current).
         to_version: Option<i64>,
+        /// Even over a destructive migration.
+        #[serde(default)]
+        force: bool,
     },
     /// A person asked to scale an environment by hand.
     ScaleRequested {
@@ -429,6 +432,7 @@ mod tests {
             },
             EventKind::RollbackRequested {
                 to_version: Some(3),
+                force: false,
             },
             EventKind::ScaleRequested {
                 environment: "production".into(),

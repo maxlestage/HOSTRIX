@@ -138,6 +138,7 @@ mod tests {
             strategy: Default::default(),
             routing: Default::default(),
             canary: Default::default(),
+            migrations: None,
         }
     }
 

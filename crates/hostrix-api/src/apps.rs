@@ -573,6 +573,9 @@ async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::Release
 #[serde(deny_unknown_fields)]
 struct RollbackBody {
     version: Option<i64>,
+    /// Even over a destructive migration.
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -620,12 +623,13 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
     }
     // Checked here, so a mistake is answered at once.
     let (release, frozen) =
-        hostrix_rollback::target(&state.stores, environment.id, input.version).await?;
+        hostrix_rollback::target(&state.stores, environment.id, input.version, input.force).await?;
     state.events.publish(Event::new(
         state.stores.clock().as_ref(),
         Some(app.id),
         EventKind::RollbackRequested {
             to_version: Some(release.version),
+            force: input.force,
         },
     ));
     audit(
@@ -633,7 +637,7 @@ async fn rollback(req: Request) -> Result<Response, ApiError> {
         who.user.id,
         "app.rollback",
         &app,
-        serde_json::json!({ "to_version": release.version, "commit": frozen.commit }),
+        serde_json::json!({ "to_version": release.version, "commit": frozen.commit, "force": input.force }),
     )
     .await;
     Ok((

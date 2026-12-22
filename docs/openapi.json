@@ -1445,6 +1445,13 @@
       },
       "ReleaseSummary": {
         "properties": {
+          "blocked": {
+            "description": "Why it can no longer be gone back to from the release running (the destructive migrations it does not know); null when it can.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "build": {
             "type": "string"
           },
@@ -1473,6 +1480,10 @@
           "id": {
             "type": "string"
           },
+          "reversible": {
+            "description": "Whether the release before it can still be gone back to: false once it made a destructive migration.",
+            "type": "boolean"
+          },
           "version": {
             "type": "integer"
           }
@@ -1484,7 +1495,9 @@
           "created_at",
           "current",
           "config",
-          "digest"
+          "digest",
+          "reversible",
+          "blocked"
         ],
         "type": "object"
       },
@@ -6026,7 +6039,7 @@
     },
     "/v1/apps/{id}/rollback": {
       "post": {
-        "description": "The release before the current one, or `version`. It starts again exactly as it was frozen, with no build, and takes the traffic once healthy; the current release stays if it does not. Answers 409 when there is nothing to go back to or the release cannot be started again. Follow it with the `deployment_*` events.",
+        "description": "The release before the current one, or `version`. It starts again exactly as it was frozen, with no build, and takes the traffic once healthy; the current release stays if it does not. Answers 409 when there is nothing to go back to or the release cannot be started again, or when a destructive migration was made since (`force` goes back all the same). Follow it with the `deployment_*` events.",
         "operationId": "rollbackApp",
         "parameters": [
           {
@@ -6045,6 +6058,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "force": {
+                    "description": "Even over a destructive migration.",
+                    "type": "boolean"
+                  },
                   "version": {
                     "description": "The version to go back to.",
                     "type": "integer"

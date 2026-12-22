@@ -15,6 +15,11 @@
 //! went live (one of its deployments succeeded), so never a release that
 //! failed its health checks, and never forward: a release that crashes in
 //! a loop too sends further back, never back and forth.
+//!
+//! Neither goes back over a destructive migration
+//! ([`hostrix_release::migrations`]): the earlier release would look for
+//! what is gone. A person who knows better (a backup restored, a column
+//! nobody read) may force [`target`]; nothing forces the automatic one.
 
 use std::collections::HashSet;
 
@@ -29,10 +34,14 @@ pub const LOOKBACK: u64 = 100;
 
 /// The release to go back to in `environment`: version `to`, or the one
 /// before the current release.
+///
+/// Refused when a destructive migration stands between them, unless
+/// `force`.
 pub async fn target(
     stores: &Stores,
     environment: EnvironmentId,
     to: Option<i64>,
+    force: bool,
 ) -> HostrixResult<(Release, ReleaseConfig)> {
     let current = stores
         .environments()
@@ -47,6 +56,7 @@ pub async fn target(
         .releases()
         .of_environment(environment, LOOKBACK)
         .await?;
+    let all = releases.clone();
     let candidate = match to {
         Some(version) => {
             if version == current.version {
@@ -76,7 +86,33 @@ pub async fn target(
             candidate.version
         ))
     })?;
+    if !force && let Some(made) = blocked(&current, &candidate, &config, &all) {
+        return Err(HostrixError::Conflict(format!(
+            "v{} no longer matches the database: {made}, made since. Restore the data first, or \
+             force the rollback if you know it still works",
+            candidate.version
+        )));
+    }
     Ok((candidate, config))
+}
+
+/// The destructive migrations between `to` and the release `current` that
+/// `to` does not know, in words; `releases` are those of the environment.
+fn blocked(
+    current: &Release,
+    to: &Release,
+    config: &ReleaseConfig,
+    releases: &[Release],
+) -> Option<String> {
+    let running = ReleaseConfig::parse(&current.config).ok()?;
+    let newer = releases
+        .iter()
+        .chain([current])
+        .filter(|r| r.version > to.version)
+        .filter_map(|r| ReleaseConfig::parse(&r.config).ok()?.migrations)
+        .flat_map(|m| m.destructive)
+        .collect();
+    hostrix_release::migrations::unknown_to(config, &running, &newer)
 }
 
 /// How many deployments are looked at to know which releases went live.
@@ -102,19 +138,28 @@ pub async fn last_healthy(
         .filter(|d| d.status == RunStatus::Succeeded && d.environment == environment.id)
         .filter_map(|d| d.release)
         .collect();
-    stores
+    let releases = stores
         .releases()
         .of_environment(environment.id, LOOKBACK)
-        .await?
-        .into_iter()
+        .await?;
+    let (release, config) = releases
+        .iter()
         .filter(|r| r.version < current.version && live.contains(&r.id))
-        .find_map(|r| ReleaseConfig::parse(&r.config).ok().map(|c| (r, c)))
+        .find_map(|r| ReleaseConfig::parse(&r.config).ok().map(|c| (r.clone(), c)))
         .ok_or_else(|| {
             HostrixError::Conflict(format!(
                 "no earlier release went live before v{}: nothing healthy to go back to",
                 current.version
             ))
-        })
+        })?;
+    // The older ones do not know it either.
+    if let Some(made) = blocked(&current, &release, &config, &releases) {
+        return Err(HostrixError::Conflict(format!(
+            "v{} no longer matches the database: {made}, made since",
+            release.version
+        )));
+    }
+    Ok((release, config))
 }
 
 #[cfg(test)]

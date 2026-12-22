@@ -177,6 +177,42 @@ suivants de l'application attendent la fin ; ceux des autres n'attendent pas.
 Sans domaine, ou si rien ne tournait avant, il n'y a pas de trafic à partager :
 la version le reçoit en entier.
 
+## Migrations de base de données et retour arrière
+
+HOSTRIX n'exécute pas les migrations d'une application, il les lit : à chaque
+déploiement, celles qui sont nouvelles depuis la version en service. Une
+migration qui supprime ou renomme une table ou une colonne, change le type d'une
+colonne ou efface des lignes est **destructive** : la version d'avant ne pourrait
+pas vivre avec. La version qui la fait est marquée `"reversible": false`, une
+alerte le dit, et :
+
+- un retour arrière par-dessus est refusé (409) avec le nom des migrations ;
+  `{"force": true}` revient quand même, pour une personne qui sait que l'ancienne
+  version marche encore ;
+- le retour arrière automatique d'une version qui plante en boucle ne passe pas
+  par-dessus : il alerte à la place ;
+- `GET /v1/apps/:id/releases` dit pour chaque version pourquoi on ne peut plus y
+  revenir (`blocked`).
+
+Elles sont trouvées dans les dossiers `migrations`, `migration`, `migrate` et
+`alembic/versions`, en SQL (Prisma, sqlx, Diesel, goose, dbmate, Flyway…) ou dans
+le code de Rails, Django, Alembic, Laravel, Knex, Sequelize, TypeORM et Entity
+Framework ; ce qui les annule (`down`) ne compte pas.
+
+```toml
+[migrations]
+paths = ["sql/changes"]   # d'autres dossiers à lire
+destructive = true        # celle-ci l'est, même si ses fichiers ne le montrent pas
+```
+
+C'est une lecture, pas une preuve : une migration que l'application fait dans son
+propre code n'est pas vue (dites-le avec `destructive`), et une migration mal
+jugée est excusée par le commentaire `hostrix: reversible` dans son fichier. Le
+premier déploiement après l'installation de cette version de HOSTRIX prend
+seulement note des migrations déjà là. Avec `zero_downtime`, `blue_green` et
+`canary`, l'ancienne version sert encore un moment après la migration : ne
+supprimez une colonne que quand plus aucune version en service ne la lit.
+
 ## Comment le proxy répartit les requêtes
 
 `[routing] balance` : `round_robin` (par défaut, chaque instance à son tour) ou

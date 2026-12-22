@@ -143,6 +143,8 @@ pub struct Plan {
     pub routing: hostrix_contracts::model::Routing,
     /// How a canary release takes the traffic.
     pub canary: hostrix_contracts::model::CanaryPolicy,
+    /// Its database migrations.
+    pub migrations: crate::MigrationsSection,
     /// Where each value came from (`stack`, `mode`, `root`, `build`,
     /// `run`, `port`, `health`, `memory`, `cpu`).
     pub origins: BTreeMap<String, Origin>,
@@ -352,6 +354,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         strategy: m.deploy.strategy.unwrap_or_default(),
         routing: m.routing,
         canary: m.canary.clone(),
+        migrations: m.migrations.clone(),
         origins,
         confidence,
         warnings,

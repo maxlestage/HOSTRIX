@@ -238,7 +238,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ReleaseSummary",
         object(
-            &["id", "version", "build", "created_at", "current", "config", "digest"],
+            &["id", "version", "build", "created_at", "current", "config", "digest", "reversible", "blocked"],
             json!({
                 "id": { "type": "string" },
                 "version": { "type": "integer" },
@@ -246,7 +246,9 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "created_at": { "type": "string", "format": "date-time" },
                 "current": { "type": "boolean", "description": "Whether it is the release running." },
                 "config": { "type": ["object", "null"], "description": "The configuration frozen with it; null for releases made before configurations were frozen." },
-                "digest": { "type": ["string", "null"], "description": "The SHA-256 of the configuration." }
+                "digest": { "type": ["string", "null"], "description": "The SHA-256 of the configuration." },
+                "reversible": { "type": "boolean", "description": "Whether the release before it can still be gone back to: false once it made a destructive migration." },
+                "blocked": { "type": ["string", "null"], "description": "Why it can no longer be gone back to from the release running (the destructive migrations it does not know); null when it can." }
             }),
         ),
     )
@@ -1077,12 +1079,15 @@ fn describe(method: &str, path: &str) -> Operation {
                         "The release before the current one, or `version`. It starts again exactly as \
                          it was frozen, with no build, and takes the traffic once healthy; the current \
                          release stays if it does not. Answers 409 when there is nothing to go back to \
-                         or the release cannot be started again. Follow it with the `deployment_*` events.",
+                         or the release cannot be started again, or when a destructive migration was \
+                         made since (`force` goes back all the same). Follow it with the \
+                         `deployment_*` events.",
                     )
                     .tag("apps")
                     .operation_id("rollbackApp")
                     .body(body(&[], json!({
-                        "version": { "type": "integer", "description": "The version to go back to." }
+                        "version": { "type": "integer", "description": "The version to go back to." },
+                        "force": { "type": "boolean", "description": "Even over a destructive migration." }
                     })))
                     .response_json(202, "The rollback started", schema("RollingBack"))
                     .response_json(409, "Nothing to go back to, or the release cannot run again", schema("Problem")),

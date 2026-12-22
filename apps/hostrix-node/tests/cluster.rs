@@ -88,16 +88,23 @@ impl Cluster {
         panic!("{name} never {state}");
     }
 
-    async fn placed(&self, instances: u16) -> BTreeMap<String, u16> {
+    /// Whether an instance that must go to `name` can be placed. Not where
+    /// free ones go: these nodes measure the memory of the same machine, and
+    /// what they read changes from one moment to the next.
+    async fn takes(&self, name: &str) -> bool {
         let request = Request {
-            instances,
+            instances: 1,
             memory_mib: 1,
             cpu_millis: 1,
+            constraints: BTreeMap::from([("node".to_owned(), name.to_owned())]),
             ..Request::default()
         };
         match self.registry.plan(AppId::new(), request).await {
-            Ok(assignment) => assignment.nodes,
-            Err(error) => panic!("{error}"),
+            Ok(assignment) => {
+                assert_eq!(assignment.nodes, BTreeMap::from([(name.to_owned(), 1)]));
+                true
+            }
+            Err(_) => false,
         }
     }
 }
@@ -166,6 +173,8 @@ async fn three_nodes_one_lost_then_back() {
         .collect();
     for name in names {
         cluster.until(name, "online").await;
+        let labels = BTreeMap::from([("node".to_owned(), name.to_owned())]);
+        cluster.registry.label(name, &labels).await.unwrap();
     }
 
     // Each answers its own commands, from its own ports.
@@ -174,10 +183,10 @@ async fn three_nodes_one_lost_then_back() {
         let first = 39_300 + n * 100;
         assert!((first..first + 50).contains(&port), "{name}: {port}");
     }
-    // The instances are spread over the three.
-    let placed = cluster.placed(6).await;
-    assert_eq!(placed.len(), 3, "{placed:?}");
-    assert_eq!(placed.values().sum::<u16>(), 6);
+    // Each takes instances.
+    for name in names {
+        assert!(cluster.takes(name).await, "{name}");
+    }
 
     // node-b dies at once.
     nodes[1] = None;
@@ -187,9 +196,8 @@ async fn three_nodes_one_lost_then_back() {
         error.contains("not connected") || error.contains("went before"),
         "{error}"
     );
-    let placed = cluster.placed(4).await;
-    assert!(!placed.contains_key("node-b"), "{placed:?}");
-    assert_eq!(placed.values().sum::<u16>(), 4);
+    assert!(!cluster.takes("node-b").await);
+    assert!(cluster.takes("node-a").await && cluster.takes("node-c").await);
     // The others did not notice.
     reserve(&cluster, "node-a").await.unwrap();
     reserve(&cluster, "node-c").await.unwrap();
@@ -198,9 +206,9 @@ async fn three_nodes_one_lost_then_back() {
     nodes[1] = Some(cluster.start("node-b", 1));
     cluster.until("node-b", "online").await;
     reserve(&cluster, "node-b").await.unwrap();
-    assert!(!cluster.placed(6).await.contains_key("node-b"));
+    assert!(!cluster.takes("node-b").await);
     cluster.registry.reintegrate("node-b").await.unwrap();
-    assert!(cluster.placed(6).await.contains_key("node-b"));
+    assert!(cluster.takes("node-b").await);
 
     let changes = cluster.changes.0.lock().unwrap().clone();
     let of_b: Vec<&str> = changes

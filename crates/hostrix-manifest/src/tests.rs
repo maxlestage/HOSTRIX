@@ -486,3 +486,16 @@ fn a_canary_is_checked_before_it_is_deployed() {
         assert!(error.contains(wrong), "{text}: {error}");
     }
 }
+
+#[test]
+fn migrations_are_told_where_hostrix_does_not_look() {
+    let manifest =
+        Manifest::parse("[migrations]\npaths = [\"sql/changes\"]\ndestructive = true\n").unwrap();
+    assert_eq!(manifest.migrations.paths, ["sql/changes"]);
+    assert!(manifest.migrations.destructive);
+    assert!(!Manifest::parse("").unwrap().migrations.destructive);
+    let error = Manifest::parse("[migrations]\npaths = [\"../elsewhere\"]\n")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("migrations.paths"), "{error}");
+}
