@@ -382,6 +382,56 @@ impl AppStore<'_> {
         }
     }
 
+    /// The strategy people chose for `app`; `None`: as its `hostrix.toml`
+    /// says.
+    pub async fn strategy(
+        &self,
+        app: AppId,
+    ) -> HostrixResult<Option<hostrix_contracts::model::Strategy>> {
+        let found = StrategyChoice::query()
+            .filter(StrategyChoice::APP.eq(app))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(found.and_then(|c| serde_json::from_value(serde_json::Value::String(c.strategy)).ok()))
+    }
+
+    /// Chooses the strategy of `app` (`None`: as its `hostrix.toml` says).
+    pub async fn set_strategy(
+        &self,
+        app: AppId,
+        strategy: Option<hostrix_contracts::model::Strategy>,
+    ) -> HostrixResult<()> {
+        self.get(app).await?;
+        let existing = StrategyChoice::query()
+            .filter(StrategyChoice::APP.eq(app))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        match (existing, strategy) {
+            (Some(found), None) => {
+                StrategyChoice::delete_by_key(self.0.db(), found.id)
+                    .await
+                    .map_err(db_error)?;
+            }
+            (None, None) => {}
+            (found, Some(strategy)) => {
+                let mut choice = StrategyChoice {
+                    id: found.as_ref().map_or(0, |f| f.id),
+                    app,
+                    strategy: strategy.name().to_owned(),
+                    updated_at: self.0.now(),
+                };
+                if found.is_some() {
+                    choice.update(self.0.db()).await.map_err(db_error)?;
+                } else {
+                    choice.insert(self.0.db()).await.map_err(db_error)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Deletes an application with its environments, domains, proposal and
     /// decisions. Its builds,
     /// releases and deployments are kept for the audit.
@@ -405,7 +455,19 @@ impl AppStore<'_> {
                             .filter(EnvironmentSettings::ENVIRONMENT.eq(environment))
                             .execute(tx)
                             .await?;
+                        ScaleBounds::delete_many()
+                            .filter(ScaleBounds::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
+                        AutoscalePolicy::delete_many()
+                            .filter(AutoscalePolicy::ENVIRONMENT.eq(environment))
+                            .execute(tx)
+                            .await?;
                     }
+                    StrategyChoice::delete_many()
+                        .filter(StrategyChoice::APP.eq(id))
+                        .execute(tx)
+                        .await?;
                     Preview::delete_many()
                         .filter(Preview::APP.eq(id))
                         .execute(tx)

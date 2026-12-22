@@ -1939,6 +1939,43 @@ async fn switching_the_mode_asks_for_a_redeployment() {
         Some(ExecutionMode::Native)
     );
 
+    // The strategy: chosen over hostrix.toml, the unavailable refused.
+    let strategy = |body: Value| {
+        client
+            .put("/v1/apps/shop/strategy")
+            .header("authorization", &token)
+            .json(&body)
+    };
+    let res = strategy(serde_json::json!({ "strategy": "standard" })).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    assert_eq!(res.json::<Value>()["override"], "standard");
+    let res = strategy(serde_json::json!({ "strategy": "canary" })).await;
+    assert_eq!(res.status(), 400);
+    assert!(
+        res.text().contains("not available in this version"),
+        "{}",
+        res.text()
+    );
+    assert_eq!(
+        strategy(serde_json::json!({ "strategy": "yolo" }))
+            .await
+            .status(),
+        400
+    );
+    let seen: Value = client
+        .get("/v1/apps/shop/strategy")
+        .header("authorization", &token)
+        .await
+        .json();
+    assert_eq!(seen["override"], "standard");
+    assert_eq!(
+        seen["running"],
+        Value::Null,
+        "its configuration was never frozen"
+    );
+    let res = strategy(serde_json::json!({ "strategy": null })).await;
+    assert_eq!(res.json::<Value>()["override"], Value::Null);
+
     let bad = client
         .post("/v1/apps/shop/mode")
         .header("authorization", &token)

@@ -77,6 +77,49 @@ pub struct Detection {
     pub reasons: Vec<String>,
 }
 
+/// How a release replaces the one before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Strategy {
+    /// The old instances stop, then the new ones start: a short interruption,
+    /// for an application that cannot run twice at once (a lock, a single
+    /// writer, little memory).
+    Standard,
+    /// The new instances start and become healthy, the traffic moves to
+    /// them, then the old ones stop: no interruption.
+    #[default]
+    ZeroDowntime,
+    /// A whole new set prepared and checked beside the old one, switched at
+    /// once, the old one kept to switch back.
+    BlueGreen,
+    /// A share of the traffic first, watched, then more, step by step.
+    Canary,
+}
+
+impl Strategy {
+    /// Its name, as written.
+    pub fn name(self) -> &'static str {
+        match self {
+            Strategy::Standard => "standard",
+            Strategy::ZeroDowntime => "zero_downtime",
+            Strategy::BlueGreen => "blue_green",
+            Strategy::Canary => "canary",
+        }
+    }
+
+    /// Why this version of HOSTRIX cannot deploy so; `None` when it can.
+    pub fn unavailable(self) -> Option<String> {
+        match self {
+            Strategy::Standard | Strategy::ZeroDowntime => None,
+            Strategy::BlueGreen | Strategy::Canary => Some(format!(
+                "the {} strategy is not available in this version of HOSTRIX: use standard or \
+                 zero_downtime",
+                self.name()
+            )),
+        }
+    }
+}
+
 /// How an application is executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

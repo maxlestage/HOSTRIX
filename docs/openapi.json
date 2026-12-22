@@ -440,6 +440,43 @@
         ],
         "type": "object"
       },
+      "DeployStrategy": {
+        "properties": {
+          "override": {
+            "description": "Chosen over hostrix.toml; null: as it says.",
+            "enum": [
+              "standard",
+              "zero_downtime",
+              "blue_green",
+              "canary",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "running": {
+            "description": "What the release running in production was deployed with.",
+            "enum": [
+              "standard",
+              "zero_downtime",
+              "blue_green",
+              "canary",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "override",
+          "running"
+        ],
+        "type": "object"
+      },
       "Deployment": {
         "properties": {
           "commit": {
@@ -6190,6 +6227,213 @@
         ],
         "x-hostrix-minimum-role": "developer",
         "x-hostrix-permission": "manage_secrets"
+      }
+    },
+    "/v1/apps/{id}/strategy": {
+      "get": {
+        "description": "`standard`: the old instances stop, then the new ones start (a short interruption, for an application that cannot run twice at once); `zero_downtime` (the default): the new ones start and become healthy first; `blue_green`, `canary`: not available in this version. The choice over `hostrix.toml` (`[deploy] strategy`), and what production runs with.",
+        "operationId": "getStrategy",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployStrategy"
+                }
+              }
+            },
+            "description": "The strategy"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How the releases of an application replace each other",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "viewer",
+        "x-hostrix-permission": "view_apps"
+      },
+      "put": {
+        "description": "Over `[deploy] strategy` of `hostrix.toml`, from the next deployment, rollback or scale; `null`: as it says. Audited.",
+        "operationId": "setStrategy",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "strategy": {
+                    "enum": [
+                      "standard",
+                      "zero_downtime",
+                      "blue_green",
+                      "canary",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "strategy"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployStrategy"
+                }
+              }
+            },
+            "description": "Chosen"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role does not allow it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Chooses how the releases of an application replace each other",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-minimum-role": "developer",
+        "x-hostrix-permission": "manage_apps"
       }
     },
     "/v1/apps/{id}/volumes": {

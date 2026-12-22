@@ -437,6 +437,66 @@ async fn switch_mode(req: Request) -> Result<Response, ApiError> {
         .into_response())
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyBody {
+    strategy: Option<hostrix_contracts::model::Strategy>,
+}
+
+#[derive(Debug, Serialize)]
+struct StrategyView {
+    /// What people chose over `hostrix.toml`; `None`: as it says.
+    #[serde(rename = "override")]
+    chosen: Option<hostrix_contracts::model::Strategy>,
+    /// What the release running in production was deployed with.
+    running: Option<hostrix_contracts::model::Strategy>,
+}
+
+async fn strategy_view(req: &Request, app: AppId) -> HostrixResult<StrategyView> {
+    let stores = &state(req).stores;
+    let chosen = stores.apps().strategy(app).await?;
+    let production = stores.environments().production(app).await?;
+    let running = match production.current_release {
+        Some(release) => {
+            let release = stores.releases().get(release).await?;
+            hostrix_release::ReleaseConfig::parse(&release.config)
+                .ok()
+                .map(|c| c.strategy)
+        }
+        None => None,
+    };
+    Ok(StrategyView { chosen, running })
+}
+
+async fn get_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
+    require(&req, Permission::ViewApps).await?;
+    let app = find(&req).await?;
+    Ok(Json(strategy_view(&req, app.id).await?))
+}
+
+async fn set_strategy(req: Request) -> Result<Json<StrategyView>, ApiError> {
+    let who = require(&req, Permission::ManageApps).await?;
+    let app = find(&req).await?;
+    let input: StrategyBody = body(&req).await?;
+    if let Some(why) = input.strategy.and_then(|s| s.unavailable()) {
+        return Err(HostrixError::invalid(why).into());
+    }
+    state(&req)
+        .stores
+        .apps()
+        .set_strategy(app.id, input.strategy)
+        .await?;
+    audit(
+        &req,
+        who.user.id,
+        "app.strategy",
+        &app,
+        serde_json::json!({ "strategy": input.strategy }),
+    )
+    .await;
+    Ok(Json(strategy_view(&req, app.id).await?))
+}
+
 async fn list_releases(req: Request) -> Result<Json<Vec<hostrix_release::ReleaseView>>, ApiError> {
     require(&req, Permission::ViewApps).await?;
     let app = find(&req).await?;
@@ -572,4 +632,8 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/rollback"));
     app.post("/v1/apps/:id/mode", switch_mode)
         .doc(crate::openapi::operation("POST", "/v1/apps/:id/mode"));
+    app.get("/v1/apps/:id/strategy", get_strategy)
+        .doc(crate::openapi::operation("GET", "/v1/apps/:id/strategy"));
+    app.put("/v1/apps/:id/strategy", set_strategy)
+        .doc(crate::openapi::operation("PUT", "/v1/apps/:id/strategy"));
 }

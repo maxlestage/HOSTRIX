@@ -111,10 +111,25 @@ unhealthy_threshold = 3
 [deploy]
 branch = "main"
 auto = true
+strategy = "zero_downtime" # standard, zero_downtime (défaut)
 
 [env]                     # réglages en clair ; les secrets vont dans le tableau de bord
 RUST_LOG = "info"
 ```
+
+## Comment une version remplace la précédente
+
+`[deploy] strategy`, ou `PUT /v1/apps/:id/strategy` par-dessus (`null` : comme
+dit le manifeste), pour chaque déploiement, retour arrière et dimensionnement :
+
+- `zero_downtime` (par défaut) : les nouvelles instances démarrent et sont en
+  bonne santé, le trafic passe sur elles, puis les anciennes s'arrêtent après
+  la période de drainage ;
+- `standard` : les anciennes instances s'arrêtent, puis les nouvelles
+  démarrent : une courte interruption, pour une application qui ne peut pas
+  tourner deux fois en même temps (un verrou, un seul écrivain, peu de
+  mémoire). Si la nouvelle version échoue, la précédente est redémarrée ;
+- `blue_green` et `canary` sont refusées par cette version.
 
 ## Ce que reçoit une instance
 

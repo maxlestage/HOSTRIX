@@ -526,6 +526,16 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "DeployStrategy",
+        object(
+            &["override", "running"],
+            json!({
+                "override": { "type": ["string", "null"], "enum": ["standard", "zero_downtime", "blue_green", "canary", null], "description": "Chosen over hostrix.toml; null: as it says." },
+                "running": { "type": ["string", "null"], "enum": ["standard", "zero_downtime", "blue_green", "canary", null], "description": "What the release running in production was deployed with." }
+            }),
+        ),
+    )
+    .schema(
         "Scale",
         object(
             &[],
@@ -1401,6 +1411,36 @@ fn describe(method: &str, path: &str) -> Operation {
                         "cooldown_secs": { "type": "integer", "minimum": 30, "maximum": 86400 }
                     })))
                     .response_json(200, "Set", schema("AutoscalePolicy")),
+            ),
+        )),
+        ("GET", "/v1/apps/:id/strategy") => missing(
+            app_id(
+                op.summary("How the releases of an application replace each other")
+                    .description(
+                        "`standard`: the old instances stop, then the new ones start (a short \
+                         interruption, for an application that cannot run twice at once); \
+                         `zero_downtime` (the default): the new ones start and become healthy \
+                         first; `blue_green`, `canary`: not available in this version. The choice \
+                         over `hostrix.toml` (`[deploy] strategy`), and what production runs with.",
+                    )
+                    .tag("apps")
+                    .operation_id("getStrategy")
+                    .response_json(200, "The strategy", schema("DeployStrategy")),
+            ),
+        ),
+        ("PUT", "/v1/apps/:id/strategy") => missing(invalid(
+            app_id(
+                op.summary("Chooses how the releases of an application replace each other")
+                    .description(
+                        "Over `[deploy] strategy` of `hostrix.toml`, from the next deployment, \
+                         rollback or scale; `null`: as it says. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("setStrategy")
+                    .body(body(&["strategy"], json!({
+                        "strategy": { "type": ["string", "null"], "enum": ["standard", "zero_downtime", "blue_green", "canary", null] }
+                    })))
+                    .response_json(200, "Chosen", schema("DeployStrategy")),
             ),
         )),
         ("GET", "/v1/nodes") => ok(

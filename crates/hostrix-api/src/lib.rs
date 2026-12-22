@@ -357,6 +357,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageApps),
     ),
     route(
+        "GET",
+        "/v1/apps/:id/strategy",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/apps/:id/strategy",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
         "PATCH",
         "/v1/apps/:id",
         Access::Needs(Permission::ManageApps),

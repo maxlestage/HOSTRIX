@@ -110,10 +110,25 @@ unhealthy_threshold = 3
 [deploy]
 branch = "main"
 auto = true
+strategy = "zero_downtime" # standard, zero_downtime (por defecto)
 
 [env]                     # ajustes en claro; los secretos van en el panel
 RUST_LOG = "info"
 ```
+
+## Cómo una versión sustituye a la anterior
+
+`[deploy] strategy`, o `PUT /v1/apps/:id/strategy` por encima (`null`: como dice
+el manifiesto), para cada despliegue, vuelta atrás y escalado:
+
+- `zero_downtime` (por defecto): las nuevas instancias arrancan y están sanas,
+  el tráfico pasa a ellas, y luego las antiguas se detienen tras el periodo de
+  drenaje;
+- `standard`: las instancias antiguas se detienen y luego arrancan las nuevas:
+  una breve interrupción, para una aplicación que no puede funcionar dos veces
+  a la vez (un bloqueo, un solo escritor, poca memoria). Si la nueva versión
+  falla, la anterior se arranca de nuevo;
+- `blue_green` y `canary` las rechaza esta versión.
 
 ## Lo que recibe una instancia
 
