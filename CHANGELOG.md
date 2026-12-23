@@ -30,6 +30,8 @@ repository variable `PUBLISH_RELEASES` is `true`
   GitHub App.
 - The ports of the applications are set aside in the kernel: no outgoing
   connection of the server can take the port of an application starting again.
+- The certificates of the local authority say whose key signed them and that they
+  are for a server: strict clients (iPhones, recent versions of Python) take them.
 - `hostrix`, the command line, is installed on the server and updated with it.
 - The shield of the API no longer takes, once in some twenty thousand, the
   random key of a WebSocket for an attack.

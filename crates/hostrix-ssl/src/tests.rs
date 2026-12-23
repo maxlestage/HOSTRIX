@@ -259,6 +259,46 @@ fn trusted(root_pem: &str, issued: &Issued, domain: &str) -> bool {
 }
 
 #[tokio::test]
+async fn a_local_certificate_has_what_strict_clients_ask_for() {
+    use x509_parser::extensions::ParsedExtension;
+
+    let dir = tempfile::tempdir().unwrap();
+    let issuer = LocalIssuer::open(dir.path()).unwrap();
+    let issued = issuer
+        .issue("shop.apps.test", &Challenges::default())
+        .await
+        .unwrap();
+    let pems: Vec<_> = x509_parser::pem::Pem::iter_from_buffer(issued.chain_pem.as_bytes())
+        .map(Result::unwrap)
+        .collect();
+    let [leaf, root] = [&pems[0], &pems[1]].map(|pem| pem.parse_x509().unwrap());
+    let of = |certificate: &x509_parser::certificate::X509Certificate<'_>, subject: bool| {
+        certificate
+            .iter_extensions()
+            .find_map(|extension| match extension.parsed_extension() {
+                ParsedExtension::SubjectKeyIdentifier(id) if subject => Some(id.0.to_vec()),
+                ParsedExtension::AuthorityKeyIdentifier(id) if !subject => {
+                    id.key_identifier.as_ref().map(|id| id.0.to_vec())
+                }
+                _ => None,
+            })
+    };
+    // Who signed it, by its key.
+    assert!(of(&leaf, false).is_some());
+    assert_eq!(of(&leaf, false), of(&root, true));
+    // And what it is for.
+    assert!(
+        leaf.extended_key_usage()
+            .unwrap()
+            .unwrap()
+            .value
+            .server_auth
+    );
+    let usage = leaf.key_usage().unwrap().unwrap().value;
+    assert!(usage.digital_signature() && !usage.key_cert_sign());
+}
+
+#[tokio::test]
 async fn the_local_authority_of_the_server_keeps_its_root() {
     let dir = tempfile::tempdir().unwrap();
     let ssl = dir.path().join("ssl");

@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, KeyUsagePurpose,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose,
 };
 
 use crate::{Challenges, Issued, Issuer};
@@ -117,6 +118,11 @@ impl Issuer for LocalIssuer {
         let now = time::OffsetDateTime::now_utc();
         params.not_before = now - self.not_before_offset;
         params.not_after = now + self.validity;
+        // What strict clients ask for: whose key signed it (recent versions of
+        // Python), and that it is for a server (Apple's systems).
+        params.use_authority_key_identifier_extension = true;
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let key = KeyPair::generate().map_err(failed)?;
         let issuer = rcgen::Issuer::from_params(&self.params, &self.key);
         let certificate = params.signed_by(&key, &issuer).map_err(failed)?;
