@@ -1,6 +1,7 @@
 # The presentation site of HOSTRIX, written in Rythme and served by Facile.
 # Three languages (French at the root, /en, /es), installable (PWA), no
-# JavaScript written by hand: the moving parts are Rythme islands and CSS.
+# JavaScript written by hand but the service worker (sw.js): the moving parts
+# are Rythme islands and CSS.
 #   facile dev        http://localhost:3000
 #   facile test       the tests of tests/
 
@@ -8,6 +9,7 @@ use textes
 use accueil
 use pages
 use feuille
+use installable
 
 fn _accueil(lang) = fn(req) = accueil.page_accueil(lang)
 
@@ -45,30 +47,18 @@ fn _routes(application lang) = application
   |> on_get(textes.lien(lang "/legal") _page(pages.mentions lang))
   |> on_get(textes.lien(lang "/privacy") _page(pages.vie_privee lang))
   |> on_get(textes.lien(lang "/offline") _page(pages.hors_ligne lang))
+  |> on_get(textes.lien(lang "/manifest.webmanifest") installable.manifeste(lang))
 
 textes.langues.fold(app("HOSTRIX") _routes)
   |> settings({lang: "fr"})
   |> on_get("/robots.txt" robots)
   |> on_get("/sitemap.xml" sitemap)
   |> on_get("/health" sante)
+  |> on_get("/sw.js" installable.travailleur)
   |> not_found(introuvable)
   |> assets("/static" "public")
-  |> pwa({
-    name: "HOSTRIX — Deploy. Run. Manage. Recover."
-    short_name: "HOSTRIX"
-    description: textes.textes("fr").description
-    theme_color: "#050b08"
-    background_color: "#050b08"
-    start_url: "/"
-    lang: "fr"
-    categories: ["developer" "productivity" "utilities"]
-    offline: "/offline"
-    precache: ["/static/css/site.css" "/static/img/icon.svg"]
-    icons: [
-      {src: "/static/img/icon-192.png" sizes: "192x192"}
-      {src: "/static/img/icon-512.png" sizes: "512x512"}
-      {src: "/static/img/icon-maskable.png" sizes: "512x512" purpose: :maskable}
-    ]
-  })
+  # The tags of an application in every page, and the script that registers the
+  # worker. The manifests and the worker themselves are those of installable.ry.
+  |> pwa({name: "HOSTRIX" short_name: "HOSTRIX" theme_color: "#050b08"})
   |> middleware(mw.shield({rate_limit: _limite()}))
   |> middleware(mw.cache_control("public, max-age=300"))

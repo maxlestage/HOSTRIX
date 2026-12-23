@@ -171,18 +171,22 @@ textes = {
   footer_eco: "Ecosystem"
   footer_ressources: "Resources"
   footer_legal: "Legal"
+  footer_auteur: "By the same author"
   footer_plateforme_liens: [["#modules" "Build Engine"] ["#modules" "Native and OCI runtimes"] ["#modules" "Reverse proxy"] ["#essayer" "Domains and SSL"] ["#sauvegardes" "Backups"] ["#sauvegardes" "Recovery Engine"]]
   plan: "Sitemap"
   installer_app: "Install the app"
+  installer_texte: "This site then opens like an app, full screen, even offline."
+  installer_etapes: [["iPhone and iPad" "In Safari: Share, then “Add to Home Screen”."] ["Android" "In Chrome: the ⋮ menu, then “Install app”."] ["Computer" "In Chrome or Edge: the install icon in the address bar."]]
   mentions: "Legal notice"
   confidentialite: "Privacy"
-  licence: "Private license, all rights reserved"
+  licence: "Private license"
   statut: "Version 0.1.0 · private project"
   fait_avec: "Site written in Rythme with Facile"
-  droits: "Private project"
+  droits: "© 2026 Maxime Nathan Lestage. All rights reserved."
+  independant: "HOSTRIX is an independent project, not affiliated with GitHub, Docker or Cloudflare. The names and trademarks quoted belong to their owners."
+  signature: "Designed and developed by Maxime Nathan Lestage"
   haut: "Back to top"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
-  version: "HOSTRIX 0.1.0 · December 2026"
   hors_ligne_titre: "You are offline"
   hors_ligne_texte: "This page has not been visited yet. Pages you already opened stay available offline."
   introuvable_titre: "Page not found"
@@ -193,7 +197,7 @@ textes = {
   legal_sections: [
     ["Publisher" "This site presents HOSTRIX, a private project of Maxime Nathan Lestage. HOSTRIX is neither distributed nor open to use."]
     ["Hosting" "The site is hosted by GitHub Pages, a service of GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States."]
-    ["Intellectual property" "HOSTRIX, its code, its binaries, its documentation and this site are the exclusive property of their author, under a private license: any use, copy, modification or distribution is forbidden without the author's written permission. The names Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare and Docker belong to their respective owners and are only mentioned for comparison or integration."]
+    ["Intellectual property" "HOSTRIX, its code, its binaries, its documentation and this site are the exclusive property of their author, under a private license: any use, copy, modification or distribution is forbidden without the author's written permission. The names Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare and Docker belong to their respective owners and are only mentioned for comparison or integration."]
     ["Project status" "HOSTRIX is a private project in development. This site describes what it does and where it stands; it offers neither a download nor an installation."]
   ]
   privacy_titre: "Privacy"
@@ -201,7 +205,7 @@ textes = {
   privacy_sections: [
     ["No trackers" "No advertising cookie, no analytics, no font or script loaded from another site. No personal data is collected."]
     ["Technical logs" "Like any server, the host records technical logs (IP address, requested page, date) for security and to keep the service running. They are not used for anything else."]
-    ["Installable app" "If you install the site as an app, your browser keeps a copy of the visited pages on your device to show them offline. You can delete it at any time by uninstalling the app or clearing the site's data."]
+    ["Installable app" "From the first visit, your browser keeps on your device a copy of the home pages, of the visited pages and of their files, to show them offline. The site stores nothing else and sends nothing elsewhere. You can delete this copy at any time by clearing the site's data."]
     ["Your rights" "Under the GDPR, you can ask the publisher of the site to access, correct or erase data about you."]
   ]
   road_fait: "delivered"

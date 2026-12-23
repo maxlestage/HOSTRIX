@@ -54,7 +54,8 @@ fn _defile(elements classe) = div({class: "marquee {classe}"} [
 
 fn alternatives(t) = section({class: "alt" "aria-label": t.alternatives_titre} [
   p({class: "alt-title"} t.alternatives_titre)
-  _defile(textes.alternatives.map(fn(n) = span({class: "marquee-item"} [n])) "")
+  # A short list: written several times, so that the band is wider than the screen.
+  _defile((0..4).flat_map(fn(tour) = textes.alternatives.map(fn(n) = span({class: "marquee-item" "aria-hidden": if tour > 0 then "true" else ()} [n]))) "")
 ])
 
 fn concept(t) = section({class: "section" id: "concept"} [

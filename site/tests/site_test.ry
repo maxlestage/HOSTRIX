@@ -2,6 +2,7 @@
 #   facile test
 
 use ../textes
+use ../installable
 
 test "the home page answers in each language, with its language and its alternates"
   for [lang chemin] in [["fr" "/"] ["en" "/en"] ["es" "/es"]] do
@@ -25,6 +26,7 @@ test "an unknown address is a 404 in the language of its path"
   assert_eq(r.status 404)
   assert(r.body.contains("Página no encontrada") "the 404 page is in Spanish")
   assert(client.get("/rien").body.contains("Page introuvable") "the 404 page is in French")
+  assert(not client.get("/rien").body.contains("href=\"/en/404\"") "its languages lead to a page that exists")
 end
 
 test "the three languages have exactly the same texts"
@@ -36,15 +38,68 @@ test "the three languages have exactly the same texts"
   assert_eq(len(textes.textes("fr").etapes) 19)
 end
 
+## The footer of a page.
+fn _pied(chemin) = unwrap(get(split(client.get(chemin).body "<footer") 1))
+
+test "the footer of every page: its links, how to install, its last lines in each language"
+  attendus = {
+    fr: ["© 2026 Maxime Nathan Lestage. Tous droits réservés." "HOSTRIX est un projet indépendant" "Conçu et développé par Maxime Nathan Lestage" "Retour en haut de la page"]
+    en: ["© 2026 Maxime Nathan Lestage. All rights reserved." "HOSTRIX is an independent project" "Designed and developed by Maxime Nathan Lestage" "Back to top"]
+    es: ["© 2026 Maxime Nathan Lestage. Todos los derechos reservados." "HOSTRIX es un proyecto independiente" "Diseñado y desarrollado por Maxime Nathan Lestage" "Volver arriba"]
+  }
+  for lang in textes.langues do
+    for chemin in ["/" "/roadmap" "/legal" "/privacy" "/offline"] do
+      pied = _pied(textes.lien(lang chemin))
+      for texte in unwrap(get(attendus lang)) do assert_eq(occurrences(pied ">{texte}") + occurrences(pied "aria-label=\"{texte}\"") 1) end
+      for projet in textes.projets do assert(pied.contains("href=\"https://maxlestage.github.io/{projet}/\"") "{projet} in {lang}{chemin}") end
+      assert(pied.contains("<summary") "how to install the site")
+      assert(pied.contains("href=\"#top\"") "the way back to the top")
+      assert(pied.contains("href=\"{textes.lien(lang "/legal#licence")}\"") "the license")
+    end
+  end
+  assert_eq(client.get("/").body.contains("id=\"top\"") false)
+end
+
+test "every section the footer names is on the home page, in each language"
+  for lang in textes.langues do
+    page = client.get(textes.lien(lang "/")).body
+    ancres = unique(captures_all(_pied(textes.lien(lang "/")) "href=\"#([a-z-]+)\"").map(fn([_ ancre]) = ancre)).reject(fn(ancre) = ancre == "top")
+    assert(len(ancres) > 5)
+    for ancre in ancres do assert(page.contains("id=\"{ancre}\"") "the section {ancre} in {lang}") end
+  end
+  assert(client.get("/es/legal").body.contains("id=\"licence\"") "the license in the legal notice")
+end
+
 test "the site is installable: manifest, service worker, icons"
-  m = client.get("/manifest.webmanifest")
-  assert_eq(m.status 200)
-  assert(m.body.contains("HOSTRIX") "the manifest names the app")
-  assert_eq(client.get("/sw.js").status 200)
+  for lang in textes.langues do
+    adresse = textes.lien(lang "/manifest.webmanifest")
+    r = client.get(adresse)
+    assert_eq(r.status 200)
+    assert_eq([r.json.short_name r.json.lang r.json.id r.json.display] ["HOSTRIX" lang installable.identifiant "standalone"])
+    assert_eq(r.json.start_url if lang == "fr" then "/" else "./")
+    for image in r.json.icons + r.json.screenshots do
+      assert_eq(client.get("/" + remove_prefix(image.src "../")).status 200)
+    end
+    assert(client.get(textes.lien(lang "/legal")).body.contains("rel=\"manifest\" href=\"{adresse}\"") "the pages in {lang} name their manifest")
+  end
   for icone in ["icon.svg" "icon-192.png" "icon-512.png" "icon-maskable.png" "og.png"] do
     assert_eq(client.get("/static/img/{icone}").status 200)
   end
   assert_eq(client.get("/static/css/site.css").status 200)
+end
+
+test "the service worker: its own caches, every file it saves, an offline page in each language"
+  r = client.get("/sw.js")
+  assert_eq(r.status 200)
+  assert(r.body.contains("const PREFIX = \"hostrix-\";") "the caches have the name of the site")
+  assert(r.body.contains("name.startsWith(PREFIX) && name !== CACHE") "only these caches are deleted")
+  [_ liste] = unwrap(captures(r.body "\nconst PRECACHE = (\\[.*\\]);"))
+  a_garder = unwrap(parse_json(liste))
+  for lang in textes.langues do
+    assert(a_garder.contains(textes.lien(lang "/")) "the home page in {lang}")
+    assert(a_garder.contains(textes.lien(lang "/offline")) "the offline page in {lang}")
+  end
+  for chemin in a_garder do assert_eq([chemin client.get(chemin).status] [chemin 200]) end
 end
 
 test "robots, sitemap and health"
