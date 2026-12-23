@@ -8,9 +8,9 @@ et publié sur **GitHub Pages** : <https://maxlestage.github.io/HOSTRIX/>.
 - des animations partout : CSS (apparitions au défilement, aurores, orbites, marquees, anneaux, dégradés)
   et six **îlots Rythme compilés en WebAssembly** : le terminal de déploiement, les compteurs, le déploiement
   sans interruption, les domaines automatiques, le monitoring, le mode hors ligne ;
-- aucune ligne de JavaScript écrite à la main ; `prefers-reduced-motion` respecté ;
-- PWA installable et utilisable hors ligne (manifeste, service worker, icônes, page hors ligne) ;
-- un footer complet : produit, plateforme, écosystème, ressources, légal, langues, statut.
+- aucune ligne de JavaScript écrite à la main, sauf le service worker (`sw.js`), que le navigateur exige ; `prefers-reduced-motion` respecté ;
+- PWA installable et utilisable hors ligne (un manifeste et une page hors ligne par langue, service worker, icônes, captures) ;
+- un footer complet : produit, plateforme, autres projets, ressources, légal, langues, installation, statut.
 
 | Fichier | Contenu |
 |---|---|
@@ -19,6 +19,7 @@ et publié sur **GitHub Pages** : <https://maxlestage.github.io/HOSTRIX/>.
 | `accueil.ry` | la page d'accueil, section par section |
 | `mise_en_page.ry` | l'en-tête, le menu mobile, le footer, le `<head>` |
 | `pages.ry` | mentions légales, confidentialité, hors ligne, 404 |
+| `installable.ry`, `sw.js` | le manifeste de chaque langue et le service worker |
 | `client/*.ry` | les îlots (Rythme dans le navigateur, en WebAssembly) |
 | `public/` | la feuille de style et les icônes |
 | `tests/` | les tests Facile (`facile test`) et le test du navigateur |

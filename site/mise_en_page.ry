@@ -11,7 +11,10 @@ fn _ou(v defaut) = match v
   x -> x
 end
 
-fn _langues(lang actuel classe) = div({class: classe role: "group" "aria-label": textes.textes(lang).langue} textes.langues.map(fn(l) = a({href: textes.lien(l actuel) hreflang: l lang: l "aria-current": if l == lang then "true" else ()} [upper(l)])))
+## The same page in a language; the home page when no address has this page.
+fn _meme_page(lang actuel) = textes.lien(lang if actuel == "/404" then "/" else actuel)
+
+fn _langues(lang actuel classe) = div({class: classe role: "group" "aria-label": textes.textes(lang).langue} textes.langues.map(fn(l) = a({href: _meme_page(l actuel) hreflang: l lang: l "aria-current": if l == lang then "true" else ()} [upper(l)])))
 
 fn _ancre(lang actuel ancre) = if starts_with(ancre "/") then textes.lien(lang ancre) else if actuel == "/" then ancre else textes.lien(lang "/") + ancre
 
@@ -36,9 +39,17 @@ fn entete(lang actuel) = do
   ])
 end
 
-fn _colonne(titre liens) = div({class: "footer-col"} [
+## A column of links of the footer, with its title, as a navigation of its own.
+fn _colonne(titre liens) = nav({class: "footer-col" "aria-label": titre} [
   h3({class: "footer-title"} [titre])
   ul(liens.map(fn([texte href]) = li([a({href} texte)])))
+])
+
+## How to install the site on a device: without any script, the browser opens it.
+fn _installation(t) = h("details" {class: "footer-install"} [
+  h("summary" [icones.telecharger span(t.installer_app) span({class: "plus"} [])])
+  p([t.installer_texte])
+  dl(t.installer_etapes.flat_map(fn([appareil geste]) = [dt([appareil]) dd([geste])]))
 ])
 
 fn pied(lang actuel) = do
@@ -63,36 +74,39 @@ fn pied(lang actuel) = do
           p([t.footer_texte])
           div({class: "footer-status"} [span({class: "pulse"} []) span(t.statut)])
         ])
-        _colonne(t.footer_produit t.nav.map(fn([a nom]) = [nom ancre(a)]))
+        _colonne(t.footer_produit t.nav.map(fn([a nom]) = [nom ancre(a)]) + [[t.footer_eco ancre("#ecosysteme")]])
         _colonne(t.footer_plateforme t.footer_plateforme_liens.map(fn([a nom]) = [nom ancre(a)]))
-        _colonne(t.footer_eco ["Paquets" "nuage" "Rythme" "Facile" "RYFORGE"].map(fn(n) = [n ancre("#ecosysteme")]))
-        _colonne(t.footer_ressources [
-          [t.rm_titre l("/roadmap")]
-          [t.plan "/sitemap.xml"]
-        ])
-        _colonne(t.footer_legal [
-          [t.mentions l("/legal")]
-          [t.confidentialite l("/privacy")]
-          [t.licence l("/legal")]
+        _colonne(t.footer_auteur textes.projets.map(fn(nom) = [nom "https://maxlestage.github.io/{nom}/"]))
+        div({class: "footer-pair"} [
+          _colonne(t.footer_ressources [
+            [t.rm_titre l("/roadmap")]
+            [t.archi_eyebrow ancre("#architecture")]
+            [t.plan "/sitemap.xml"]
+          ])
+          _colonne(t.footer_legal [
+            [t.mentions l("/legal")]
+            [t.confidentialite l("/privacy")]
+            [t.licence l("/legal#licence")]
+          ])
         ])
       ])
-      div({class: "footer-langs"} [
-        span(t.langue)
-        div({class: "footer-lang-list"} textes.langues.map(fn(x) = a({href: textes.lien(x actuel) hreflang: x lang: x "aria-current": if x == lang then "true" else ()} [get(textes.noms_langues x) |> unwrap_or(x)])))
-      ])
-      div({class: "footer-stack" "aria-label": t.fait_avec} [
-        span({class: "chip"} "Rythme 2.2")
-        span({class: "chip"} "Facile 0.6")
-        span({class: "chip"} "WebAssembly")
-        span({class: "chip"} "PWA")
-        span({class: "chip"} "100 % Rust")
+      div({class: "footer-tools"} [
+        div({class: "footer-about"} [
+          nav({class: "footer-langs" "aria-label": t.langue} [
+            span(t.langue)
+            div({class: "footer-lang-list"} textes.langues.map(fn(x) = a({href: _meme_page(x actuel) hreflang: x lang: x "aria-current": if x == lang then "true" else ()} [get(textes.noms_langues x) |> unwrap_or(x)])))
+          ])
+          div({class: "footer-stack"} [span(t.fait_avec) ..["WebAssembly" "PWA"].map(fn(n) = span({class: "chip"} n))])
+        ])
+        _installation(t)
       ])
       p({class: "footer-giant" "aria-hidden": "true"} [span("HOSTRIX")])
-      div({class: "footer-bottom"} [
-        span(["© 2026 HOSTRIX · " t.droits])
-        span(t.version)
-        span(t.fait_avec)
-        a({class: "top-link" href: "#haut"} [t.haut icones.fleche_haut])
+      div({class: "footer-end"} [
+        p({class: "footer-rights"} [t.droits])
+        # No element has this id: the browser then goes to the very top.
+        a({class: "footer-up" href: "#top" "aria-label": t.haut title: t.haut} [icones.fleche_haut])
+        p({class: "footer-notice"} [t.independant])
+        p({class: "footer-sign"} [t.signature])
       ])
     ])
   ])
@@ -111,6 +125,9 @@ fn document(lang actuel reglages contenu) = do
     locale: t.locale
     theme_color: "#050b08"
     icon: "/static/img/icon.svg"
+    manifest: textes.lien(lang "/manifest.webmanifest")
+    # The page goes under the notch of a phone; the stylesheet keeps the texts out of it.
+    head: [raw("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/static/img/apple-touch-icon.png\">\n")]
     alternates: {fr: textes.site_url + textes.lien("fr" actuel) en: textes.site_url + textes.lien("en" actuel) es: textes.site_url + textes.lien("es" actuel) "x-default": textes.site_url + textes.lien("fr" actuel)}
     css: ["/static/css/site.css"]
     base_css: false
@@ -120,7 +137,6 @@ fn document(lang actuel reglages contenu) = do
     status: reglages.status
     noindex: reglages.noindex
   } [
-    span({id: "haut"} [])
     a({class: "skip" href: "#contenu"} [t.aller_au_contenu])
     div({class: "progress" "aria-hidden": "true"} [])
     div({class: "aurora" "aria-hidden": "true"} [span([]) span([]) span([]) span([])])

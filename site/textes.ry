@@ -45,4 +45,7 @@ technologies = [
   ["Docker" "Dockerfile" "#2496ed"]
 ]
 
-alternatives = ["Heroku" "Railway" "Render" "Vercel" "Netlify" "Fly.io"]
+alternatives = ["Vercel" "Netlify" "Fly.io"]
+
+## The other projects of the author, each with its own site.
+projets = ["Rythme" "Facile" "FERRO" "RYVEX" "VYRON" "RUNIX"]

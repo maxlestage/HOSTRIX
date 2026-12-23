@@ -1,0 +1,89 @@
+# The site as an installable application (PWA): a manifest for each language,
+# and the service worker, whose text is sw.js. `pwa` of Facile links them in
+# the pages and registers the worker; its own manifest and worker know neither
+# several languages nor the pictures shown before an installation, so these
+# routes, at the same addresses, answer in their place.
+
+use textes
+
+## What makes the application the same one for the browsers, in every language:
+## the path of the site at its public address ("/HOSTRIX/").
+identifiant = replace_all(textes.site_url "^https?://[^/]+" "") + "/"
+
+## The way back to the root of the site from the folder of a language. The
+## addresses of a manifest start from its own: they hold under any path.
+fn _racine(lang) = if lang == "fr" then "" else "../"
+
+fn _icone(r taille fichier usage) = {src: "{r}static/img/{fichier}" sizes: "{taille}x{taille}" type: "image/png" purpose: usage}
+
+fn _capture(r taille fichier forme texte) = {src: "{r}static/img/{fichier}" sizes: taille type: "image/webp" form_factor: forme label: texte}
+
+fn manifeste_de(lang) = do
+  t = textes.textes(lang)
+  r = _racine(lang)
+  {
+    id: identifiant
+    name: "HOSTRIX — Deploy. Run. Manage. Recover."
+    short_name: "HOSTRIX"
+    description: t.description
+    lang: lang
+    dir: "ltr"
+    # The export for GitHub Pages moves the "/" of the French manifest, at the
+    # root of the site, under the path of the project.
+    start_url: if lang == "fr" then "/" else "./"
+    scope: if lang == "fr" then "/" else "../"
+    display: "standalone"
+    theme_color: "#050b08"
+    background_color: "#050b08"
+    categories: ["developer" "productivity" "utilities"]
+    icons: [
+      _icone(r 192 "icon-192.png" "any")
+      _icone(r 512 "icon-512.png" "any")
+      _icone(r 512 "icon-maskable.png" "maskable")
+    ]
+    screenshots: [
+      _capture(r "780x1688" "capture-mobile-{lang}.webp" "narrow" t.description)
+      _capture(r "1280x800" "capture-large-{lang}.webp" "wide" t.description)
+    ]
+    shortcuts: [["roadmap" t.rm_titre] ["./#architecture" t.archi_eyebrow] ["./#faq" t.faq_eyebrow]].map(fn([adresse nom]) = {name: nom url: adresse icons: [_icone(r 192 "icon-192.png" "any")]})
+  }
+end
+
+fn manifeste(lang) = fn(req) = to_json(manifeste_de(lang))
+  |> with_header("content-type" "application/manifest+json")
+  |> with_header("cache-control" "no-cache")
+
+# ----- the service worker -----------------------------------------------------
+
+fn _fichiers(dossier fins) = unwrap_or(list_folder(dossier) []).filter(fn(nom) = fins.any(fn(fin) = ends_with(nom fin)))
+
+## What is saved from the first visit: the home page and the offline page of
+## each language, with all they need.
+a_garder = [
+  ..textes.langues.flat_map(fn(l) = [textes.lien(l "/") textes.lien(l "/offline") textes.lien(l "/manifest.webmanifest")])
+  "/static/css/site.css"
+  "/_facile/facile.js"
+  "/_facile/facile.wasm"
+  .._fichiers("client" [".ry"]).map(fn(nom) = "/_facile/client/{nom}")
+  "/static/img/icon.svg"
+  "/static/img/icon-192.png"
+]
+
+## New at each publication, even when only Facile changed: the sources of the
+## site, and the hour at which it is built.
+version = do
+  sources = [["." [".ry" ".js"]] ["client" [".ry"]] ["public/css" [".css"]]].flat_map(fn([dossier fins]) = _fichiers(dossier fins).map(fn(nom) = unwrap_or(read("{dossier}/{nom}") nom)))
+  slice(hmac_sha256("hostrix" [slice(format_date(now()) 0 13) ..sources].join("\n")) 0 12)
+end
+
+fn travailleur(req) = [
+  "const PREFIX = \"hostrix-\";"
+  "const CACHE = PREFIX + \"{version}\";"
+  # Without spaces: the export reads this line.
+  "const PRECACHE = [\"{a_garder.join("\",\"")}\"];"
+  "const OFFLINE = {to_json({default: "/offline" en: "/en/offline" es: "/es/offline"})};"
+  ""
+  unwrap(read("sw.js"))
+].join("\n")
+  |> with_header("content-type" "text/javascript; charset=utf-8")
+  |> with_header("cache-control" "no-cache")

@@ -171,18 +171,22 @@ textes = {
   footer_eco: "Écosystème"
   footer_ressources: "Ressources"
   footer_legal: "Légal"
+  footer_auteur: "Du même auteur"
   footer_plateforme_liens: [["#modules" "Build Engine"] ["#modules" "Runtimes natif et OCI"] ["#modules" "Reverse proxy"] ["#essayer" "Domaines et SSL"] ["#sauvegardes" "Sauvegardes"] ["#sauvegardes" "Recovery Engine"]]
   plan: "Plan du site"
   installer_app: "Installer l'application"
+  installer_texte: "Ce site s'ouvre alors comme une application, en plein écran, même hors ligne."
+  installer_etapes: [["iPhone et iPad" "Dans Safari : Partager, puis « Sur l'écran d'accueil »."] ["Android" "Dans Chrome : le menu ⋮, puis « Installer l'application »."] ["Ordinateur" "Dans Chrome ou Edge : l'icône d'installation, dans la barre d'adresse."]]
   mentions: "Mentions légales"
   confidentialite: "Confidentialité"
-  licence: "Licence privée, tous droits réservés"
+  licence: "Licence privée"
   statut: "Version 0.1.0 · projet privé"
   fait_avec: "Site écrit en Rythme avec Facile"
-  droits: "Projet privé"
-  haut: "Haut de page"
+  droits: "© 2026 Maxime Nathan Lestage. Tous droits réservés."
+  independant: "HOSTRIX est un projet indépendant, sans lien avec GitHub, Docker ou Cloudflare. Les noms et marques cités appartiennent à leurs propriétaires."
+  signature: "Conçu et développé par Maxime Nathan Lestage"
+  haut: "Retour en haut de la page"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
-  version: "HOSTRIX 0.1.0 · décembre 2026"
   hors_ligne_titre: "Vous êtes hors ligne"
   hors_ligne_texte: "Cette page n'a pas encore été visitée. Les pages déjà ouvertes restent disponibles hors ligne."
   introuvable_titre: "Page introuvable"
@@ -193,7 +197,7 @@ textes = {
   legal_sections: [
     ["Éditeur" "Ce site présente HOSTRIX, un projet privé de Maxime Nathan Lestage. HOSTRIX n'est ni distribué ni ouvert à l'utilisation."]
     ["Hébergement" "Le site est hébergé par GitHub Pages, un service de GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis."]
-    ["Propriété intellectuelle" "HOSTRIX, son code, ses binaires, sa documentation et ce site sont la propriété exclusive de leur auteur, sous licence privée : toute utilisation, copie, modification ou diffusion est interdite sans son autorisation écrite. Les noms Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare et Docker appartiennent à leurs propriétaires respectifs et ne sont cités qu'à titre de comparaison ou d'intégration."]
+    ["Propriété intellectuelle" "HOSTRIX, son code, ses binaires, sa documentation et ce site sont la propriété exclusive de leur auteur, sous licence privée : toute utilisation, copie, modification ou diffusion est interdite sans son autorisation écrite. Les noms Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare et Docker appartiennent à leurs propriétaires respectifs et ne sont cités qu'à titre de comparaison ou d'intégration."]
     ["Statut du projet" "HOSTRIX est un projet privé en développement. Ce site décrit ce qu'il fait et où il en est ; il ne permet ni de le télécharger ni de l'installer."]
   ]
   privacy_titre: "Confidentialité"
@@ -201,7 +205,7 @@ textes = {
   privacy_sections: [
     ["Aucun traceur" "Pas de cookie publicitaire, pas d'outil de mesure d'audience, pas de police ni de script chargés depuis un autre site. Aucune donnée personnelle n'est collectée."]
     ["Journaux techniques" "Comme tout serveur, l'hébergeur enregistre des journaux techniques (adresse IP, page demandée, date) pour la sécurité et le bon fonctionnement du service. Ils ne sont pas utilisés à d'autres fins."]
-    ["Application installable" "Si vous installez le site comme application, votre navigateur garde une copie des pages visitées sur votre appareil pour les afficher hors ligne. Vous pouvez la supprimer à tout moment en désinstallant l'application ou en effaçant les données du site."]
+    ["Application installable" "Dès la première visite, votre navigateur garde sur votre appareil une copie des pages d'accueil, des pages visitées et de leurs fichiers, pour les afficher hors ligne. Le site n'enregistre rien d'autre et n'envoie rien ailleurs. Vous pouvez supprimer cette copie à tout moment en effaçant les données du site."]
     ["Vos droits" "Conformément au RGPD, vous pouvez demander l'accès, la rectification ou l'effacement de données vous concernant auprès de l'éditeur du site."]
   ]
   road_fait: "livré"

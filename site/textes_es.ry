@@ -171,18 +171,22 @@ textes = {
   footer_eco: "Ecosistema"
   footer_ressources: "Recursos"
   footer_legal: "Legal"
+  footer_auteur: "Del mismo autor"
   footer_plateforme_liens: [["#modules" "Build Engine"] ["#modules" "Runtimes nativo y OCI"] ["#modules" "Proxy inverso"] ["#essayer" "Dominios y SSL"] ["#sauvegardes" "Copias de seguridad"] ["#sauvegardes" "Recovery Engine"]]
   plan: "Mapa del sitio"
   installer_app: "Instalar la aplicación"
+  installer_texte: "Este sitio se abre entonces como una aplicación, a pantalla completa, incluso sin conexión."
+  installer_etapes: [["iPhone y iPad" "En Safari: Compartir y luego «Añadir a pantalla de inicio»."] ["Android" "En Chrome: el menú ⋮ y luego «Instalar aplicación»."] ["Ordenador" "En Chrome o Edge: el icono de instalación, en la barra de direcciones."]]
   mentions: "Aviso legal"
   confidentialite: "Privacidad"
-  licence: "Licencia privada, todos los derechos reservados"
+  licence: "Licencia privada"
   statut: "Versión 0.1.0 · proyecto privado"
   fait_avec: "Sitio escrito en Rythme con Facile"
-  droits: "Proyecto privado"
+  droits: "© 2026 Maxime Nathan Lestage. Todos los derechos reservados."
+  independant: "HOSTRIX es un proyecto independiente, sin relación con GitHub, Docker o Cloudflare. Los nombres y marcas citados pertenecen a sus propietarios."
+  signature: "Diseñado y desarrollado por Maxime Nathan Lestage"
   haut: "Volver arriba"
   slogan_pied: "Your VPS. Your Apps. Your Infrastructure."
-  version: "HOSTRIX 0.1.0 · diciembre de 2026"
   hors_ligne_titre: "Estás sin conexión"
   hors_ligne_texte: "Esta página aún no se ha visitado. Las páginas ya abiertas siguen disponibles sin conexión."
   introuvable_titre: "Página no encontrada"
@@ -193,7 +197,7 @@ textes = {
   legal_sections: [
     ["Editor" "Este sitio presenta HOSTRIX, un proyecto privado de Maxime Nathan Lestage. HOSTRIX no se distribuye ni está abierto al uso."]
     ["Alojamiento" "El sitio está alojado por GitHub Pages, un servicio de GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, Estados Unidos."]
-    ["Propiedad intelectual" "HOSTRIX, su código, sus binarios, su documentación y este sitio son propiedad exclusiva de su autor, bajo licencia privada: queda prohibido todo uso, copia, modificación o difusión sin su autorización por escrito. Los nombres Heroku, Railway, Render, Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare y Docker pertenecen a sus respectivos propietarios y solo se citan a modo de comparación o de integración."]
+    ["Propiedad intelectual" "HOSTRIX, su código, sus binarios, su documentación y este sitio son propiedad exclusiva de su autor, bajo licencia privada: queda prohibido todo uso, copia, modificación o difusión sin su autorización por escrito. Los nombres Vercel, Netlify, Fly.io, GitHub, OVHcloud, Cloudflare y Docker pertenecen a sus respectivos propietarios y solo se citan a modo de comparación o de integración."]
     ["Estado del proyecto" "HOSTRIX es un proyecto privado en desarrollo. Este sitio describe lo que hace y en qué punto está; no permite descargarlo ni instalarlo."]
   ]
   privacy_titre: "Privacidad"
@@ -201,7 +205,7 @@ textes = {
   privacy_sections: [
     ["Ningún rastreador" "Ninguna cookie publicitaria, ninguna analítica, ninguna fuente ni script cargados desde otro sitio. No se recoge ningún dato personal."]
     ["Registros técnicos" "Como cualquier servidor, el alojamiento guarda registros técnicos (dirección IP, página pedida, fecha) por seguridad y para el buen funcionamiento del servicio. No se usan para nada más."]
-    ["Aplicación instalable" "Si instalas el sitio como aplicación, tu navegador guarda una copia de las páginas visitadas en tu dispositivo para mostrarlas sin conexión. Puedes borrarla en cualquier momento desinstalando la aplicación o borrando los datos del sitio."]
+    ["Aplicación instalable" "Desde la primera visita, tu navegador guarda en tu dispositivo una copia de las páginas de inicio, de las páginas visitadas y de sus archivos, para mostrarlas sin conexión. El sitio no guarda nada más ni envía nada a otra parte. Puedes borrar esta copia en cualquier momento borrando los datos del sitio."]
     ["Tus derechos" "Conforme al RGPD, puedes pedir al editor del sitio el acceso, la rectificación o el borrado de datos que te conciernen."]
   ]
   road_fait: "entregado"

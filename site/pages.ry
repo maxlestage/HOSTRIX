@@ -16,16 +16,17 @@ fn _simple(lang chemin titre intro contenu reglages) = mise_en_page.document(lan
   div({class: "wrap narrow prose"} contenu)
 ])
 
-fn _sections(sections) = sections.enumerate.map(fn([i [titre texte]]) = section({class: "card prose-card rv" style: {"--d": i % 3}} [h2([span({class: "prose-n"} "0{i + 1}") titre]) p(texte)]))
+## The parts of a text page; `ancres` gives the id of each, for the links that lead to it.
+fn _sections(sections ancres) = sections.enumerate.map(fn([i [titre texte]]) = section({class: "card prose-card rv" id: ancres[i] style: {"--d": i % 3}} [h2([span({class: "prose-n"} "0{i + 1}") titre]) p(texte)]))
 
 fn mentions(lang) = do
   t = textes.textes(lang)
-  _simple(lang "/legal" t.legal_titre t.legal_intro _sections(t.legal_sections) {})
+  _simple(lang "/legal" t.legal_titre t.legal_intro _sections(t.legal_sections ["editeur" "hebergement" "licence" "statut"]) {})
 end
 
 fn vie_privee(lang) = do
   t = textes.textes(lang)
-  _simple(lang "/privacy" t.privacy_titre t.privacy_intro _sections(t.privacy_sections) {})
+  _simple(lang "/privacy" t.privacy_titre t.privacy_intro _sections(t.privacy_sections ["traceurs" "journaux" "copie" "droits"]) {})
 end
 
 fn _retour(lang t) = div({class: "cta cta-center"} [a({class: "btn btn-primary" href: textes.lien(lang "/")} [t.retour icones.fleche])])
