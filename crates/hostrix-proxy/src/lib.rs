@@ -151,7 +151,7 @@ pub struct HttpProxy {
     /// Where the spans of the requests recorded go.
     spans: Option<Arc<dyn SpanSink>>,
     /// The address of HOSTRIX itself, once published.
-    home: Arc<std::sync::RwLock<Option<Arc<home::Home>>>>,
+    homes: Arc<std::sync::RwLock<Vec<Arc<home::Home>>>>,
 }
 
 /// How the proxy traces the requests.
@@ -325,7 +325,7 @@ impl HttpProxy {
             own_ports: Arc::default(),
             tracing: Arc::default(),
             spans: None,
-            home: Arc::default(),
+            homes: Arc::default(),
         }
     }
 
@@ -533,7 +533,7 @@ impl HttpProxy {
         let Some(host) = host else {
             return page(StatusCode::BAD_REQUEST, "no host in the request");
         };
-        if let Some(home) = self.home().filter(|home| home.is(&host)) {
+        if let Some(home) = self.home(&host) {
             return self.at_home(&home, request, host, peer).await;
         }
         let Some(entry) = self.routes.find(&host) else {

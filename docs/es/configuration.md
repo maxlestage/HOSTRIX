@@ -270,6 +270,17 @@ Tras un cambio: `systemctl restart hostrix-machines hostrixd`.
 | `[[compute.images]]` | ninguna | Imágenes propias, con cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 o SHA-512), `user`, `arch` (`x86_64` por defecto) |
 | `[compute.providers.NOMBRE]` | ninguno | Un [proveedor](servers.md#máquinas-en-un-proveedor) al que pedir máquinas con este nombre, y al que se paga: `kind` (`hetzner`), `token` (mejor en `hostrix.env`), `location`, `arch` (`x86_64` por defecto), y como máximo, todas juntas, `cpus`, `memory_mib`, `disk_mib` |
 
+## `[objects]`
+
+Los buckets, para los programas que hablan S3: [Buckets](storage.md#buckets).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enabled` | `false` | Si este servidor tiene buckets |
+| `listen` | `127.0.0.1:9000` | Dónde responden, en este servidor |
+| `domain` | ninguno | El nombre donde se publican, en HTTPS (`s3.example.com`): su DNS lleva aquí, y necesita `proxy.acme_email`; sin él, solo están en este servidor |
+| `check_days` | `30` | Tras cuántos días se vuelve a leer un objeto, para encontrar lo alterado |
+
 ## `[quorum]`
 
 Cuando el mismo HOSTRIX está en varios servidores, de los que uno solo dirige:

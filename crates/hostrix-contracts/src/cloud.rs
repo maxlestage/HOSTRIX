@@ -160,6 +160,8 @@ kinds! {
     Application, "app", "application", RegionalControl;
     /// A disk.
     Volume, "vol", "volume", Data;
+    /// Files kept by name, in any number.
+    Bucket, "bkt", "bucket", Data;
     /// A managed database.
     Database, "dbs", "database", Data;
     /// A private network.

@@ -92,6 +92,8 @@ pub struct HostrixConfig {
     pub quorum: QuorumSettings,
     /// The virtual machines this server makes.
     pub compute: ComputeSettings,
+    /// The buckets, for the programs that speak S3.
+    pub objects: ObjectsSettings,
     /// Automatic scaling, as each environment's policy says, within these
     /// limits for the whole server.
     pub autoscaling: AutoscalingSettings,
@@ -1245,6 +1247,43 @@ pub struct ComputeSettings {
     pub providers: BTreeMap<String, ProviderSettings>,
 }
 
+/// The buckets, for the programs that speak S3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObjectsSettings {
+    /// Whether this server has any.
+    pub enabled: bool,
+    /// Where they answer, on this server.
+    pub listen: std::net::SocketAddr,
+    /// The name they are published at, in HTTPS, by the proxy
+    /// (`s3.example.com`); none: they answer on this server only.
+    pub domain: Option<String>,
+    /// After how many days an object is read again, to find what was
+    /// altered on the disk.
+    pub check_days: u32,
+}
+
+impl Default for ObjectsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            listen: (std::net::Ipv4Addr::LOCALHOST, 9000).into(),
+            domain: None,
+            check_days: 30,
+        }
+    }
+}
+
+impl ObjectsSettings {
+    /// Where programs find them: `https://s3.example.com`.
+    pub fn url(&self) -> String {
+        match &self.domain {
+            Some(domain) => format!("https://{domain}"),
+            None => format!("http://{}", self.listen),
+        }
+    }
+}
+
 /// A provider of servers: each of its machines is paid for, to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1601,8 +1640,7 @@ impl HostrixConfig {
     /// another proxy does it (`api.trust_proxy`).
     pub fn home(&self) -> Option<String> {
         let url = self.api.public_url.as_deref()?;
-        let certified = self.proxy.certificates == "local" || self.proxy.acme_email.is_some();
-        if self.api.trust_proxy || !certified {
+        if !self.publishes() {
             return None;
         }
         let rest = url.strip_prefix("https://")?;
@@ -1618,6 +1656,20 @@ impl HostrixConfig {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
         name.then_some(host)
+    }
+
+    /// Whether its proxy has certificates, and nothing else is in front.
+    fn publishes(&self) -> bool {
+        let certified = self.proxy.certificates == "local" || self.proxy.acme_email.is_some();
+        certified && !self.api.trust_proxy
+    }
+
+    /// The name its proxy publishes the objects of the buckets at, as
+    /// [`HostrixConfig::home`].
+    pub fn objects_home(&self) -> Option<String> {
+        let objects = &self.objects;
+        let domain = objects.domain.clone().filter(|_| objects.enabled);
+        domain.filter(|_| self.publishes())
     }
 
     /// Where the database is backed up, `None` when it is not.
@@ -1885,6 +1937,42 @@ impl HostrixConfig {
                 "network.between_apps ({:?}) is open or restricted",
                 n.between_apps
             ));
+        }
+        let o = &self.objects;
+        if o.enabled {
+            if !(1..=3650).contains(&o.check_days) {
+                out.push("objects.check_days is between 1 and 3650".into());
+            }
+            if self.quorum.listen.is_some() {
+                out.push(
+                    "objects.enabled and [quorum] do not go together yet: the files of the buckets are on one server only"
+                        .into(),
+                );
+            }
+            if o.listen == self.api.listen {
+                out.push("objects.listen is the address of the API: take another port".into());
+            }
+            if let Some(domain) = &o.domain {
+                let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+                let name = domain.split('.').count() > 1
+                    && domain
+                        .split('.')
+                        .all(|part| !part.is_empty() && part.chars().all(word));
+                if !name {
+                    out.push(format!(
+                        "objects.domain ({domain}) is a name alone, in lower case: s3.example.com"
+                    ));
+                }
+                if self.home().as_ref() == Some(domain) {
+                    out.push("objects.domain is that of api.public_url: take another name".into());
+                }
+                if !self.publishes() && !self.api.trust_proxy {
+                    out.push(
+                        "objects.domain is published in HTTPS: it needs proxy.acme_email (or proxy.certificates = \"local\")"
+                            .into(),
+                    );
+                }
+            }
         }
         let c = &self.compute;
         if c.enabled {
@@ -2328,6 +2416,44 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_buckets_have_a_name_of_their_own_in_https() {
+        let with = |more: &str| {
+            HostrixConfig::from_toml_str(&format!("[objects]\nenabled = true\n{more}"))
+        };
+        let config = with("").unwrap();
+        assert_eq!(config.objects.url(), "http://127.0.0.1:9000");
+        assert_eq!(config.objects_home(), None);
+        let mail = "[proxy]\nacme_email = \"me@example.com\"\n";
+        let named = format!("domain = \"s3.example.com\"\n{mail}");
+        let config = with(&named).unwrap();
+        assert_eq!(config.objects.url(), "https://s3.example.com");
+        assert_eq!(config.objects_home().as_deref(), Some("s3.example.com"));
+        // Another proxy publishes them.
+        let config = with(&format!("{named}[api]\ntrust_proxy = true\n")).unwrap();
+        assert_eq!(config.objects_home(), None);
+        assert_eq!(config.objects.url(), "https://s3.example.com");
+        let same = "[api]\npublic_url = \"https://s3.example.com\"\n";
+        for (bad, why) in [
+            (named.replace(mail, ""), "needs proxy.acme_email"),
+            (
+                named.replace("s3.example", "https://s3.example"),
+                "a name alone",
+            ),
+            (format!("{named}{same}"), "take another name"),
+            ("listen = \"127.0.0.1:7070\"".into(), "take another port"),
+            ("check_days = 0".into(), "check_days"),
+            (
+                "[quorum]\nlisten = \"0.0.0.0:7444\"\nname = \"a\"\naddress = \"a.example:7444\""
+                    .into(),
+                "do not go together",
+            ),
+        ] {
+            let error = with(&bad).unwrap_err().to_string();
+            assert!(error.contains(why), "{bad}: {error}");
+        }
     }
 
     #[test]

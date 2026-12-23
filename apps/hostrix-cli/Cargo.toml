@@ -17,6 +17,8 @@ hostrix-core = { workspace = true }
 hostrix-plugin-protocol = { workspace = true }
 hostrix-sdk = { workspace = true }
 hostrix-update = { workspace = true }
+futures-util = { workspace = true }
+reqwest = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
@@ -36,6 +38,7 @@ hostrix-domains = { workspace = true }
 hostrix-events = { workspace = true }
 hostrix-logs = { workspace = true }
 hostrix-monitor = { workspace = true }
+hostrix-objects = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-runtime = { workspace = true }

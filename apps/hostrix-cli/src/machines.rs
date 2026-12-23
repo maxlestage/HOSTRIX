@@ -146,6 +146,21 @@ fn read(file: &Path) -> Result<String, Failure> {
     std::fs::read_to_string(file).map_err(|e| Failure::usage(format!("{}: {e}", file.display())))
 }
 
+/// The organisation said, or the only one there is.
+pub async fn organization(hostrix: &Client, said: Option<String>) -> Result<String, Failure> {
+    if let Some(org) = said {
+        return Ok(org);
+    }
+    let mut all = hostrix.organizations().await?;
+    match (all.pop(), all.is_empty()) {
+        (Some(one), true) => Ok(one.name),
+        (None, _) => Err(Failure::usage(
+            "it belongs to an organisation, and there is none: make one first",
+        )),
+        _ => Err(Failure::usage("which organisation? say it with --org")),
+    }
+}
+
 /// Does what is asked.
 pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
     match &asked.action {
@@ -153,21 +168,7 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
         Some(Action::Hosts) => return out.show(&hostrix.machine_hosts().await?, |h| hosts(h)),
         _ => {}
     }
-    let org = match asked.org {
-        Some(org) => org,
-        None => {
-            let mut all = hostrix.organizations().await?;
-            match (all.pop(), all.is_empty()) {
-                (Some(one), true) => one.name,
-                (None, _) => {
-                    return Err(Failure::usage(
-                        "a machine belongs to an organisation, and there is none: make one first",
-                    ));
-                }
-                _ => return Err(Failure::usage("which organisation? say it with --org")),
-            }
-        }
-    };
+    let org = organization(hostrix, asked.org).await?;
     let machine = match asked.action {
         None | Some(Action::Images | Action::Hosts) => {
             return out.show(&hostrix.machines(&org).await?, |all| machines(all));

@@ -1053,3 +1053,81 @@ async fn variables_are_written_from_a_terminal() {
     let apply = run(&["env", "shop", "apply"], None).await;
     assert!(apply.err.contains("no repository"), "{}", apply.err);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_goes_to_a_bucket_and_comes_back() {
+    use hostrix_objects::{Objects, s3};
+    use hostrix_secrets::{Keyring, MasterKey, Vault};
+
+    let served = served_with(|dir, mut state| async move {
+        let keyring = Keyring::with_key(MasterKey::generate().unwrap());
+        let vault = Vault::new(state.stores.clone(), keyring);
+        let resources = Arc::new(state.stores.resources());
+        let objects = Objects::new(resources, state.stores.clone(), vault, dir.join("objects"));
+        let listen = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
+        let server = s3::app(objects.clone()).bind(listen).await.unwrap();
+        let url = format!("http://{}", server.local_addr());
+        tokio::spawn(server.run());
+        state.buckets = Some(hostrix_api::buckets::Buckets { objects, url });
+        state
+    })
+    .await;
+    let organizations = served.stores.organizations();
+    organizations.create("acme", "Acme", None).await.unwrap();
+    let config = served.dir.path().join("cli.toml");
+    let mut login = hostrix(&config);
+    login
+        .args(["login", &served.address, "--email", "owner@example.com"])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    assert_eq!(ran(login, None).await.code, 0);
+    let file = |name: &str| served.dir.path().join(name);
+    let run = async |args: &[&str]| {
+        let mut command = hostrix(&config);
+        command.arg("buckets").args(args);
+        ran(command, None).await
+    };
+    let done = async |args: &[&str]| {
+        let ran = run(args).await;
+        assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
+        ran.out
+    };
+
+    let made = done(&["create", "photos", "--versions", "true"]).await;
+    assert!(made.contains("versions"), "{made}");
+    let bytes: Vec<u8> = (0..1_000_000_u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(file("a b.bin"), &bytes).unwrap();
+    let sent = file("a b.bin").display().to_string();
+    done(&["put", &sent, "photos", "été/"]).await;
+    let list = done(&["list", "photos", "été/"]).await;
+    assert!(
+        list.contains("été/a b.bin") && list.contains("976.6 KiB"),
+        "{list}"
+    );
+    let back = file("back").display().to_string();
+    done(&["get", "photos", "été/a b.bin", &back]).await;
+    assert_eq!(std::fs::read(&back).unwrap(), bytes);
+    // Whole or not at all: nothing is written of what is not there.
+    let none = file("none").display().to_string();
+    let missing = run(&["get", "photos", "nothing", &none]).await;
+    assert_eq!(missing.code, 4, "{}", missing.err);
+    assert!(!Path::new(&none).exists() && !missing.err.contains("X-Amz"));
+    // Deleted, an older version is still there; and it is not empty.
+    done(&["delete", "photos", "été/a b.bin"]).await;
+    let list = done(&["list", "photos", "--all", "--versions"]).await;
+    assert!(
+        list.contains("deleted") && list.lines().count() == 3,
+        "{list}"
+    );
+    assert_eq!(
+        run(&["remove", "photos", "--confirm", "other"]).await.code,
+        2
+    );
+    assert_eq!(
+        run(&["remove", "photos", "--confirm", "photos"]).await.code,
+        5
+    );
+    let key = done(&["add-key", "site", "--bucket", "photos"]).await;
+    assert!(key.contains("Secret access key: "), "{key}");
+    let keys = done(&["keys"]).await;
+    assert!(keys.contains("site") && !keys.contains("writes"), "{keys}");
+}

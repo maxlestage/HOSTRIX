@@ -3354,6 +3354,7 @@ dependencies = [
  "hostrix-monitor",
  "hostrix-network",
  "hostrix-nodes",
+ "hostrix-objects",
  "hostrix-oidc",
  "hostrix-permissions",
  "hostrix-plugin-protocol",
@@ -3503,6 +3504,7 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
+ "futures-util",
  "hostrix-api",
  "hostrix-backup",
  "hostrix-config",
@@ -3513,6 +3515,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-logs",
  "hostrix-monitor",
+ "hostrix-objects",
  "hostrix-plugin-protocol",
  "hostrix-plugins",
  "hostrix-runtime",
@@ -3521,6 +3524,7 @@ dependencies = [
  "hostrix-snapshot",
  "hostrix-storage",
  "hostrix-update",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -4037,6 +4041,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-objects"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "chacha20poly1305",
+ "chrono",
+ "crc32fast",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hmac",
+ "hostrix-backup",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-secrets",
+ "http-body-util",
+ "md-5",
+ "paquets",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hostrix-oidc"
 version = "0.2.0"
 dependencies = [
@@ -4313,6 +4347,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
+ "chrono",
  "getrandom 0.4.4",
  "hostrix-contracts",
  "hostrix-core",
@@ -4509,6 +4544,7 @@ dependencies = [
  "hostrix-native",
  "hostrix-network",
  "hostrix-nodes",
+ "hostrix-objects",
  "hostrix-oidc",
  "hostrix-plugin-protocol",
  "hostrix-plugins",
@@ -6609,6 +6645,15 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "quinn"

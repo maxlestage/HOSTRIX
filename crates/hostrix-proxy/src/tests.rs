@@ -873,6 +873,44 @@ mod https {
     }
 
     #[tokio::test]
+    async fn the_objects_are_beside_hostrix_and_as_large_as_they_come() {
+        let (api, objects) = (instance("api").await, instance("objects").await);
+        let s = secure().await;
+        let p = &s.running.proxy;
+        p.reload(Limits {
+            max_body: 1000,
+            ..Limits::default()
+        });
+        p.publish_home("hostrix.example.com", api, "the-proof")
+            .unwrap();
+        p.publish_objects("shop.example.com", objects);
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let name = ServerName::try_from("shop.example.com").unwrap();
+        let tls = s.h1.connect(name, tcp).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        for (host, instance, status) in [
+            ("shop.example.com", Some("objects"), 200),
+            ("hostrix.example.com", None, 413),
+        ] {
+            let request = Request::post("/headers")
+                .header(header::HOST, host)
+                .body(Full::new(Bytes::from(vec![0; 5000])))
+                .unwrap();
+            let response = sender.send_request(request).await.unwrap();
+            assert_eq!(response.status(), status, "{host}");
+            let from = response.headers().get("x-instance");
+            assert_eq!(from.and_then(|v| v.to_str().ok()), instance);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert!(!String::from_utf8_lossy(&body).contains("the-proof"));
+        }
+        s.running.stop.send_replace(true);
+        s.running.served.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn https_by_sni_over_http2_and_http1() {
         let one = instance("one").await;
         let s = secure().await;

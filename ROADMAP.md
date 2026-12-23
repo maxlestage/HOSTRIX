@@ -393,17 +393,17 @@ Objectif : aller au-delà des applications hébergées, sans écrire d'hypervise
 ### Phase 38 · Storage Cloud
 Objectif : un véritable stockage cloud.
 
-- [ ] 38.1 Object Storage
-- [ ] 38.2 API compatible S3
-- [ ] 38.3 Buckets et permissions
-- [ ] 38.4 Versionnage des objets
+- [x] 38.1 Object Storage
+- [x] 38.2 API compatible S3
+- [x] 38.3 Buckets et permissions
+- [x] 38.4 Versionnage des objets
 - [ ] 38.5 Block Storage
 - [ ] 38.6 Volumes attachables
 - [ ] 38.7 Snapshots incrémentaux
 - [ ] 38.8 Réplication entre nœuds
-- [ ] 38.9 Chiffrement et gestion des clés
-- [ ] 38.10 Quotas et rétention
-- [ ] 38.11 Vérification de l'intégrité
+- [x] 38.9 Chiffrement et gestion des clés
+- [x] 38.10 Quotas et rétention
+- [x] 38.11 Vérification de l'intégrité
 - [ ] 38.12 Restauration automatisée et vérifiée
 
 ### Phase 39 · Database Cloud

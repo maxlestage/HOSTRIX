@@ -1,0 +1,40 @@
+[package]
+name = "hostrix-objects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "HOSTRIX objects: files kept by name in buckets, encrypted, with their versions, for the programs that speak S3"
+
+[dependencies]
+hostrix-contracts = { workspace = true }
+hostrix-core = { workspace = true }
+hostrix-database = { workspace = true }
+hostrix-secrets = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+chacha20poly1305 = { workspace = true }
+chrono = { workspace = true }
+crc32fast = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+http-body-util = { workspace = true }
+md-5 = { workspace = true }
+paquets = { workspace = true }
+quick-xml = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+hostrix-backup = { workspace = true }
+reqwest = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -9477,6 +9477,150 @@ mod machines {
     use hostrix_contracts::cloud::{Capacity, Hypervisor, MachineState};
 
     #[tokio::test]
+    async fn a_bucket_its_objects_its_links_and_its_keys() {
+        use hostrix_objects::{Objects, s3};
+        use hostrix_secrets::{Keyring, MasterKey, Vault};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut made = None;
+        let w = world_with(|state, _| {
+            let keyring = Keyring::with_key(MasterKey::generate().unwrap());
+            let objects = Objects::new(
+                Arc::new(state.stores.resources()),
+                state.stores.clone(),
+                Vault::new(state.stores.clone(), keyring),
+                dir.path().to_owned(),
+            );
+            state.buckets = Some(crate::buckets::Buckets {
+                objects: objects.clone(),
+                url: "http://s3.example".into(),
+            });
+            made = Some(objects);
+        })
+        .await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let guest = w.of(Role::Viewer);
+        for name in ["acme", "other"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+        }
+
+        let (all, route) = (
+            "/v1/organizations/acme/buckets",
+            "/v1/organizations/:org/buckets",
+        );
+        let new = serde_json::json!({ "name": "photos", "limit_mib": 5, "settings": { "versions": true } });
+        assert_eq!(w.status("POST", all, guest, new.clone()).await, 403);
+        let (status, bucket) = w.call("POST", all, developer, new.clone()).await;
+        assert_eq!(status, 201, "{bucket}");
+        documented::conforms(&doc, "POST", route, 201, &bucket);
+        assert_eq!(bucket["url"], "http://s3.example/photos");
+        assert_eq!(w.status("POST", all, developer, new.clone()).await, 409);
+        let theirs = "/v1/organizations/other/buckets";
+        assert_eq!(w.status("POST", theirs, developer, new).await, 409);
+        let (status, list) = w.get(all, guest).await;
+        assert_eq!(status, 200);
+        documented::conforms(&doc, "GET", route, 200, &list);
+        assert_eq!(w.get(&format!("{theirs}/photos"), admin).await.0, 404);
+
+        // A link writes, another reads: a server alone, as with a browser.
+        let one = "/v1/organizations/acme/buckets/photos";
+        let links = format!("{one}/links");
+        let server = TestClient::new(s3::app(made.unwrap()));
+        for (does, seconds) in [("write", None), ("read", Some(60))] {
+            let new = serde_json::json!({ "key": "a/é.txt", "does": does, "seconds": seconds });
+            assert_eq!(w.status("POST", &links, guest, new.clone()).await, 403);
+            let (status, link) = w.call("POST", &links, developer, new).await;
+            assert_eq!(status, 201, "{link}");
+            let links = "/v1/organizations/:org/buckets/:bucket/links";
+            documented::conforms(&doc, "POST", links, 201, &link);
+            let path = link["url"].as_str().unwrap();
+            let path = path.strip_prefix("http://s3.example").unwrap();
+            let request = match does {
+                "write" => server.put(path).header("content-length", "5").body("hello"),
+                _ => server.get(path),
+            };
+            let answer = request.header("host", "s3.example").await;
+            assert_eq!(answer.status(), 200, "{}", answer.text());
+            if does == "read" {
+                assert_eq!(answer.text(), "hello");
+            }
+        }
+        let long = serde_json::json!({ "key": "a", "does": "read", "seconds": 10_000_000 });
+        assert_eq!(w.status("POST", &links, developer, long).await, 400);
+
+        let objects = format!("{one}/objects");
+        let route = "/v1/organizations/:org/buckets/:bucket/objects";
+        let (status, found) = w.get(&objects, guest).await;
+        assert_eq!(status, 200);
+        documented::conforms(&doc, "GET", route, 200, &found);
+        assert_eq!(found["folders"], serde_json::json!(["a/"]));
+        let (_, found) = w.get(&format!("{objects}?prefix=a/"), guest).await;
+        documented::conforms(&doc, "GET", route, 200, &found);
+        assert_eq!(found["objects"][0]["size"], 5);
+        assert_eq!(w.get(&format!("{objects}?limit=0"), guest).await.0, 400);
+
+        // Not empty; the object deleted, its versions are still there.
+        assert_eq!(w.status("DELETE", one, admin, Value::Null).await, 409);
+        let key = format!("{objects}?key=a/%C3%A9.txt");
+        assert_eq!(w.status("DELETE", &key, guest, Value::Null).await, 403);
+        assert_eq!(w.status("DELETE", &key, developer, Value::Null).await, 204);
+        let every = format!("{objects}?all=true&versions=true");
+        let (_, found) = w.get(&every, guest).await;
+        assert_eq!(found["objects"].as_array().unwrap().len(), 2);
+        let settings = serde_json::json!({ "settings": { "keep_days": 3 } });
+        assert_eq!(w.status("PUT", one, developer, settings).await, 400);
+        let settings =
+            serde_json::json!({ "settings": { "public": true, "versions": true }, "limit_mib": 9 });
+        let (status, bucket) = w.call("PUT", one, developer, settings).await;
+        assert_eq!(status, 200, "{bucket}");
+        let route = "/v1/organizations/:org/buckets/:bucket";
+        documented::conforms(&doc, "PUT", route, 200, &bucket);
+        assert_eq!(
+            (&bucket["limit_mib"], &bucket["held"]["objects"]),
+            (&9.into(), &2.into())
+        );
+        for object in found["objects"].as_array().unwrap() {
+            let version = object["version"].as_str().unwrap();
+            let gone = format!("{key}&version={version}");
+            assert_eq!(w.status("DELETE", &gone, developer, Value::Null).await, 204);
+        }
+        assert_eq!(w.status("DELETE", one, admin, Value::Null).await, 204);
+        assert_eq!(w.get(one, admin).await.0, 404);
+
+        let (keys, route) = (
+            "/v1/organizations/acme/object-keys",
+            "/v1/organizations/:org/object-keys",
+        );
+        let new = serde_json::json!({ "name": "backup", "write": true });
+        assert_eq!(w.status("POST", keys, guest, new.clone()).await, 403);
+        let (status, key) = w.call("POST", keys, admin, new).await;
+        assert_eq!(status, 201, "{key}");
+        documented::conforms(&doc, "POST", route, 201, &key);
+        let (_, list) = w.get(keys, admin).await;
+        documented::conforms(&doc, "GET", route, 200, &list);
+        assert!(!list.to_string().contains(key["secret"].as_str().unwrap()));
+        let one = format!("{keys}/{}", key["id"].as_str().unwrap());
+        assert_eq!(w.status("DELETE", &one, admin, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", &one, admin, Value::Null).await, 404);
+        // Everything is in the audit log, no secret with it.
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        for action in [
+            "bucket.create",
+            "bucket.change",
+            "bucket.delete",
+            "object.link",
+            "object.delete",
+            "object_key.create",
+            "object_key.revoke",
+        ] {
+            assert!(entries.contains(action), "{action}");
+        }
+        assert!(!entries.contains(key["secret"].as_str().unwrap()));
+    }
+
+    #[tokio::test]
     async fn a_machine_is_made_resized_stopped_and_removed() {
         let host_size = Capacity {
             cpu_millis: 4000,

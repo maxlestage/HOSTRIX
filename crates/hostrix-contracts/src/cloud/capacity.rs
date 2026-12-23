@@ -74,6 +74,8 @@ pub enum Meter {
     Instances,
     /// Volumes.
     Volumes,
+    /// Buckets.
+    Buckets,
     /// Databases.
     Databases,
     /// Networks.
@@ -90,6 +92,7 @@ impl Meter {
             ResourceKind::Node => Some(Meter::Nodes),
             ResourceKind::Instance => Some(Meter::Instances),
             ResourceKind::Volume => Some(Meter::Volumes),
+            ResourceKind::Bucket => Some(Meter::Buckets),
             ResourceKind::Database => Some(Meter::Databases),
             ResourceKind::Network => Some(Meter::Networks),
             ResourceKind::Snapshot => Some(Meter::Snapshots),
@@ -109,6 +112,7 @@ impl fmt::Display for Meter {
             Meter::Nodes => "nodes",
             Meter::Instances => "instances",
             Meter::Volumes => "volumes",
+            Meter::Buckets => "buckets",
             Meter::Databases => "databases",
             Meter::Networks => "networks",
             Meter::Snapshots => "snapshots",

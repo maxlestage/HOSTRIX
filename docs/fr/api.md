@@ -315,6 +315,17 @@ existe ou non.
 | `POST /v1/organizations/:org/machines/:machine/snapshots` | manage_apps |
 | `DELETE /v1/organizations/:org/machines/:machine/snapshots/:snapshot` | delete_apps |
 | `POST /v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore` | delete_apps |
+| `GET /v1/organizations/:org/buckets` | view_apps |
+| `POST /v1/organizations/:org/buckets` | manage_apps |
+| `GET /v1/organizations/:org/buckets/:bucket` | view_apps |
+| `PUT /v1/organizations/:org/buckets/:bucket` | manage_apps |
+| `DELETE /v1/organizations/:org/buckets/:bucket` | delete_apps |
+| `GET /v1/organizations/:org/buckets/:bucket/objects` | view_apps |
+| `DELETE /v1/organizations/:org/buckets/:bucket/objects` | manage_apps |
+| `POST /v1/organizations/:org/buckets/:bucket/links` | manage_apps |
+| `GET /v1/organizations/:org/object-keys` | manage_secrets |
+| `POST /v1/organizations/:org/object-keys` | manage_secrets |
+| `DELETE /v1/organizations/:org/object-keys/:key` | manage_secrets |
 | `GET /v1/quorum` | manage_settings |
 | `POST /v1/quorum/servers` | manage_settings |
 | `DELETE /v1/quorum/servers/:server` | manage_settings |

@@ -1230,6 +1230,165 @@ pub struct NewMachine {
     pub host: Option<String>,
 }
 
+/// What a bucket does with what it is given.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BucketSettings {
+    /// Whether anyone may read its objects, without a key.
+    pub public: bool,
+    /// Whether what is replaced or deleted is kept, as an older version.
+    pub versions: bool,
+    /// For how many days a version cannot be removed, by anyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_days: Option<u32>,
+    /// After how many days an object is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire_days: Option<u32>,
+    /// For how many days a version is kept once another took its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_days: Option<u32>,
+}
+
+/// What a bucket holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BucketHeld {
+    /// Its objects, every version counted.
+    pub objects: u64,
+    /// Their bytes.
+    pub bytes: u64,
+    /// The bytes of what is being sent.
+    pub arriving: u64,
+}
+
+/// An object found altered on the disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenObject {
+    /// Its key.
+    pub key: String,
+    /// Its version.
+    pub version: String,
+    /// What is wrong with it.
+    pub why: String,
+}
+
+/// A bucket: files kept by name, for the programs that speak S3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bucket {
+    /// Its identifier.
+    pub id: String,
+    /// Its name, unique on the installation.
+    pub name: String,
+    /// Its version, one more at each change.
+    pub version: u64,
+    /// The address programs speak S3 to, then its name.
+    pub url: String,
+    /// The most it holds.
+    pub limit_mib: u64,
+    /// What it does with what it is given.
+    pub settings: BucketSettings,
+    /// What it holds.
+    pub held: BucketHeld,
+    /// The objects found altered on the disk.
+    pub broken: Vec<BrokenObject>,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// An object of a bucket, or an older version of one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BucketObject {
+    /// Its key.
+    pub key: String,
+    /// Its version.
+    pub version: String,
+    /// Whether it is the one there is now.
+    pub latest: bool,
+    /// Whether this version says that the object was deleted.
+    pub deleted: bool,
+    /// Its size, in bytes.
+    pub size: u64,
+    /// What S3 calls its ETag.
+    pub etag: String,
+    /// What it is.
+    pub content_type: Option<String>,
+    /// When it was written.
+    pub written_at: DateTime<Utc>,
+}
+
+/// What is in a bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BucketListing {
+    /// The objects.
+    pub objects: Vec<BucketObject>,
+    /// The folders.
+    pub folders: Vec<String>,
+    /// To give as `after` the next time; none at the end.
+    pub next: Option<String>,
+    /// To give as `after_version` too.
+    pub next_version: Option<String>,
+}
+
+/// What is looked for in a bucket.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObjectQuery {
+    /// The keys that begin so.
+    pub prefix: Option<String>,
+    /// What is in the folders too.
+    pub all: bool,
+    /// The older versions, and what was deleted, too.
+    pub versions: bool,
+    /// The `next` of the last answer.
+    pub after: Option<String>,
+    /// Its `next_version`.
+    pub after_version: Option<String>,
+    /// How many at most, up to 1000.
+    pub limit: Option<u32>,
+}
+
+/// An address that reads or writes one object, for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectLink {
+    /// `GET` it, or `PUT` the file there.
+    pub url: String,
+    /// Until when.
+    pub expires_at: DateTime<Utc>,
+}
+
+/// A key a program reaches buckets with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectKey {
+    /// What S3 calls the access key ID.
+    pub id: String,
+    /// What it is for.
+    pub name: String,
+    /// The one bucket it reaches; none: all those of the organisation.
+    pub bucket: Option<String>,
+    /// Whether it may write and delete.
+    pub write: bool,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A key that was just made.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewObjectKey {
+    /// The key.
+    #[serde(flatten)]
+    pub key: ObjectKey,
+    /// What S3 calls the secret access key: answered this once.
+    pub secret: String,
+    /// The address programs speak S3 to.
+    pub endpoint: String,
+}
+
+impl std::fmt::Debug for NewObjectKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewObjectKey")
+            .field("key", &self.key)
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A virtual machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VirtualMachine {

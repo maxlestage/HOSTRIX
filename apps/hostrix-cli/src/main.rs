@@ -22,6 +22,7 @@
 //! - What it writes on the error output is for a person; the output holds
 //!   only what was asked for.
 
+mod buckets;
 mod clusters;
 mod config;
 mod machines;
@@ -374,6 +375,8 @@ enum Command {
     Clusters(clusters::Clusters),
     /// Virtual machines: a system of your own, opened by SSH.
     Machines(machines::Machines),
+    /// Buckets: files kept by name, for the programs that speak S3.
+    Buckets(buckets::Buckets),
     /// The servers this Control Plane goes on with when it is lost: which
     /// one leads, and how far the others follow.
     Quorum(quorum::Quorum),
@@ -1285,6 +1288,7 @@ async fn served(session: &Session, command: Command) -> Done {
         }),
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
         Command::Machines(asked) => machines::run(&hostrix, out, asked).await,
+        Command::Buckets(asked) => buckets::run(&hostrix, out, asked).await,
         Command::Quorum(asked) => quorum::run(&hostrix, out, asked).await,
         Command::Regions { drain, reintegrate } => {
             for (region, drain) in [(drain, true), (reintegrate, false)] {

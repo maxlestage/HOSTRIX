@@ -1644,3 +1644,83 @@ pub struct ClusterOrder {
     /// When it ended.
     pub ended_at: Option<DateTime<Utc>>,
 }
+
+/// A key that encrypts data kept outside the database (the objects of a
+/// bucket), wrapped by the master key of the secrets.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "data_keys")]
+pub struct DataKey {
+    /// What it encrypts.
+    #[memoire(primary_key)]
+    pub name: String,
+    /// The master key that wraps it.
+    pub key_id: String,
+    /// The key, wrapped.
+    pub wrapped_key: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+}
+
+/// An object of a bucket: one version of what is at a key.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "stored_objects", unique(bucket, key, version))]
+pub struct StoredObject {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The bucket, by its identifier.
+    #[memoire(index)]
+    pub bucket: String,
+    /// Its key.
+    pub key: String,
+    /// Its version; `null`: written while the bucket kept none.
+    pub version: String,
+    /// Whether it is the one there now.
+    pub latest: bool,
+    /// Whether it says that the object was deleted, and holds nothing.
+    pub deleted: bool,
+    /// Its bytes.
+    pub size: i64,
+    /// What S3 calls its ETag.
+    pub etag: String,
+    /// Its type.
+    pub content_type: Option<String>,
+    /// The other headers it is given back with, in JSON.
+    pub headers: String,
+    /// The files that hold it, with their size, in JSON.
+    pub parts: String,
+    /// When it was written.
+    #[memoire(index)]
+    pub written_at: DateTime<Utc>,
+    /// When another version took its place.
+    #[memoire(index)]
+    pub replaced_at: Option<DateTime<Utc>>,
+    /// When its files were last read.
+    #[memoire(index)]
+    pub checked_at: Option<DateTime<Utc>>,
+    /// Why its files are not right.
+    pub broken: Option<String>,
+}
+
+/// A key programs reach the objects of an organisation with. Its secret is
+/// not kept: it is made again from its identifier.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "object_keys")]
+pub struct ObjectKey {
+    /// Its identifier, as S3 clients want it.
+    #[memoire(primary_key)]
+    pub id: String,
+    /// The organisation.
+    #[memoire(index)]
+    pub organization: OrganizationId,
+    /// What it is for.
+    pub name: String,
+    /// The one bucket it reaches; none: all those of the organisation.
+    pub bucket: Option<String>,
+    /// Whether it may write and delete.
+    pub write: bool,
+    /// Who made it.
+    pub created_by: Option<UserId>,
+    /// When.
+    pub created_at: DateTime<Utc>,
+}

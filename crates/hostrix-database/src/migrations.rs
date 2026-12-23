@@ -28,13 +28,13 @@ use memoire_orm::{Migration, Migrator};
 use crate::audit::AuditEntry;
 use crate::models::{
     ApiToken, App, AppBackup, AppLink, AppProject, AppUsage, AutoscalePolicy, BackupCheck,
-    BackupPolicy, Build, BuildFingerprint, ClusterEvent, ClusterOrder, ClusterRecord, Deployment,
-    Device, Domain, Environment, EnvironmentSettings, GrantRecord, IncidentRecord, InstancePeak,
-    Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings, OperationRecord, Organization,
-    Preview, Project, ProposalRecord, Quarantine, RecoveryCode, RecoveryObjective, RecoveryPoint,
-    Release, RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord,
-    SecretUse, Session, SessionDevice, StrategyChoice, User, UserIdentity, VolumeHome,
-    VolumeRestore, WebhookDelivery,
+    BackupPolicy, Build, BuildFingerprint, ClusterEvent, ClusterOrder, ClusterRecord, DataKey,
+    Deployment, Device, Domain, Environment, EnvironmentSettings, GrantRecord, IncidentRecord,
+    InstancePeak, Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey,
+    OperationRecord, Organization, Preview, Project, ProposalRecord, Quarantine, RecoveryCode,
+    RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds,
+    SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StoredObject,
+    StrategyChoice, User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -203,6 +203,10 @@ pub fn changes() -> Vec<Change> {
             .create_table::<ClusterRecord>()
             .create_table::<ClusterEvent>()
             .create_table::<ClusterOrder>(),
+        Change::expand(34, "objects")
+            .create_table::<DataKey>()
+            .create_table::<StoredObject>()
+            .create_table::<ObjectKey>(),
     ]
 }
 

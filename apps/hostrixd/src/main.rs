@@ -25,6 +25,7 @@ mod home;
 #[cfg(all(test, unix))]
 mod journey;
 mod machines;
+mod objects;
 mod plugins;
 mod quorum;
 mod repair;
@@ -414,6 +415,10 @@ fn move_command(
             eprintln!("hostrixd: the machines: {error}");
             return ExitCode::FAILURE;
         }
+        if let Err(error) = objects::move_out(&config, folder) {
+            eprintln!("hostrixd: the buckets: {error}");
+            return ExitCode::FAILURE;
+        }
         let done = backup_command(&config, config_file, true, None);
         if done == ExitCode::SUCCESS {
             println!(
@@ -433,6 +438,12 @@ fn move_command(
     match newest {
         Ok(Some(name)) => {
             let done = backup_command(&config, config_file, false, Some(&name));
+            if done == ExitCode::SUCCESS
+                && let Err(error) = objects::move_in(&config, folder)
+            {
+                eprintln!("hostrixd: the server is here, its buckets are not: {error}");
+                return ExitCode::FAILURE;
+            }
             if done == ExitCode::SUCCESS
                 && let Err(error) = machines::move_in(&config, folder)
             {
@@ -2159,6 +2170,14 @@ async fn run(
         Err(error) => tracing::warn!(%error, "the secrets given are not hidden in the logs yet"),
     }
     api_state.secrets = Some(secrets.clone());
+    // The buckets, and what answers S3.
+    let buckets = objects::objects(&config, &stores, &secrets);
+    api_state.buckets = buckets
+        .clone()
+        .map(|objects| hostrix_api::buckets::Buckets {
+            objects,
+            url: config.objects.url(),
+        });
     // Where the builds and the plugins are limited.
     let cgroups = cgroups();
     // The external plugins. Without what isolates them none runs, and
@@ -2188,7 +2207,8 @@ async fn run(
             addresses,
             config.domains.base.as_deref(),
         )?
-        .with_home(config.home()),
+        .with_home(config.home())
+        .with_home(config.objects_home()),
     );
     // Certificates from Let's Encrypt, once an address is given for it; or
     // from the authority of the server (`certificates = "local"`).
@@ -2738,6 +2758,39 @@ async fn run(
     let api = tokio::spawn(server.with_graceful_shutdown(async move {
         let _ = api_stopped.wait_for(|stopped| *stopped).await;
     }));
+    let giving_objects = match buckets {
+        Some(buckets) => {
+            let app = hostrix_objects::s3::app(buckets.clone());
+            let server = app.bind(config.objects.listen).await.map_err(|e| {
+                let listen = config.objects.listen;
+                HostrixError::from(e)
+                    .context(format!("opening the port of the buckets on {listen}"))
+            })?;
+            if let (Some(host), Some(certificates)) = (config.objects_home(), &certificates) {
+                proxy.publish_objects(&host, home::reached_at(server.local_addr()));
+                tracing::info!(%host, "the buckets are published there, in HTTPS");
+                tokio::spawn(home::keep_certificate(
+                    certificates.clone(),
+                    host,
+                    events.clone(),
+                    Arc::clone(&clock),
+                    stopped.clone(),
+                ));
+            }
+            tokio::spawn(objects::look_after(
+                buckets,
+                config.objects.check_days,
+                events.clone(),
+                Arc::clone(&clock),
+                stopped.clone(),
+            ));
+            let mut stopped = stopped.clone();
+            Some(tokio::spawn(server.with_graceful_shutdown(async move {
+                let _ = stopped.wait_for(|stopped| *stopped).await;
+            })))
+        }
+        None => None,
+    };
 
     events.publish(Event::new(
         clock.as_ref(),
@@ -2773,6 +2826,11 @@ async fn run(
         Ok(Ok(())) => {}
         Ok(Err(e)) => tracing::error!(error = %e, "the API stopped on an error"),
         Err(e) => tracing::error!(error = %e, "the API stopped"),
+    }
+    if let Some(giving) = giving_objects
+        && let Ok(Err(error)) = giving.await
+    {
+        tracing::error!(%error, "the buckets stopped on an error");
     }
     tasks.shutdown().await;
     let _ = scheduling.await;

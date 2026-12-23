@@ -356,6 +356,17 @@ microvm = false
 # memory_mib = 16384
 # disk_mib = 163840
 
+[objects]
+# Buckets, for the programs that speak S3 (hostrix buckets): files encrypted in
+# paths.data_dir/objects. See docs/en/storage.md.
+enabled = false
+# Where they answer, on this server.
+listen = "127.0.0.1:9000"
+# The name they are published at, in HTTPS, by the proxy; its DNS points here.
+# domain = "s3.example.com"
+# Each object is read again after this many days, to find what was altered.
+check_days = 30
+
 [quorum]
 # The Control Plane on several servers (three, or five): one leads, another
 # goes on from the same state when it is lost. The first one needs no ticket;
