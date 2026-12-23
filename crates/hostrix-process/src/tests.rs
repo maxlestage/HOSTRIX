@@ -60,8 +60,10 @@ async fn a_group_stops_gracefully_or_is_killed() {
     assert!(group_members(pgid).is_empty());
     reaper.await.unwrap();
 
-    let (child, pgid) = group("trap '' TERM; sleep 30");
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let ready = tempfile_path();
+    let (child, pgid) = group(&format!("trap '' TERM; echo ready > {ready}; sleep 30"));
+    written(&ready, "ready\n").await;
+    let _ = std::fs::remove_file(ready);
     let reaper = tokio::spawn(reap(child));
     let started = Instant::now();
     assert_eq!(
@@ -79,17 +81,14 @@ async fn a_group_stops_gracefully_or_is_killed() {
 #[tokio::test]
 async fn a_signal_reaches_the_application() {
     let marker = tempfile_path();
-    let script = format!("trap 'echo reloaded > {marker}' HUP; while true; do sleep 0.05; done");
+    let script = format!(
+        "trap 'echo reloaded > {marker}' HUP; echo ready > {marker}; while true; do sleep 0.05; done"
+    );
     let (child, pid) = group(&script);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Before its trap, the signal would end it.
+    written(&marker, "ready\n").await;
     assert!(signal(pid, Signal::Hup).unwrap());
-    for _ in 0..100 {
-        if std::fs::read_to_string(&marker).is_ok_and(|t| t.contains("reloaded")) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "reloaded\n");
+    written(&marker, "reloaded\n").await;
     let reaper = tokio::spawn(reap(child));
     terminate_group(pid, Duration::from_secs(2)).await.unwrap();
     reaper.await.unwrap();
@@ -98,6 +97,18 @@ async fn a_signal_reaches_the_application() {
         !signal(pid, Signal::Term).unwrap(),
         "no such process any more"
     );
+}
+
+/// Waits for `file` to hold `text`, however busy the machine is.
+#[cfg(target_os = "linux")]
+async fn written(file: &str, text: &str) {
+    for _ in 0..1000 {
+        if std::fs::read_to_string(file).is_ok_and(|t| t == text) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{file} never held {text:?}");
 }
 
 #[cfg(target_os = "linux")]
