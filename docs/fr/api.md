@@ -308,6 +308,13 @@ existe ou non.
 | `POST /v1/organizations/:org/machines/:machine/stop` | manage_apps |
 | `POST /v1/organizations/:org/machines/:machine/restart` | manage_apps |
 | `POST /v1/organizations/:org/machines/:machine/retry` | manage_apps |
+| `GET /v1/organizations/:org/machines/:machine/usage` | view_apps |
+| `GET /v1/organizations/:org/machines/:machine/console` | manage_apps |
+| `POST /v1/organizations/:org/machines/:machine/console` | manage_apps |
+| `GET /v1/organizations/:org/machines/:machine/snapshots` | view_apps |
+| `POST /v1/organizations/:org/machines/:machine/snapshots` | manage_apps |
+| `DELETE /v1/organizations/:org/machines/:machine/snapshots/:snapshot` | delete_apps |
+| `POST /v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore` | delete_apps |
 | `GET /v1/quorum` | manage_settings |
 | `POST /v1/quorum/servers` | manage_settings |
 | `DELETE /v1/quorum/servers/:server` | manage_settings |

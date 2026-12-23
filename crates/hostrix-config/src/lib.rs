@@ -1235,6 +1235,9 @@ pub struct ComputeSettings {
     pub ssh_port_end: u16,
     /// Run them without KVM too: many times slower, for a try.
     pub emulate: bool,
+    /// Whether they are microVMs: less of QEMU for a machine to attack, and
+    /// a faster start; x86_64 only, and not with every image.
+    pub microvm: bool,
     /// More images than those HOSTRIX knows.
     pub images: Vec<ImageSettings>,
     /// The providers of servers machines may be asked from, by the name
@@ -1283,6 +1286,7 @@ impl Default for ComputeSettings {
             ssh_port_start: 42_000,
             ssh_port_end: 42_099,
             emulate: false,
+            microvm: false,
             images: Vec::new(),
             providers: BTreeMap::new(),
         }

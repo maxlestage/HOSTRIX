@@ -191,6 +191,34 @@ pub struct MachineStatus {
     pub ssh: Option<String>,
 }
 
+/// The disk of a machine as it was, kept beside it on its host: to go back,
+/// never a backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineSnapshot {
+    /// Its name, one for each machine.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: hostrix_core::clock::Timestamp,
+}
+
+/// What a machine takes of its host at a moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct MachineUse {
+    /// Of one processor, in percent: 200 for two that are busy.
+    pub cpu_percent: f64,
+    /// The seconds of processor since it started.
+    pub cpu_secs: f64,
+    /// The memory it takes, in bytes: what it touched, freed since or not.
+    pub memory_bytes: u64,
+    /// What its disk takes beside the image it was made from, which is
+    /// shared; its snapshots too, in bytes.
+    pub disk_bytes: u64,
+}
+
+fn not_here(what: &str) -> HostrixError {
+    HostrixError::NotImplemented(format!("the host of this machine {what}"))
+}
+
 /// What runs machines, on a host. Each call can be made again: done already,
 /// it changes nothing.
 #[async_trait]
@@ -236,6 +264,46 @@ pub trait Hypervisor: Send + Sync {
     /// Gives it another size, stopped. A disk only grows.
     async fn resize(&self, id: InstanceId, capacity: &Capacity) -> HostrixResult<()>;
 
-    /// Takes it away with its disk, running or not.
+    /// Takes it away with its disk and its snapshots, running or not.
     async fn remove(&self, id: InstanceId) -> HostrixResult<()>;
+
+    /// What it takes, measured over about a second; nothing but its disk
+    /// when it does not run.
+    async fn used(&self, _id: InstanceId) -> HostrixResult<MachineUse> {
+        Err(not_here("does not say what it takes: the provider does"))
+    }
+
+    /// What its console said after the byte `after`, as far as it is kept,
+    /// and the number of its last byte. From the beginning when it said less
+    /// than that: it is another one.
+    async fn console(&self, _id: InstanceId, _after: u64) -> HostrixResult<(Vec<u8>, u64)> {
+        Err(not_here("gives no console: use that of the provider"))
+    }
+
+    /// Types on its console.
+    async fn type_in(&self, _id: InstanceId, _text: &[u8]) -> HostrixResult<()> {
+        Err(not_here("gives no console: use that of the provider"))
+    }
+
+    /// The snapshots of its disk, the oldest first.
+    async fn snapshots(&self, _id: InstanceId) -> HostrixResult<Vec<MachineSnapshot>> {
+        Err(not_here("takes no snapshot"))
+    }
+
+    /// Takes one, running or not: running, as if its power had been cut
+    /// then. One of that name is there already: a conflict.
+    async fn snapshot(&self, _id: InstanceId, _name: &str) -> HostrixResult<()> {
+        Err(not_here("takes no snapshot"))
+    }
+
+    /// Puts its disk back as it was, stopped. What it holds since is lost;
+    /// the snapshot stays.
+    async fn restore(&self, _id: InstanceId, _name: &str) -> HostrixResult<()> {
+        Err(not_here("takes no snapshot"))
+    }
+
+    /// Lets a snapshot go.
+    async fn forget_snapshot(&self, _id: InstanceId, _name: &str) -> HostrixResult<()> {
+        Err(not_here("takes no snapshot"))
+    }
 }

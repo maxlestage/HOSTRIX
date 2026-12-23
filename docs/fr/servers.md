@@ -305,6 +305,10 @@ hostrix machines create web --image debian-13 --cpus 2 --memory 2048 --disk 2048
 hostrix machines                       # leur état, et la commande ssh de chacune
 hostrix machines resize web --memory 4096
 hostrix machines stop web
+hostrix machines usage web             # ce qu'elle prend au serveur en ce moment
+hostrix machines console web           # quand SSH ne l'ouvre pas ; Ctrl-C pour quitter
+hostrix machines snapshot web avant    # son disque, tel qu'il est maintenant
+hostrix machines restore web avant --confirm web
 hostrix machines remove web --confirm web
 ```
 
@@ -323,9 +327,23 @@ Ce qu'il est bon de savoir :
   pas ce qui écoute sur le `127.0.0.1` du serveur, mais elles atteignent ses réseaux privés,
   comme lui : ne donnez des machines qu'à des personnes de confiance. Pour un site dans une machine, utilisez
   un tunnel SSH, ou une application de HOSTRIX.
-- **Leurs disques ne sont dans aucune sauvegarde de HOSTRIX**, et ne suivent pas
-  `--move-out` : sauvegardez de l'intérieur ce qu'elles contiennent. Sans son disque, une
+- **Leurs disques ne sont dans aucune sauvegarde de HOSTRIX** : sauvegardez de l'intérieur ce
+  qu'elles contiennent. Ils suivent en revanche le serveur vers
+  [un autre VPS](install.md#changer-de-vps), sans leurs snapshots, s'il a la même
+  architecture ; `hostrixd` dit celles qu'il laisse. Sans son disque, une
   machine est dite en échec ; elle n'est jamais refaite, vide, en silence.
+- **La console** montre ce que la machine dit en démarrant, et prend ce que vous y tapez. Pour
+  vous y connecter, il faut un mot de passe, et les images n'en ont aucun : donnez-en un
+  d'avance, par SSH (`sudo passwd debian`). Les 64 derniers Kio sont gardés tant que `hostrixd`
+  tourne ; ce qui est tapé n'est jamais écrit dans le journal d'audit.
+- **Un snapshot** garde le disque à côté du disque (cinq au plus) : pour revenir en arrière
+  après un essai, jamais une sauvegarde, il disparaît avec la machine. Pris en marche, c'est le
+  disque d'un serveur dont on couperait le courant. Il est refusé s'il reste moins de place
+  que ce que le disque occupe déjà. Revenir en arrière coupe la machine, et ce que son disque
+  contient depuis est perdu.
+- **En microVM** (`microvm = true` dans `[compute]`), elles n'ont ni bus PCI ni écran : moins
+  de QEMU à attaquer de l'intérieur. Il leur faut KVM et x86_64 ; essayé avec Debian 13
+  seulement.
 - **Sans KVM, ou pour plus de place**, une machine peut être un serveur d'un hébergeur : voir
   plus bas.
 - Essayé pour de vrai avec une machine Debian 13, sur un serveur Ubuntu 24.04 en x86_64. Les

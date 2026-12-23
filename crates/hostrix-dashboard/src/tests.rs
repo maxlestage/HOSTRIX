@@ -1841,6 +1841,80 @@ fn the_virtual_machines_have_their_page() {
     assert!(matches!(&dashboard.said, Some((false, why)) if why.contains("in the meantime")));
     dashboard.machines.form.resizing = None;
 
+    let used = serde_json::json!({
+        "cpu_percent": 12.4, "cpu_secs": 3.0, "memory_bytes": 512 << 20, "disk_bytes": 1 << 30
+    });
+    fake.ok(&format!("{one}/usage"), used);
+    dashboard.measure_machine("web");
+    dashboard.receive();
+    frame(&ctx, &mut dashboard);
+    assert!(matches!(&dashboard.machines.used, Some((_, Load::Loaded(u))) if u.cpu_percent > 12.0));
+    // Its console: read again and again, until it is closed.
+    let console = |after: u64| format!("{one}/console?after={after}");
+    let said = |text: &str, next: u64| serde_json::json!({ "text": text, "next": next });
+    fake.ok(&console(0), said("web login: ", 11));
+    fake.ok(&console(11), said("é".repeat(40_000).as_str(), 80_011));
+    fake.answer(
+        &console(80_011),
+        Err(Failure {
+            status: 501,
+            message: "{}".into(),
+        }),
+    );
+    dashboard.open_console("web");
+    for _ in 0..3 {
+        dashboard.receive();
+    }
+    let open = dashboard.machines.console.as_mut().unwrap();
+    assert!(open.text.len() <= 65_536 && open.text.ends_with('é'));
+    assert!(open.ended.is_some());
+    open.line = "root".into();
+    frame(&ctx, &mut dashboard);
+    fake.answer(&format!("{one}/console"), Ok(String::new()));
+    dashboard.type_line();
+    dashboard.receive();
+    let typed = sent(&format!("{one}/console"), "POST").unwrap();
+    assert_eq!(typed, r#"{"text":"root\n"}"#);
+    // Closed, then opened again: what the first one still says is not mixed.
+    dashboard.machines.console = None;
+
+    // Its snapshots: taken, gone back to, let go.
+    let kept = format!("{one}/snapshots");
+    let before = serde_json::json!([{ "name": "before", "taken_at": "2026-12-23T18:00:00Z" }]);
+    fake.answer(&kept, Ok("[]".into()));
+    dashboard.open_snapshots("web");
+    frame(&ctx, &mut dashboard);
+    let open = dashboard.machines.snapshots.as_mut().unwrap();
+    open.name = " before ".into();
+    fake.ok(&kept, before.clone());
+    fake.ok(&kept, before.clone());
+    fake.ok(all, machine(3, "active", true));
+    dashboard.take_snapshot();
+    dashboard.receive();
+    dashboard.receive();
+    assert_eq!(sent(&kept, "POST").unwrap(), r#"{"name":"before"}"#);
+    let open = dashboard.machines.snapshots.as_mut().unwrap();
+    assert!(matches!(&open.all, Load::Loaded(all) if all[0].name == "before"));
+    assert_eq!(open.name, "");
+    frame(&ctx, &mut dashboard);
+    dashboard.machines.snapshots.as_mut().unwrap().restoring = Some("before".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer(&format!("{kept}/before/restore"), Ok(String::new()));
+    fake.ok(&kept, before);
+    fake.ok(all, machine(3, "active", true));
+    dashboard.restore_snapshot();
+    dashboard.receive();
+    dashboard.receive();
+    assert_eq!(sent(&format!("{kept}/before/restore"), "POST"), None);
+    fake.answer(&format!("{kept}/before"), Ok(String::new()));
+    fake.answer(&kept, Ok("[]".into()));
+    fake.ok(all, machine(3, "active", true));
+    dashboard.forget_snapshot("before");
+    dashboard.receive();
+    dashboard.receive();
+    assert_eq!(sent(&format!("{kept}/before"), "DELETE"), None);
+    dashboard.machines.snapshots = None;
+
     fake.answer(&format!("{one}/stop"), Ok("{}".into()));
     fake.ok(all, machine(4, "active", true));
     dashboard.ask_machine("web", "stop");

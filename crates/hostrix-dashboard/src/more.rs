@@ -342,7 +342,11 @@ impl Dashboard {
             | Key::MachineImages
             | Key::MachineHosts
             | Key::Machines(_)
-            | Key::MachineChanged) => self.machines_data(&key, &answer),
+            | Key::MachineChanged
+            | Key::MachineConsole(_)
+            | Key::MachineTyped
+            | Key::MachineSnapshots(_)
+            | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
             key @ (Key::Regions
             | Key::RegionChanged
             | Key::Clusters

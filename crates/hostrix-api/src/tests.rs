@@ -9603,6 +9603,47 @@ mod machines {
         documented::conforms(&doc, "PUT", of_one, 202, &larger);
         // Decided on what it no longer is.
         assert_eq!(w.status("PUT", one, developer, size).await, 409);
+        // Kept as it is, put back, let go.
+        for _ in 0..2 {
+            compute.settle().await.unwrap();
+        }
+        let snapshots = format!("{one}/snapshots");
+        let of_all = format!("{of_one}/snapshots");
+        let named = serde_json::json!({ "name": "before" });
+        assert_eq!(
+            w.status("POST", &snapshots, guest, named.clone()).await,
+            403
+        );
+        let (status, taken) = w.call("POST", &snapshots, developer, named.clone()).await;
+        assert_eq!(status, 201, "{taken}");
+        documented::conforms(&doc, "POST", &of_all, 201, &taken);
+        assert_eq!(w.status("POST", &snapshots, developer, named).await, 409);
+        let (_, taken) = w.get(&snapshots, developer).await;
+        documented::conforms(&doc, "GET", &of_all, 200, &taken);
+        assert_eq!(taken[0]["name"], "before");
+        let before = format!("{snapshots}/before");
+        let back = format!("{before}/restore");
+        assert_eq!(w.status("POST", &back, guest, Value::Null).await, 403);
+        assert_eq!(w.status("POST", &back, admin, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", &before, admin, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", &before, admin, Value::Null).await, 404);
+        let (status, used) = w.get(&format!("{one}/usage"), developer).await;
+        assert_eq!((status, &used["cpu_percent"]), (200, &50.0.into()));
+        documented::conforms(&doc, "GET", &format!("{of_one}/usage"), 200, &used);
+        // Its console, for who may change it.
+        let console = format!("{one}/console");
+        let typed = serde_json::json!({ "text": "hunter-two\n" });
+        assert_eq!(w.get(&console, guest).await.0, 403);
+        assert_eq!(w.status("POST", &console, guest, typed.clone()).await, 403);
+        assert_eq!(w.status("POST", &console, developer, typed).await, 204);
+        let (status, said) = w.get(&format!("{console}?after=2"), developer).await;
+        documented::conforms(&doc, "GET", &format!("{of_one}/console"), 200, &said);
+        assert_eq!(
+            (status, &said["text"]),
+            (200, &"nter-two\n".into()),
+            "{said}"
+        );
+        assert_eq!(w.get(&format!("{console}?after=x"), developer).await.0, 400);
         for action in ["restart", "stop", "start", "stop"] {
             let path = format!("{one}/{action}");
             let route = format!("{of_one}/{action}");
@@ -9627,7 +9668,19 @@ mod machines {
         assert_eq!(w.get(all, admin).await.1, serde_json::json!([]));
         assert!(host.machines().await.unwrap().is_empty());
         let audit = w.stores.audit().list(&Default::default()).await.unwrap();
-        for action in ["create", "resize", "start", "stop", "restart", "delete"] {
+        assert!(!format!("{audit:?}").contains("hunter"));
+        for action in [
+            "create",
+            "resize",
+            "start",
+            "stop",
+            "restart",
+            "delete",
+            "console",
+            "snapshot",
+            "restore",
+            "snapshot_delete",
+        ] {
             let action = format!("machine.{action}");
             assert!(
                 audit

@@ -383,12 +383,12 @@ Objectif : aller au-delà des applications hébergées, sans écrire d'hypervise
 - [x] 37.4 Cycle de vie des instances
 - [x] 37.5 Adaptateurs de VPS et d'hyperviseurs
 - [x] 37.6 Backend KVM/QEMU
-- [ ] 37.7 Backend microVM facultatif
-- [ ] 37.8 Console distante sécurisée
-- [ ] 37.9 Snapshots de machines
-- [ ] 37.10 Migration des instances compatibles
+- [x] 37.7 Backend microVM facultatif
+- [x] 37.8 Console distante sécurisée
+- [x] 37.9 Snapshots de machines
+- [x] 37.10 Migration des instances compatibles
 - [x] 37.11 Quotas par organisation
-- [ ] 37.12 Mesure des ressources consommées
+- [x] 37.12 Mesure des ressources consommées
 
 ### Phase 38 · Storage Cloud
 Objectif : un véritable stockage cloud.

@@ -1276,6 +1276,38 @@ pub struct MachineImage {
     pub min_disk_mib: u64,
 }
 
+/// What a virtual machine takes of its server at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MachineUsage {
+    /// Of one processor, in percent: 200 for two that are busy.
+    pub cpu_percent: f64,
+    /// The seconds of processor since it started.
+    pub cpu_secs: f64,
+    /// The memory it touched, in bytes.
+    pub memory_bytes: u64,
+    /// What its disk, beside the image it was made from, and its snapshots
+    /// take, in bytes.
+    pub disk_bytes: u64,
+}
+
+/// What the console of a virtual machine said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineConsole {
+    /// Its text.
+    pub text: String,
+    /// To give as `after` the next time.
+    pub next: u64,
+}
+
+/// The disk of a virtual machine as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineSnapshot {
+    /// Its name.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: DateTime<Utc>,
+}
+
 /// What runs virtual machines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineHost {

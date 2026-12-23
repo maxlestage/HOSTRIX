@@ -300,6 +300,10 @@ hostrix machines create web --image debian-13 --cpus 2 --memory 2048 --disk 2048
 hostrix machines                       # su estado, y el comando ssh de cada una
 hostrix machines resize web --memory 4096
 hostrix machines stop web
+hostrix machines usage web             # lo que toma del servidor ahora
+hostrix machines console web           # cuando SSH no la abre; Ctrl-C para salir
+hostrix machines snapshot web antes    # su disco, tal como está ahora
+hostrix machines restore web antes --confirm web
 hostrix machines remove web --confirm web
 ```
 
@@ -318,9 +322,21 @@ Lo que conviene saber:
   `127.0.0.1` del servidor, pero sí sus redes privadas, como él: dé máquinas solo a personas de
   confianza. Para un sitio en una máquina, use un túnel SSH, o una aplicación
   de HOSTRIX.
-- **Sus discos no están en ninguna copia de seguridad de HOSTRIX**, y no siguen a
-  `--move-out`: guarde desde dentro lo que contienen. Sin su disco, una máquina se declara
+- **Sus discos no están en ninguna copia de seguridad de HOSTRIX**: guarde desde dentro lo que
+  contienen. Sí siguen al servidor a [otro VPS](install.md#cambiar-de-vps), sin sus
+  instantáneas, si tiene la misma arquitectura; `hostrixd` dice las que deja. Sin su disco, una máquina se declara
   fallida; nunca se rehace, vacía, en silencio.
+- **La consola** muestra lo que la máquina dice al arrancar, y toma lo que escriba en ella.
+  Para entrar hace falta una contraseña, y las imágenes no tienen ninguna: póngale una de
+  antemano, por SSH (`sudo passwd debian`). Los últimos 64 KiB se guardan mientras `hostrixd`
+  funciona; lo que se escribe nunca queda en el registro de auditoría.
+- **Una instantánea** guarda el disco al lado del disco (cinco como máximo): para volver atrás
+  tras una prueba, nunca una copia de seguridad, desaparece con la máquina. Tomada en marcha,
+  es el disco de un servidor al que se le corta la corriente. Se rechaza si queda menos sitio
+  del que el disco ya ocupa. Volver atrás corta la máquina, y lo que su disco contiene desde
+  entonces se pierde.
+- **Como microVM** (`microvm = true` en `[compute]`), no tienen ni bus PCI ni pantalla: menos
+  QEMU que atacar desde dentro. Necesitan KVM y x86_64; probado solo con Debian 13.
 - **Sin KVM, o para tener más sitio**, una máquina puede ser un servidor de un proveedor: vea
   más abajo.
 - Probado de verdad con una máquina Debian 13, en un servidor Ubuntu 24.04 x86_64. Los demás

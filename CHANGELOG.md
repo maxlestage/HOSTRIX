@@ -17,7 +17,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   beside the applications, opened by SSH, made from the images of Debian, Ubuntu,
   AlmaLinux, Rocky Linux and Arch Linux, checked. Run by QEMU with KVM, without any
   privilege, in a service of their own: an update of HOSTRIX stops none. Off by default.
-  Their disks are in no backup of HOSTRIX yet.
+  Their disks are in no backup of HOSTRIX yet, but follow the server to another VPS
+  (`--move-out`). Their console, for the one SSH does not open; snapshots, to go back to;
+  what each takes; and microVMs, if wanted (`microvm = true`).
 - Machines at a provider (`[compute.providers.NAME]`, `--host NAME`): a server of Hetzner
   Cloud, made, resized and removed like the others. Never without being named, nor beyond
   what the section allows. Not yet tried with a real account.

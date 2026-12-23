@@ -8,7 +8,12 @@
 //!   organisation, and one more;
 //! - `GET`, `PUT`, `DELETE /v1/organizations/:org/machines/:machine`: one,
 //!   its size, its end (with its disk);
-//! - `POST …/:machine/start`, `stop`, `restart`, `retry`.
+//! - `POST …/:machine/start`, `stop`, `restart`, `retry`;
+//! - `GET …/:machine/usage`: what it takes of its host now;
+//! - `GET`, `POST …/:machine/console`: what its console says, and what is
+//!   typed there, for the one SSH does not open;
+//! - `GET`, `POST …/:machine/snapshots`, `DELETE …/snapshots/:snapshot`,
+//!   `POST …/snapshots/:snapshot/restore`: its disk as it was.
 //!
 //! What is asked is written, answered, then done: `state`, `running` and
 //! `note` say how far it is. A `POST` may carry `Idempotency-Key`. Without
@@ -16,7 +21,8 @@
 
 use hostrix_compute::{Applied, Ask, Compute, NewMachine};
 use hostrix_contracts::cloud::{
-    Capacity, Image, MachineSpec, Power, Resource, ResourceId, ResourceState,
+    Capacity, Image, MachineSnapshot, MachineSpec, MachineUse, Power, Resource, ResourceId,
+    ResourceState,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -365,6 +371,102 @@ async fn retry_machine(req: Request) -> Result<Response, ApiError> {
     .await
 }
 
+async fn machine_usage(req: Request) -> Result<Json<MachineUse>, ApiError> {
+    let (_, _, compute, machine) = machine_of(&req, Permission::ViewApps).await?;
+    Ok(Json(compute.used(&machine).await?))
+}
+
+/// What a console said, and from where to go on.
+#[derive(Serialize)]
+struct ConsoleView {
+    text: String,
+    next: u64,
+}
+
+async fn read_console(req: Request) -> Result<Json<ConsoleView>, ApiError> {
+    // Who reads it could type there: the same permission.
+    let (_, _, compute, machine) = machine_of(&req, Permission::ManageApps).await?;
+    let after = req.query("after").unwrap_or_else(|| "0".into());
+    let after = after
+        .parse()
+        .map_err(|_| HostrixError::invalid("`after` is not a number"))?;
+    let (text, next) = compute.console(&machine, after).await?;
+    Ok(Json(ConsoleView { text, next }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Typed {
+    text: String,
+}
+
+/// Audits what was done to a machine without a change of what is wanted.
+async fn done(
+    req: &Request,
+    caller: &Caller,
+    action: &'static str,
+    of: (&Organization, &Resource),
+    details: serde_json::Value,
+) {
+    let entry = NewEntry::new(Actor::User(caller.who.user.id), action)
+        .target(format!("{}/{}", of.0.name, of.1.name))
+        .details(details);
+    record(req, entry).await;
+}
+
+async fn type_in(req: Request) -> Result<Response, ApiError> {
+    let (caller, organization, compute, machine) = machine_of(&req, Permission::ManageApps).await?;
+    let typed: Typed = body(&req).await?;
+    compute.type_in(&machine, &typed.text).await?;
+    // Never what was typed: it may be a password.
+    let details = serde_json::json!({ "bytes": typed.text.len() });
+    let of = (&organization, &machine);
+    done(&req, &caller, "machine.console", of, details).await;
+    Ok(Response::new().status(204))
+}
+
+async fn list_snapshots(req: Request) -> Result<Json<Vec<MachineSnapshot>>, ApiError> {
+    let (_, _, compute, machine) = machine_of(&req, Permission::ViewApps).await?;
+    Ok(Json(compute.snapshots(&machine).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewSnapshot {
+    name: String,
+}
+
+async fn take_snapshot(req: Request) -> Result<Response, ApiError> {
+    let (caller, organization, compute, machine) = machine_of(&req, Permission::ManageApps).await?;
+    let new: NewSnapshot = body(&req).await?;
+    compute.snapshot(&machine, &new.name).await?;
+    let details = serde_json::json!({ "snapshot": new.name });
+    let of = (&organization, &machine);
+    done(&req, &caller, "machine.snapshot", of, details).await;
+    Ok((201, Json(compute.snapshots(&machine).await?)).into_response())
+}
+
+async fn restore_snapshot(req: Request) -> Result<Response, ApiError> {
+    // What it holds since is lost, as when it is removed.
+    let (caller, organization, compute, machine) = machine_of(&req, Permission::DeleteApps).await?;
+    let name = req.param("snapshot").unwrap_or_default().to_owned();
+    compute.restore(&machine, &name).await?;
+    let details = serde_json::json!({ "snapshot": name });
+    let of = (&organization, &machine);
+    done(&req, &caller, "machine.restore", of, details).await;
+    Ok(Response::new().status(204))
+}
+
+async fn forget_snapshot(req: Request) -> Result<Response, ApiError> {
+    let (caller, organization, compute, machine) = machine_of(&req, Permission::DeleteApps).await?;
+    let name = req.param("snapshot").unwrap_or_default().to_owned();
+    compute.forget_snapshot(&machine, &name).await?;
+    let details = serde_json::json!({ "snapshot": name });
+    let of = (&organization, &machine);
+    done(&req, &caller, "machine.snapshot_delete", of, details).await;
+    Ok(Response::new().status(204))
+}
+
 /// Adds the routes.
 pub fn routes(app: &mut App) {
     app.get("/v1/machine-images", list_images)
@@ -389,6 +491,23 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", restart));
     let retry = "/v1/organizations/:org/machines/:machine/retry";
     app.post(retry, retry_machine).doc(operation("POST", retry));
+    let usage = "/v1/organizations/:org/machines/:machine/usage";
+    app.get(usage, machine_usage).doc(operation("GET", usage));
+    let console = "/v1/organizations/:org/machines/:machine/console";
+    app.get(console, read_console)
+        .doc(operation("GET", console));
+    app.post(console, type_in).doc(operation("POST", console));
+    let snapshots = "/v1/organizations/:org/machines/:machine/snapshots";
+    app.get(snapshots, list_snapshots)
+        .doc(operation("GET", snapshots));
+    app.post(snapshots, take_snapshot)
+        .doc(operation("POST", snapshots));
+    let snapshot = "/v1/organizations/:org/machines/:machine/snapshots/:snapshot";
+    app.delete(snapshot, forget_snapshot)
+        .doc(operation("DELETE", snapshot));
+    let restore = "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore";
+    app.post(restore, restore_snapshot)
+        .doc(operation("POST", restore));
 }
 
 #[cfg(test)]

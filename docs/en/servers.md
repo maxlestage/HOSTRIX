@@ -296,6 +296,10 @@ hostrix machines create web --image debian-13 --cpus 2 --memory 2048 --disk 2048
 hostrix machines                       # how they are, and the ssh command of each
 hostrix machines resize web --memory 4096
 hostrix machines stop web
+hostrix machines usage web             # what it takes of the server now
+hostrix machines console web           # when SSH does not open it; Ctrl-C to leave
+hostrix machines snapshot web before   # its disk, as it is now
+hostrix machines restore web before --confirm web
 hostrix machines remove web --confirm web
 ```
 
@@ -314,9 +318,20 @@ What is good to know:
   what listens on the `127.0.0.1` of the server, but they do reach its private networks, as
   it does: give machines only to people you trust there. For a site in a machine, use an SSH
   tunnel, or an application of HOSTRIX.
-- **Their disks are in no backup of HOSTRIX**, and do not follow `--move-out`: save what
-  they hold from inside. Without its disk, a machine is said to have failed; it is never
+- **Their disks are in no backup of HOSTRIX**: save what they hold from inside. They do follow
+  the server to [another VPS](install.md#moving-to-another-vps), without their snapshots, when
+  it has the same architecture; `hostrixd` says those it leaves. Without its disk, a machine is said to have failed; it is never
   made again, empty, in silence.
+- **The console** shows what the machine says as it starts, and takes what you type there. To
+  sign in on it you need a password, and the images have none: set one beforehand, by SSH
+  (`sudo passwd debian`). The last 64 KiB are kept while `hostrixd` runs; what is typed is
+  never written in the audit log.
+- **A snapshot** keeps the disk beside the disk (five at most): to go back after a try, never
+  a backup, it goes away with the machine. Taken while it runs, it is the disk of a server
+  whose power is cut. It is refused when less room is left than the disk takes already. Going
+  back cuts the machine, and what its disk holds since is lost.
+- **As microVMs** (`microvm = true` in `[compute]`), they have neither PCI bus nor screen: less
+  of QEMU to attack from inside. They need KVM and x86_64, and are tried with Debian 13 only.
 - **Without KVM, or for more room**, a machine can be a server of a provider: see below.
 - Tried for real with a Debian 13 machine, on a server with Ubuntu 24.04 and x86_64. The
   other systems, the other images and ARM64 are not tried yet.

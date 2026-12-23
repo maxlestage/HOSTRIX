@@ -301,6 +301,12 @@ pub(crate) enum Key {
     /// Those of an organisation.
     Machines(String),
     MachineChanged,
+    /// The console opened that many times ago, counted.
+    MachineConsole(u64),
+    MachineTyped,
+    /// Of that machine.
+    MachineSnapshots(String),
+    MachineUsage(String),
     Incidents,
     Alerts,
     AlertsTested,

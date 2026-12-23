@@ -385,6 +385,64 @@ async fn what_is_slow_holds_nothing_back() {
     running.await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_disk_goes_back_to_what_it_was_and_its_console_is_read() {
+    let w = world(&[size(8000, 16_384, 100_000)]);
+    let host = &w.hosts[0];
+    let web = w.make(new("web")).await;
+    let early = w.compute.snapshot(&web, "early").await.unwrap_err();
+    assert_eq!(early.kind(), ErrorKind::Conflict, "{early}");
+    let (web, _) = w.settled(&web).await;
+    w.compute.snapshot(&web, "before").await.unwrap();
+    let twice = w.compute.snapshot(&web, "before").await.unwrap_err();
+    assert_eq!(twice.kind(), ErrorKind::Conflict);
+    for wrong in ["", "1", "Before", "a b", "-a", &"a".repeat(41)] {
+        let error = w.compute.snapshot(&web, wrong).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{wrong}");
+    }
+    let calls = host.calls().len();
+    let unknown = w.compute.restore(&web, "after").await.unwrap_err();
+    assert_eq!(unknown.kind(), ErrorKind::NotFound);
+    assert_eq!(host.calls().len(), calls, "it is not cut for nothing");
+    w.compute.restore(&web, "before").await.unwrap();
+    assert_eq!(
+        host.calls()[calls..],
+        ["stop web", "restore web", "start web"]
+    );
+    // One that is stopped stays so.
+    w.ask(&web, Ask::Stop).await;
+    w.settled(&web).await;
+    w.compute.restore(&web, "before").await.unwrap();
+    assert_eq!(host.calls().last().unwrap(), "restore web");
+    for name in ["b", "c", "d", "e"] {
+        w.compute.snapshot(&web, name).await.unwrap();
+    }
+    let over = w.compute.snapshot(&web, "f").await.unwrap_err();
+    assert_eq!(over.kind(), ErrorKind::LimitExceeded);
+    w.compute.forget_snapshot(&web, "b").await.unwrap();
+    assert_eq!(w.compute.snapshots(&web).await.unwrap().len(), 4);
+
+    host.says(id(&web), "\u{1b}[32mlogin\u{1b}[0m: \u{1b}[");
+    let (text, next) = w.compute.console(&web, 0).await.unwrap();
+    assert_eq!((text.as_str(), next), ("login: ", 16));
+    w.compute.type_in(&web, "0mroot\n").await.unwrap();
+    let (text, next) = w.compute.console(&web, next).await.unwrap();
+    assert_eq!(text, "root\n");
+    // Nothing new: it answers all the same, in a while.
+    let began = tokio::time::Instant::now();
+    assert_eq!(w.compute.console(&web, next).await.unwrap().0, "");
+    assert!(began.elapsed() >= Duration::from_secs(10));
+    // Another one, as after hostrixd started again: from its beginning.
+    assert!(
+        w.compute
+            .console(&web, 9999)
+            .await
+            .unwrap()
+            .0
+            .starts_with("login")
+    );
+}
+
 #[test]
 fn the_catalogue_takes_what_can_be_proved() {
     let all = Catalog::default();

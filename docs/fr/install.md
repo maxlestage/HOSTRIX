@@ -189,7 +189,7 @@ votre choix (12 caractères ou plus).
 Sur l'ancien serveur :
 
 ```sh
-systemctl stop hostrixd
+systemctl stop hostrixd hostrix-machines
 runuser -u hostrix -- /usr/local/bin/hostrixd --move-out /var/lib/hostrix/move   # attend la phrase : tapez-la, puis Entrée
 scp -r /var/lib/hostrix/move root@NOUVEAU-SERVEUR:/root/hostrix-move
 ```
@@ -205,7 +205,8 @@ Faites ensuite pointer le DNS de vos domaines vers lui. Chaque application y est
 reconstruite depuis son commit (son dépôt doit être joignable), et les
 certificats sont émis de nouveau. Mettez les nouvelles adresses dans
 `domains.server_addresses` s'il était réglé. Ajoutez `HOSTRIX_DOCKER=1` pour des
-applications en conteneurs. Si `[database] encryption_key` était réglé, le
+applications en conteneurs, et `HOSTRIX_MACHINES=1` pour les machines
+virtuelles, qui viennent aussi. Si `[database] encryption_key` était réglé, le
 nouveau serveur a d'abord besoin du même. Gardez l'ancien serveur jusqu'à ce que
 le nouveau réponde : rien n'y est supprimé. Le dossier contient tout :
 supprimez-le des deux côtés une fois fini.

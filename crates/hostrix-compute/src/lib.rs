@@ -20,9 +20,11 @@
 //!   provider of servers ([`hetzner`]) unless its owner said so.
 
 pub mod catalog;
+mod console;
 pub mod hetzner;
 pub mod images;
 pub mod launcher;
+pub mod moving;
 pub mod qemu;
 mod qmp;
 mod seed;
@@ -35,9 +37,9 @@ use std::time::Duration;
 pub use crate::seed::user_data;
 pub use hostrix_contracts::cloud::Applied;
 use hostrix_contracts::cloud::{
-    Capacity, Change, Filter, Hypervisor, Image, MachinePlan, MachineSpec, MachineState,
-    MachineStatus, NewResource, Operation, Power, Resource, ResourceId, ResourceKind,
-    ResourceState, ResourceStore, Seen,
+    Capacity, Change, Filter, Hypervisor, Image, MachinePlan, MachineSnapshot, MachineSpec,
+    MachineState, MachineStatus, MachineUse, NewResource, Operation, Power, Resource, ResourceId,
+    ResourceKind, ResourceState, ResourceStore, Seen,
 };
 use hostrix_contracts::prelude::*;
 use tokio::sync::{Notify, watch};
@@ -54,6 +56,13 @@ const GRACE_SECS: u64 = 90;
 const WAIT: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(300));
 /// After this long without a failure, the next one is the first again.
 const FORGIVEN: Duration = Duration::from_secs(600);
+
+/// How long something new on a console is waited for.
+const CONSOLE_WAIT: Duration = Duration::from_secs(10);
+/// How long what is being done to a machine is waited for.
+const ALONE_WAIT: Duration = Duration::from_secs(20);
+/// The most snapshots of a machine: each may take as much as its disk.
+const MAX_SNAPSHOTS: usize = 5;
 
 /// A machine to make.
 #[derive(Debug, Clone, Default)]
@@ -383,6 +392,123 @@ impl Compute {
         lock(&self.0.troubles).remove(&instance(machine));
         self.0.asked.notify_one();
         Ok(done)
+    }
+
+    /// The host of a machine that is there, and its identifier.
+    fn on(&self, machine: &Resource) -> HostrixResult<(&Arc<dyn Hypervisor>, InstanceId)> {
+        let spec: MachineSpec = machine.spec()?;
+        let host = spec.seen.host.as_ref().ok_or_else(|| {
+            HostrixError::Conflict(format!("`{}` is not there yet", machine.name))
+        })?;
+        let host = self.0.hosts.get(host);
+        let host = host.ok_or_else(|| {
+            HostrixError::Unavailable(format!("the host of `{}` is not there", machine.name))
+        })?;
+        Ok((host, instance(machine)))
+    }
+
+    /// What a machine takes of its host now.
+    pub async fn used(&self, machine: &Resource) -> HostrixResult<MachineUse> {
+        let (host, id) = self.on(machine)?;
+        host.used(id).await
+    }
+
+    /// What the console of a machine said after the byte `after`, waited
+    /// for a while when there is nothing yet, and from where to go on.
+    pub async fn console(&self, machine: &Resource, after: u64) -> HostrixResult<(String, u64)> {
+        let (host, id) = self.on(machine)?;
+        let end = Instant::now() + CONSOLE_WAIT;
+        loop {
+            let (said, last) = host.console(id, after).await?;
+            let (text, read) = console::plain(&said);
+            let next = last - (said.len() - read) as u64;
+            // Another console than the one read so far: it is told too.
+            if !text.is_empty() || last < after || Instant::now() >= end {
+                return Ok((text, next));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Types on the console of a machine.
+    pub async fn type_in(&self, machine: &Resource, text: &str) -> HostrixResult<()> {
+        if text.len() > 4096 {
+            return Err(HostrixError::invalid(
+                "4096 bytes are typed at once, at most",
+            ));
+        }
+        let (host, id) = self.on(machine)?;
+        host.type_in(id, text.as_bytes()).await
+    }
+
+    /// The snapshots of a machine, the oldest first.
+    pub async fn snapshots(&self, machine: &Resource) -> HostrixResult<Vec<MachineSnapshot>> {
+        let (host, id) = self.on(machine)?;
+        host.snapshots(id).await
+    }
+
+    /// Nothing else is done to the machine meanwhile.
+    async fn alone(&self, id: InstanceId) -> HostrixResult<Busy> {
+        let end = Instant::now() + ALONE_WAIT;
+        loop {
+            if let Some(busy) = self.take(id) {
+                return Ok(busy);
+            }
+            if Instant::now() >= end {
+                return Err(HostrixError::Conflict(
+                    "something is being done to this machine: try again in a moment".into(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Keeps the disk of a machine as it is now, under `name`.
+    pub async fn snapshot(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
+        let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        // A number would be read as the one QEMU gives them.
+        let fine = name.len() <= 40
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.bytes().all(word);
+        if !fine {
+            return Err(HostrixError::invalid(
+                "a snapshot is named with lower-case letters, digits and dashes, a letter first, 40 at most",
+            ));
+        }
+        let (host, id) = self.on(machine)?;
+        let _busy = self.alone(id).await?;
+        if host.snapshots(id).await?.len() >= MAX_SNAPSHOTS {
+            return Err(HostrixError::LimitExceeded(format!(
+                "a machine has {MAX_SNAPSHOTS} snapshots at most: let one go"
+            )));
+        }
+        host.snapshot(id, name).await
+    }
+
+    /// Puts the disk of a machine back as it was, and starts it again when
+    /// it is to run. What it holds since is lost.
+    pub async fn restore(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
+        let (host, id) = self.on(machine)?;
+        let _busy = self.alone(id).await?;
+        // Before it is cut.
+        if !host.snapshots(id).await?.iter().any(|s| s.name == name) {
+            return Err(HostrixError::not_found("snapshot", name));
+        }
+        // What it would write as it stops goes away with the rest.
+        host.stop(id, 0).await?;
+        host.restore(id, name).await?;
+        let spec: MachineSpec = self.0.store.get(machine.id).await?.spec()?;
+        if spec.power == Power::On {
+            host.start(id).await?;
+        }
+        Ok(())
+    }
+
+    /// Lets a snapshot go.
+    pub async fn forget_snapshot(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
+        let (host, id) = self.on(machine)?;
+        let _busy = self.alone(id).await?;
+        host.forget_snapshot(id, name).await
     }
 
     /// Brings the machines to what is wanted, again and again, until `stop`.

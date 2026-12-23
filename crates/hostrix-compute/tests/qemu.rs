@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use hostrix_compute::images::Images;
 use hostrix_compute::launcher::{Served, serve};
+use hostrix_compute::moving::{bring_in, take_out};
 use hostrix_compute::qemu::{QemuHost, QemuSettings};
 use hostrix_compute::user_data;
 use hostrix_contracts::cloud::{
@@ -44,8 +45,6 @@ struct World {
     id: InstanceId,
     user: &'static str,
     key: PathBuf,
-    /// What the machine says as it starts.
-    console: PathBuf,
 }
 
 impl World {
@@ -85,7 +84,8 @@ impl World {
                 return String::from_utf8(out.stdout).unwrap().trim().to_owned();
             }
             if Instant::now() > end {
-                let console = std::fs::read_to_string(&self.console).unwrap_or_default();
+                let console = self.host.console(self.id, 0).await.unwrap().0;
+                let console = String::from_utf8_lossy(&console).into_owned();
                 let last: Vec<&str> = console.lines().rev().take(60).collect();
                 let last: Vec<&str> = last.into_iter().rev().collect();
                 let said = String::from_utf8_lossy(&out.stderr);
@@ -107,6 +107,20 @@ fn size(memory_mib: u64, disk_mib: u64) -> Capacity {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_real_machine() {
+    a_machine(false, 27_200..=27_209).await;
+}
+
+#[cfg(target_arch = "x86_64")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_micro_vm() {
+    // Without KVM, Linux may wait for ever for a clock as it starts so.
+    if std::env::var_os("HOSTRIX_MACHINE_KVM").is_none() {
+        return;
+    }
+    a_machine(true, 27_210..=27_219).await;
+}
+
+async fn a_machine(microvm: bool, ports: std::ops::RangeInclusive<u16>) {
     let Some(image) = std::env::var_os("HOSTRIX_MACHINE_IMAGE") else {
         return;
     };
@@ -123,8 +137,9 @@ async fn a_real_machine() {
         folder: dir.path().join("machines"),
         offers: size(4096, 50_000),
         listen: [127, 0, 0, 1].into(),
-        ports: 27_200..=27_209,
+        ports,
         emulate: true,
+        microvm,
     };
     let folder = settings.folder.clone();
     std::fs::create_dir_all(&folder).unwrap();
@@ -132,7 +147,7 @@ async fn a_real_machine() {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let service = tokio::spawn(serve(folder.clone(), socket.clone(), stopped));
     let images = Images::new(dir.path().join("images"), Arc::new(Shelf(image.into())));
-    let host = QemuHost::new(settings, images, Arc::new(Served(socket))).unwrap();
+    let host = QemuHost::new(settings.clone(), images, Arc::new(Served(socket))).unwrap();
     assert_eq!(host.offers().await.unwrap(), size(4096, 50_000));
     println!("{}", host.about());
     if std::env::var_os("HOSTRIX_MACHINE_KVM").is_some() {
@@ -160,24 +175,16 @@ async fn a_real_machine() {
     // Twice: once done, it changes nothing.
     host.prepare(&plan).await.unwrap();
     host.prepare(&plan).await.unwrap();
-    let console = dir.path().join("console");
     let w = World {
         host: Arc::new(host),
         id,
         user: "debian",
         key,
-        console: console.clone(),
     };
     assert_eq!(w.status().await.state, MachineState::Stopped);
     let began = Instant::now();
     w.host.start(id).await.unwrap();
     w.host.start(id).await.unwrap();
-    let from = folder.join(id.to_string()).join("console.sock");
-    tokio::spawn(async move {
-        let mut from = tokio::net::UnixStream::connect(from).await.unwrap();
-        let mut to = tokio::fs::File::create(console).await.unwrap();
-        tokio::io::copy(&mut from, &mut to).await
-    });
     assert_eq!(w.status().await.state, MachineState::Running);
     assert_eq!(w.inside("hostname").await, "web-1");
     println!("SSH after {:?}", began.elapsed());
@@ -211,6 +218,39 @@ async fn a_real_machine() {
     let grown = "df --output=size -BM / | tail -1 | tr -dc 0-9";
     let before: u64 = w.inside(grown).await.parse().unwrap();
 
+    // What it takes, while it works.
+    w.inside("nohup sh -c 'timeout 5 yes > /dev/null' > /dev/null 2>&1 &")
+        .await;
+    let used = w.host.used(id).await.unwrap();
+    println!("{used:?}");
+    assert!((20.0..400.0).contains(&used.cpu_percent));
+    assert!(used.cpu_secs > 1.0 && used.memory_bytes > 100 << 20);
+    // The image it was made from is shared: only what it wrote.
+    assert!(used.disk_bytes > 10 << 20);
+
+    // Its console says how it started, and asks who comes.
+    let console = async || {
+        let said = w.host.console(id, 0).await.unwrap().0;
+        String::from_utf8_lossy(&said).into_owned()
+    };
+    assert!(console().await.contains("cloud-init"));
+    let before_typing = console().await.matches("Password:").count();
+    w.host.type_in(id, b"\nnobody\n").await.unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    while console().await.matches("Password:").count() == before_typing {
+        assert!(Instant::now() < end, "{}", console().await);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Kept as it is, running.
+    w.inside("sync").await;
+    w.host.snapshot(id, "running").await.unwrap();
+    let twice = w.host.snapshot(id, "running").await.unwrap_err();
+    assert_eq!(twice.kind(), ErrorKind::Conflict);
+    w.inside("echo lost > /tmp/x; sudo cp /tmp/x /made; sync")
+        .await;
+    assert_eq!(w.inside("cat /made").await, "lost");
+
     // Turned off from inside.
     w.inside("sudo systemctl poweroff").await;
     w.until("off", |s| *s == MachineState::TurnedOff).await;
@@ -221,10 +261,32 @@ async fn a_real_machine() {
     w.host.start(id).await.unwrap();
     let running = w.host.resize(id, &size(1024, 9000)).await.unwrap_err();
     assert_eq!(running.kind(), ErrorKind::Conflict);
-    assert_eq!(w.inside("cat /made").await, "made");
+    assert_eq!(w.inside("cat /made").await, "lost");
     w.inside("cloud-init status --wait").await;
     let after: u64 = w.inside(grown).await.parse().unwrap();
     assert!(after > before + 3000, "{before} then {after}");
+
+    // Back to what it was, and as large as it has become since.
+    let running = w.host.restore(id, "running").await.unwrap_err();
+    assert_eq!(running.kind(), ErrorKind::Conflict);
+    w.host.stop(id, 0).await.unwrap();
+    w.host.snapshot(id, "stopped").await.unwrap();
+    let used = w.host.used(id).await.unwrap();
+    assert_eq!((used.memory_bytes, used.cpu_secs), (0, 0.0));
+    let unknown = w.host.restore(id, "none").await.unwrap_err();
+    assert_eq!(unknown.kind(), ErrorKind::NotFound);
+    w.host.restore(id, "running").await.unwrap();
+    w.host.forget_snapshot(id, "stopped").await.unwrap();
+    w.host.start(id).await.unwrap();
+    assert_eq!(w.inside("cat /made").await, "made");
+    w.inside("cloud-init status --wait").await;
+    let again: u64 = w.inside(grown).await.parse().unwrap();
+    assert!(again > before + 3000, "{before} then {again}");
+    let taken = w.host.snapshots(id).await.unwrap();
+    assert_eq!(taken.len(), 1);
+    assert_eq!(taken[0].name, "running");
+    w.host.forget_snapshot(id, "running").await.unwrap();
+    assert_eq!(w.host.snapshots(id).await.unwrap(), []);
 
     // Killed: it is said, and it starts again.
     let killed = Command::new("pkill")
@@ -254,10 +316,43 @@ async fn a_real_machine() {
     service.await.unwrap().unwrap();
     assert_eq!(w.status().await.state, MachineState::Stopped);
 
+    // The server moves: the machine starts on the new one, as it was.
+    let moved = dir.path().join("move");
+    let copied = |_: &str, from: &Path, to: &Path| Ok(std::fs::copy(from, to).map(drop)?);
+    std::fs::write(folder.join("host"), "server").unwrap();
+    let gone = take_out(&folder, &moved, &copied).await.unwrap();
+    assert_eq!(gone, ["web-1"]);
+
     w.host.remove(id).await.unwrap();
     w.host.remove(id).await.unwrap();
     assert!(!folder.join(id.to_string()).exists());
     assert_eq!(w.host.machines().await.unwrap(), []);
+
+    // Not even the image it was made from is there.
+    let new = dir.path().join("new-server");
+    let came = bring_in(&moved, &new, &copied).unwrap();
+    assert_eq!((came.here, came.left), (vec!["web-1".into()], vec![]));
+    let socket = dir.path().join("new.sock");
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let service = tokio::spawn(serve(new.clone(), socket.clone(), stopped));
+    let nowhere = Shelf(dir.path().join("nowhere"));
+    let images = Images::new(dir.path().join("no-images"), Arc::new(nowhere));
+    let settings = QemuSettings {
+        folder: new.clone(),
+        ..settings
+    };
+    let host = QemuHost::new(settings, images, Arc::new(Served(socket))).unwrap();
+    let w = World {
+        host: Arc::new(host),
+        ..w
+    };
+    w.host.start(id).await.unwrap();
+    assert_eq!(w.inside("cat /made").await, "made");
+    let running = take_out(&new, &moved, &copied).await.unwrap_err();
+    assert_eq!(running.kind(), ErrorKind::Conflict);
+    stop.send_replace(true);
+    service.await.unwrap().unwrap();
+    w.host.remove(id).await.unwrap();
 }
 
 /// The text a provider of servers is given, read by a real cloud-init: the
@@ -283,7 +378,6 @@ async fn from_one_text(beside: &World, plan: &MachinePlan, key: &str) {
         id,
         user: "visitor",
         key: beside.key.clone(),
-        console: beside.console.with_extension("none"),
     };
     w.host.prepare(&given).await.unwrap();
     w.host.start(id).await.unwrap();

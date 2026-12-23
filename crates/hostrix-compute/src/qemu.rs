@@ -22,25 +22,28 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hostrix_contracts::cloud::{Capacity, Hypervisor, MachinePlan, MachineState, MachineStatus};
+use hostrix_contracts::cloud::{
+    Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus, MachineUse,
+};
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
 
+use crate::console::Consoles;
 use crate::images::{Images, qemu_img};
 use crate::launcher::{Launcher, PROGRAMS, Program, Ready};
 use crate::{qmp, seed};
 
 /// The record of a machine: there, it is made.
-const RECORD: &str = "machine.json";
+pub(crate) const RECORD: &str = "machine.json";
 /// Written before it is started, removed once it is stopped: the start of
 /// the server it runs in.
 const RUNNING: &str = "running";
 /// There since it was turned off from inside.
 const OFF: &str = "off";
-const DISK: &str = "disk.qcow2";
-const SEED: &str = "seed.iso";
+pub(crate) const DISK: &str = "disk.qcow2";
+pub(crate) const SEED: &str = "seed.iso";
 const QMP: &str = "qmp.sock";
 const CONSOLE: &str = "console.sock";
 const NETWORK_PID: &str = "net.pid";
@@ -60,6 +63,9 @@ pub struct QemuSettings {
     pub ports: RangeInclusive<u16>,
     /// Whether they may run without KVM: many times slower.
     pub emulate: bool,
+    /// Whether they are microVMs: without a PCI bus nor a screen, less of
+    /// QEMU for a machine to attack. On x86_64, with the images that start so.
+    pub microvm: bool,
 }
 
 /// QEMU on this server.
@@ -70,17 +76,18 @@ pub struct QemuHost {
     version: OnceLock<String>,
     /// One port is not given twice.
     making: tokio::sync::Mutex<()>,
+    consoles: Consoles,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Record {
-    name: String,
+pub(crate) struct Record {
+    pub(crate) name: String,
     capacity: Capacity,
     image: PathBuf,
     port: u16,
 }
 
-fn arch() -> &'static str {
+pub(crate) fn arch() -> &'static str {
     if cfg!(target_arch = "aarch64") {
         "aarch64"
     } else {
@@ -206,8 +213,11 @@ fn programs(
     }
     let machine = match arch() {
         "aarch64" => "virt,gic-version=max",
+        _ if settings.microvm => "microvm,acpi=on,pcie=off,rtc=on",
         _ => "q35",
     };
+    // What a device is plugged in.
+    let bus = if settings.microvm { "device" } else { "pci" };
     let (accel, cpu) = if kvm { ("kvm", "host") } else { ("tcg", "max") };
     let tail = id.as_uuid().as_bytes();
     let mac = format!(
@@ -237,17 +247,17 @@ fn programs(
         "-blockdev",
         &format!("driver=qcow2,node-name=disk,discard=unmap,file.driver=file,file.filename={DISK}"),
         "-device",
-        "virtio-blk-pci,drive=disk,bootindex=0",
+        &format!("virtio-blk-{bus},drive=disk,bootindex=0"),
         "-blockdev",
         &format!("driver=raw,node-name=seed,read-only=on,file.driver=file,file.filename={SEED}"),
         "-device",
-        "virtio-blk-pci,drive=seed",
+        &format!("virtio-blk-{bus},drive=seed"),
         "-netdev",
         &format!("stream,id=net,server=off,addr.type=unix,addr.path={socket}"),
         "-device",
-        &format!("virtio-net-pci,netdev=net,mac={mac}"),
+        &format!("virtio-net-{bus},netdev=net,mac={mac}"),
         "-device",
-        "virtio-rng-pci",
+        &format!("virtio-rng-{bus}"),
         "-chardev",
         &format!("socket,id=console,path={CONSOLE},server=on,wait=off"),
         "-serial",
@@ -269,7 +279,7 @@ fn programs(
             )
         })?;
         qemu.extend(["-bios".to_owned(), firmware.to_owned()]);
-    } else {
+    } else if !settings.microvm {
         // Shown to nobody, but some do not start without a screen (the GRUB
         // of Debian waits for it).
         qemu.extend(["-device".to_owned(), "VGA".to_owned()]);
@@ -291,7 +301,7 @@ fn programs(
 }
 
 /// How the QEMU of a folder is: its word for it; none: it does not run.
-async fn word(folder: &Path) -> HostrixResult<Option<String>> {
+pub(crate) async fn word(folder: &Path) -> HostrixResult<Option<String>> {
     let socket = folder.join(QMP);
     if !qmp::listens(&socket).await {
         return Ok(None);
@@ -395,13 +405,13 @@ pub(crate) async fn stop_all(folder: &Path, grace: Duration) {
 }
 
 /// The folders of the machines.
-fn folders(folder: &Path) -> Vec<(InstanceId, PathBuf)> {
+pub(crate) fn folders(folder: &Path) -> Vec<(InstanceId, PathBuf)> {
     let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
     all.filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path())))
         .collect()
 }
 
-fn record(folder: &Path) -> Option<Record> {
+pub(crate) fn record(folder: &Path) -> Option<Record> {
     let text = std::fs::read(folder.join(RECORD)).ok()?;
     match serde_json::from_slice(&text) {
         Ok(record) => Some(record),
@@ -441,6 +451,7 @@ impl QemuHost {
             launcher,
             version: OnceLock::new(),
             making: tokio::sync::Mutex::default(),
+            consoles: Consoles::default(),
         })
     }
 
@@ -561,6 +572,18 @@ impl Hypervisor for QemuHost {
 
     async fn offers(&self) -> HostrixResult<Capacity> {
         self.version().await?;
+        if self.settings.microvm && arch() != "x86_64" {
+            return Err(HostrixError::Config(
+                "QEMU has microVMs on x86_64 only: `microvm = false` in [compute]".into(),
+            ));
+        }
+        if self.settings.microvm && !has_kvm() {
+            // Linux finds no clock to measure its own by, and may wait for
+            // ever as it starts.
+            return Err(HostrixError::Unavailable(
+                "microVMs need KVM (/dev/kvm): `microvm = false` in [compute] without it".into(),
+            ));
+        }
         if !has_kvm() && !self.settings.emulate {
             return Err(HostrixError::Unavailable(
                 "this server has no KVM (/dev/kvm): machines would be many times slower; \
@@ -575,7 +598,12 @@ impl Hypervisor for QemuHost {
         let mut all = Vec::new();
         for (id, folder) in folders(&self.settings.folder) {
             if let Some(record) = record(&folder) {
-                all.push(self.status(id, &folder, &record).await);
+                let status = self.status(id, &folder, &record).await;
+                if status.state == MachineState::Running {
+                    // hostrixd started again, not the machine.
+                    self.consoles.read(id, &folder.join(CONSOLE), false).await;
+                }
+                all.push(status);
             }
         }
         Ok(all)
@@ -639,8 +667,9 @@ impl Hypervisor for QemuHost {
         keep(&folder, PROGRAMS, &programs)?;
         std::fs::write(folder.join(RUNNING), boot())?;
         let launched = self.launcher.launch(&folder).await;
-        if launched.is_err() {
-            forget(&folder, RUNNING)?;
+        match launched {
+            Ok(()) => self.consoles.read(id, &folder.join(CONSOLE), true).await,
+            Err(_) => forget(&folder, RUNNING)?,
         }
         launched
     }
@@ -660,15 +689,7 @@ impl Hypervisor for QemuHost {
             return Err(HostrixError::invalid("a disk only grows"));
         }
         if capacity.disk_mib > record.capacity.disk_mib {
-            qemu_img(&[
-                "resize".as_ref(),
-                "-q".as_ref(),
-                "-f".as_ref(),
-                "qcow2".as_ref(),
-                folder.join(DISK).as_os_str(),
-                format!("{}M", capacity.disk_mib).as_ref(),
-            ])
-            .await?;
+            grow(&folder, &format!("{}M", capacity.disk_mib)).await?;
         }
         record.capacity = *capacity;
         keep(&folder, RECORD, &record)
@@ -687,13 +708,217 @@ impl Hypervisor for QemuHost {
             .map(|record| record.image)
             .collect();
         self.images.clean(&used).await;
+        self.consoles.forget(id);
         Ok(())
     }
+
+    async fn used(&self, id: InstanceId) -> HostrixResult<MachineUse> {
+        let (folder, _) = self.made(id)?;
+        let disk_bytes = disk(&folder).await?.takes;
+        let pid = std::fs::read_to_string(folder.join(PID)).unwrap_or_default();
+        let about = PathBuf::from(format!("/proc/{}", pid.trim()));
+        let of = |file: &str| std::fs::read_to_string(about.join(file)).ok();
+        let read = || Some((processor(&of("stat")?)?, memory(&of("status")?)?));
+        let Some((before, _)) = read().filter(|_| qemu_is_there(&folder)) else {
+            return Ok(MachineUse {
+                disk_bytes,
+                ..MachineUse::default()
+            });
+        };
+        let since = Instant::now();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (now, memory_bytes) = read().unwrap_or((before, 0));
+        Ok(MachineUse {
+            cpu_percent: (now - before) * 100.0 / since.elapsed().as_secs_f64(),
+            cpu_secs: now,
+            memory_bytes,
+            disk_bytes,
+        })
+    }
+
+    async fn console(&self, id: InstanceId, after: u64) -> HostrixResult<(Vec<u8>, u64)> {
+        self.made(id)?;
+        Ok(self.consoles.said(id, after))
+    }
+
+    async fn type_in(&self, id: InstanceId, text: &[u8]) -> HostrixResult<()> {
+        self.made(id)?;
+        self.consoles.type_in(id, text).await
+    }
+
+    async fn snapshots(&self, id: InstanceId) -> HostrixResult<Vec<MachineSnapshot>> {
+        let (folder, _) = self.made(id)?;
+        let mut taken: Vec<MachineSnapshot> = disk(&folder).await?.snapshots;
+        taken.sort_by_key(|snapshot| snapshot.taken_at);
+        Ok(taken)
+    }
+
+    async fn snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
+        let (folder, _) = self.made(id)?;
+        let now = disk(&folder).await?;
+        if now.snapshots.iter().any(|s| s.name == name) {
+            return Err(HostrixError::Conflict(format!(
+                "it has a snapshot named `{name}` already"
+            )));
+        }
+        // From now on, all it holds may be written a second time.
+        if room(&folder).await? < now.takes {
+            return Err(HostrixError::StorageFull(format!(
+                "the server has less room left than this disk takes ({} MiB)",
+                now.takes >> 20
+            )));
+        }
+        if word(&folder).await?.is_some() {
+            let asked = json!({ "device": "disk", "name": name });
+            let socket = folder.join(QMP);
+            qmp::ask(&socket, "blockdev-snapshot-internal-sync", asked).await?;
+            return Ok(());
+        }
+        on_disk(&folder, &["snapshot", "-c", name]).await
+    }
+
+    async fn restore(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
+        let (folder, record) = self.made(id)?;
+        if word(&folder).await?.is_some() {
+            return Err(HostrixError::Conflict("it runs: stop it first".into()));
+        }
+        has(&folder, name).await?;
+        on_disk(&folder, &["snapshot", "-a", name]).await?;
+        // It may have grown since: it stays as large as it is said to be.
+        let size = format!("{}M", record.capacity.disk_mib);
+        grow(&folder, &size).await
+    }
+
+    async fn forget_snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
+        let (folder, _) = self.made(id)?;
+        has(&folder, name).await?;
+        if word(&folder).await?.is_some() {
+            let asked = json!({ "device": "disk", "name": name });
+            let socket = folder.join(QMP);
+            qmp::ask(&socket, "blockdev-snapshot-delete-internal-sync", asked).await?;
+            return Ok(());
+        }
+        on_disk(&folder, &["snapshot", "-d", name]).await
+    }
+}
+
+/// The seconds of processor of a process, in the text of its
+/// `/proc/PID/stat`.
+fn processor(stat: &str) -> Option<f64> {
+    // Its name, before the last parenthesis, may hold anything.
+    let after = stat.rsplit_once(')')?.1;
+    // Fields 14 and 15 of proc(5), the name being the second.
+    let mut ticks = after.split_whitespace().skip(11).take(2);
+    let ticks = ticks.next()?.parse::<u32>().ok()? + ticks.next()?.parse::<u32>().ok()?;
+    // A hundred a second, on x86_64 and on ARM64.
+    Some(f64::from(ticks) / 100.0)
+}
+
+/// The bytes of memory of a process, in the text of its `/proc/PID/status`.
+fn memory(status: &str) -> Option<u64> {
+    let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
+    let kib: u64 = line.trim().strip_suffix(" kB")?.trim().parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// What is read of the disk of a machine, running or not.
+struct Disk {
+    /// The bytes it takes on the server.
+    takes: u64,
+    snapshots: Vec<MachineSnapshot>,
+}
+
+async fn disk(folder: &Path) -> HostrixResult<Disk> {
+    #[derive(Deserialize)]
+    struct Taken {
+        name: String,
+        #[serde(rename = "date-sec")]
+        at: i64,
+    }
+    #[derive(Deserialize)]
+    struct Info {
+        #[serde(rename = "actual-size")]
+        takes: u64,
+        #[serde(default)]
+        snapshots: Vec<Taken>,
+    }
+    let asked = tokio::process::Command::new("qemu-img")
+        // `-U`: beside a QEMU that writes in it.
+        .args(["info", "-U", "--output=json", "-f", "qcow2"])
+        .arg(folder.join(DISK))
+        .output()
+        .await?;
+    let info: Info = serde_json::from_slice(&asked.stdout).map_err(|_| {
+        let said = String::from_utf8_lossy(&asked.stderr);
+        HostrixError::other(format!("the disk does not read: {}", said.trim()))
+    })?;
+    let taken = info.snapshots.into_iter().map(|taken| MachineSnapshot {
+        name: taken.name,
+        taken_at: Timestamp::from_timestamp(taken.at, 0).unwrap_or_default(),
+    });
+    Ok(Disk {
+        takes: info.takes,
+        snapshots: taken.collect(),
+    })
+}
+
+/// The bytes left where the machines are.
+async fn room(folder: &Path) -> HostrixResult<u64> {
+    let mut df = tokio::process::Command::new("df");
+    let said = df.args(["--output=avail", "-B1"]).arg(folder).output();
+    let said = String::from_utf8_lossy(&said.await?.stdout).into_owned();
+    let left = said
+        .lines()
+        .last()
+        .and_then(|line| line.trim().parse().ok());
+    left.ok_or_else(|| HostrixError::other("the room left on the server is not known"))
+}
+
+async fn has(folder: &Path, name: &str) -> HostrixResult<()> {
+    let taken = disk(folder).await?.snapshots;
+    match taken.iter().any(|snapshot| snapshot.name == name) {
+        true => Ok(()),
+        false => Err(HostrixError::not_found("snapshot", name)),
+    }
+}
+
+/// Does something to the disk of a machine that is off.
+async fn on_disk(folder: &Path, what: &[&str]) -> HostrixResult<()> {
+    let disk = folder.join(DISK);
+    let mut words: Vec<&std::ffi::OsStr> = what.iter().map(AsRef::as_ref).collect();
+    words.push(disk.as_os_str());
+    qemu_img(&words).await.map(drop)
+}
+
+async fn grow(folder: &Path, size: &str) -> HostrixResult<()> {
+    let disk = folder.join(DISK);
+    qemu_img(&[
+        "resize".as_ref(),
+        "-q".as_ref(),
+        "-f".as_ref(),
+        "qcow2".as_ref(),
+        disk.as_os_str(),
+        size.as_ref(),
+    ])
+    .await
+    .map(drop)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_process_takes_is_read_whatever_its_name() {
+        let stat = "42 (a) R 9) S 1 42 42 0 -1 4 1 2 3 4 250 50 0 0 20 0 5 0 99 1 2 3";
+        assert_eq!(processor(stat), Some(3.0));
+        assert_eq!(processor("42 (qemu"), None);
+        assert_eq!(
+            memory("Name:\tqemu\nVmRSS:\t    2048 kB\nRssAnon:\t1 kB\n"),
+            Some(2 << 20)
+        );
+        assert_eq!(memory("Name:\tkthreadd\n"), None);
+    }
 
     #[test]
     fn a_machine_is_not_told_of_the_name_server_of_the_loopback() {
