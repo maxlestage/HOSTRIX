@@ -1,0 +1,28 @@
+[package]
+name = "hostrix-compute"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "HOSTRIX compute: virtual machines made from a catalogue of Linux images, brought to what their owner wants by what runs them (QEMU, a simulator)"
+
+[dependencies]
+hostrix-contracts = { workspace = true }
+hostrix-dependency = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+hostrix-core = { workspace = true }
+hostrix-testkit = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

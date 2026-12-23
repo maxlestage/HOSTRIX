@@ -60,11 +60,12 @@ pub(crate) struct Grouped {
 }
 
 /// The pages, with the title each has in the menu.
-pub(crate) const PAGES: [(Screen, &str); 10] = [
+pub(crate) const PAGES: [(Screen, &str); 11] = [
     (Screen::Overview, n("Overview")),
     (Screen::Apps, n("Applications")),
     // A name: the same in every language.
     (Screen::Github, "GitHub"),
+    (Screen::Machines, n("Machines")),
     (Screen::Nodes, n("Nodes")),
     (Screen::Regions, n("Regions")),
     (Screen::Alerts, n("Alerts")),
@@ -337,6 +338,10 @@ impl Dashboard {
             | Key::GithubForgotten
             | Key::AppCreated(_)
             | Key::FirstDeployment(_)) => self.github_data(key, &answer),
+            key @ (Key::Organizations
+            | Key::MachineImages
+            | Key::Machines(_)
+            | Key::MachineChanged) => self.machines_data(&key, &answer),
             key @ (Key::Regions
             | Key::RegionChanged
             | Key::Clusters

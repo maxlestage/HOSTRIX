@@ -1,0 +1,37 @@
+# The virtual machines of HOSTRIX, installed by scripts/install.sh.
+# hostrixd says which ones to start; they run here, so that stopping or
+# updating hostrixd stops none of them. Stopping this service shuts them all
+# down properly. It ends at once when [compute] enabled is off: once it is on,
+#   systemctl restart hostrix-machines hostrixd
+[Unit]
+Description=HOSTRIX, the virtual machines
+Documentation=https://github.com/maxlestage/HOSTRIX
+After=network-online.target
+Wants=network-online.target
+Before=hostrixd.service
+
+[Service]
+Type=simple
+User=hostrix
+Group=hostrix
+ExecStart=/usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml --machines
+Restart=on-failure
+RestartSec=2
+# The machines have 80 seconds to shut down.
+TimeoutStopSec=100
+KillMode=mixed
+LimitCORE=0
+
+# No privilege at all: KVM is reached through the group kvm.
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hostrix
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

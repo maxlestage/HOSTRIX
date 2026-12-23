@@ -44,7 +44,7 @@ impl Capacity {
     }
 
     /// What it has more than `other`, each measure on its own.
-    pub(super) fn beyond(&self, other: &Capacity) -> Capacity {
+    pub fn beyond(&self, other: &Capacity) -> Capacity {
         Capacity {
             cpu_millis: self.cpu_millis.saturating_sub(other.cpu_millis),
             memory_mib: self.memory_mib.saturating_sub(other.memory_mib),

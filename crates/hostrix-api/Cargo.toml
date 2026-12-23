@@ -11,6 +11,7 @@ description = "HOSTRIX HTTP API: Paquets server, uniform JSON errors, versioned 
 [dependencies]
 getrandom = { workspace = true }
 sha2 = { workspace = true }
+hostrix-compute = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-agent-protocol = { workspace = true }
 hostrix-alerts = { workspace = true }

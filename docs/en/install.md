@@ -37,6 +37,7 @@ Settings, given as variables before `bash`:
 | `HOSTRIX_PASSWORD=…` | The password, when nobody can type it (12 characters or more) |
 | `HOSTRIX_NAME="Your name"` | The name of the owner (`Owner` by default) |
 | `HOSTRIX_DOCKER=1` | Also installs Docker, for applications in containers |
+| `HOSTRIX_MACHINES=1` | Also installs QEMU and passt, for [virtual machines](servers.md#virtual-machines), and turns them on in a new configuration |
 | `HOSTRIX_FIREWALL=1` | Turns the firewall on in a new configuration, with the ports the SSH server listens on |
 | `HOSTRIX_ARCHIVE=/path.tar.gz` | Installs this archive (made by `scripts/package.sh`) instead of downloading |
 | `HOSTRIX_URL=https://…` | Where the archive and its `SHA256SUMS` are |

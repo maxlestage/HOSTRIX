@@ -248,6 +248,22 @@ When this server is the one of a region of a global HOSTRIX:
 | `control` | none | Where the global server is (`cloud.example.com:7443`); goes with `enrollment`. Several, separated by commas, when it is on [several servers](servers.md#the-control-plane-on-several-servers) |
 | `orders` | `true` | Whether it may deploy, restart and scale the applications of this server; otherwise it only sees them |
 
+## `[compute]`
+
+Virtual machines on this server: [Virtual machines](servers.md#virtual-machines). After a
+change: `systemctl restart hostrix-machines hostrixd`.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Whether this server makes machines |
+| `cpus` | `2` | The processors its machines have, all together |
+| `memory_mib` | `4096` | Their memory, all together |
+| `disk_mib` | `40960` | Their disk, all together |
+| `listen` | `127.0.0.1` | Where their SSH answers: from the server only; `0.0.0.0`: from everywhere |
+| `ssh_port_start`, `ssh_port_end` | `42000`, `42099` | The ports of their SSH, one for each machine |
+| `emulate` | `false` | Run them without KVM too: many times slower, for a try |
+| `[[compute.images]]` | none | Images of your own, with cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 or SHA-512), `user`, `arch` (`x86_64` by default) |
+
 ## `[quorum]`
 
 When the same HOSTRIX is on several servers, of which one leads:

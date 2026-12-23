@@ -24,6 +24,7 @@ mod doctor;
 mod home;
 #[cfg(all(test, unix))]
 mod journey;
+mod machines;
 mod plugins;
 mod quorum;
 mod repair;
@@ -118,6 +119,11 @@ struct Cli {
     /// again before it is emptied and added anew. hostrixd must be stopped.
     #[arg(long)]
     quorum_alone: bool,
+    /// Starts the virtual machines hostrixd asks for, and nothing else: the
+    /// service hostrix-machines, which an update of hostrixd does not stop.
+    /// Stopped, it has them all shut down.
+    #[arg(long)]
+    machines: bool,
     /// Creates the owner, the first account, then exits. The password is read
     /// from HOSTRIX_OWNER_PASSWORD, or else from the first line of the input.
     #[arg(long, value_name = "EMAIL")]
@@ -233,6 +239,9 @@ fn main() -> ExitCode {
     }
     if cli.quorum_alone {
         return quorum_alone_command(&config);
+    }
+    if cli.machines {
+        return machines::command(&config);
     }
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
@@ -2085,6 +2094,11 @@ async fn run(
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped.clone()));
 
     let mut api_state = ApiState::new(stores.clone());
+    let compute = machines::compute(&config, &stores).await?;
+    let looking_after = compute
+        .clone()
+        .map(|compute| tokio::spawn(compute.run(stopped.clone())));
+    api_state.compute = compute;
     api_state.quorum = leader.as_ref().map(quorum::Leader::leading);
     api_state.runtimes = Some(runtimes(&config)?);
     api_state.engine = Some(capabilities);
@@ -2748,6 +2762,9 @@ async fn run(
     }
     tasks.shutdown().await;
     let _ = scheduling.await;
+    if let Some(looking_after) = looking_after {
+        let _ = looking_after.await;
+    }
     if let Some(supervising) = supervising {
         let _ = supervising.await;
     }

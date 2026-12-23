@@ -39,10 +39,11 @@ use hostrix_update::{ARCHIVE, Keys, Release, Releases, run_fresh};
 const PROGRAMS: [&str; 3] = ["hostrixd", "hostrix-agent", "hostrix"];
 
 /// The systemd units of HOSTRIX.
-const UNITS: [&str; 3] = [
+const UNITS: [&str; 4] = [
     "hostrixd.service",
     "hostrixd.socket",
     "hostrix-agent.service",
+    "hostrix-machines.service",
 ];
 
 /// The services of the server.

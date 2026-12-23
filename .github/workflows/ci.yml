@@ -131,6 +131,11 @@ jobs:
           HOME_SITE_REQUIRED: "1"
       - name: What the service of hostrixd allows (the sandbox and the limits of builds, under systemd)
         run: ./scripts/test-unit.sh
+      - name: A real virtual machine (QEMU, KVM), as the service of the machines runs it
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils passt
+          python3 scripts/test-machines.py
       - name: Binaries (glibc 2.28, so that they start on older systems too)
         run: python3 scripts/build-portable.py
       - name: Dashboard (Egui, WebAssembly)

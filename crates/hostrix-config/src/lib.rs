@@ -90,6 +90,8 @@ pub struct HostrixConfig {
     pub region: RegionSettings,
     /// The other servers this Control Plane goes on with, when it is lost.
     pub quorum: QuorumSettings,
+    /// The virtual machines this server makes.
+    pub compute: ComputeSettings,
     /// Automatic scaling, as each environment's policy says, within these
     /// limits for the whole server.
     pub autoscaling: AutoscalingSettings,
@@ -1210,6 +1212,69 @@ pub struct QuorumSettings {
     pub ticket: Option<PathBuf>,
 }
 
+/// The virtual machines this server makes, when it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ComputeSettings {
+    /// Whether it makes any.
+    pub enabled: bool,
+    /// The processors its machines have, all together.
+    pub cpus: u32,
+    /// The memory they have, all together, in MiB.
+    pub memory_mib: u64,
+    /// The disk they have, all together, in MiB.
+    pub disk_mib: u64,
+    /// Where their SSH answers. `127.0.0.1`: from the server only;
+    /// `0.0.0.0`: from everywhere (the ports are to be opened in the
+    /// firewall).
+    pub listen: std::net::IpAddr,
+    /// The first port of their SSH, one for each machine.
+    pub ssh_port_start: u16,
+    /// The last one.
+    pub ssh_port_end: u16,
+    /// Run them without KVM too: many times slower, for a try.
+    pub emulate: bool,
+    /// More images than those HOSTRIX knows.
+    pub images: Vec<ImageSettings>,
+}
+
+impl Default for ComputeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cpus: 2,
+            memory_mib: 4096,
+            disk_mib: 40_960,
+            listen: std::net::Ipv4Addr::LOCALHOST.into(),
+            ssh_port_start: 42_000,
+            ssh_port_end: 42_099,
+            emulate: false,
+            images: Vec::new(),
+        }
+    }
+}
+
+/// An image of one's own: a disk (qcow2 or raw) with cloud-init.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSettings {
+    /// Its name; that of an image HOSTRIX knows takes its place.
+    pub name: String,
+    /// Where it is, over HTTPS.
+    pub url: String,
+    /// Its SHA-256, or its SHA-512.
+    pub checksum: String,
+    /// The user the keys open.
+    pub user: String,
+    /// The processor it is for (`x86_64`, `aarch64`).
+    #[serde(default = "x86_64")]
+    pub arch: String,
+}
+
+fn x86_64() -> String {
+    "x86_64".into()
+}
+
 /// Automatic scaling: what no policy may go past. On one server, more
 /// instances share its CPU and memory: more throughput when the
 /// application uses several cores, never high availability.
@@ -1781,6 +1846,33 @@ impl HostrixConfig {
                 "network.between_apps ({:?}) is open or restricted",
                 n.between_apps
             ));
+        }
+        let c = &self.compute;
+        if c.enabled {
+            if c.cpus == 0 || c.memory_mib < 256 || c.disk_mib < 1024 {
+                out.push(
+                    "[compute] gives too little for a machine: cpus = 1, memory_mib = 256 and disk_mib = 1024 at least"
+                        .into(),
+                );
+            }
+            let (from, to) = (c.ssh_port_start, c.ssh_port_end);
+            if from < 1024 || from > to {
+                out.push(format!(
+                    "the SSH of the machines goes from compute.ssh_port_start ({from}) to compute.ssh_port_end ({to}): the start must be 1024 at least and not after the end"
+                ));
+            }
+            for (name, start, end) in [
+                ("proxy.app_port_*", p.app_port_start, p.app_port_end),
+                (
+                    "network.service_port_*",
+                    n.service_port_start,
+                    n.service_port_end,
+                ),
+            ] {
+                if from <= end && start <= to {
+                    out.push(format!("compute.ssh_port_* overlaps {name}"));
+                }
+            }
         }
         let f = &self.firewall;
         if f.confirm_secs > 3600 {

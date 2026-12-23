@@ -13,6 +13,11 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- Virtual machines (`[compute]`, `hostrix machines`, the Machines page): a Linux of one's own
+  beside the applications, opened by SSH, made from the images of Debian, Ubuntu,
+  AlmaLinux, Rocky Linux and Arch Linux, checked. Run by QEMU with KVM, without any
+  privilege, in a service of their own: an update of HOSTRIX stops none. Off by default.
+  Their disks are in no backup of HOSTRIX yet.
 - HOSTRIX itself can be on three servers, or five (`[quorum]`, `hostrix quorum`, the
   Regions page): one leads, the others have the same state, and one of them goes on
   within about ten seconds when it is lost. What the API confirmed is never lost. Never

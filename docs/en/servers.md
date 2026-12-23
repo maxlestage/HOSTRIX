@@ -1,12 +1,13 @@
 # Several servers
 
-Three ways, for three needs:
+Three ways, for three needs, and machines on one server:
 
 | | What it gives |
 | --- | --- |
 | **Servers side by side** | Each with its own HOSTRIX, its applications, its backups; one command line and one phone for all |
 | **A cluster** | One HOSTRIX that runs applications on other machines too, watches them and updates them |
 | **[The Control Plane on several servers](#the-control-plane-on-several-servers)** | The same HOSTRIX on three machines: when one is lost, another goes on |
+| **[Virtual machines](#virtual-machines)** | Systems of your own on the server, opened by SSH, beside the applications |
 
 > **What a cluster is not.** The proxy, the database and the builds stay on the
 > machine of `hostrixd`: losing a node moves its instances, losing that machine
@@ -257,3 +258,64 @@ It goes on from what it has, and its orders outrank those of the servers before.
 the others before you add them again. When all are lost, restore [a
 backup](operations.md#backups); those of the database are in one folder for each time a
 server led (`leader-…`, the last one is the right one).
+
+## Virtual machines
+
+For what is not an application: a Linux of your own, opened by SSH, with its own
+processors, memory and disk. HOSTRIX uses QEMU and KVM; it writes no hypervisor.
+
+**What it takes**: `/dev/kvm` on the server. A dedicated server has it; a VPS has it only
+when its provider allows nested virtualization (`ls /dev/kvm` says it). Then QEMU and
+passt, installed by the installer with `HOSTRIX_MACHINES=1`, or by hand:
+
+```bash
+apt install qemu-system-x86 qemu-utils passt      # Debian, Ubuntu (ARM64: qemu-system-arm qemu-efi-aarch64)
+usermod -aG kvm hostrix
+```
+
+In `/etc/hostrix/hostrix.toml`, say what the machines may take of the server, all
+together, and leave the rest to the applications:
+
+```toml
+[compute]
+enabled = true
+cpus = 4
+memory_mib = 8192
+disk_mib = 102400
+listen = "0.0.0.0"   # their SSH from everywhere; 127.0.0.1: from the server only
+```
+
+then `systemctl restart hostrix-machines hostrixd`. With the firewall of HOSTRIX on, open
+the ports too: `open_tcp = [42000]` for the first machine, 42001 for the second.
+
+Then, from the **Machines** page or a terminal:
+
+```bash
+hostrix machines images
+hostrix machines create web --image debian-13 --cpus 2 --memory 2048 --disk 20480 --key ~/.ssh/id_ed25519.pub
+hostrix machines                       # how they are, and the ssh command of each
+hostrix machines resize web --memory 4096
+hostrix machines stop web
+hostrix machines remove web --confirm web
+```
+
+What is good to know:
+
+- **The images** are those the distributions publish (Debian, Ubuntu, AlmaLinux, Rocky
+  Linux, Arch Linux), checked against the checksum they give. Add your own with
+  `[[compute.images]]`.
+- **A machine takes whole processors**, and all its machines together never more than
+  `[compute]` gives: without room, a machine waits, and says it. `PUT
+  /v1/organizations/:org/capacity` limits an organisation.
+- **An update of HOSTRIX stops no machine**: they belong to a service of their own,
+  `hostrix-machines`. Stopping that service, or the server, shuts them down properly;
+  they start again with it.
+- **They go out to the Internet; from outside, only their SSH answers.** They do not reach
+  what listens on the `127.0.0.1` of the server, but they do reach its private networks, as
+  it does: give machines only to people you trust there. For a site in a machine, use an SSH
+  tunnel, or an application of HOSTRIX.
+- **Their disks are in no backup of HOSTRIX**, and do not follow `--move-out`: save what
+  they hold from inside. Without its disk, a machine is said to have failed; it is never
+  made again, empty, in silence.
+- Tried for real with a Debian 13 machine, on a server with Ubuntu 24.04 and x86_64. The
+  other systems, the other images and ARM64 are not tried yet.

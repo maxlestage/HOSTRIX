@@ -24,6 +24,7 @@
 
 mod clusters;
 mod config;
+mod machines;
 mod plugins;
 mod quorum;
 
@@ -371,6 +372,8 @@ enum Command {
     /// The servers of the other regions, each a HOSTRIX of its own: what they
     /// run, what happened there, and what is asked of them.
     Clusters(clusters::Clusters),
+    /// Virtual machines: a system of your own, opened by SSH.
+    Machines(machines::Machines),
     /// The servers this Control Plane goes on with when it is lost: which
     /// one leads, and how far the others follow.
     Quorum(quorum::Quorum),
@@ -1281,6 +1284,7 @@ async fn served(session: &Session, command: Command) -> Done {
             )
         }),
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
+        Command::Machines(asked) => machines::run(&hostrix, out, asked).await,
         Command::Quorum(asked) => quorum::run(&hostrix, out, asked).await,
         Command::Regions { drain, reintegrate } => {
             for (region, drain) in [(drain, true), (reintegrate, false)] {

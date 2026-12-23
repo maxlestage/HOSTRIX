@@ -74,6 +74,7 @@ server; `--server` wins over them.
 | `recovery [<app>] [--rpo <hours>] [--rto <minutes>]` | What would be lost and how long a restore takes, measured against the objectives; sets those of an application (`--as-server` forgets them) |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | How the server is, what went wrong, the cluster, its regions and their machines |
 | `clusters [NAME] [--register REGION --save FILE] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDER] [--remove]`, `clusters --uplink` | The servers of the other regions, what they run and what is asked of them; the link of this server with a global one |
+| `machines [--org ORG] [images \| hosts \| create NAME --image IMAGE --key FILE \| start \| stop \| restart \| retry \| resize \| remove NAME]` | Virtual machines: how they are and how to open them; makes one, starts it, stops it, gives it another size, removes it |
 | `quorum [--add SERVER --address ADDRESS --save FILE] [--lead SERVER] [--remove SERVER]` | The servers this HOSTRIX goes on with: who leads, who follows; adds one, gives it the lead, sends it away |
 | `updates` | The version of HOSTRIX that runs, and how its last update went: the backup, each node |
 | `plugins` | The external plugins: those installed, those waiting on the server, what is built in |

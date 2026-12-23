@@ -27,6 +27,7 @@
 
 mod capacity;
 mod contract;
+mod machine;
 mod place;
 
 use std::fmt;
@@ -43,6 +44,9 @@ use uuid::Uuid;
 
 pub use capacity::{Capacity, Exceeded, Meter, Quota, Usage};
 pub use contract::{Contract, ContractVersion, Envelope};
+pub use machine::{
+    Checksum, Hypervisor, Image, MachinePlan, MachineSpec, MachineState, MachineStatus, Power, Seen,
+};
 pub use place::{LOCAL_REGION, LOCAL_ZONE, RegionSpec, ZoneSpec, local_place};
 
 /// The six planes of HOSTRIX. On one server they run together; they never

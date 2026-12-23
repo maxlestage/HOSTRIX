@@ -319,6 +319,28 @@ heartbeat_timeout_secs = 30
 # server; without, it only sees them.
 orders = true
 
+[compute]
+# Virtual machines, opened by SSH (hostrix machines). Needs QEMU, passt and
+# KVM, and the service hostrix-machines: docs/en/servers.md.
+enabled = false
+# What the machines have, all together.
+cpus = 2
+memory_mib = 4096
+disk_mib = 40960
+# Where their SSH answers: 127.0.0.1, from this server only; 0.0.0.0, from
+# everywhere (open the ports in the firewall).
+listen = "127.0.0.1"
+ssh_port_start = 42000
+ssh_port_end = 42099
+# Without KVM too, many times slower: for a try.
+emulate = false
+# An image of your own, with cloud-init:
+# [[compute.images]]
+# name = "mine"
+# url = "https://example.com/mine.qcow2"
+# checksum = "its SHA-256 or SHA-512"
+# user = "admin"
+
 [quorum]
 # The Control Plane on several servers (three, or five): one leads, another
 # goes on from the same state when it is lost. The first one needs no ticket;

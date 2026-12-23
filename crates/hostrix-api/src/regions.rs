@@ -117,7 +117,7 @@ pub(crate) fn key_given(req: &Request) -> Result<Option<&str>, ApiError> {
 
 /// The key of the operation asked: that of the header, which is of this
 /// person only; one never seen otherwise.
-fn key(req: &Request, who: &Principal) -> Result<String, ApiError> {
+pub(crate) fn key(req: &Request, who: &Principal) -> Result<String, ApiError> {
     Ok(match key_given(req)? {
         Some(given) => format!("{}:{given}", who.user.id),
         None => format!("once:{}", TaskId::new()),

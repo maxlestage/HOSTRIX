@@ -322,17 +322,17 @@ versions = [
   ]]
   ["3.0" "IaaS et infrastructure cloud" [
     ["37" "Compute Cloud" [
-      ["37.1" false false "Service de création d'instances"]
-      ["37.2" false false "Catalogue d'images Linux"]
-      ["37.3" false false "Gestion du CPU, de la RAM et du disque"]
-      ["37.4" false false "Cycle de vie des instances"]
+      ["37.1" true false "Service de création d'instances"]
+      ["37.2" true false "Catalogue d'images Linux"]
+      ["37.3" true false "Gestion du CPU, de la RAM et du disque"]
+      ["37.4" true false "Cycle de vie des instances"]
       ["37.5" false false "Adaptateurs de VPS et d'hyperviseurs"]
-      ["37.6" false false "Backend KVM/QEMU"]
+      ["37.6" true false "Backend KVM/QEMU"]
       ["37.7" false false "Backend microVM facultatif"]
       ["37.8" false false "Console distante sécurisée"]
       ["37.9" false false "Snapshots de machines"]
       ["37.10" false false "Migration des instances compatibles"]
-      ["37.11" false false "Quotas par organisation"]
+      ["37.11" true false "Quotas par organisation"]
       ["37.12" false false "Mesure des ressources consommées"]
     ]]
     ["38" "Storage Cloud" [
