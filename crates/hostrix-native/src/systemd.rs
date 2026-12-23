@@ -42,6 +42,10 @@ pub struct UnitSettings {
     pub user_prefix: String,
     /// Where the output of instances goes, one file each.
     pub logs: PathBuf,
+    /// When the files of `logs` are made here, the group that may read them:
+    /// systemd would make them for root alone. `None` when who asks for the
+    /// services makes them.
+    pub logs_for: Option<u32>,
     /// Where the variables of instances are written, one file each.
     pub env_dir: PathBuf,
     /// Seconds an instance has to stop before it is killed.
@@ -55,6 +59,14 @@ pub struct UnitSettings {
     /// between applications know it by. `None` writes nothing.
     pub nft_table: Option<String>,
 }
+
+/// Where the output of the instances goes when the installer made this folder:
+/// root's, that hostrixd reads and cannot change. systemd writes there as root:
+/// in a folder of hostrixd, a link would lead it anywhere.
+pub const APPS_LOGS: &str = "/var/log/hostrix-apps";
+
+/// The output of an instance gone is kept this long after its last line.
+const LOGS_KEPT: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Where the artifact of an instance is seen from inside it, read-only.
 pub const APP_DIR: &str = "/app";
@@ -389,6 +401,38 @@ impl LocalUnits {
         }
     }
 
+    /// Makes the file of `instance`, for `group` to read; and removes those of
+    /// the instances gone for a while.
+    fn make_log(&self, instance: InstanceId, group: u32) -> HostrixResult<()> {
+        let logs = &self.settings.logs;
+        for entry in std::fs::read_dir(logs)?.flatten() {
+            let path = entry.path();
+            let gone = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.parse::<InstanceId>().ok())
+                .is_some_and(|other| !self.unit_dir.join(unit_name(other)).exists());
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|written| written.elapsed().ok())
+                .is_some_and(|age| age >= LOGS_KEPT);
+            if gone && old {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        let path = logs.join(format!("{instance}.log"));
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o640);
+        options.open(&path)?;
+        #[cfg(unix)]
+        std::os::unix::fs::chown(&path, None, Some(group))?;
+        Ok(())
+    }
+
     fn write_private(path: &Path, text: &str) -> HostrixResult<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -410,6 +454,9 @@ impl UnitHost for LocalUnits {
     async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
         let name = unit_name(spec.instance);
         let unit = unit(spec, &self.settings)?;
+        if let Some(group) = self.settings.logs_for {
+            self.make_log(spec.instance, group)?;
+        }
         Self::write_private(
             &self.settings.env_dir.join(format!("{}.env", spec.instance)),
             &env_file(spec)?,

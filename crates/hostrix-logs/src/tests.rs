@@ -206,6 +206,9 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
         secrets: Default::default(),
     };
     instances.start(&spec, &NullLogs).await.unwrap();
+    let mut other = spec.clone();
+    (other.instance, other.port) = (InstanceId::new(), 41001);
+    instances.start(&other, &NullLogs).await.unwrap();
     // What the instance was given is never kept, whoever prints it.
     let masks = hostrix_core::secret::Masks::default();
     masks.add(app, ["tok-0001-secret".to_owned()]);
@@ -225,13 +228,24 @@ async fn the_output_of_instances_is_collected_whole_lines_only() {
     std::fs::write(&file, "listening on 41000\nhalf a li").unwrap();
     assert_eq!(collector.collect().unwrap(), 1);
     assert_eq!(collector.collect().unwrap(), 0, "nothing new");
+    // One that cannot be read is said, and keeps nobody else from being read.
+    let unreadable = files.join(format!("{}.log", other.instance));
+    std::fs::create_dir(&unreadable).unwrap();
     std::fs::OpenOptions::new()
         .append(true)
         .open(&file)
         .unwrap()
-        .write_all(b"ne\nGET / 200\n")
+        .write_all(b"ne\n")
         .unwrap();
-    assert_eq!(collector.collect().unwrap(), 2);
+    assert!(collector.collect().is_err());
+    std::fs::remove_dir(&unreadable).unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"GET / 200\n")
+        .unwrap();
+    assert_eq!(collector.collect().unwrap(), 1);
     let kept: Vec<String> = store
         .search(app, &Query::default())
         .unwrap()

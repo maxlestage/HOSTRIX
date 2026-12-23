@@ -36,8 +36,10 @@ repository variable `PUBLISH_RELEASES` is `true`
   sixteen repositories are fetched at once (half the memory at the peak of a
   hundred deployments); a repository that cannot be read says why.
 - With `native_isolation = "systemd"`, the logs of the applications are read
-  (systemd made their files for root alone), and the user of each has a name for
+  (systemd made their files for root alone), from a folder hostrixd cannot
+  change, and the user of each has a name for
   the programs that ask (`libnss-systemd`, on Debian and Ubuntu).
+- Opening the database waits up to two seconds for the one who just had it.
 - `hostrix`, the command line, is installed on the server and updated with it.
 - The shield of the API no longer takes, once in some twenty thousand, the
   random key of a WebSocket for an attack.

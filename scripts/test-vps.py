@@ -480,9 +480,14 @@ def main():
         count = owner.deployed(app, count)
         found = shop(old, ca, {"greeting": "again", "token": 16})
         assert found["user"] != "hostrix", found
+        # What it says since then, though its file is root's.
+        instance = old.sh("ls -t /var/log/hostrix-apps | head -n 1").strip().removesuffix(".log")
+        eventually("its logs", old.patience(20), lambda: any(
+            line["instance"] == instance and "GET /" in line["line"]
+            for line in owner.call("GET", f"/v1/apps/{app}/logs")) or None)
         say(f"a variable changed from the terminal; the application runs as {found['user']}")
 
-        old.sh("systemctl kill -s KILL hostrixd")
+        old.sh("kill -9 $(systemctl show -p MainPID --value hostrixd)")
         shop(old, ca, {"greeting": "again", "token": 16})
         boot = old.sh("cat /proc/sys/kernel/random/boot_id").strip()
         with contextlib.suppress(subprocess.CalledProcessError):
@@ -521,7 +526,7 @@ def main():
                     print(f"== {machine.name}\n" + machine.sh(
                         "journalctl -u hostrixd -u hostrix-agent -n 60 --no-pager; "
                         "journalctl -u 'hostrix-ins_*' -n 30 --no-pager || true; "
-                        "tail -n 15 /var/lib/hostrix/logs/instances/*.log || true; "
+                        "tail -n 15 /var/log/hostrix-apps/*.log /var/lib/hostrix/logs/instances/*.log || true; "
                         "journalctl -k -n 400 --no-pager | grep -i denied | tail -20 || true", timeout=60),
                         file=sys.stderr)
         if passed or not given.keep:

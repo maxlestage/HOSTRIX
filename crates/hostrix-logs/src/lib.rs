@@ -393,6 +393,8 @@ impl Collector {
             return Ok(0);
         };
         let mut total = 0;
+        // A file that cannot be read keeps none of the others from being read.
+        let mut unread = None;
         for entry in entries.flatten() {
             let path = entry.path();
             let Some(instance) = path
@@ -404,11 +406,17 @@ impl Collector {
                 continue;
             };
             match self.instances.get(instance) {
-                Ok(known) => total += self.read_file(known.app, instance, &path)?,
+                Ok(known) => match self.read_file(known.app, instance, &path) {
+                    Ok(lines) => total += lines,
+                    Err(error) => unread = Some(error),
+                },
                 Err(_) => self.maybe_forget(instance, &path),
             }
         }
-        Ok(total)
+        match unread {
+            Some(error) => Err(error),
+            None => Ok(total),
+        }
     }
 
     fn read_file(&self, app: AppId, instance: InstanceId, path: &Path) -> HostrixResult<usize> {

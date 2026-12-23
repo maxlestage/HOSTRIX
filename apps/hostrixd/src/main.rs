@@ -734,11 +734,15 @@ fn deployer(
         .with_retention(retention(&config.deployments));
     // Each application a service of its own, made by hostrix-agent.
     let mut native = (config.deployments.native_isolation == "systemd").then(|| {
+        let agent = hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET);
+        // The agent makes the files of their logs, where it has a folder for them.
+        let agent = if Path::new(hostrix_native::systemd::APPS_LOGS).is_dir() {
+            agent
+        } else {
+            agent.with_logs(&logs)
+        };
         Arc::new(hostrix_native::systemd::SystemdRuntime::new(
-            Arc::new(
-                hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET)
-                    .with_logs(&logs),
-            ),
+            Arc::new(agent),
             Arc::clone(&clock),
         )) as Arc<dyn hostrix_contracts::ports::Runtime>
     });
@@ -2400,14 +2404,16 @@ async fn run(
     };
     tokio::spawn(recorder.follow(monitor.reports(), Arc::clone(&events), stopped.clone()));
     tokio::spawn(monitor.run(std::time::Duration::from_secs(60), stopped.clone()));
-    tokio::spawn(
-        hostrix_logs::Collector::new(
-            config.paths.logs().join("instances"),
-            node.instances().clone(),
-            logs.clone(),
-        )
-        .run(std::time::Duration::from_secs(1), stopped.clone()),
-    );
+    // Those hostrixd runs itself, and those that are services of their own.
+    for folder in [
+        config.paths.logs().join("instances"),
+        PathBuf::from(hostrix_native::systemd::APPS_LOGS),
+    ] {
+        tokio::spawn(
+            hostrix_logs::Collector::new(folder, node.instances().clone(), logs.clone())
+                .run(std::time::Duration::from_secs(1), stopped.clone()),
+        );
+    }
     tokio::spawn(watch_storage(
         storage.clone(),
         logs.clone(),

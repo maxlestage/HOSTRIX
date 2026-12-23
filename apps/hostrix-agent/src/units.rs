@@ -14,7 +14,9 @@ use hostrix_firewall::NftCommand;
 use hostrix_firewall::apps::APPS_TABLE;
 use hostrix_firewall::safe::TcpDialer;
 use hostrix_native::broker::{self, Segmenter};
-use hostrix_native::systemd::{LocalUnits, RealSystemctl, UNIT_DIR, UnitHost, UnitSettings};
+use hostrix_native::systemd::{
+    APPS_LOGS, LocalUnits, RealSystemctl, UNIT_DIR, UnitHost, UnitSettings,
+};
 
 use crate::segments::{self, Apps, KeptApart};
 
@@ -37,6 +39,7 @@ pub fn settings(config: &HostrixConfig) -> UnitSettings {
     UnitSettings {
         user_prefix: "hostrix-app".to_owned(),
         logs: data.join("logs/instances"),
+        logs_for: None,
         env_dir: PathBuf::from("/run/hostrix/env"),
         stop_timeout_secs: 30,
         // Everything HOSTRIX keeps but the artifacts (mounted read-only).
@@ -68,6 +71,10 @@ pub async fn start(
     let listener = broker::bind(socket)?;
     std::os::unix::fs::chown(socket, None, gid)?;
     let mut settings = settings(config);
+    if Path::new(APPS_LOGS).is_dir() {
+        settings.logs = PathBuf::from(APPS_LOGS);
+        settings.logs_for = gid;
+    }
     let (host, segmenter): (Arc<dyn UnitHost>, Option<Arc<dyn Segmenter>>) = if segments::wanted(
         config,
     ) {

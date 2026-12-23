@@ -364,6 +364,9 @@ install_files() {
   if real; then
     chown root:hostrix "$ETC/hostrix.toml"
     chown hostrix:hostrix "$DATA"
+    # What the applications that are services of their own say: written by
+    # systemd as root, read by hostrixd.
+    install -d -m 0750 -o root -g hostrix /var/log/hostrix-apps
   fi
 }
 

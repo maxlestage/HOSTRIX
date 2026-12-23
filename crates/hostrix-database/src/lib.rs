@@ -156,6 +156,9 @@ pub struct Database {
     key_generated: bool,
 }
 
+/// How long opening waits for the one who had the database to let it go.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Database {
     /// Opens the database, creating it (and its key) at the first start.
     /// A wrong key is refused before anything is read.
@@ -185,11 +188,25 @@ impl Database {
             ..EngineOptions::default()
         };
         let required = options.backup.as_ref().is_some_and(|b| b.restore_required);
-        let engine = if required {
-            Engine::open_existing(&options.dir, engine_options)
-        } else {
-            Engine::open(&options.dir, engine_options)
+        let open = || {
+            if required {
+                Engine::open_existing(&options.dir, engine_options.clone())
+            } else {
+                Engine::open(&options.dir, engine_options.clone())
+            }
         };
+        // Closed a moment ago (hostrixd starting again, its check at the
+        // start), its lock may be held a little longer on a busy server.
+        let since = std::time::Instant::now();
+        let mut engine = open();
+        while engine
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("is already open"))
+            && since.elapsed() < LOCK_WAIT
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            engine = open();
+        }
         let db = Embedded::from_engine(engine.map_err(|e| {
             db_error(e).context(format!("opening the database in {}", options.dir.display()))
         })?);
@@ -512,6 +529,22 @@ mod tests {
         let notes = Note::query().all(db.db()).await.unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].text, "hello");
+    }
+
+    #[tokio::test]
+    async fn opening_waits_a_little_for_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Database::open(options(dir.path())).unwrap();
+        let leaving = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            first.close().unwrap();
+        });
+        let second = Database::open(options(dir.path())).unwrap();
+        leaving.join().unwrap();
+        // Not for ever: held for good, it is refused.
+        let refused = Database::open(options(dir.path())).unwrap_err();
+        assert!(refused.to_string().contains("already open"), "{refused}");
+        second.close().unwrap();
     }
 
     #[tokio::test]

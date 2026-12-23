@@ -191,7 +191,7 @@ systemctl disable --now hostrixd hostrixd.socket hostrix-agent
 nft delete table inet hostrix
 rm /etc/systemd/system/hostrixd.service /etc/systemd/system/hostrixd.socket /etc/systemd/system/hostrix-agent.service
 rm /usr/local/bin/hostrixd /usr/local/bin/hostrix-agent /usr/local/bin/hostrix
-rm -r /usr/share/hostrix
+rm -r /usr/share/hostrix /var/log/hostrix-apps
 ```
 
 `/etc/hostrix`, `/var/lib/hostrix` y `/var/lib/hostrix-agent` contienen la

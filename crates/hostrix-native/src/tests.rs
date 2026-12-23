@@ -193,11 +193,56 @@ mod systemd {
         UnitSettings {
             user_prefix: "hostrix-app".into(),
             logs: root.join("logs"),
+            logs_for: None,
             env_dir: root.join("run"),
             stop_timeout_secs: 30,
             hidden: vec![root.join("db"), "/etc/hostrix".into()],
             nft_table: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_logs_are_made_for_hostrixd_to_read_and_go_with_their_instances() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+        let world = world();
+        let root = tempfile::tempdir().unwrap();
+        let logs = root.path().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let group = std::fs::metadata(&logs).unwrap().gid();
+        let units = LocalUnits::new(
+            root.path().join("units"),
+            UnitSettings {
+                logs_for: Some(group),
+                ..settings(root.path())
+            },
+            Arc::new(FakeSystemctl::default()),
+        );
+        let first = limited(&world, "./server");
+        units.start(&first).await.unwrap();
+        let file = |spec: &InstanceSpec| logs.join(format!("{}.log", spec.instance));
+        let made = std::fs::metadata(file(&first)).unwrap();
+        assert_eq!((made.mode() & 0o777, made.gid()), (0o640, group));
+        assert_eq!(made.permissions().mode() & 0o007, 0, "nobody else reads it");
+
+        // Gone, its last line still to be read; then for long enough.
+        units.stop(first.instance).await.unwrap();
+        let second = limited(&world, "./server");
+        units.start(&second).await.unwrap();
+        assert!(file(&first).exists());
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+        for spec in [&first, &second] {
+            std::fs::File::options()
+                .append(true)
+                .open(file(spec))
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        units.start(&limited(&world, "./server")).await.unwrap();
+        assert!(!file(&first).exists(), "the instance is gone for a while");
+        assert!(file(&second).exists(), "it runs, and says nothing");
     }
 
     fn limited(world: &World, command: &str) -> InstanceSpec {
