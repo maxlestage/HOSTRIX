@@ -920,6 +920,7 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<PluginRevocation>(&doc, "PluginRevocation", &named("PluginRevocation"));
     reads::<Incident>(&doc, "Incident", &named("Incident"));
     reads::<Node>(&doc, "Node", &named("Node"));
+    reads::<Region>(&doc, "Region", &named("Region"));
     reads::<Enrollment>(&doc, "Enrollment", &named("Enrollment"));
     reads::<Deploying>(
         &doc,
@@ -965,6 +966,8 @@ fn every_model_reads_what_the_reference_promises() {
         ("post", "/v1/plugin-revocations", "201", "PluginRevocation"),
         ("post", "/v1/nodes", "201", "Enrollment"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
+        ("post", "/v1/regions/{region}/drain", "200", "Region"),
+        ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),
         ("post", "/v1/nodes/{name}/drain", "200", "Node"),
         ("post", "/v1/nodes/{name}/reintegrate", "200", "Node"),
         ("put", "/v1/nodes/{name}/labels", "200", "Node"),
@@ -986,6 +989,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/apps/{id}/domains", "Domain"),
         ("/v1/incidents", "Incident"),
         ("/v1/nodes", "Node"),
+        ("/v1/regions", "Region"),
     ] {
         assert_eq!(
             answered("get", path, "200")["items"]["$ref"],

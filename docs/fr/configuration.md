@@ -169,6 +169,7 @@ Voir [Exploitation](operations.md#sauvegardes).
 | `dir` | aucune | Une destination dossier (un autre disque) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | aucune | Une destination compatible S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | aucune | D'autres destinations : un `name`, et soit `dir`, soit `s3.…` comme ci-dessus. `dir` et `s3` de `[backups]` se nomment `folder` et `bucket` |
+| `country` | aucun | Le pays de `dir` et de `s3`, en deux lettres (`FR`) ; chaque destination de `[[backups.destinations]]` a le sien. Il compte pour les applications dont [les données restent dans un pays](servers.md#choisir-la-région-le-pays-et-séparer-les-instances) |
 | `passphrase` | aucune | Scelle les clés du serveur à côté de chaque sauvegarde : les sauvegardes et elle suffisent à un nouveau serveur (mieux : `HOSTRIX_BACKUPS__PASSPHRASE` ; 12 caractères ou plus) |
 
 ## `[alerts]`

@@ -74,9 +74,9 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 
 | Crate | What it does | Depends on | Used by |
 | --- | --- | --- | --- |
-| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS | `contracts`, `core` | `agent`, `fuzz`, `node`, `nodes` |
+| `hostrix-agent-protocol` | versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS | `contracts`, `core` | `agent`, `api`, `fuzz`, `node`, `nodes` |
 | `hostrix-alerts` | rules, notifications by e-mail (SMTP) and webhook (JSON signed, Slack, Discord), cooldown, retries, history | `contracts`, `core`, `database`, `events` | `api`, `plugins`, `hostrixd` |
-| `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `alerts`, `auth`, `backup`, `contracts`, `core`, `database`, `dependency`, `domains`, `events`, `github`, `healing`, `logs`, `manifest`, `metrics`, `monitor`, `network`, `nodes`, `oidc`, `permissions`, `plugins`, `release`, `rollback`, `secrets`, `storage`, `templates`, `traces`, `webhooks` | `fuzz`, `hostrixd` |
+| `hostrix-api` | Paquets server, uniform JSON errors, versioned routes | `agent-protocol`, `alerts`, `auth`, `backup`, `contracts`, `core`, `database`, `dependency`, `domains`, `events`, `github`, `healing`, `logs`, `manifest`, `metrics`, `monitor`, `network`, `nodes`, `oidc`, `permissions`, `plugins`, `release`, `rollback`, `secrets`, `storage`, `templates`, `traces`, `webhooks` | `fuzz`, `hostrixd` |
 | `hostrix-artifacts` | versioned per application, SHA-256 verified before deploying, kept as a retention says, shared between nodes | `contracts`, `core` | `buildpacks`, `deploy`, `monitor`, `node`, `nodes`, `hostrixd` |
 | `hostrix-auth` | Argon2id passwords, sessions, revocable API tokens | `contracts`, `core`, `database` | `api`, `fuzz`, `hostrixd` |
 | `hostrix-backup` | snapshots packed, encrypted by chunks, sent to folders or S3 (Cloudflare R2) buckets on a schedule, a policy of its own for an application, short and long retention, fetched back | `contracts`, `core`, `database`, `snapshot`, `storage` | `api`, `monitor`, `plugins`, `hostrixd` |

@@ -34,6 +34,7 @@ impl Fake {
     fn ok(&self, path: &str, json: serde_json::Value) {
         for (route, schema) in [
             ("/v1/nodes", "Node"),
+            ("/v1/regions", "Region"),
             ("/v1/incidents?limit=50", "Incident"),
             ("/v1/runtimes", "RuntimeInfo"),
             ("/v1/database", "DatabaseInfo"),
@@ -1242,6 +1243,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("ui_pages.rs"),
         include_str!("variables.rs"),
         include_str!("github.rs"),
+        include_str!("regions.rs"),
         include_str!("web.rs"),
     ];
     let used: std::collections::BTreeSet<String> =
@@ -1519,6 +1521,123 @@ fn everything_is_searched_from_one_field() {
     dashboard.open(screen);
     assert_eq!(dashboard.screen, Screen::Runtimes);
     assert!(dashboard.search.is_empty());
+}
+
+#[test]
+fn the_regions_and_their_machines_are_managed_from_their_page() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let node = |name: &str, machine: serde_json::Value| {
+        serde_json::json!({
+            "name": name, "state": "online", "held": null, "instances": 2, "machine": machine,
+            "capacity": {"cpu_millis": 3000, "memory_mib": 6144, "disk_mib": 40960, "ports": 900}
+        })
+    };
+    let made = serde_json::json!({
+        "cpu": "AMD EPYC", "cores": 4, "memory_mib": 8192, "disk_mib": 81920,
+        "system": "Debian GNU/Linux 13", "kernel": "6.12"
+    });
+    let region = |name: &str, state: &str, zones: serde_json::Value| {
+        serde_json::json!({
+            "id": format!("reg_{name}"), "name": name, "title": "", "country": null,
+            "state": state, "version": 3, "zones": zones,
+            "free": {"cpu_millis": 3000, "memory_mib": 6144, "disk_mib": 40960, "ports": 900},
+            "elsewhere": [node("loose-1", serde_json::Value::Null)]
+        })
+    };
+    let zone = |name: &str, server: bool, nodes: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "id": format!("zon_{name}"), "name": name, "title": "", "state": "active",
+            "version": 1, "server": server, "nodes": nodes,
+            "free": {"cpu_millis": 0, "memory_mib": 0, "disk_mib": 0, "ports": 0}
+        })
+    };
+    let all = serde_json::json!([
+        region(
+            "local",
+            "active",
+            serde_json::json!([zone("local-a", true, vec![])])
+        ),
+        region(
+            "paris",
+            "draining",
+            serde_json::json!([zone("a", false, vec![node("p 1", made)])])
+        )
+    ]);
+    fake.ok("/v1/regions", all.clone());
+    dashboard.open(Screen::Regions);
+    frame(&ctx, &mut dashboard);
+    let Load::Loaded(regions) = dashboard.regions.clone() else {
+        panic!("{:?}", dashboard.regions)
+    };
+    assert_eq!(
+        regions[1].zones[0].nodes[0].machine.as_ref().unwrap().cores,
+        4
+    );
+
+    let sent = |path: &str| {
+        let call = last_call(&fake, path);
+        let body = call.body.as_deref().unwrap_or("null");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        (call.method, body)
+    };
+    // The country of this server, typed in lowercase.
+    dashboard.region_form.editing = Some(("local".into(), "fr ".into(), "b".into()));
+    frame(&ctx, &mut dashboard);
+    fake.answer("/v1/regions/local", Ok("{}".into()));
+    fake.ok("/v1/regions", all.clone());
+    dashboard.say_country(&regions[0]);
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.said, Some((true, "Saved.".into())));
+    let said = serde_json::json!({"title": "", "country": "FR", "version": 3});
+    assert_eq!(sent("/v1/regions/local"), ("PUT", said));
+    assert!(dashboard.region_form.editing.is_none());
+
+    // A machine is said to be in a zone.
+    dashboard.region_form.moving = Some("p 1".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer("/v1/nodes/p%201/zone", Ok("{}".into()));
+    fake.ok("/v1/regions", all.clone());
+    dashboard.move_node("local", "local-a");
+    frame(&ctx, &mut dashboard);
+    let said = serde_json::json!({"region": "local", "zone": "local-a"});
+    assert_eq!(sent("/v1/nodes/p%201/zone"), ("PUT", said));
+
+    // Back in placement; sent twice, asked once; refused, it says why.
+    let refused = Failure {
+        status: 409,
+        message: r#"{"detail": "it takes instances already"}"#.into(),
+    };
+    fake.answer("/v1/regions/paris/reintegrate", Err(refused));
+    dashboard.drain_region("paris", false);
+    dashboard.drain_region("paris", false);
+    frame(&ctx, &mut dashboard);
+    let why = "it takes instances already".to_owned();
+    assert_eq!(dashboard.said, Some((false, why)));
+    let asked = fake.paths();
+    let times = asked.iter().filter(|p| p.ends_with("/reintegrate"));
+    assert_eq!(times.count(), 1);
+    assert!(!dashboard.region_form.sending);
+
+    // A new region, and a zone in it.
+    dashboard.region_form.name = " milan ".into();
+    fake.answer("/v1/regions", Ok("{}".into()));
+    fake.ok("/v1/regions", all.clone());
+    dashboard.create_region();
+    dashboard.receive();
+    let calls = fake.asked.lock().unwrap();
+    let made = calls
+        .iter()
+        .rfind(|c| c.path == "/v1/regions" && c.method == "POST");
+    let body = made.unwrap().body.clone().unwrap();
+    drop(calls);
+    assert!(body.contains(r#""name":"milan""#) && body.contains(r#""country":null"#));
+    dashboard.region_form.editing = Some(("milan".into(), String::new(), " a ".into()));
+    fake.answer("/v1/regions/milan/zones", Ok("{}".into()));
+    dashboard.create_zone();
+    dashboard.receive();
+    let zone = serde_json::json!({"name": "a"});
+    assert_eq!(sent("/v1/regions/milan/zones"), ("POST", zone));
 }
 
 #[test]

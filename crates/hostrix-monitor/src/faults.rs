@@ -39,7 +39,8 @@ pub enum Fault {
     Proxy,
     /// A certificate ends, is missing, or was not issued.
     Certificate,
-    /// The backups are missing, late, or do not restore.
+    /// The backups are missing, late, do not restore, or go where they may
+    /// not.
     Backup,
     /// What is kept is no longer what was written.
     Corruption,
@@ -92,6 +93,8 @@ pub enum Symptom {
     BackupFailed,
     /// The last backup does not restore.
     BackupBroken,
+    /// The data of an application is, or goes, where it may not.
+    DataAbroad,
     /// The database is damaged.
     DatabaseDamaged,
     /// The audit log was changed.
@@ -100,6 +103,8 @@ pub enum Symptom {
     ArtifactDamaged,
     /// A node is no longer heard from.
     NodeLost,
+    /// None of the nodes of a region, or of a zone, is heard from.
+    RegionLost,
     /// A node back after an incident waits for a person.
     NodeHeld,
     /// A plugin does not do its work: its last run failed, its package is

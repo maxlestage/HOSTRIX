@@ -718,6 +718,8 @@ pub struct BackupsSettings {
     /// An S3-compatible bucket they are sent to (Cloudflare R2): the
     /// destination named `bucket`.
     pub s3: Option<S3Settings>,
+    /// The country `dir` and `s3` are in (`FR`).
+    pub country: Option<String>,
     /// More destinations, each with its name.
     pub destinations: Vec<DestinationSettings>,
     /// The passphrase sealing the keys of the server beside each backup
@@ -739,6 +741,7 @@ impl Default for BackupsSettings {
             rto_minutes: 0,
             dir: None,
             s3: None,
+            country: None,
             destinations: Vec::new(),
             passphrase: None,
         }
@@ -760,6 +763,7 @@ impl BackupsSettings {
                 name: "folder".into(),
                 dir: Some(dir.clone()),
                 s3: None,
+                country: self.country.clone(),
             });
         }
         if let Some(s3) = &self.s3 {
@@ -767,6 +771,7 @@ impl BackupsSettings {
                 name: "bucket".into(),
                 dir: None,
                 s3: Some(s3.clone()),
+                country: self.country.clone(),
             });
         }
         all.extend(self.destinations.iter().cloned());
@@ -797,6 +802,13 @@ impl BackupsSettings {
             } else {
                 format!("backups.destinations `{}`", destination.name)
             };
+            if let Some(country) = &destination.country
+                && (country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()))
+            {
+                out.push(format!(
+                    "{named}: `{country}` is not a country: two capital letters, as FR"
+                ));
+            }
             let name = &destination.name;
             if name.is_empty()
                 || name.len() > 32
@@ -846,6 +858,10 @@ pub struct DestinationSettings {
     /// Or an S3-compatible bucket.
     #[serde(default)]
     pub s3: Option<S3Settings>,
+    /// The country it is in (`FR`): what an application whose data stays in
+    /// some countries asks for.
+    #[serde(default)]
+    pub country: Option<String>,
 }
 
 impl DestinationSettings {
@@ -2271,6 +2287,17 @@ mod tests {
         )
         .unwrap();
         assert!(config.backups.is_configured());
+        // Each says its country, the first ones together.
+        let config = HostrixConfig::from_toml_str(
+            "[backups]\ndir = \"/mnt/disk2\"\ncountry = \"FR\"\n[[backups.destinations]]\nname = \"offsite\"\ndir = \"/mnt/nas\"\ncountry = \"DE\"",
+        )
+        .unwrap();
+        let said = config.backups.every_destination();
+        let said: Vec<_> = said.iter().map(|d| d.country.as_deref()).collect();
+        assert_eq!(said, [Some("FR"), Some("DE")]);
+        let err = HostrixConfig::from_toml_str("[backups]\ndir = \"/mnt/a\"\ncountry = \"fr\"")
+            .unwrap_err();
+        assert!(err.to_string().contains("two capital letters"), "{err}");
         // A name taken, a bad one, neither a folder nor a bucket.
         let err = HostrixConfig::from_toml_str(
             "[backups]\ndir = \"/mnt/a\"\n[[backups.destinations]]\nname = \"folder\"\ndir = \"/mnt/b\"\n[[backups.destinations]]\nname = \"My NAS\"\ndir = \"/mnt/c\"\n[[backups.destinations]]\nname = \"empty\"",

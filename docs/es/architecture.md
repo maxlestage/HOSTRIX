@@ -50,8 +50,14 @@ desplegada.
 ## Regiones, zonas y recursos
 
 Una **región** es un lugar, una **zona** una parte de él que falla por sí sola. Se
-crean con la [API](api.md) (`/v1/regions`), y `PUT /v1/nodes/:name/zone` dice dónde
-está un nodo; la colocación lo usa mediante las etiquetas `region` y `zone`.
+crean en la página **Regiones** del panel o con la [API](api.md) (`/v1/regions`), y
+`PUT /v1/nodes/:name/zone` dice dónde está un nodo. Una aplicación [elige sus
+regiones, sus países y lo que separa sus
+instancias](servers.md#elegir-la-región-y-el-país-y-separar-las-instancias).
+
+HOSTRIX sigue una región por sus nodos: `degraded` cuando algunos ya no responden,
+`unreachable` cuando ninguno responde, `active` en cuanto vuelven. Cada cambio es un
+evento (`region_changed`).
 
 Todo lo que gestiona la nube sigue un mismo modelo: un identificador (UUID v7) que
 dice qué es (`reg_…`, `vol_…`), una organización, un estado, una versión, y quién lo

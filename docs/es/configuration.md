@@ -171,6 +171,7 @@ Vea [Operaciones](operations.md#copias-de-seguridad).
 | `dir` | ninguno | Un destino carpeta (otro disco) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | ninguno | Un destino compatible con S3 (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | ninguno | Más destinos: un `name`, y `dir` o `s3.…` como arriba. `dir` y `s3` de `[backups]` se llaman `folder` y `bucket` |
+| `country` | ninguno | El país de `dir` y de `s3`, en dos letras (`FR`); cada destino de `[[backups.destinations]]` tiene el suyo. Cuenta para las aplicaciones cuyos [datos se quedan en un país](servers.md#elegir-la-región-y-el-país-y-separar-las-instancias) |
 | `passphrase` | ninguna | Sella las claves del servidor junto a cada copia: las copias y ella bastan a un servidor nuevo (mejor `HOSTRIX_BACKUPS__PASSPHRASE`; 12 caracteres o más) |
 
 ## `[alerts]`

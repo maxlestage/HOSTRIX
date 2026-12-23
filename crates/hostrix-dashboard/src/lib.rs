@@ -30,6 +30,7 @@ pub mod i18n;
 pub mod model;
 mod more;
 mod pages;
+pub mod regions;
 mod ui;
 mod ui_more;
 mod ui_pages;
@@ -237,6 +238,8 @@ pub enum Screen {
     Database,
     /// The GitHub App and its repositories.
     Github,
+    /// The regions and their machines.
+    Regions,
 }
 
 /// The tabs of an application.
@@ -283,6 +286,8 @@ pub(crate) enum Key {
     UserCreated,
     Nodes,
     NodeChanged,
+    Regions,
+    RegionChanged,
     Incidents,
     Alerts,
     AlertsTested,
@@ -446,6 +451,10 @@ pub struct Dashboard {
     pub(crate) grouped: Option<more::Grouped>,
     /// The nodes of the cluster.
     pub nodes: Load<Vec<model::Node>>,
+    /// The regions.
+    pub regions: Load<Vec<regions::Region>>,
+    /// What is typed on their page.
+    pub region_form: regions::RegionForm,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The channels of the alerts and their last deliveries.
@@ -512,6 +521,8 @@ impl Dashboard {
             selected: std::collections::BTreeSet::new(),
             grouped: None,
             nodes: Load::NotAsked,
+            regions: Load::NotAsked,
+            region_form: regions::RegionForm::default(),
             incidents: Load::NotAsked,
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
@@ -733,6 +744,8 @@ impl Dashboard {
         self.selected.clear();
         self.grouped = None;
         self.nodes = Load::NotAsked;
+        self.regions = Load::NotAsked;
+        self.region_form = regions::RegionForm::default();
         self.incidents = Load::NotAsked;
         self.alerts = Load::NotAsked;
         self.runtimes = Load::NotAsked;
@@ -771,6 +784,11 @@ impl Dashboard {
                 self.said = None;
                 self.nodes = Load::Loading;
                 self.ask(Key::Nodes, "GET", "/v1/nodes".into(), None);
+            }
+            Screen::Regions => {
+                self.said = None;
+                self.region_form = regions::RegionForm::default();
+                self.ask_regions();
             }
             Screen::Alerts => {
                 self.said = None;
@@ -1063,6 +1081,8 @@ impl Dashboard {
             || matches!(self.app, Load::Loading)
             || self.grouped.is_some()
             || matches!(self.nodes, Load::Loading)
+            || matches!(self.regions, Load::Loading)
+            || self.region_form.sending
             || matches!(self.incidents, Load::Loading)
             || matches!(self.runtimes, Load::Loading)
             || matches!(self.database, Load::Loading)

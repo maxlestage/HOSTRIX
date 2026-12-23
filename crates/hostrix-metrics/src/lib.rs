@@ -265,6 +265,18 @@ impl SystemProbe {
             last_net: None,
         })
     }
+
+    /// What the machine is: its processor, its system and its kernel, as
+    /// they name themselves; empty when they do not.
+    pub fn names(&mut self) -> (String, String, String) {
+        self.system.refresh_cpu_all();
+        let cpu = self.system.cpus().first().map(|c| c.brand().to_owned());
+        (
+            cpu.unwrap_or_default(),
+            sysinfo::System::long_os_version().unwrap_or_default(),
+            sysinfo::System::kernel_version().unwrap_or_default(),
+        )
+    }
 }
 
 fn per_sec(bytes: u64, elapsed: Duration) -> u64 {

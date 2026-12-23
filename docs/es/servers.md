@@ -68,7 +68,7 @@ No abre ningún puerto: llama al servidor, con TLS mutuo, y se reconecta solo.
 | --- | --- |
 | Apartarlo, antes de una parada | `hostrix api POST /v1/nodes/node-1/drain` |
 | Recuperarlo, también tras una pérdida | `hostrix api POST /v1/nodes/node-1/reintegrate` |
-| Decir lo que es | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"region":"eu"}}'` |
+| Decir lo que es | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
 | Revocarlo, para siempre | `hostrix api DELETE /v1/nodes/node-1` |
 
 Un nodo en silencio durante 30 segundos está perdido: una alerta lo dice. Las
@@ -85,7 +85,7 @@ instances = 2
 
 [placement]
 nodes = true
-labels = { region = "eu" }   # opcional: solo los nodos así etiquetados
+labels = { disk = "nvme" }  # opcional: solo los nodos así etiquetados
 ```
 
 La compilación se hace en el servidor; lo que produce se envía a cada nodo,
@@ -102,6 +102,34 @@ demás.
 | Se pierde un nodo | Sus instancias arrancan en los otros, en las mismas direcciones; de vuelta, debe parar las que guardó, y no toma nada hasta reintegrarse |
 | hostrixd se reinicia | Los nodos tienen 15 segundos para conectarse, luego arrancan las aplicaciones |
 | El nodo está apartado | Lo que ejecuta sigue ahí hasta el próximo despliegue |
+
+### Elegir la región y el país, y separar las instancias
+
+```toml
+[placement]
+nodes = true
+regions = ["paris", "lyon"]  # ahí y en ningún otro sitio, la preferida primero
+countries = ["FR"]           # sus datos se quedan en estos países
+spread = "zone"              # node (por defecto), zone o region
+```
+
+- **`regions`**: las instancias van a la primera que puede tomarlas; si ninguna
+  puede, el arranque falla y dice por qué. Solo vuelven al servidor si su región,
+  `local`, está en la lista.
+- **`countries`**: las peticiones, los registros, los secretos y las compilaciones
+  pasan por el servidor, y una copia del servidor contiene los datos de todas las
+  aplicaciones. El país de la región `local` y el de cada destino de
+  [`[backups]`](configuration.md#backups) deben decirse y estar en la lista; si
+  no, el despliegue se rechaza antes de compilar. Si un ajuste cambia después, una
+  alerta crítica lo dice, pero nada se detiene ni se borra.
+- **`spread`**: las instancias van primero donde la aplicación tiene menos: la
+  región, luego la zona, luego el nodo.
+
+La página **Regiones** del panel (o `hostrix regions`) crea las regiones y las
+zonas, dice dónde está cada nodo, de qué está hecho y qué tiene libre. Una región
+**vaciada** no toma instancias, durante un mantenimiento. Una región en la que
+ningún nodo responde está **inaccesible**: una alerta lo dice, y sus instancias
+arrancan en otra región permitida.
 
 **Lo que se queda en el servidor**: las aplicaciones en contenedor (y por tanto sus
 volúmenes), cuya imagen solo está ahí.

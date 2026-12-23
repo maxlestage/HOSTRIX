@@ -7,15 +7,23 @@
 //!   application with volumes all go to that node, or, the first time, to
 //!   one node that takes them all, which then keeps the volumes.
 //! - **Constraints**: a node must carry every label asked (`region = eu`).
+//! - **Regions and countries**: a node must be in one of the regions asked,
+//!   and in a country the data may be in. The regions come in the order they
+//!   are preferred in.
+//! - **Apart**: the instances go to the regions, or the zones, that have the
+//!   fewest of them.
 //! - **Room**: memory, CPU and ports for each instance placed on it.
 //! - **Held**: a node lost, revoked, drained or back after an incident takes
 //!   nothing new.
 //! - **Spread**: otherwise each instance goes to the node with the most
 //!   memory left, so that losing a node loses as few as possible.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use hostrix_agent_protocol::Capacity;
+use hostrix_contracts::cloud::{LOCAL_REGION, LOCAL_ZONE};
+use hostrix_contracts::model::{Placement, Spread};
 use serde::{Deserialize, Serialize};
 
 /// A node, as placement sees it.
@@ -27,10 +35,61 @@ pub struct Candidate {
     pub state: String,
     /// Why it takes nothing new, when it does not.
     pub held: Option<String>,
-    /// Its labels.
+    /// Its labels; `region` and `zone` say where it is.
     pub labels: BTreeMap<String, String>,
+    /// The country of its region, when it is said.
+    #[serde(default)]
+    pub country: Option<String>,
     /// What it said it has free.
     pub capacity: Capacity,
+}
+
+impl Candidate {
+    /// Its region: that of this server when its labels say none.
+    pub fn region(&self) -> &str {
+        self.labels.get("region").map_or(LOCAL_REGION, |r| r)
+    }
+
+    /// Its zone, with its region: two regions may have a zone of one name.
+    pub(crate) fn zone(&self) -> (&str, &str) {
+        let zone = match (self.labels.get("region"), self.labels.get("zone")) {
+            (_, Some(zone)) => zone,
+            (None, None) => LOCAL_ZONE,
+            (Some(_), None) => "",
+        };
+        (self.region(), zone)
+    }
+}
+
+/// Where a node comes: how it is placed, then its memory left.
+type Rank = ([usize; 3], Reverse<u64>);
+
+/// How many instances of an application are in each place already.
+#[derive(Debug, Default)]
+pub(crate) struct Around<'a> {
+    regions: BTreeMap<&'a str, usize>,
+    zones: BTreeMap<(&'a str, &'a str), usize>,
+}
+
+impl<'a> Around<'a> {
+    pub(crate) fn add(&mut self, node: &'a Candidate, instances: usize) {
+        *self.regions.entry(node.region()).or_default() += instances;
+        *self.zones.entry(node.zone()).or_default() += instances;
+    }
+
+    /// Where `node` comes, the smallest first, before what is said of the
+    /// node itself: apart as asked, then in the region preferred.
+    pub(crate) fn rank(&self, node: &Candidate, placement: &Placement) -> [usize; 3] {
+        let region = self.regions.get(node.region()).copied().unwrap_or(0);
+        let zone = self.zones.get(&node.zone()).copied().unwrap_or(0);
+        let mut regions = placement.regions.iter();
+        let preferred = regions.position(|r| r == node.region()).unwrap_or(0);
+        match placement.spread {
+            Spread::Node => [preferred, 0, 0],
+            Spread::Zone => [preferred, zone, 0],
+            Spread::Region => [region, preferred, zone],
+        }
+    }
 }
 
 /// What a release needs.
@@ -48,6 +107,9 @@ pub struct Request {
     pub homes: BTreeMap<String, String>,
     /// The labels a node must carry.
     pub constraints: BTreeMap<String, String>,
+    /// The regions, the countries and what the instances are kept apart by.
+    #[serde(default)]
+    pub placement: Placement,
     /// The secrets it asks for.
     pub secrets_needed: BTreeSet<String>,
     /// The secrets that exist.
@@ -90,6 +152,10 @@ pub(crate) fn unfit(node: &Candidate, left: &Capacity, request: &Request) -> Opt
         if node.labels.get(label) != Some(value) {
             return Some(format!("{}: lacks {label}={value}", node.name));
         }
+    }
+    let country = node.country.as_deref();
+    if let Some(why) = request.placement.refuses(node.region(), country) {
+        return Some(format!("{}: {why}", node.name));
     }
     if left.memory_mib < request.memory_mib {
         return Some(format!(
@@ -158,7 +224,8 @@ pub fn place(nodes: &[Candidate], request: &Request) -> Result<Assignment, Refus
     if !request.volumes.is_empty() {
         let pinned = homes.into_iter().next();
         let mut reasons = Vec::new();
-        let mut chosen: Option<(&Candidate, u64)> = None;
+        let mut chosen: Option<(&Candidate, Rank)> = None;
+        let nowhere = Around::default();
         for node in nodes {
             if pinned.is_some_and(|p| *p != node.name) {
                 continue;
@@ -173,8 +240,12 @@ pub fn place(nodes: &[Candidate], request: &Request) -> Result<Assignment, Refus
                 }
                 take(&mut room, request);
             }
-            if fits && chosen.is_none_or(|(_, best)| room.memory_mib > best) {
-                chosen = Some((node, room.memory_mib));
+            let rank = (
+                nowhere.rank(node, &request.placement),
+                Reverse(room.memory_mib),
+            );
+            if fits && chosen.is_none_or(|(_, best)| rank < best) {
+                chosen = Some((node, rank));
             }
         }
         let Some((node, _)) = chosen else {
@@ -197,7 +268,9 @@ pub fn place(nodes: &[Candidate], request: &Request) -> Result<Assignment, Refus
         });
     }
 
-    // Spread: each instance to the node with the most memory left.
+    // Spread: each instance where it is apart from the others and preferred,
+    // to the node with the most memory left.
+    let mut around = Around::default();
     for _ in 0..request.instances {
         let mut reasons = Vec::new();
         let best = nodes
@@ -211,11 +284,12 @@ pub fn place(nodes: &[Candidate], request: &Request) -> Result<Assignment, Refus
                     None => true,
                 },
             )
-            .max_by(|a, b| {
-                left[a.name.as_str()]
-                    .memory_mib
-                    .cmp(&left[b.name.as_str()].memory_mib)
-                    .then_with(|| b.name.cmp(&a.name))
+            .min_by_key(|node| {
+                (
+                    around.rank(node, &request.placement),
+                    Reverse(left[node.name.as_str()].memory_mib),
+                    node.name.as_str(),
+                )
             });
         let Some(node) = best else {
             if nodes.is_empty() {
@@ -233,6 +307,7 @@ pub fn place(nodes: &[Candidate], request: &Request) -> Result<Assignment, Refus
         if let Some(room) = left.get_mut(node.name.as_str()) {
             take(room, request);
         }
+        around.add(node, 1);
         *placed.entry(node.name.clone()).or_default() += 1;
     }
     Ok(Assignment {
@@ -251,6 +326,7 @@ mod tests {
             state: "online".into(),
             held: None,
             labels: BTreeMap::new(),
+            country: None,
             capacity: Capacity {
                 cpu_millis: 4000,
                 memory_mib,
@@ -374,5 +450,106 @@ mod tests {
         wanted.homes.insert("data".into(), "a".into());
         wanted.homes.insert("uploads".into(), "b".into());
         assert!(reasons(place(&nodes, &wanted)).contains("on several nodes"));
+    }
+
+    /// A node of `zone`, in `region`, in `country`.
+    fn there(name: &str, region: &str, zone: &str, country: Option<&str>) -> Candidate {
+        let mut found = node(name, 4000);
+        found.labels = [
+            ("region".to_owned(), region.to_owned()),
+            ("zone".to_owned(), zone.to_owned()),
+        ]
+        .into();
+        found.country = country.map(str::to_owned);
+        found
+    }
+
+    fn placed(nodes: &[Candidate], instances: u16, placement: Placement) -> Vec<(String, u16)> {
+        let mut request = request(instances, 100);
+        request.placement = placement;
+        let assignment = place(nodes, &request).unwrap();
+        assignment.nodes.into_iter().collect()
+    }
+
+    fn all(names: &[(&str, u16)]) -> Vec<(String, u16)> {
+        names
+            .iter()
+            .map(|(n, count)| ((*n).to_owned(), *count))
+            .collect()
+    }
+
+    #[test]
+    fn instances_go_to_the_regions_asked_the_preferred_first() {
+        let nodes = [
+            there("fra-1", "frankfurt", "a", Some("DE")),
+            there("par-1", "paris", "a", Some("FR")),
+            there("nyc-1", "new-york", "a", Some("US")),
+            there("oslo-1", "oslo", "a", None),
+        ];
+        let regions = |names: &[&str]| Placement {
+            regions: names.iter().map(|n| (*n).to_owned()).collect(),
+            ..Placement::default()
+        };
+        assert_eq!(
+            placed(&nodes, 2, regions(&["paris", "frankfurt"])),
+            all(&[("par-1", 2)])
+        );
+        // The preferred one is lost: the next one takes them.
+        let mut without = nodes.clone();
+        without[1].state = "lost".into();
+        assert_eq!(
+            placed(&without, 2, regions(&["paris", "frankfurt"])),
+            all(&[("fra-1", 2)])
+        );
+        // The countries are never left, whatever the reason; one not said is
+        // not one of them.
+        let mut request = request(1, 100);
+        request.placement.countries = vec!["FR".into()];
+        let refused = place(&without, &request).unwrap_err().to_string();
+        for why in [
+            "is in DE",
+            "is in US",
+            "the country of the region oslo is not said",
+        ] {
+            assert!(refused.contains(why), "{refused}");
+        }
+        // With a volume too.
+        request.volumes = vec!["data".into()];
+        assert_eq!(place(&nodes, &request).unwrap().volumes["data"], "par-1");
+    }
+
+    #[test]
+    fn instances_are_kept_apart_by_zone_or_region() {
+        let mut nodes = [
+            there("par-a1", "paris", "a", None),
+            there("par-a2", "paris", "a", None),
+            there("par-b1", "paris", "b", None),
+            there("lyon-a1", "lyon", "a", None),
+        ];
+        // Where there is most room: all together, without a word.
+        nodes[0].capacity.memory_mib = 40_000;
+        let spread = |spread, regions: &[&str]| Placement {
+            spread,
+            regions: regions.iter().map(|n| (*n).to_owned()).collect(),
+            ..Placement::default()
+        };
+        assert_eq!(
+            placed(&nodes, 4, spread(Spread::Node, &[])),
+            all(&[("par-a1", 4)])
+        );
+        assert_eq!(
+            placed(&nodes, 3, spread(Spread::Zone, &["paris"])),
+            all(&[("par-a1", 2), ("par-b1", 1)])
+        );
+        // Zones of one name in two regions are two zones.
+        assert_eq!(
+            placed(&nodes, 3, spread(Spread::Zone, &[])),
+            all(&[("lyon-a1", 1), ("par-a1", 1), ("par-b1", 1)])
+        );
+        // Regions first, then the zones inside, whichever is preferred.
+        assert_eq!(
+            placed(&nodes, 4, spread(Spread::Region, &["paris", "lyon"])),
+            all(&[("lyon-a1", 2), ("par-a1", 1), ("par-b1", 1)])
+        );
     }
 }

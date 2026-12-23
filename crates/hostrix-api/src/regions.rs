@@ -1,10 +1,13 @@
 //! The regions, their availability zones, and what organisations may have in
 //! them.
 //!
-//! - `GET /v1/regions`: each region, its zones and the nodes in them; one
+//! - `GET /v1/regions`: each region, its zones, the machines in them, what
+//!   these are made of and what they have free; one
 //!   server alone is the region `local`, with the zone `local-a`;
 //! - `POST /v1/regions` `{name, title?, country?}`, `PUT` `{title?,
 //!   country?, version?}` and `DELETE /v1/regions/:region`;
+//! - `POST /v1/regions/:region/drain` and `/reintegrate`: a region takes no
+//!   new instance, for a maintenance, or takes them again;
 //! - `POST /v1/regions/:region/zones` `{name, title?}` and
 //!   `DELETE …/zones/:zone`: not while a node is in it;
 //! - `PUT /v1/nodes/:name/zone` `{region, zone}`: where a node is, written in
@@ -17,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use hostrix_agent_protocol::{Capacity, Machine};
 use hostrix_auth::Principal;
 use hostrix_contracts::cloud::{
     Change, Filter, LOCAL_REGION, LOCAL_ZONE, NewResource, Operation, Quota, RegionSpec, Resource,
@@ -43,8 +47,38 @@ struct ZoneView {
     version: u64,
     /// Whether the server of the control plane is in it.
     server: bool,
+    /// What is free on its nodes that take instances, all together.
+    free: Capacity,
     /// The nodes in it.
-    nodes: Vec<String>,
+    nodes: Vec<NodeHere>,
+}
+
+/// A machine, where it is.
+#[derive(Clone, Serialize)]
+struct NodeHere {
+    name: String,
+    state: String,
+    /// Why it takes no new instance, when it does not.
+    held: Option<String>,
+    instances: i64,
+    /// What it has free.
+    capacity: Capacity,
+    /// What it is made of, when it said it.
+    machine: Option<Machine>,
+}
+
+/// What is free on those of `nodes` that take instances.
+fn free<'a>(nodes: impl IntoIterator<Item = &'a NodeHere>) -> Capacity {
+    let mut free = Capacity::default();
+    for node in nodes {
+        if node.state == "online" && node.held.is_none() {
+            free.cpu_millis += node.capacity.cpu_millis;
+            free.memory_mib += node.capacity.memory_mib;
+            free.disk_mib += node.capacity.disk_mib;
+            free.ports += node.capacity.ports;
+        }
+    }
+    free
 }
 
 #[derive(Serialize)]
@@ -55,7 +89,11 @@ struct RegionView {
     country: Option<String>,
     state: ResourceState,
     version: u64,
+    /// What is free on its nodes that take instances, all together.
+    free: Capacity,
     zones: Vec<ZoneView>,
+    /// The nodes in none of its zones.
+    elsewhere: Vec<NodeHere>,
 }
 
 fn resources(req: &Request) -> Resources {
@@ -78,27 +116,49 @@ fn key(req: &Request, who: &Principal) -> Result<String, ApiError> {
     Ok(format!("{}:{given}", who.user.id))
 }
 
-/// Where each node is: its labels, or with the server when they say nothing.
-async fn homes(req: &Request) -> HostrixResult<BTreeMap<String, (String, String)>> {
+/// A node, and its region and zone: its labels, or with the server when they
+/// say nothing.
+struct Home {
+    region: String,
+    zone: String,
+    node: NodeHere,
+}
+
+async fn homes(req: &Request) -> HostrixResult<Vec<Home>> {
     let nodes = state(req).stores.nodes();
-    let mut homes = BTreeMap::new();
+    let mut machines: BTreeMap<String, Machine> = BTreeMap::new();
+    for said in nodes.machines().await? {
+        if let Ok(machine) = serde_json::from_str(&said.machine) {
+            machines.insert(said.node, machine);
+        }
+    }
+    let mut homes = Vec::new();
     for node in nodes.list().await? {
         if node.state == "revoked" {
             continue;
         }
-        let labels = nodes.settings(&node.name).await?.labels;
+        let settings = nodes.settings(&node.name).await?;
         let mut labels: BTreeMap<String, String> =
-            serde_json::from_str(&labels).unwrap_or_default();
-        let region = labels.remove("region");
-        let zone = labels.remove("zone");
-        let home = match (region, zone) {
+            serde_json::from_str(&settings.labels).unwrap_or_default();
+        let (region, zone) = match (labels.remove("region"), labels.remove("zone")) {
             (None, None) => (LOCAL_REGION.to_owned(), LOCAL_ZONE.to_owned()),
             (region, zone) => (
                 region.unwrap_or_else(|| LOCAL_REGION.to_owned()),
                 zone.unwrap_or_default(),
             ),
         };
-        homes.insert(node.name, home);
+        homes.push(Home {
+            region,
+            zone,
+            node: NodeHere {
+                machine: machines.remove(&node.name),
+                name: node.name,
+                state: node.state,
+                held: settings.held.then(|| settings.reason.unwrap_or_default()),
+                instances: node.instances,
+                capacity: serde_json::from_str(&node.capacity).unwrap_or_default(),
+            },
+        });
     }
     Ok(homes)
 }
@@ -106,24 +166,29 @@ async fn homes(req: &Request) -> HostrixResult<BTreeMap<String, (String, String)
 async fn views(req: &Request, regions: Vec<Resource>) -> HostrixResult<Vec<RegionView>> {
     let zones = Filter::kind(ResourceKind::AvailabilityZone);
     let zones = resources(req).list(&zones).await?;
-    let homes = homes(req).await?;
+    let mut homes = homes(req).await?;
     let mut views = Vec::new();
     for region in regions {
         let spec: RegionSpec = region.spec()?;
+        let (mut here, others): (Vec<Home>, Vec<Home>) = homes
+            .into_iter()
+            .partition(|home| home.region == region.name);
+        homes = others;
+        let all = free(here.iter().map(|home| &home.node));
         let mut inside = Vec::new();
         for zone in zones.iter().filter(|z| z.parent == Some(region.id)) {
-            let here = |home: &(String, String)| home.0 == region.name && home.1 == zone.name;
+            let (mine, rest): (Vec<Home>, Vec<Home>) =
+                here.into_iter().partition(|home| home.zone == zone.name);
+            here = rest;
+            let nodes: Vec<NodeHere> = mine.into_iter().map(|home| home.node).collect();
             inside.push(ZoneView {
                 id: zone.id,
                 title: zone.spec::<ZoneSpec>()?.title,
                 state: zone.state,
                 version: zone.version,
                 server: region.name == LOCAL_REGION && zone.name == LOCAL_ZONE,
-                nodes: homes
-                    .iter()
-                    .filter(|(_, home)| here(home))
-                    .map(|(node, _)| node.clone())
-                    .collect(),
+                free: free(&nodes),
+                nodes,
                 name: zone.name.clone(),
             });
         }
@@ -133,7 +198,9 @@ async fn views(req: &Request, regions: Vec<Resource>) -> HostrixResult<Vec<Regio
             country: spec.country,
             state: region.state,
             version: region.version,
+            free: all,
             zones: inside,
+            elsewhere: here.into_iter().map(|home| home.node).collect(),
             name: region.name,
         });
     }
@@ -275,6 +342,35 @@ async fn delete_region(req: Request) -> Result<Response, ApiError> {
     Ok(Response::new().status(204))
 }
 
+/// Takes a region out of placement, or back in it: what runs there goes on.
+async fn turn(req: Request, drain: bool) -> Result<Json<RegionView>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let region = region_of(&req).await?;
+    not_local(&region.name, LOCAL_REGION)?;
+    let (to, action) = if drain {
+        (ResourceState::Draining, "region.drain")
+    } else {
+        (ResourceState::Active, "region.reintegrate")
+    };
+    let change = Change::Move {
+        id: region.id,
+        expect: None,
+        to,
+    };
+    let operation = Operation::new(key(&req, &who)?, change).by(Some(who.user.id));
+    let moved = resources(&req).apply(&operation).await?;
+    note_done(&req, &who, action, region.name, moved.again).await;
+    Ok(Json(view(&req, moved.resource).await?))
+}
+
+async fn drain_region(req: Request) -> Result<Json<RegionView>, ApiError> {
+    turn(req, true).await
+}
+
+async fn reintegrate_region(req: Request) -> Result<Json<RegionView>, ApiError> {
+    turn(req, false).await
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewZone {
@@ -312,9 +408,9 @@ async fn delete_zone(req: Request) -> Result<Response, ApiError> {
     if region.name == LOCAL_REGION {
         not_local(&zone.name, LOCAL_ZONE)?;
     }
-    let home = (region.name.clone(), zone.name.clone());
-    let nodes = homes(&req).await?.into_iter().filter(|(_, at)| *at == home);
-    let nodes: Vec<String> = nodes.map(|(node, _)| node).collect();
+    let nodes = homes(&req).await?.into_iter();
+    let nodes = nodes.filter(|h| h.region == region.name && h.zone == zone.name);
+    let nodes: Vec<String> = nodes.map(|home| home.node.name).collect();
     if !nodes.is_empty() {
         return Err(HostrixError::Conflict(format!(
             "still in this zone: {}; say where they are now first",
@@ -323,7 +419,13 @@ async fn delete_zone(req: Request) -> Result<Response, ApiError> {
         .into());
     }
     remove(&req, &who, zone.id).await?;
-    note(&req, &who, "zone.delete", format!("{}/{}", home.0, home.1)).await;
+    note(
+        &req,
+        &who,
+        "zone.delete",
+        format!("{}/{}", region.name, zone.name),
+    )
+    .await;
     Ok(Response::new().status(204))
 }
 
@@ -438,6 +540,10 @@ pub fn routes(app: &mut App) {
         .doc(operation("PUT", "/v1/regions/:region"));
     app.delete("/v1/regions/:region", delete_region)
         .doc(operation("DELETE", "/v1/regions/:region"));
+    app.post("/v1/regions/:region/drain", drain_region)
+        .doc(operation("POST", "/v1/regions/:region/drain"));
+    app.post("/v1/regions/:region/reintegrate", reintegrate_region)
+        .doc(operation("POST", "/v1/regions/:region/reintegrate"));
     app.post("/v1/regions/:region/zones", create_zone)
         .doc(operation("POST", "/v1/regions/:region/zones"));
     app.delete("/v1/regions/:region/zones/:zone", delete_zone)

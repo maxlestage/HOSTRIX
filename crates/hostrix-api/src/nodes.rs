@@ -11,15 +11,17 @@
 //! - `POST /v1/nodes/:name/drain` and `…/reintegrate`: holds it out of
 //!   placement, and takes it back (also after an incident: a node lost then
 //!   heard from again is held until reintegrated);
-//! - `PUT /v1/nodes/:name/labels` `{labels}`: what constraints match;
+//! - `PUT /v1/nodes/:name/labels` `{labels}`: what constraints match (its
+//!   region and its zone stay when it does not say them);
 //! - `POST /v1/apps/:id/placement` `{instances, memory_mib, cpu_millis,
-//!   volumes?, constraints?, secrets?}`: where its instances would go, or
+//!   volumes?, constraints?, regions?, countries?, spread?, secrets?}`: where its instances would go, or
 //!   every reason they could not (developers and above; nothing recorded).
 //!
 //! Without `[cluster] listen`, the server has no node: `503`. Audited,
 //! never with the keys.
 
 use chrono::{DateTime, Utc};
+use hostrix_contracts::model::{Placement, Spread};
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::NodeRecord;
@@ -164,8 +166,16 @@ struct Labels {
 async fn label_node(req: Request) -> Result<Json<NodeView>, ApiError> {
     let who = require(&req, Permission::ManageSettings).await?;
     let name = req.param("name").unwrap_or_default().to_string();
-    let input: Labels = body(&req).await?;
-    registry(&req)?.label(&name, &input.labels).await?;
+    let mut input: Labels = body(&req).await?;
+    let registry = registry(&req)?;
+    // Where it is stays, unless these labels say otherwise.
+    let kept = state(&req).stores.nodes().settings(&name).await?.labels;
+    let mut kept: BTreeMap<String, String> = serde_json::from_str(&kept).unwrap_or_default();
+    kept.retain(|label, _| matches!(label.as_str(), "region" | "zone"));
+    if !input.labels.contains_key("region") && !input.labels.contains_key("zone") {
+        input.labels.append(&mut kept);
+    }
+    registry.label(&name, &input.labels).await?;
     record(
         &req,
         NewEntry::new(Actor::User(who.user.id), "node.label")
@@ -189,6 +199,12 @@ struct Wanted {
     #[serde(default)]
     constraints: BTreeMap<String, String>,
     #[serde(default)]
+    regions: Vec<String>,
+    #[serde(default)]
+    countries: Vec<String>,
+    #[serde(default)]
+    spread: Spread,
+    #[serde(default)]
     secrets: Vec<String>,
 }
 
@@ -211,6 +227,13 @@ async fn plan_placement(req: Request) -> Result<Json<Assignment>, ApiError> {
         volumes: input.volumes,
         homes: BTreeMap::new(),
         constraints: input.constraints,
+        placement: Placement {
+            nodes: true,
+            regions: input.regions,
+            countries: input.countries,
+            spread: input.spread,
+            ..Placement::default()
+        },
         secrets_needed: input.secrets.into_iter().collect(),
         secrets_known: known,
     };

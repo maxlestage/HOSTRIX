@@ -119,6 +119,7 @@ pub(crate) fn draw(d: &mut Dashboard, ui: &mut egui::Ui) {
                                     Screen::Alerts => crate::ui_more::alerts(d, ui),
                                     Screen::Runtimes => crate::ui_more::runtimes(d, ui),
                                     Screen::Database => crate::ui_more::database(d, ui),
+                                    Screen::Regions => crate::regions::page(d, ui),
                                     Screen::Github => crate::github::page(d, ui),
                                 }
                             } else {

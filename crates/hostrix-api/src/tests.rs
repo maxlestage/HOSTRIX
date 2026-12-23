@@ -5756,6 +5756,27 @@ async fn nodes_are_drained_labelled_and_placement_is_explained() {
     .await
     .json();
     assert_eq!(placed["nodes"]["paris-2"], 1);
+    // Others later: it does not leave its region for it.
+    let res = client
+        .put("/v1/nodes/paris-2/labels")
+        .header("authorization", &token)
+        .json(&serde_json::json!({ "labels": { "disk": "nvme" } }))
+        .await;
+    assert_eq!(
+        res.json::<Value>()["labels"],
+        serde_json::json!({ "disk": "nvme", "region": "eu" })
+    );
+    // Its data may not go where the country is not said.
+    let abroad = plan(serde_json::json!({
+        "instances": 1, "memory_mib": 512, "countries": ["FR"], "spread": "zone"
+    }))
+    .await;
+    assert_eq!(abroad.status(), 409);
+    assert!(
+        abroad.text().contains("the country of the region eu"),
+        "{}",
+        abroad.text()
+    );
 
     // Drained: held out; every reason given when nowhere fits.
     let res = client
@@ -9162,12 +9183,47 @@ mod regions {
         assert_eq!(w.status("POST", zones, admin, zone).await, 409);
         stores.nodes().register("paris-1", None).await.unwrap();
         let (_, listed) = w.get("/v1/regions", admin).await;
-        assert_eq!(listed[0]["zones"][0]["nodes"][0], "paris-1");
+        assert_eq!(listed[0]["zones"][0]["nodes"][0]["name"], "paris-1");
         let home = serde_json::json!({ "region": "paris", "zone": "a" });
         let (status, placed) = w.call("PUT", "/v1/nodes/paris-1/zone", admin, home).await;
         assert_eq!(status, 200, "{placed}");
         documented::conforms(&doc, "PUT", "/v1/nodes/:name/zone", 200, &placed);
-        assert_eq!(placed["zones"][0]["nodes"][0], "paris-1");
+        let node = &placed["zones"][0]["nodes"][0];
+        assert_eq!(node["name"], "paris-1");
+        assert_eq!(node["machine"], Value::Null);
+
+        // What it says of itself is in the inventory; what it has free
+        // counts once it takes instances.
+        let mut record = stores.nodes().get("paris-1").await.unwrap();
+        record.capacity =
+            r#"{"cpu_millis":4000,"memory_mib":8000,"disk_mib":50000,"ports":900}"#.into();
+        stores.nodes().save(&record).await.unwrap();
+        let made = r#"{"cpu":"AMD EPYC","cores":4,"memory_mib":16000,"disk_mib":80000}"#;
+        let nodes = stores.nodes();
+        nodes.set_machine("paris-1", made.into()).await.unwrap();
+        for (state, free) in [("registered", 0), ("online", 8000)] {
+            record.state = state.into();
+            stores.nodes().save(&record).await.unwrap();
+            let (_, listed) = w.get("/v1/regions", admin).await;
+            documented::conforms(&doc, "GET", "/v1/regions", 200, &listed);
+            assert_eq!(listed[1]["free"]["memory_mib"], free, "{listed}");
+            assert_eq!(listed[1]["zones"][0]["free"]["memory_mib"], free);
+            assert_eq!(listed[0]["free"]["memory_mib"], 0);
+            assert_eq!(listed[1]["zones"][0]["nodes"][0]["machine"]["cores"], 4);
+        }
+
+        // Out for a maintenance, then back; not the one of this server.
+        let none = Value::Null;
+        for (action, state) in [("drain", "draining"), ("reintegrate", "active")] {
+            let to = format!("{path}/{action}");
+            let (status, now) = w.call("POST", &to, admin, none.clone()).await;
+            assert_eq!((status, &now["state"]), (200, &state.into()), "{now}");
+            let route = format!("/v1/regions/:region/{action}");
+            documented::conforms(&doc, "POST", &route, 200, &now);
+            assert_eq!(w.status("POST", &to, admin, none.clone()).await, 409);
+        }
+        let local = w.status("POST", "/v1/regions/local/drain", admin, none.clone());
+        assert_eq!(local.await, 409);
         let labels = stores.nodes().settings("paris-1").await.unwrap().labels;
         assert_eq!(labels, r#"{"region":"paris","zone":"a"}"#);
         let nowhere = serde_json::json!({ "region": "local", "zone": "a" });
@@ -9175,7 +9231,6 @@ mod regions {
         assert_eq!(missing.await, 404);
 
         // Nothing goes away with something in it, nor does this server.
-        let none = Value::Null;
         for full in ["/v1/regions/paris/zones/a", path, "/v1/regions/local"] {
             assert_eq!(w.status("DELETE", full, admin, none.clone()).await, 409);
         }

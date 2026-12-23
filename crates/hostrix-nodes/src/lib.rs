@@ -40,8 +40,9 @@ use std::time::Duration;
 use hmac::{Hmac, KeyInit, Mac};
 use hostrix_agent_protocol::tls::{self, ClusterCa, Identity};
 use hostrix_agent_protocol::{
-    HELLO, Message, Outcome, Receiver, Sender, VERSIONS, frame, negotiate,
+    HELLO, Machine, Message, Outcome, Receiver, Sender, VERSIONS, frame, negotiate,
 };
+use hostrix_contracts::cloud::{RegionSpec, ResourceState};
 use hostrix_contracts::events::{Event, EventKind, EventSink};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
@@ -417,18 +418,28 @@ impl Registry {
 
     /// Every node, as placement sees it.
     pub async fn candidates(&self) -> HostrixResult<Vec<placement::Candidate>> {
+        let regions = self.regions().await?;
         let mut found = Vec::new();
         for node in self.stores.nodes().list().await? {
             let settings = self.stores.nodes().settings(&node.name).await?;
-            found.push(placement::Candidate {
+            let mut candidate = placement::Candidate {
                 held: settings
                     .held
                     .then(|| settings.reason.clone().unwrap_or_default()),
                 labels: serde_json::from_str(&settings.labels).unwrap_or_default(),
+                country: None,
                 capacity: serde_json::from_str(&node.capacity).unwrap_or_default(),
                 state: node.state,
                 name: node.name,
-            });
+            };
+            if let Some(region) = regions.iter().find(|r| r.name == candidate.region()) {
+                candidate.country = region.spec::<RegionSpec>()?.country;
+                if region.state == ResourceState::Draining {
+                    let why = || format!("its region {} is drained", region.name);
+                    candidate.held.get_or_insert_with(why);
+                }
+            }
+            found.push(candidate);
         }
         Ok(found)
     }
@@ -489,6 +500,11 @@ impl Registry {
                 self.publish(&node.name, "lost");
                 lost.push(node.name);
             }
+        }
+        // The nodes lost are said whatever becomes of the regions: what they
+        // ran starts elsewhere.
+        if let Err(error) = self.follow_regions().await {
+            tracing::warn!(%error, "the regions are not followed this time");
         }
         Ok(lost)
     }
@@ -572,9 +588,15 @@ impl Registry {
                             versions,
                             software,
                             arch,
+                            machine,
                             ..
                         } => match self.hello(node, &versions, &software, arch.as_deref()).await {
                             Ok(version) => {
+                                if let Some(machine) = machine
+                                    && let Err(error) = self.made_of(node, machine).await
+                                {
+                                    tracing::warn!(node, %error, "its inventory is not kept");
+                                }
                                 welcomed = true;
                                 sender.speak(version);
                                 self.welcomed(node, version);
@@ -770,6 +792,13 @@ impl Registry {
         Ok(version)
     }
 
+    /// Keeps what `node` is made of.
+    async fn made_of(&self, node: &str, machine: Machine) -> HostrixResult<()> {
+        let machine = serde_json::to_string(&machine.tidy())
+            .map_err(|e| HostrixError::other(e.to_string()))?;
+        self.stores.nodes().set_machine(node, machine).await
+    }
+
     /// What `node` runs, said at its connection: the Control Plane takes
     /// it as the truth of the node.
     async fn inventory(
@@ -858,6 +887,7 @@ pub mod cluster;
 pub mod journal;
 pub mod outpost;
 pub mod placement;
+mod regions;
 pub mod rollout;
 pub mod software;
 pub mod streams;

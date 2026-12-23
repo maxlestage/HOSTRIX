@@ -1816,6 +1816,7 @@
               "deploy_requested",
               "environment_deleted",
               "node_changed",
+              "region_changed",
               "build_log",
               "instance_changed",
               "instance_restarting",
@@ -2505,6 +2506,78 @@
           "at",
           "instance",
           "line"
+        ],
+        "type": "object"
+      },
+      "Machine": {
+        "properties": {
+          "capacity": {
+            "$ref": "#/components/schemas/Room"
+          },
+          "held": {
+            "description": "Why it takes no new instance, when it does not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instances": {
+            "type": "integer"
+          },
+          "machine": {
+            "description": "What it is made of, all of it; null until it says so.",
+            "properties": {
+              "cores": {
+                "type": "integer"
+              },
+              "cpu": {
+                "type": "string"
+              },
+              "disk_mib": {
+                "type": "integer"
+              },
+              "kernel": {
+                "type": "string"
+              },
+              "memory_mib": {
+                "type": "integer"
+              },
+              "system": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cpu",
+              "cores",
+              "memory_mib",
+              "disk_mib",
+              "system",
+              "kernel"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "registered",
+              "online",
+              "lost"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "held",
+          "instances",
+          "capacity",
+          "machine"
         ],
         "type": "object"
       },
@@ -3604,6 +3677,16 @@
               "null"
             ]
           },
+          "elsewhere": {
+            "description": "The nodes in none of its zones.",
+            "items": {
+              "$ref": "#/components/schemas/Machine"
+            },
+            "type": "array"
+          },
+          "free": {
+            "$ref": "#/components/schemas/Room"
+          },
           "id": {
             "description": "An identifier starting with `reg_`.",
             "type": "string"
@@ -3636,7 +3719,9 @@
           "country",
           "state",
           "version",
-          "zones"
+          "free",
+          "zones",
+          "elsewhere"
         ],
         "type": "object"
       },
@@ -4174,6 +4259,33 @@
           "to_version",
           "release",
           "commit"
+        ],
+        "type": "object"
+      },
+      "Room": {
+        "properties": {
+          "cpu_millis": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_mib": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memory_mib": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ports": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_millis",
+          "memory_mib",
+          "disk_mib",
+          "ports"
         ],
         "type": "object"
       },
@@ -5484,6 +5596,9 @@
       },
       "Zone": {
         "properties": {
+          "free": {
+            "$ref": "#/components/schemas/Room"
+          },
           "id": {
             "description": "An identifier starting with `zon_`.",
             "type": "string"
@@ -5493,7 +5608,7 @@
           },
           "nodes": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/Machine"
             },
             "type": "array"
           },
@@ -5519,6 +5634,7 @@
           "state",
           "version",
           "server",
+          "free",
           "nodes"
         ],
         "type": "object"
@@ -11768,6 +11884,13 @@
                     },
                     "type": "object"
                   },
+                  "countries": {
+                    "description": "The countries its data may be in, as `FR`.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "cpu_millis": {
                     "description": "Of one instance.",
                     "type": "integer"
@@ -11779,11 +11902,27 @@
                     "description": "Of one instance.",
                     "type": "integer"
                   },
+                  "regions": {
+                    "description": "The regions it may run in, the one preferred first.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "secrets": {
                     "items": {
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "spread": {
+                    "description": "What the instances are kept apart by.",
+                    "enum": [
+                      "node",
+                      "zone",
+                      "region"
+                    ],
+                    "type": "string"
                   },
                   "volumes": {
                     "items": {
@@ -17916,7 +18055,7 @@
     },
     "/v1/nodes/{name}/labels": {
       "put": {
-        "description": "What the constraints of placement match (`region = eu`). Audited.",
+        "description": "What the constraints of placement match (`disk = nvme`). Its region and its zone stay when they are not given. Audited.",
         "operationId": "labelNode",
         "parameters": [
           {
@@ -21741,6 +21880,207 @@
           }
         },
         "summary": "Changes what is said of a region",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/regions/{region}/drain": {
+      "post": {
+        "description": "For a maintenance: its nodes take no new instance, what runs there goes on. Audited.",
+        "operationId": "drainRegion",
+        "parameters": [
+          {
+            "description": "The region",
+            "in": "path",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Region"
+                }
+              }
+            },
+            "description": "The region"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Drained already, or the one of this server"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes a region out of placement",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/regions/{region}/reintegrate": {
+      "post": {
+        "operationId": "reintegrateRegion",
+        "parameters": [
+          {
+            "description": "The region",
+            "in": "path",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Region"
+                }
+              }
+            },
+            "description": "The region"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It takes instances already"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Puts a region back in placement",
         "tags": [
           "regions"
         ],

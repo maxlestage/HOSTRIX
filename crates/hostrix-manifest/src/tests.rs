@@ -524,6 +524,27 @@ fn an_application_asks_for_the_nodes_of_a_cluster() {
     assert!(!warned(&native));
     assert!(warned(&asks("container")));
 
+    let asked = Manifest::parse(
+        "[placement]\nnodes = true\nregions = [\"paris\", \"lyon\"]\ncountries = [\"FR\"]\n\
+         spread = \"region\"\n",
+    )
+    .unwrap()
+    .placement;
+    assert_eq!(asked.regions, ["paris", "lyon"]);
+    assert_eq!(asked.countries, ["FR"]);
+    assert_eq!(asked.spread, hostrix_contracts::model::Spread::Region);
+    // The countries alone are for this server too; the rest chooses nodes.
+    Manifest::parse("[placement]\ncountries = [\"FR\"]\n").unwrap();
+    for (bad, why) in [
+        ("spread = \"zone\"", "placement.nodes = true"),
+        ("regions = [\"paris\"]", "placement.nodes = true"),
+        ("countries = [\"France\"]", "two capital letters"),
+        ("spread = \"galaxy\"", "galaxy"),
+    ] {
+        let error = Manifest::parse(&format!("[placement]\n{bad}\n")).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
+    }
+
     assert!(!Manifest::default().placement.nodes, "only when asked");
     let error = Manifest::parse("[placement]\nlabels = { region = \"eu\" }\n").unwrap_err();
     assert!(

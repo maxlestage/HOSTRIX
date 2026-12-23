@@ -115,7 +115,10 @@ sticky = false
 
 [placement]               # in a cluster only
 nodes = false             # true: on its nodes; here when none can take it
-labels = {}               # { region = "eu" }: on the nodes labelled so
+labels = {}               # { disk = "nvme" }: on the nodes labelled so
+regions = []              # ["paris", "lyon"]: there only, the preferred first
+countries = []            # ["FR"]: its data stays there (without a cluster too)
+spread = "node"           # node, zone, region: what keeps its instances apart
 
 [env]                     # plain settings; secrets go in the dashboard
 RUST_LOG = "info"

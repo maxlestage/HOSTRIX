@@ -474,6 +474,12 @@ repository variable `PUBLISH_RELEASES` is `true`
   requests sent twice done once (`Idempotency-Key`), conflicts said (409), and
   quotas by organisation (`/v1/organizations/:org/capacity`). One server is the
   region `local` by itself: nothing to set, nothing changes for what runs on it.
+- Several regions: the page **Regions** of the dashboard and `hostrix regions`
+  (the machines, what they are made of, what they have free, a region drained
+  for a maintenance); an application chooses its regions, the countries its
+  data stays in, and what keeps its instances apart (`[placement] regions`,
+  `countries`, `spread`); a region none of whose nodes answers is said lost, and
+  its instances start in another one allowed.
 
 ## 0.1.0 — 2026-12-21
 
