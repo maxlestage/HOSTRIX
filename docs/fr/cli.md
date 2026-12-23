@@ -75,7 +75,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | L'état du serveur, ce qui s'est mal passé, le cluster, ses régions et leurs machines |
 | `clusters [NOM] [--register RÉGION --save FICHIER] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDRE] [--remove]`, `clusters --uplink` | Les serveurs des autres régions, ce qu'ils font tourner et ce qu'on leur demande ; la liaison de ce serveur avec un serveur global |
-| `machines [--org ORG] [images \| hosts \| create NOM --image IMAGE --key FICHIER \| start \| stop \| restart \| retry \| resize \| remove NOM]` | Les machines virtuelles : leur état et comment les ouvrir ; en crée une, la démarre, l'arrête, change sa taille, la supprime |
+| `machines [--org ORG] [images \| hosts \| create NOM --image IMAGE --key FICHIER [--host HÔTE] \| start \| stop \| restart \| retry \| resize \| remove NOM]` | Les machines virtuelles : leur état et comment les ouvrir ; en crée une, la démarre, l'arrête, change sa taille, la supprime |
 | `quorum [--add SERVEUR --address ADRESSE --save FICHIER] [--lead SERVEUR] [--remove SERVEUR]` | Les serveurs avec lesquels ce HOSTRIX continue : qui dirige, qui suit ; en ajoute un, lui donne la direction, le retire |
 | `updates` | La version de HOSTRIX qui tourne, et comment s'est passée sa dernière mise à jour : la sauvegarde, chaque nœud |
 | `plugins` | Les plugins externes : ceux installés, ceux qui attendent sur le serveur, ce qui est intégré |

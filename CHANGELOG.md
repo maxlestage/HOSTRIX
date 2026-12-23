@@ -18,6 +18,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   AlmaLinux, Rocky Linux and Arch Linux, checked. Run by QEMU with KVM, without any
   privilege, in a service of their own: an update of HOSTRIX stops none. Off by default.
   Their disks are in no backup of HOSTRIX yet.
+- Machines at a provider (`[compute.providers.NAME]`, `--host NAME`): a server of Hetzner
+  Cloud, made, resized and removed like the others. Never without being named, nor beyond
+  what the section allows. Not yet tried with a real account.
 - HOSTRIX itself can be on three servers, or five (`[quorum]`, `hostrix quorum`, the
   Regions page): one leads, the others have the same state, and one of them goes on
   within about ten seconds when it is lost. What the API confirmed is never lost. Never

@@ -381,7 +381,7 @@ Objectif : aller au-delà des applications hébergées, sans écrire d'hypervise
 - [x] 37.2 Catalogue d'images Linux
 - [x] 37.3 Gestion du CPU, de la RAM et du disque
 - [x] 37.4 Cycle de vie des instances
-- [ ] 37.5 Adaptateurs de VPS et d'hyperviseurs
+- [x] 37.5 Adaptateurs de VPS et d'hyperviseurs
 - [x] 37.6 Backend KVM/QEMU
 - [ ] 37.7 Backend microVM facultatif
 - [ ] 37.8 Console distante sécurisée

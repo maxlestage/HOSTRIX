@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use hostrix_compute::images::Images;
 use hostrix_compute::launcher::{Served, serve};
 use hostrix_compute::qemu::{QemuHost, QemuSettings};
+use hostrix_compute::user_data;
 use hostrix_contracts::cloud::{
     Capacity, Checksum, Hypervisor, Image, MachinePlan, MachineState, MachineStatus,
 };
@@ -39,8 +40,9 @@ impl Fetch for Shelf {
 }
 
 struct World {
-    host: QemuHost,
+    host: Arc<QemuHost>,
     id: InstanceId,
+    user: &'static str,
     key: PathBuf,
     /// What the machine says as it starts.
     console: PathBuf,
@@ -75,7 +77,7 @@ impl World {
                 .args(["-o", "StrictHostKeyChecking=no"])
                 .args(["-o", "UserKnownHostsFile=/dev/null"])
                 .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-                .arg(format!("debian@{address}"))
+                .arg(format!("{}@{address}", self.user))
                 .arg(command)
                 .output()
                 .unwrap();
@@ -160,8 +162,9 @@ async fn a_real_machine() {
     host.prepare(&plan).await.unwrap();
     let console = dir.path().join("console");
     let w = World {
-        host,
+        host: Arc::new(host),
         id,
+        user: "debian",
         key,
         console: console.clone(),
     };
@@ -244,6 +247,8 @@ async fn a_real_machine() {
     w.host.start(id).await.unwrap();
     assert_eq!(w.inside("cat /made").await, "made");
 
+    from_one_text(&w, &plan, public.trim()).await;
+
     // The server stops: the machine is shut down properly first.
     stop.send_replace(true);
     service.await.unwrap().unwrap();
@@ -253,4 +258,39 @@ async fn a_real_machine() {
     w.host.remove(id).await.unwrap();
     assert!(!folder.join(id.to_string()).exists());
     assert_eq!(w.host.machines().await.unwrap(), []);
+}
+
+/// The text a provider of servers is given, read by a real cloud-init: the
+/// user of the image and its key, and what the owner asked for beside.
+async fn from_one_text(beside: &World, plan: &MachinePlan, key: &str) {
+    let id = InstanceId::new();
+    let mut theirs = MachinePlan {
+        id,
+        name: "theirs".into(),
+        keys: vec![key.to_owned()],
+        setup: "#cloud-config\nusers:\n  - name: second\nruncmd:\n  - echo été > /made\n".into(),
+        ..plan.clone()
+    };
+    theirs.image.user = "visitor".into();
+    let given = MachinePlan {
+        name: "not-this-one".into(),
+        keys: Vec::new(),
+        setup: user_data(&theirs),
+        ..theirs
+    };
+    let w = World {
+        host: Arc::clone(&beside.host),
+        id,
+        user: "visitor",
+        key: beside.key.clone(),
+        console: beside.console.with_extension("none"),
+    };
+    w.host.prepare(&given).await.unwrap();
+    w.host.start(id).await.unwrap();
+    assert_eq!(w.inside("sudo id -u").await, "0");
+    w.inside("cloud-init status --wait").await;
+    assert_eq!(w.inside("cat /made").await, "été");
+    assert_eq!(w.inside("hostname").await, "theirs");
+    assert_ne!(w.inside("id -u second").await, "", "both users are there");
+    w.host.remove(id).await.unwrap();
 }

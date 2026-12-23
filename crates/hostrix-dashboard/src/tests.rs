@@ -1741,6 +1741,11 @@ fn the_virtual_machines_have_their_page() {
     // Nobody has an organisation yet: the first one is made here.
     fake.answer("/v1/organizations", Ok("[]".into()));
     fake.ok("/v1/machine-images", images.clone());
+    let refused = Failure {
+        status: 403,
+        message: "{}".into(),
+    };
+    fake.answer("/v1/machine-hosts", Err(refused));
     dashboard.open(Screen::Machines);
     frame(&ctx, &mut dashboard);
     dashboard.machines.form.organization = " acme ".into();
@@ -1748,6 +1753,14 @@ fn the_virtual_machines_have_their_page() {
     fake.answer("/v1/organizations", Ok("{}".into()));
     fake.answer("/v1/organizations", Ok(acme.to_string()));
     fake.ok("/v1/machine-images", images);
+    let host = |name: &str, paid: bool| {
+        serde_json::json!({
+            "name": name, "about": "what it is", "paid": paid, "offers": null, "trouble": null,
+            "used": {"cpu_millis": 0, "memory_mib": 0, "disk_mib": 0, "gpus": 0}, "machines": 0
+        })
+    };
+    let hosts = serde_json::json!([host("server", false), host("cloud", true)]);
+    fake.ok("/v1/machine-hosts", hosts);
     fake.answer("/v1/organizations/acme/machines", Ok("[]".into()));
     dashboard.create_organization();
     for _ in 0..3 {
@@ -1780,6 +1793,18 @@ fn the_virtual_machines_have_their_page() {
             "size": {"cpus": 1, "memory_mib": 1536, "disk_mib": 10240}
         })
     );
+    // Asked at a provider by name, once: the next one is not.
+    dashboard.receive();
+    assert_eq!(dashboard.machines.hosts.len(), 2);
+    dashboard.machines.form.host = Some("cloud".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer(all, Ok("{}".into()));
+    fake.ok(all, machine(1, "pending", false));
+    dashboard.create_machine();
+    let body = sent(all, "POST").unwrap();
+    assert!(body.contains(r#""host":"cloud""#), "{body}");
+    dashboard.receive();
+    assert_eq!(dashboard.machines.form.host, None);
     // On its way: the page is read again by itself.
     fake.ok(all, machine(3, "active", true));
     dashboard.receive();

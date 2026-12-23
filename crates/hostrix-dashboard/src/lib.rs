@@ -296,6 +296,8 @@ pub(crate) enum Key {
     Quorum,
     Organizations,
     MachineImages,
+    /// What runs virtual machines.
+    MachineHosts,
     /// Those of an organisation.
     Machines(String),
     MachineChanged,

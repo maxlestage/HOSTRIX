@@ -1218,7 +1218,8 @@ pub struct QuorumSettings {
 pub struct ComputeSettings {
     /// Whether it makes any.
     pub enabled: bool,
-    /// The processors its machines have, all together.
+    /// The processors its machines have, all together; 0: they are all
+    /// elsewhere.
     pub cpus: u32,
     /// The memory they have, all together, in MiB.
     pub memory_mib: u64,
@@ -1236,6 +1237,39 @@ pub struct ComputeSettings {
     pub emulate: bool,
     /// More images than those HOSTRIX knows.
     pub images: Vec<ImageSettings>,
+    /// The providers of servers machines may be asked from, by the name
+    /// they are given here.
+    pub providers: BTreeMap<String, ProviderSettings>,
+}
+
+/// A provider of servers: each of its machines is paid for, to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderSettings {
+    /// Which one it is.
+    pub kind: ProviderKind,
+    /// Its token, that may write. Better given as
+    /// `HOSTRIX_COMPUTE__PROVIDERS__<NAME>__TOKEN`.
+    pub token: Secret<String>,
+    /// Where its servers are, as it says it.
+    pub location: String,
+    /// Their processor (`x86_64`, `aarch64`).
+    #[serde(default = "x86_64")]
+    pub arch: String,
+    /// The processors asked of it, all together, at most.
+    pub cpus: u32,
+    /// The memory, all together, in MiB.
+    pub memory_mib: u64,
+    /// The disk, all together, in MiB.
+    pub disk_mib: u64,
+}
+
+/// The providers of servers HOSTRIX knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    /// Hetzner Cloud.
+    Hetzner,
 }
 
 impl Default for ComputeSettings {
@@ -1250,6 +1284,7 @@ impl Default for ComputeSettings {
             ssh_port_end: 42_099,
             emulate: false,
             images: Vec::new(),
+            providers: BTreeMap::new(),
         }
     }
 }
@@ -1849,7 +1884,8 @@ impl HostrixConfig {
         }
         let c = &self.compute;
         if c.enabled {
-            if c.cpus == 0 || c.memory_mib < 256 || c.disk_mib < 1024 {
+            let here = c.cpus > 0 || c.providers.is_empty();
+            if here && (c.cpus == 0 || c.memory_mib < 256 || c.disk_mib < 1024) {
                 out.push(
                     "[compute] gives too little for a machine: cpus = 1, memory_mib = 256 and disk_mib = 1024 at least"
                         .into(),
@@ -1871,6 +1907,30 @@ impl HostrixConfig {
             ] {
                 if from <= end && start <= to {
                     out.push(format!("compute.ssh_port_* overlaps {name}"));
+                }
+            }
+            for (name, provider) in &c.providers {
+                let at = format!("compute.providers.{name}");
+                let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+                if name.is_empty() || name.len() > 32 || !name.bytes().all(word) {
+                    out.push(format!(
+                        "{at}: its name has lower-case letters, digits and dashes, 32 at most"
+                    ));
+                }
+                let token = provider.token.expose();
+                if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+                    out.push(format!("{at}.token is not a token"));
+                }
+                if provider.location.is_empty() {
+                    out.push(format!("{at}.location says where its servers are"));
+                }
+                if !["x86_64", "aarch64"].contains(&provider.arch.as_str()) {
+                    out.push(format!("{at}.arch is x86_64 or aarch64"));
+                }
+                if provider.cpus == 0 || provider.memory_mib < 256 || provider.disk_mib < 1024 {
+                    out.push(format!(
+                        "{at} allows too little for a machine: cpus = 1, memory_mib = 256 and disk_mib = 1024 at least"
+                    ));
                 }
             }
         }
@@ -2264,6 +2324,42 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn machines_are_here_or_at_a_provider() {
+        let read = |text: &str, token: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("hostrix.toml");
+            std::fs::write(&file, text).unwrap();
+            let given = vars(&[("HOSTRIX_COMPUTE__PROVIDERS__CLOUD__TOKEN", token)]);
+            let config = HostrixConfig::load_with(Some(&file), &given)?;
+            config.validate().map(|()| config)
+        };
+        let provider = "[compute]\nenabled = true\ncpus = 0\n[compute.providers.cloud]\n\
+            kind = \"hetzner\"\nlocation = \"fsn1\"\ncpus = 8\nmemory_mib = 16384\ndisk_mib = 163840\n";
+        let config = read(provider, "a-token-of-the-tests").unwrap();
+        let cloud = &config.compute.providers["cloud"];
+        assert_eq!(cloud.kind, ProviderKind::Hetzner);
+        assert_eq!(cloud.arch, "x86_64");
+        assert_eq!(cloud.token.expose(), "a-token-of-the-tests");
+        assert!(!format!("{config:?}").contains("a-token-of-the-tests"));
+        let refused = |text: &str, token: &str, why: &str| {
+            let error = read(text, token).unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+        };
+        refused(provider, " ", "token is not a token");
+        let nothing = provider.replace("cpus = 8", "cpus = 0");
+        refused(&nothing, "token", "allows too little");
+        refused(&provider.replace("fsn1", ""), "token", "location");
+        refused(&provider.replace("hetzner", "moon"), "token", "moon");
+        let alone = "[compute]\nenabled = true\ncpus = 0\n";
+        let config = toml::from_str::<HostrixConfig>(alone).unwrap();
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("too little"), "{error}");
+        let ports = "[compute]\nenabled = true\nssh_port_start = 80\n";
+        let config = toml::from_str::<HostrixConfig>(ports).unwrap();
+        assert!(config.validate().unwrap_err().to_string().contains("1024"));
     }
 
     #[test]

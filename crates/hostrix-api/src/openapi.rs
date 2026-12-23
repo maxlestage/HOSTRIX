@@ -1882,10 +1882,11 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "MachineHost",
         object(
-            &["name", "about", "offers", "trouble", "used", "machines"],
+            &["name", "about", "paid", "offers", "trouble", "used", "machines"],
             json!({
                 "name": { "type": "string" },
                 "about": { "type": "string", "description": "What it is, like `QEMU 10.0.2, KVM`." },
+                "paid": { "type": "boolean", "description": "Whether its machines are paid for, to a provider: none goes there without being asked to by name." },
                 "offers": { "anyOf": [schema("CloudSize"), { "type": "null" }], "description": "What it gives, all together; null when it does not say." },
                 "trouble": { "type": ["string", "null"], "description": "Why it gives nothing." },
                 "used": schema("CloudSize"),
@@ -4550,7 +4551,8 @@ fn describe(method: &str, path: &str) -> Operation {
                     "image": { "type": "string", "description": "One of the images, like `debian-13`." },
                     "size": schema("MachineSize"),
                     "keys": { "type": "array", "items": { "type": "string" }, "description": "The public SSH keys that open it." },
-                    "setup": { "type": "string", "description": "A script (`#!`) or `#cloud-config`." }
+                    "setup": { "type": "string", "description": "A script (`#!`) or `#cloud-config`." },
+                    "host": { "type": ["string", "null"], "description": "The host it is to be on, one of `/v1/machine-hosts`; without it, HOSTRIX chooses one that costs nothing more. One that is paid for takes `manage_settings` too, here and to resize." }
                 }))))
                 .response_json(202, "The machine, being made", schema("VirtualMachine"))
                 .response_json(409, "The name is taken, or the organisation has no room", schema("Problem"))

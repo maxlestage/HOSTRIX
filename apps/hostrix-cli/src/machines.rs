@@ -48,6 +48,10 @@ enum Action {
         /// A script it runs at its first start, or a `#cloud-config`.
         #[arg(long, value_name = "FILE")]
         setup: Option<PathBuf>,
+        /// The host it is to be on, one of `hostrix machines hosts`. A
+        /// provider's is paid for: a machine goes there only when it is said.
+        #[arg(long, value_name = "NAME")]
+        host: Option<String>,
     },
     /// Starts a machine.
     Start {
@@ -132,6 +136,7 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
             disk,
             keys,
             setup,
+            host,
         }) => {
             let mut all = Vec::new();
             for file in &keys {
@@ -150,6 +155,7 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
                 },
                 keys: all,
                 setup: setup.as_deref().map(read).transpose()?.unwrap_or_default(),
+                host,
             };
             hostrix.create_machine(&org, &new).await?
         }
@@ -266,7 +272,10 @@ fn hosts(all: &[MachineHost]) -> String {
             let offers = h.offers.as_ref();
             vec![
                 h.name.clone(),
-                h.about.clone(),
+                match h.paid {
+                    true => format!("{}, paid for", h.about),
+                    false => h.about.clone(),
+                },
                 h.machines.to_string(),
                 of(
                     h.used.cpu_millis / 1000,

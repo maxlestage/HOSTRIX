@@ -14,6 +14,7 @@ use hostrix_contracts::prelude::*;
 #[derive(Clone)]
 pub struct SimulatedHost {
     offers: Capacity,
+    paid: bool,
     kept: Arc<Mutex<Kept>>,
 }
 
@@ -33,8 +34,15 @@ impl SimulatedHost {
     pub fn new(offers: Capacity) -> Self {
         Self {
             offers,
+            paid: false,
             kept: Arc::default(),
         }
+    }
+
+    /// The same, whose machines are paid for.
+    pub fn costly(mut self) -> Self {
+        self.paid = true;
+        self
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
@@ -121,6 +129,10 @@ impl Hypervisor for SimulatedHost {
 
     fn arch(&self) -> String {
         "x86_64".into()
+    }
+
+    fn paid(&self) -> bool {
+        self.paid
     }
 
     async fn offers(&self) -> HostrixResult<Capacity> {

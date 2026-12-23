@@ -340,6 +340,18 @@ emulate = false
 # url = "https://example.com/mine.qcow2"
 # checksum = "its SHA-256 or SHA-512"
 # user = "admin"
+# A provider of servers, where a machine goes only when it is asked for by
+# this name (--host cloud): each is paid for, to the provider, until it is
+# removed. Its token is better in hostrix.env:
+# HOSTRIX_COMPUTE__PROVIDERS__CLOUD__TOKEN. With cpus = 0 above, no machine is
+# made here.
+# [compute.providers.cloud]
+# kind = "hetzner"
+# location = "fsn1"
+# At most, all together:
+# cpus = 8
+# memory_mib = 16384
+# disk_mib = 163840
 
 [quorum]
 # The Control Plane on several servers (three, or five): one leads, another

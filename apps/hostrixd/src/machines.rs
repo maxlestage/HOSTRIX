@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use hostrix_compute::Compute;
 use hostrix_compute::catalog::Catalog;
+use hostrix_compute::hetzner::{HetznerHost, HetznerSettings};
 use hostrix_compute::images::Images;
 use hostrix_compute::launcher::{Served, serve};
 use hostrix_compute::qemu::{QemuHost, QemuSettings};
-use hostrix_config::HostrixConfig;
+use hostrix_config::{HostrixConfig, ProviderKind};
 use hostrix_contracts::cloud::{Capacity, Checksum, Hypervisor, Image};
 use hostrix_contracts::prelude::*;
 use hostrix_database::stores::Stores;
@@ -75,6 +76,41 @@ pub async fn compute(config: &HostrixConfig, stores: &Stores) -> HostrixResult<O
         return Ok(None);
     }
     let catalog = catalog(config)?;
+    let mut hosts: Vec<(String, Arc<dyn Hypervisor>)> = Vec::new();
+    if wanted.cpus > 0 {
+        let (name, host) = here(config).await?;
+        tracing::info!(host = %name, about = %host.about(), "virtual machines");
+        hosts.push((name, Arc::new(host)));
+    }
+    for (name, provider) in &wanted.providers {
+        if hosts.iter().any(|(other, _)| other == name) {
+            return Err(HostrixError::Config(format!(
+                "compute.providers.{name}: this server has that name among those that run machines"
+            )));
+        }
+        let host: Arc<dyn Hypervisor> = match provider.kind {
+            ProviderKind::Hetzner => Arc::new(HetznerHost::new(HetznerSettings {
+                token: provider.token.clone(),
+                location: provider.location.clone(),
+                arch: provider.arch.clone(),
+                offers: Capacity {
+                    cpu_millis: u64::from(provider.cpus) * 1000,
+                    memory_mib: provider.memory_mib,
+                    disk_mib: provider.disk_mib,
+                    gpus: 0,
+                },
+            })?),
+        };
+        tracing::info!(host = %name, about = %host.about(), "virtual machines, paid for");
+        hosts.push((name.clone(), host));
+    }
+    let store = Arc::new(stores.resources());
+    Ok(Some(Compute::new(store, hosts, catalog)))
+}
+
+/// This server, as one that runs machines, and its name.
+async fn here(config: &HostrixConfig) -> HostrixResult<(String, QemuHost)> {
+    let wanted = &config.compute;
     let folder = folder(config);
     let settings = QemuSettings {
         folder: folder.clone(),
@@ -96,17 +132,13 @@ pub async fn compute(config: &HostrixConfig, stores: &Stores) -> HostrixResult<O
     if let Err(error) = host.offers().await {
         tracing::error!(%error, "this server runs no machines");
     }
-    let name = host_name(config)?;
-    tracing::info!(host = %name, about = %host.about(), "virtual machines");
-    let host: Arc<dyn Hypervisor> = Arc::new(host);
-    let store = Arc::new(stores.resources());
-    Ok(Some(Compute::new(store, [(name, host)], catalog)))
+    Ok((host_name(config)?, host))
 }
 
 /// `--machines`: the service that starts them.
 pub fn command(config: &HostrixConfig) -> ExitCode {
-    if !config.compute.enabled {
-        tracing::info!("this server makes no machines: [compute] enabled is off");
+    if !config.compute.enabled || config.compute.cpus == 0 {
+        tracing::info!("this server makes no machines here: [compute] says so");
         return ExitCode::SUCCESS;
     }
     let runtime = match tokio::runtime::Runtime::new() {

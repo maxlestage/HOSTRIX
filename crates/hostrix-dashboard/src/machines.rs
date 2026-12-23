@@ -84,6 +84,17 @@ pub struct MachineImage {
     pub title: String,
 }
 
+/// What runs machines.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Host {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub about: String,
+    /// Whether its machines are paid for.
+    pub paid: bool,
+}
+
 /// A size, as typed: processors, GiB of memory, GiB of disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typed {
@@ -143,6 +154,8 @@ pub struct MachineForm {
     pub name: String,
     /// Its image.
     pub image: String,
+    /// The host it is to be on; none: HOSTRIX chooses.
+    pub host: Option<String>,
     /// Its size.
     pub size: Typed,
     /// The public SSH keys that open it, one on each line.
@@ -170,6 +183,8 @@ pub struct Machines {
     pub all: Load<Vec<Virtual>>,
     /// The images.
     pub images: Vec<MachineImage>,
+    /// What runs them, for who may choose it.
+    pub hosts: Vec<Host>,
     /// Whether this server makes machines.
     pub off: bool,
     /// What is typed.
@@ -183,6 +198,7 @@ impl Default for Machines {
             organization: String::new(),
             all: Load::NotAsked,
             images: Vec::new(),
+            hosts: Vec::new(),
             off: false,
             form: MachineForm::default(),
         }
@@ -205,6 +221,7 @@ impl Dashboard {
         let organizations = "/v1/organizations".to_owned();
         self.ask(Key::Organizations, "GET", organizations, None);
         self.ask(Key::MachineImages, "GET", "/v1/machine-images".into(), None);
+        self.ask(Key::MachineHosts, "GET", "/v1/machine-hosts".into(), None);
     }
 
     fn machines_path(&self) -> String {
@@ -241,9 +258,12 @@ impl Dashboard {
         };
         let keys = form.keys.lines().map(str::trim);
         let keys: Vec<&str> = keys.filter(|key| !key.is_empty()).collect();
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "name": form.name.trim(), "image": form.image, "size": size, "keys": keys,
         });
+        if let Some(host) = &form.host {
+            body["host"] = host.as_str().into();
+        }
         self.change_machine("POST", self.machines_path(), Some(body.to_string()));
     }
 
@@ -306,6 +326,13 @@ impl Dashboard {
                     self.machines.images = images;
                 }
             }
+            // Not everyone may choose: then HOSTRIX does.
+            Key::MachineHosts => {
+                self.machines.hosts = match parse(answer) {
+                    Load::Loaded(hosts) => hosts,
+                    _ => Vec::new(),
+                };
+            }
             Key::Machines(of) if *of == self.machines.organization => {
                 self.machines.all = parse(answer);
             }
@@ -315,6 +342,8 @@ impl Dashboard {
                     Ok(_) => {
                         let form = &mut self.machines.form;
                         form.name.clear();
+                        // What costs money is chosen each time.
+                        form.host = None;
                         form.organization.clear();
                         form.resizing = None;
                         form.removing = None;
@@ -541,6 +570,21 @@ fn new_machine(d: &mut Dashboard, ui: &mut egui::Ui) {
         }
     });
     sizes(ui, &mut form.size);
+    if d.machines.hosts.len() > 1 {
+        ui.label(t("Where"));
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut form.host, None, t("HOSTRIX chooses"));
+            for host in &d.machines.hosts {
+                let name = format!("{} ({})", host.name, host.about);
+                ui.selectable_value(&mut form.host, Some(host.name.clone()), name);
+            }
+        });
+        let mut paid = d.machines.hosts.iter().filter(|h| h.paid);
+        if paid.any(|h| Some(&h.name) == form.host.as_ref()) {
+            let text = t("Paid for, to this provider, until it is deleted, even stopped.");
+            ui.label(RichText::new(text).color(amber()));
+        }
+    }
     ui.label(t("Your public SSH key (the content of id_ed25519.pub)"));
     ui.add(
         egui::TextEdit::multiline(&mut form.keys)

@@ -317,5 +317,42 @@ What is good to know:
 - **Their disks are in no backup of HOSTRIX**, and do not follow `--move-out`: save what
   they hold from inside. Without its disk, a machine is said to have failed; it is never
   made again, empty, in silence.
+- **Without KVM, or for more room**, a machine can be a server of a provider: see below.
 - Tried for real with a Debian 13 machine, on a server with Ubuntu 24.04 and x86_64. The
   other systems, the other images and ARM64 are not tried yet.
+
+### Machines at a provider
+
+HOSTRIX can also ask a provider for a server and look after it as after the others: same
+page, same commands. Hetzner Cloud is the one it knows.
+
+```toml
+[compute.providers.cloud]
+kind = "hetzner"
+location = "fsn1"
+cpus = 8
+memory_mib = 16384
+disk_mib = 163840
+```
+
+Its token (of a project of its own, allowed to write) goes in `/etc/hostrix/hostrix.env`:
+`HOSTRIX_COMPUTE__PROVIDERS__CLOUD__TOKEN=…`. With `cpus = 0` in `[compute]`, no machine is
+made on this server: it needs neither KVM nor QEMU. Then:
+
+```bash
+hostrix machines hosts
+hostrix machines create web --host cloud --image debian-13 --cpus 2 --memory 4096 --disk 40960 --key ~/.ssh/id_ed25519.pub
+```
+
+- **You pay the provider for each one until it is removed, even stopped.** So a machine goes
+  there only when it is asked for by name, by someone who may change the settings
+  (`manage_settings`), and all of them stay within what the section allows.
+- The provider has sizes of its own: HOSTRIX takes the cheapest that has what you asked, so
+  the machine may have more.
+- A resized machine whose disk grew cannot go back to a smaller one: that is the provider's
+  rule.
+- Its SSH answers on port 22 of its own address, from everywhere: HOSTRIX puts no firewall in
+  front of it.
+- Its images are the provider's. Yours (`[[compute.images]]`) and Arch Linux are not there.
+- Written from the API the provider publishes and tested against a copy of it; not yet tried
+  with a real account. Try it with one small machine first, and look at its console.

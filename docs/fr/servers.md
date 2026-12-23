@@ -326,5 +326,44 @@ Ce qu'il est bon de savoir :
 - **Leurs disques ne sont dans aucune sauvegarde de HOSTRIX**, et ne suivent pas
   `--move-out` : sauvegardez de l'intérieur ce qu'elles contiennent. Sans son disque, une
   machine est dite en échec ; elle n'est jamais refaite, vide, en silence.
+- **Sans KVM, ou pour plus de place**, une machine peut être un serveur d'un hébergeur : voir
+  plus bas.
 - Essayé pour de vrai avec une machine Debian 13, sur un serveur Ubuntu 24.04 en x86_64. Les
   autres systèmes, les autres images et ARM64 ne sont pas encore essayés.
+
+### Des machines chez un hébergeur
+
+HOSTRIX peut aussi demander un serveur à un hébergeur, et s'en occuper comme des autres :
+même page, mêmes commandes. Celui qu'il connaît est Hetzner Cloud.
+
+```toml
+[compute.providers.cloud]
+kind = "hetzner"
+location = "fsn1"
+cpus = 8
+memory_mib = 16384
+disk_mib = 163840
+```
+
+Son jeton (d'un projet à part, avec le droit d'écrire) va dans `/etc/hostrix/hostrix.env` :
+`HOSTRIX_COMPUTE__PROVIDERS__CLOUD__TOKEN=…`. Avec `cpus = 0` dans `[compute]`, aucune
+machine n'est créée sur ce serveur : il n'a besoin ni de KVM ni de QEMU. Puis :
+
+```bash
+hostrix machines hosts
+hostrix machines create web --host cloud --image debian-13 --cpus 2 --memory 4096 --disk 40960 --key ~/.ssh/id_ed25519.pub
+```
+
+- **Vous payez chacune à l'hébergeur jusqu'à sa suppression, même arrêtée.** Une machine n'y
+  va donc que si on le nomme, et si la personne peut changer les réglages
+  (`manage_settings`) ; toutes ensemble restent dans ce que permet la section.
+- L'hébergeur a ses propres tailles : HOSTRIX prend la moins chère qui a ce que vous
+  demandez, la machine peut donc avoir plus.
+- Une machine dont le disque a grandi ne peut pas revenir à une plus petite : c'est la règle
+  de l'hébergeur.
+- Son SSH répond sur le port 22 de sa propre adresse, depuis partout : HOSTRIX ne met pas de
+  pare-feu devant elle.
+- Ses images sont celles de l'hébergeur. Les vôtres (`[[compute.images]]`) et Arch Linux n'y
+  sont pas.
+- Écrit d'après l'API que publie l'hébergeur et testé contre une copie ; pas encore essayé
+  avec un vrai compte. Commencez par une petite machine, et regardez sa console.
