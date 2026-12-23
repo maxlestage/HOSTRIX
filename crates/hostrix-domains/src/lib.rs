@@ -115,7 +115,7 @@ pub struct Domains {
     resolver: Arc<dyn Resolve>,
     addresses: Vec<IpAddr>,
     base: Option<String>,
-    home: Option<String>,
+    homes: Vec<String>,
 }
 
 impl std::fmt::Debug for Domains {
@@ -142,14 +142,14 @@ impl Domains {
             resolver,
             addresses,
             base,
-            home: None,
+            homes: Vec::new(),
         })
     }
 
-    /// The same, `home` being the address of HOSTRIX itself: no application
-    /// has it.
-    pub fn with_home(mut self, home: Option<String>) -> Self {
-        self.home = home;
+    /// The same, `homes` being the addresses of HOSTRIX itself: no
+    /// application has them.
+    pub fn with_home(mut self, homes: impl IntoIterator<Item = String>) -> Self {
+        self.homes.extend(homes);
         self
     }
 
@@ -159,7 +159,7 @@ impl Domains {
         self.base
             .as_ref()
             .map(|base| format!("{name}.{base}"))
-            .filter(|hostname| Some(hostname) != self.home.as_ref())
+            .filter(|hostname| !self.homes.contains(hostname))
     }
 
     /// The addresses of the server: those configured, or else those of
@@ -256,9 +256,9 @@ impl Domains {
         hostname: &str,
     ) -> HostrixResult<(Domain, Option<Verification>)> {
         let hostname = normalize_hostname(hostname)?;
-        if self.home.as_ref() == Some(&hostname) {
+        if self.homes.contains(&hostname) {
             return Err(HostrixError::Conflict(format!(
-                "{hostname} is the address of HOSTRIX itself (api.public_url)"
+                "{hostname} is an address of HOSTRIX itself (api.public_url, objects.domain)"
             )));
         }
         let record = self.stores.apps().get(app).await?;

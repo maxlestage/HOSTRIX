@@ -45,11 +45,12 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    App, AppBackups, AppChange, AppDetail, BackupPolicy, Cluster, ClusterDetail, ClusterEnrollment,
-    ClusterOrder, ClusterWork, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
-    Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery,
-    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage, Me,
-    NewApp, NewMachine, Node, Organization, Plugin, PluginRevocation, Plugins, QuorumState,
+    App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
+    Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CreatedToken, Deploying,
+    Deployment, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
+    IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
+    MachineSnapshot, MachineUsage, Me, NewApp, NewMachine, NewObjectKey, Node, ObjectKey,
+    ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins, QuorumState,
     QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
     Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
     VirtualMachine,
@@ -1177,6 +1178,145 @@ impl Client {
     pub async fn remove_machine(&self, organization: &str, name: &str) -> Result<VirtualMachine> {
         let path = ["v1", "organizations", organization, "machines", name];
         self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// The buckets of an organisation.
+    pub async fn buckets(&self, organization: &str) -> Result<Vec<Bucket>> {
+        let path = ["v1", "organizations", organization, "buckets"];
+        self.get(&path, &[]).await
+    }
+
+    /// A bucket, by its name or its identifier.
+    pub async fn bucket(&self, organization: &str, name: &str) -> Result<Bucket> {
+        let path = ["v1", "organizations", organization, "buckets", name];
+        self.get(&path, &[]).await
+    }
+
+    /// Makes a bucket that holds `limit_mib` at most (10 GiB when not said).
+    pub async fn create_bucket(
+        &self,
+        organization: &str,
+        name: &str,
+        limit_mib: Option<u64>,
+        settings: &BucketSettings,
+    ) -> Result<Bucket> {
+        let path = ["v1", "organizations", organization, "buckets"];
+        let mut body = serde_json::json!({ "name": name, "settings": settings });
+        if let Some(limit) = limit_mib {
+            body["limit_mib"] = limit.into();
+        }
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Changes what a bucket does, and the most it holds when `limit_mib`
+    /// is said; `version`: the one it was decided on.
+    pub async fn change_bucket(
+        &self,
+        organization: &str,
+        name: &str,
+        settings: &BucketSettings,
+        limit_mib: Option<u64>,
+        version: Option<u64>,
+    ) -> Result<Bucket> {
+        let path = ["v1", "organizations", organization, "buckets", name];
+        let body = serde_json::json!({
+            "settings": settings, "limit_mib": limit_mib, "version": version,
+        });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Removes a bucket, once it is empty.
+    pub async fn remove_bucket(&self, organization: &str, name: &str) -> Result<()> {
+        let path = ["v1", "organizations", organization, "buckets", name];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// What is in a bucket, a folder at a time.
+    pub async fn objects(
+        &self,
+        organization: &str,
+        bucket: &str,
+        wanted: &ObjectQuery,
+    ) -> Result<BucketListing> {
+        let path = ["v1", "organizations", organization, "buckets", bucket];
+        let path = [&path[..], &["objects"]].concat();
+        let yes = |asked: bool| asked.then(|| "true".to_owned());
+        let query: Vec<(&str, String)> = [
+            ("prefix", wanted.prefix.clone()),
+            ("all", yes(wanted.all)),
+            ("versions", yes(wanted.versions)),
+            ("after", wanted.after.clone()),
+            ("after_version", wanted.after_version.clone()),
+            ("limit", wanted.limit.map(|limit| limit.to_string())),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
+        self.get(&path, &query).await
+    }
+
+    /// Deletes an object, or for good this `version` of it.
+    pub async fn remove_object(
+        &self,
+        organization: &str,
+        bucket: &str,
+        key: &str,
+        version: Option<&str>,
+    ) -> Result<()> {
+        let path = ["v1", "organizations", organization, "buckets", bucket];
+        let path = [&path[..], &["objects"]].concat();
+        let mut query = vec![("key", key.to_owned())];
+        query.extend(version.map(|version| ("version", version.to_owned())));
+        self.send(Method::DELETE, &path, &query, NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Makes an address that reads one object, or writes it, for `seconds`
+    /// (an hour when not said).
+    pub async fn link_object(
+        &self,
+        organization: &str,
+        bucket: &str,
+        key: &str,
+        write: bool,
+        seconds: Option<u64>,
+    ) -> Result<ObjectLink> {
+        let path = ["v1", "organizations", organization, "buckets", bucket];
+        let path = [&path[..], &["links"]].concat();
+        let does = if write { "write" } else { "read" };
+        let body = serde_json::json!({ "key": key, "does": does, "seconds": seconds });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// The keys programs reach the buckets of an organisation with.
+    pub async fn object_keys(&self, organization: &str) -> Result<Vec<ObjectKey>> {
+        let path = ["v1", "organizations", organization, "object-keys"];
+        self.get(&path, &[]).await
+    }
+
+    /// Makes a key for a program, for one `bucket` or for all of them. Its
+    /// secret is answered this once.
+    pub async fn create_object_key(
+        &self,
+        organization: &str,
+        name: &str,
+        bucket: Option<&str>,
+        write: bool,
+    ) -> Result<NewObjectKey> {
+        let path = ["v1", "organizations", organization, "object-keys"];
+        let body = serde_json::json!({ "name": name, "bucket": bucket, "write": write });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Revokes a key.
+    pub async fn revoke_object_key(&self, organization: &str, key: &str) -> Result<()> {
+        let path = ["v1", "organizations", organization, "object-keys", key];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
     }
 
     /// The servers this Control Plane goes on with.

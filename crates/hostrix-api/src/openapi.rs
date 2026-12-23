@@ -1880,6 +1880,103 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "BucketSettings",
+        object(
+            &["public", "versions"],
+            json!({
+                "public": { "type": "boolean", "description": "Whether anyone may read its objects, without a key." },
+                "versions": { "type": "boolean", "description": "Whether what is replaced or deleted is kept, as an older version." },
+                "keep_days": { "type": ["integer", "null"], "description": "For how many days a version cannot be removed, by anyone. It only grows. Needs `versions`." },
+                "expire_days": { "type": ["integer", "null"], "description": "After how many days an object is deleted." },
+                "old_days": { "type": ["integer", "null"], "description": "For how many days a version is kept once another one took its place. Needs `versions`." }
+            }),
+        ),
+    )
+    .schema(
+        "Bucket",
+        object(
+            &["id", "name", "version", "url", "limit_mib", "settings", "held", "broken", "created_at"],
+            json!({
+                "id": { "type": "string" },
+                "name": { "type": "string", "description": "Unique on the whole installation." },
+                "version": { "type": "integer" },
+                "url": { "type": "string", "description": "The address programs speak S3 to, then its name." },
+                "limit_mib": { "type": "integer", "description": "The most it holds." },
+                "settings": schema("BucketSettings"),
+                "held": object(&["objects", "bytes", "arriving"], json!({
+                    "objects": { "type": "integer", "description": "Every version counted." },
+                    "bytes": { "type": "integer" },
+                    "arriving": { "type": "integer", "description": "The bytes of what is being sent." }
+                })),
+                "broken": { "type": "array", "description": "The objects found altered on the disk.", "items": object(&["key", "version", "why"], json!({
+                    "key": { "type": "string" },
+                    "version": { "type": "string" },
+                    "why": { "type": "string" }
+                })) },
+                "created_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "BucketListing",
+        object(
+            &["objects", "folders", "next", "next_version"],
+            json!({
+                "objects": { "type": "array", "items": object(&["key", "version", "latest", "deleted", "size", "etag", "content_type", "written_at"], json!({
+                    "key": { "type": "string" },
+                    "version": { "type": "string", "description": "`null` when it was written while the bucket kept no versions." },
+                    "latest": { "type": "boolean" },
+                    "deleted": { "type": "boolean", "description": "Whether this version says that the object was deleted." },
+                    "size": { "type": "integer" },
+                    "etag": { "type": "string" },
+                    "content_type": { "type": ["string", "null"] },
+                    "written_at": { "type": "string", "format": "date-time" }
+                })) },
+                "folders": { "type": "array", "items": { "type": "string" } },
+                "next": { "type": ["string", "null"], "description": "To give as `after` the next time; null at the end." },
+                "next_version": { "type": ["string", "null"], "description": "To give as `after_version` too." }
+            }),
+        ),
+    )
+    .schema(
+        "ObjectLink",
+        object(
+            &["url", "expires_at"],
+            json!({
+                "url": { "type": "string", "description": "`GET` it, or `PUT` the file there." },
+                "expires_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "ObjectKey",
+        object(
+            &["id", "name", "bucket", "write", "created_at"],
+            json!({
+                "id": { "type": "string", "description": "What S3 calls the access key ID." },
+                "name": { "type": "string" },
+                "bucket": { "type": ["string", "null"], "description": "The one bucket it reaches; null: all those of the organisation." },
+                "write": { "type": "boolean", "description": "Whether it may write and delete." },
+                "created_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "NewObjectKey",
+        object(
+            &["id", "name", "bucket", "write", "created_at", "secret", "endpoint"],
+            json!({
+                "id": { "type": "string", "description": "What S3 calls the access key ID." },
+                "name": { "type": "string" },
+                "bucket": { "type": ["string", "null"] },
+                "write": { "type": "boolean" },
+                "created_at": { "type": "string", "format": "date-time" },
+                "secret": { "type": "string", "description": "What S3 calls the secret access key. Shown this once." },
+                "endpoint": { "type": "string", "description": "The address programs speak S3 to, the bucket in the path." }
+            }),
+        ),
+    )
+    .schema(
         "MachineUsage",
         object(
             &["cpu_percent", "cpu_secs", "memory_bytes", "disk_bytes"],
@@ -2268,6 +2365,16 @@ fn describe(method: &str, path: &str) -> Operation {
         of_machine(op).path_param(
             "snapshot",
             "The name of the snapshot",
+            json!({ "type": "string" }),
+        )
+    };
+    let objects_off = |op: Operation| {
+        missing(org(op)).response_json(503, "This server has no buckets", schema("Problem"))
+    };
+    let of_bucket = |op: Operation| {
+        objects_off(op).path_param(
+            "bucket",
+            "Its name or its identifier",
             json!({ "type": "string" }),
         )
     };
@@ -4739,6 +4846,118 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response(204, "Put back"),
             )
         }
+        ("GET", "/v1/organizations/:org/buckets") => ok(
+            objects_off(op.summary("The buckets of an organisation")
+                .description("Files kept by name, for the programs that speak S3 (`[objects]`).")
+                .tag("buckets")
+                .operation_id("listBuckets")),
+            "The buckets, by name",
+            list_of("Bucket"),
+        ),
+        ("POST", "/v1/organizations/:org/buckets") => objects_off(invalid(
+            op.summary("Makes a bucket")
+                .description("Its size counts in what the organisation may have. Audited.")
+                .tag("buckets")
+                .operation_id("createBucket")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "3 to 63 lower-case letters, digits and dashes." },
+                    "limit_mib": { "type": "integer", "description": "The most it holds; 10240 unless said." },
+                    "settings": schema("BucketSettings")
+                })))
+                .response_json(201, "The bucket", schema("Bucket"))
+                .response_json(409, "The name is taken, on this installation, or the organisation has no room", schema("Problem")),
+        )),
+        ("GET", "/v1/organizations/:org/buckets/:bucket") => ok(
+            of_bucket(op.summary("A bucket").tag("buckets").operation_id("readBucket")),
+            "The bucket",
+            schema("Bucket"),
+        ),
+        ("PUT", "/v1/organizations/:org/buckets/:bucket") => ok(
+            of_bucket(invalid(op.summary("Changes what a bucket does, or the most it holds")
+                .description("The settings replace all of those there were. Audited.")
+                .tag("buckets")
+                .operation_id("changeBucket")
+                .body(body(&["settings"], json!({
+                    "settings": schema("BucketSettings"),
+                    "limit_mib": { "type": ["integer", "null"] },
+                    "version": { "type": ["integer", "null"], "description": "The version it was decided on." }
+                })))
+                .response_json(409, "It changed meanwhile, or `keep_days` would be less", schema("Problem")))),
+            "The bucket",
+            schema("Bucket"),
+        ),
+        ("DELETE", "/v1/organizations/:org/buckets/:bucket") => of_bucket(
+            op.summary("Removes a bucket, once it is empty")
+                .description("The key of its files goes too: a copy of them cannot be read any more. Audited.")
+                .tag("buckets")
+                .operation_id("deleteBucket")
+                .response(204, "Gone")
+                .response_json(409, "It is not empty", schema("Problem")),
+        ),
+        ("GET", "/v1/organizations/:org/buckets/:bucket/objects") => ok(
+            of_bucket(invalid(op.summary("What is in a bucket, a folder at a time")
+                .tag("buckets")
+                .operation_id("listObjects")
+                .query("prefix", "The keys that begin so: `photos/2026/`", json!({ "type": "string" }))
+                .query("all", "`true`: what is in the folders too", json!({ "type": "boolean" }))
+                .query("versions", "`true`: the older versions, and what was deleted, too", json!({ "type": "boolean" }))
+                .query("after", "The `next` of the last answer", json!({ "type": "string" }))
+                .query("after_version", "Its `next_version`", json!({ "type": "string" }))
+                .query("limit", "1 to 1000; 100 unless said", json!({ "type": "integer" })))),
+            "The objects and the folders",
+            schema("BucketListing"),
+        ),
+        ("DELETE", "/v1/organizations/:org/buckets/:bucket/objects") => of_bucket(invalid(
+            op.summary("Deletes an object")
+                .description(
+                    "In a bucket that keeps the versions, it is only said to be deleted; with \
+                     `version`, that one is gone for good. Audited.",
+                )
+                .tag("buckets")
+                .operation_id("deleteObject")
+                .query("key", "Its key", json!({ "type": "string" }))
+                .query("version", "This version of it", json!({ "type": "string" }))
+                .response(204, "Deleted"),
+        )),
+        ("POST", "/v1/organizations/:org/buckets/:bucket/links") => of_bucket(invalid(
+            op.summary("Makes an address that reads or writes one object, for a while")
+                .description("Whoever has it needs nothing more. Audited.")
+                .tag("buckets")
+                .operation_id("createObjectLink")
+                .body(body(&["key", "does"], json!({
+                    "key": { "type": "string" },
+                    "does": { "type": "string", "enum": ["read", "write"] },
+                    "seconds": { "type": ["integer", "null"], "description": "Up to 7 days; an hour unless said." }
+                })))
+                .response_json(201, "The address", schema("ObjectLink")),
+        )),
+        ("GET", "/v1/organizations/:org/object-keys") => ok(
+            objects_off(op.summary("The keys programs reach the buckets of an organisation with")
+                .tag("buckets")
+                .operation_id("listObjectKeys")),
+            "The keys, without their secrets",
+            list_of("ObjectKey"),
+        ),
+        ("POST", "/v1/organizations/:org/object-keys") => objects_off(invalid(
+            op.summary("Makes a key for a program")
+                .description("Its secret is shown this once, and kept nowhere. Audited.")
+                .tag("buckets")
+                .operation_id("createObjectKey")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "What it is for." },
+                    "bucket": { "type": ["string", "null"], "description": "The one bucket it reaches; without it, all those of the organisation." },
+                    "write": { "type": "boolean", "description": "Whether it may write and delete; it only reads unless said." }
+                })))
+                .response_json(201, "The key and its secret", schema("NewObjectKey")),
+        )),
+        ("DELETE", "/v1/organizations/:org/object-keys/:key") => objects_off(
+            op.summary("Revokes a key")
+                .description("Nothing signed with it is taken any more, links included. Audited.")
+                .tag("buckets")
+                .operation_id("revokeObjectKey")
+                .path_param("key", "Its identifier", json!({ "type": "string" }))
+                .response(204, "Revoked"),
+        ),
         ("GET", "/v1/quorum") => ok(
             op.summary("The servers this Control Plane goes on with")
                 .description("Which one leads, and how far each of the others follows (`[quorum]`).")

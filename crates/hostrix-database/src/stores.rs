@@ -110,6 +110,11 @@ impl Stores {
         clusters::ClusterStore(self)
     }
 
+    /// The objects of the buckets, and their keys.
+    pub fn objects(&self) -> objects::ObjectStore<'_> {
+        objects::ObjectStore(self)
+    }
+
     /// Which application may reach which on the internal network.
     pub fn links(&self) -> AppLinkStore<'_> {
         AppLinkStore(self)
@@ -3116,6 +3121,7 @@ impl SecretRecordStore<'_> {
 mod backups;
 pub mod clusters;
 mod links;
+pub mod objects;
 mod organizations;
 mod resources;
 mod usage;

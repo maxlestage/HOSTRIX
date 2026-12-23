@@ -41,6 +41,8 @@ impl Fake {
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
             ("/v1/organizations/acme/machines", "VirtualMachine"),
+            ("/v1/organizations/acme/buckets", "Bucket"),
+            ("/v1/organizations/acme/object-keys", "ObjectKey"),
             ("/v1/incidents?limit=50", "Incident"),
             ("/v1/runtimes", "RuntimeInfo"),
             ("/v1/database", "DatabaseInfo"),
@@ -1250,6 +1252,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("variables.rs"),
         include_str!("github.rs"),
         include_str!("machines.rs"),
+        include_str!("buckets.rs"),
         include_str!("regions.rs"),
         include_str!("web.rs"),
     ];
@@ -1714,6 +1717,142 @@ fn the_servers_of_the_regions_and_the_link_are_shown() {
     frame(&ctx, &mut dashboard);
     assert!(dashboard.clusters.is_empty() && dashboard.link.is_none());
     assert_eq!(dashboard.said, None);
+}
+
+#[test]
+fn the_buckets_have_their_page() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let bucket = |objects: u64| {
+        serde_json::json!([{
+            "id": "bkt_1", "name": "photos", "version": 1, "url": "https://s3.test/photos",
+            "limit_mib": 1024, "settings": {"public": true, "versions": true, "keep_days": 7},
+            "held": {"objects": objects, "bytes": 2048, "arriving": 0},
+            "broken": [{"key": "a.txt", "version": "null", "why": "altered"}],
+            "created_at": "2026-12-23T18:00:00Z"
+        }])
+    };
+    let key = serde_json::json!([{
+        "id": "HXK1", "name": "backup", "bucket": null, "write": true,
+        "created_at": "2026-12-23T18:00:00Z"
+    }]);
+    let (all, keys) = (
+        "/v1/organizations/acme/buckets",
+        "/v1/organizations/acme/object-keys",
+    );
+    fake.answer("/v1/organizations", Ok(organization.to_string()));
+    fake.answer(all, Ok("[]".into()));
+    fake.answer(keys, Ok("[]".into()));
+    dashboard.open(Screen::Buckets);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert_eq!(dashboard.buckets.organization, "acme");
+    assert!(dashboard.buckets.sees_keys);
+    let sent = |path: &str, method: &str| -> serde_json::Value {
+        let calls = fake.asked.lock().unwrap();
+        let call = calls
+            .iter()
+            .rfind(|c| c.path == path && c.method == method)
+            .unwrap_or_else(|| panic!("{method} {path}"));
+        let body = call.body.as_deref().unwrap_or("null");
+        serde_json::from_str(body).unwrap()
+    };
+    dashboard.buckets.form.name = " photos ".into();
+    dashboard.buckets.form.limit = "1".into();
+    fake.answer(all, Ok("{}".into()));
+    fake.ok(all, bucket(3));
+    fake.ok(keys, key.clone());
+    dashboard.create_bucket();
+    assert_eq!(
+        sent(all, "POST"),
+        serde_json::json!({
+            "name": "photos", "limit_mib": 1024,
+            "settings": {"public": false, "versions": true}
+        })
+    );
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(matches!(&dashboard.buckets.all, Load::Loaded(all) if all[0].held.objects == 3));
+
+    // Into a folder, page after page, and a link to what is there.
+    let listing = |key: &str, next: Option<&str>| {
+        serde_json::json!({
+            "objects": [{
+                "key": key, "version": "v1", "latest": true, "deleted": false, "size": 1500,
+                "etag": "e", "content_type": null, "written_at": "2026-12-23T18:00:00Z"
+            }],
+            "folders": ["a b/c/"], "next": next, "next_version": null
+        })
+    };
+    let folder = format!("{all}/photos/objects?prefix=a%20b%2F");
+    fake.ok(&folder, listing("a b/1", Some("a b/1")));
+    dashboard.open_bucket("photos", "a b/");
+    frame(&ctx, &mut dashboard);
+    fake.ok(&format!("{folder}&after=a%20b%2F1"), listing("a b/2", None));
+    dashboard.turn_folder(Some("a b/1".into()));
+    frame(&ctx, &mut dashboard);
+    let links = format!("{all}/photos/links");
+    let link =
+        serde_json::json!({"url": "https://s3.test/x", "expires_at": "2026-12-23T19:00:00Z"});
+    fake.ok(&links, link);
+    dashboard.link_object("a b/2");
+    assert_eq!(
+        sent(&links, "POST"),
+        serde_json::json!({"key": "a b/2", "does": "read"})
+    );
+    frame(&ctx, &mut dashboard);
+    let open = dashboard.buckets.open.as_mut().unwrap();
+    assert_eq!(open.pages, ["a b/1"]);
+    let link = open.link.clone().unwrap();
+    assert_eq!(link, ("a b/2".to_owned(), "https://s3.test/x".to_owned()));
+    open.deleting = Some("a b/2".into());
+    let object = format!("{all}/photos/objects?key=a%20b%2F2");
+    fake.answer(&object, Ok(String::new()));
+    fake.ok(&format!("{folder}&after=a%20b%2F1"), listing("a b/3", None));
+    fake.ok(all, bucket(2));
+    fake.ok(keys, key.clone());
+    dashboard.delete_object();
+    sent(&object, "DELETE");
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    let open = dashboard.buckets.open.as_ref().unwrap();
+    assert!(matches!(&open.listing, Load::Loaded(l) if l.objects[0].key == "a b/3"));
+
+    // A key: its secret on the page until it is closed, and nowhere else.
+    dashboard.buckets.form.key = "backup".into();
+    let made = serde_json::json!({
+        "id": "HXK1", "name": "backup", "bucket": null, "write": true, "secret": "hush",
+        "endpoint": "https://s3.test", "created_at": "2026-12-23T18:00:00Z"
+    });
+    fake.answer(keys, Ok(made.to_string()));
+    fake.ok(all, bucket(2));
+    fake.ok(keys, key);
+    dashboard.create_bucket_key();
+    frame(&ctx, &mut dashboard);
+    let made = dashboard.buckets.made.clone().unwrap();
+    assert_eq!(made.secret, "hush");
+    assert!(!format!("{made:?}").contains("hush"));
+
+    // Without buckets, the page says how to have some.
+    fake.answer("/v1/organizations", Ok(organization.to_string()));
+    let off = Failure {
+        status: 503,
+        message: "{}".into(),
+    };
+    fake.answer(all, Err(off.clone()));
+    fake.answer(keys, Err(off));
+    dashboard.open(Screen::Buckets);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(dashboard.buckets.off);
 }
 
 #[test]

@@ -30,7 +30,7 @@ fn active(kind: ResourceKind, name: &str) -> Resource {
 fn every_kind_has_its_own_prefix_name_and_plane() {
     let prefixes: BTreeSet<&str> = ResourceKind::ALL.iter().map(|k| k.prefix()).collect();
     assert_eq!(prefixes.len(), ResourceKind::ALL.len());
-    assert_eq!(ResourceKind::ALL.len(), 15);
+    assert_eq!(ResourceKind::ALL.len(), 16);
     for &kind in ResourceKind::ALL {
         assert_eq!(kind.text().parse::<ResourceKind>().unwrap(), kind);
         assert_eq!(serde_json::to_value(kind).unwrap(), kind.text());

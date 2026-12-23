@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 
 pub mod backups;
+pub mod buckets;
 pub mod github;
 pub mod i18n;
 pub mod machines;
@@ -243,6 +244,8 @@ pub enum Screen {
     Regions,
     /// The virtual machines.
     Machines,
+    /// The buckets.
+    Buckets,
 }
 
 /// The tabs of an application.
@@ -307,6 +310,17 @@ pub(crate) enum Key {
     /// Of that machine.
     MachineSnapshots(String),
     MachineUsage(String),
+    BucketOrganizations,
+    /// Those of an organisation.
+    Buckets(String),
+    /// Of an organisation.
+    BucketKeys(String),
+    /// Of that bucket, in that folder.
+    BucketObjects(String, String),
+    /// To that object.
+    BucketLink(String),
+    BucketKeyMade,
+    BucketChanged,
     Incidents,
     Alerts,
     AlertsTested,
@@ -482,6 +496,8 @@ pub struct Dashboard {
     pub region_form: regions::RegionForm,
     /// The virtual machines.
     pub machines: machines::Machines,
+    /// The buckets.
+    pub buckets: buckets::Buckets,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The channels of the alerts and their last deliveries.
@@ -554,6 +570,7 @@ impl Dashboard {
             quorum: None,
             region_form: regions::RegionForm::default(),
             machines: machines::Machines::default(),
+            buckets: buckets::Buckets::default(),
             incidents: Load::NotAsked,
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
@@ -780,6 +797,7 @@ impl Dashboard {
         self.link = None;
         self.region_form = regions::RegionForm::default();
         self.machines = machines::Machines::default();
+        self.buckets = buckets::Buckets::default();
         self.incidents = Load::NotAsked;
         self.alerts = Load::NotAsked;
         self.runtimes = Load::NotAsked;
@@ -827,6 +845,10 @@ impl Dashboard {
             Screen::Machines => {
                 self.said = None;
                 self.ask_machines();
+            }
+            Screen::Buckets => {
+                self.said = None;
+                self.ask_buckets();
             }
             Screen::Alerts => {
                 self.said = None;
@@ -1122,6 +1144,7 @@ impl Dashboard {
             || matches!(self.regions, Load::Loading)
             || self.region_form.sending
             || self.machines.waiting()
+            || self.buckets.waiting()
             || matches!(self.incidents, Load::Loading)
             || matches!(self.runtimes, Load::Loading)
             || matches!(self.database, Load::Loading)

@@ -13,6 +13,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- Buckets (`[objects]`, `hostrix buckets`, the Buckets page): files kept by name, for the
+  programs that speak S3. On your server, encrypted with a key for each bucket, at a name
+  of your own in HTTPS. Older versions kept, objects nobody can remove before a date,
+  a limit for each bucket, keys that only read or reach one bucket, links good for a while,
+  and every object read again each month: what was altered is said. Tried with boto3, the
+  AWS command line and s3cmd. Off by default; on one server, and in no backup of HOSTRIX
+  yet, but they follow the server to another VPS (`--move-out`).
 - Virtual machines (`[compute]`, `hostrix machines`, the Machines page): a Linux of one's own
   beside the applications, opened by SSH, made from the images of Debian, Ubuntu,
   AlmaLinux, Rocky Linux and Arch Linux, checked. Run by QEMU with KVM, without any

@@ -117,14 +117,14 @@ impl Default for Typed {
 }
 
 /// `1.5` GiB, in MiB.
-fn mib(typed: &str) -> Option<u64> {
+pub(crate) fn mib(typed: &str) -> Option<u64> {
     let gib: f64 = typed.trim().replace(',', ".").parse().ok()?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     ((0.1..100_000.0).contains(&gib)).then(|| (gib * 1024.0).round() as u64)
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn gib(mib: u64) -> String {
+pub(crate) fn gib(mib: u64) -> String {
     let text = format!("{:.2}", mib as f64 / 1024.0);
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

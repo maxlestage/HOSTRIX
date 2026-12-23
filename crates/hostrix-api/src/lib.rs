@@ -75,6 +75,7 @@ pub mod alerts;
 pub mod apps;
 pub mod auth;
 pub mod backups;
+pub mod buckets;
 pub mod clusters;
 pub mod dashboard;
 pub mod domains;
@@ -838,6 +839,61 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/organizations/:org/buckets",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/buckets",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/buckets/:bucket",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/buckets/:bucket",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/buckets/:bucket",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/buckets/:bucket/objects",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/buckets/:bucket/objects",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/buckets/:bucket/links",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/object-keys",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/object-keys",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/object-keys/:key",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "GET",
         "/v1/quorum",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -1133,6 +1189,8 @@ pub struct ApiState {
     pub quorum: Option<Arc<hostrix_quorum::quorum::Leading>>,
     /// The virtual machines, when this server makes some.
     pub compute: Option<hostrix_compute::Compute>,
+    /// The buckets, when this server has some.
+    pub buckets: Option<buckets::Buckets>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
     /// The external plugins, when the server holds some or may.
@@ -1190,6 +1248,7 @@ impl ApiState {
             uplink: None,
             quorum: None,
             compute: None,
+            buckets: None,
             updates: None,
             plugins: None,
             logs: None,
@@ -1589,6 +1648,7 @@ pub fn app(state: ApiState) -> App {
     nodes::routes(&mut app);
     clusters::routes(&mut app);
     machines::routes(&mut app);
+    buckets::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);
     updates::routes(&mut app);

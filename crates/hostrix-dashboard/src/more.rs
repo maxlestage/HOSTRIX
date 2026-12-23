@@ -60,12 +60,13 @@ pub(crate) struct Grouped {
 }
 
 /// The pages, with the title each has in the menu.
-pub(crate) const PAGES: [(Screen, &str); 11] = [
+pub(crate) const PAGES: [(Screen, &str); 12] = [
     (Screen::Overview, n("Overview")),
     (Screen::Apps, n("Applications")),
     // A name: the same in every language.
     (Screen::Github, "GitHub"),
     (Screen::Machines, n("Machines")),
+    (Screen::Buckets, n("Buckets")),
     (Screen::Nodes, n("Nodes")),
     (Screen::Regions, n("Regions")),
     (Screen::Alerts, n("Alerts")),
@@ -347,6 +348,13 @@ impl Dashboard {
             | Key::MachineTyped
             | Key::MachineSnapshots(_)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
+            key @ (Key::BucketOrganizations
+            | Key::Buckets(_)
+            | Key::BucketKeys(_)
+            | Key::BucketObjects(..)
+            | Key::BucketLink(_)
+            | Key::BucketKeyMade
+            | Key::BucketChanged) => self.buckets_data(&key, &answer),
             key @ (Key::Regions
             | Key::RegionChanged
             | Key::Clusters

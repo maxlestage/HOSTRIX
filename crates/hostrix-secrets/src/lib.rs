@@ -33,7 +33,7 @@ use std::sync::{Arc, RwLock};
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
-use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_contracts::prelude::{ErrorKind, HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, UserId};
 use hostrix_core::secret::{Masks, Secret};
 use hostrix_database::stores::{SealedSecret, Stores};
@@ -281,6 +281,13 @@ impl Keyring {
         bytes
             .try_into()
             .map_err(|_| HostrixError::Conflict("a data key has the wrong length".into()))
+    }
+
+    /// Wraps a data key with the active key, whose id is answered first.
+    fn wrap(&self, key: &[u8; 32]) -> HostrixResult<(String, String)> {
+        let id = &self.active.id;
+        let wrapped = encrypt(&self.active.key, key, &Self::wrap_aad(id))?;
+        Ok((id.clone(), wrapped))
     }
 
     /// Opens a sealed version of `name` of `app`.
@@ -542,6 +549,43 @@ impl Vault {
     pub fn masking(mut self, masks: Masks) -> Self {
         self.masks = masks;
         self
+    }
+
+    /// The key that encrypts `name`, kept outside of the secrets of the
+    /// applications (the objects of a bucket): made the first time, wrapped
+    /// by the master key, and wrapped again when that one is replaced.
+    pub async fn data_key(&self, name: &str) -> HostrixResult<Secret<[u8; 32]>> {
+        let keyring = || {
+            let keyring = self.keyring.read();
+            keyring
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        };
+        loop {
+            if let Some(key) = self.stores.objects().data_key(name).await? {
+                return keyring()
+                    .data_key(&key.key_id, &key.wrapped_key)
+                    .map(Secret::new);
+            }
+            let (key_id, wrapped_key) = keyring().wrap(&random()?)?;
+            let key = hostrix_database::models::DataKey {
+                name: name.to_owned(),
+                key_id,
+                wrapped_key,
+                created_at: chrono::DateTime::default(),
+            };
+            match self.stores.objects().add_data_key(key).await {
+                Err(error) if error.kind() != ErrorKind::Conflict => return Err(error),
+                // Read as it is kept.
+                _ => {}
+            }
+        }
+    }
+
+    /// Forgets the key that encrypts `name`: nothing reads it any more,
+    /// here nor in a copy made elsewhere.
+    pub async fn forget_data_key(&self, name: &str) -> HostrixResult<()> {
+        self.stores.objects().forget_data_key(name).await
     }
 
     /// Tells the masks what the instances that run were given: those of
@@ -1035,6 +1079,14 @@ impl Vault {
             record.wrapped_key = fresh.wrapped_key;
             self.stores.secrets().update(record).await?;
             count += 1;
+        }
+        for mut key in self.stores.objects().data_keys().await? {
+            if key.key_id != keyring.active().id() {
+                let plain = keyring.data_key(&key.key_id, &key.wrapped_key)?;
+                (key.key_id, key.wrapped_key) = keyring.wrap(&plain)?;
+                self.stores.objects().rewrap_data_key(key).await?;
+                count += 1;
+            }
         }
         // Nothing is wrapped by the old keys any more.
         self.keyring
