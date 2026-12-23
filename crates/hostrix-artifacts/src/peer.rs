@@ -12,8 +12,8 @@
 //!   one; otherwise the bundle is refused and nothing is kept.
 //!
 //! [`ArtifactPeer`] is where artifacts come from: [`LocalPeer`], a store
-//! on the same machine (and the model of a node reached over the network),
-//! for now. [`ArtifactStore::obtain`] uses the local artifact when it is
+//! on the same machine (and the model of a node reached over the network);
+//! or the server that leads a quorum (`hostrix-quorum`). [`ArtifactStore::obtain`] uses the local artifact when it is
 //! sound, else asks the peers in turn.
 
 use std::io::Read as _;

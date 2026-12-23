@@ -1,17 +1,18 @@
 # Plusieurs serveurs
 
-Deux façons, pour deux besoins :
+Trois façons, pour trois besoins :
 
 | | Ce que cela donne |
 | --- | --- |
 | **Des serveurs côte à côte** | Chacun son HOSTRIX, ses applications, ses sauvegardes ; une ligne de commande et un téléphone pour tous |
 | **Un cluster** | Un HOSTRIX qui fait aussi tourner des applications sur d'autres machines, les surveille et les met à jour |
+| **[Le Control Plane sur plusieurs serveurs](#le-control-plane-sur-plusieurs-serveurs)** | Le même HOSTRIX sur trois machines : si l'une est perdue, une autre continue |
 
 > **Ce qu'un cluster n'est pas.** Le proxy, la base et les builds restent sur la
 > machine de `hostrixd` : perdre un nœud déplace ses instances, perdre cette
-> machine arrête les sites. Pour y être prêt, des
-> [sauvegardes envoyées ailleurs](operations.md#sauvegardes) et un serveur où les
-> restaurer.
+> machine arrête les sites, sauf si [d'autres sont prêtes à prendre le
+> relais](#le-control-plane-sur-plusieurs-serveurs). Dans tous les cas, ayez des
+> [sauvegardes envoyées ailleurs](operations.md#sauvegardes).
 
 ## Des serveurs côte à côte
 
@@ -188,3 +189,79 @@ nœud peut joindre. HOSTRIX installe seul Node.js, Go, Rythme et Facile sur un
 nœud ; Python, Ruby, PHP, Java et .NET doivent y être installés, comme sur le
 serveur. Ses instances tournent sous l'utilisateur du nœud, sans service systemd
 pour chacune.
+
+## Le Control Plane sur plusieurs serveurs
+
+Pour que perdre la machine de `hostrixd` n'arrête ni l'administration ni les
+applications des nœuds : trois serveurs (ou cinq) ont le même état, **un seul dirige**,
+les autres attendent. S'il est perdu, un autre dirige en une dizaine de secondes.
+
+| Serveurs | Pertes supportées |
+| --- | --- |
+| 1 ou 2 | Aucune : à deux, celui qui reste ne sait pas distinguer une perte d'une coupure, et attend |
+| 3 | 1 |
+| 5 | 2 |
+
+1. Donnez aux trois le **même `hostrix.toml`** et le même `hostrix.env`, et ouvrez le
+   port 7444 entre eux. Sur le premier, qui peut déjà avoir ses données, ajoutez puis
+   redémarrez hostrixd :
+
+   ```toml
+   [quorum]
+   listen = "0.0.0.0:7444"
+   name = "cloud-1"
+   address = "cloud-1.example.com:7444"
+   ```
+
+2. Demandez-lui le ticket de chacun des autres. Il contient une clé privée et n'est donné
+   qu'**une fois** :
+
+   ```bash
+   hostrix quorum --add cloud-2 --address cloud-2.example.com:7444 --save cloud-2.json
+   ```
+
+3. Sur ce serveur, vide de toute donnée, mettez le ticket (`install -m 0640 -g hostrix
+   cloud-2.json /etc/hostrix/quorum.json`), effacez les autres copies, écrivez son `name`
+   et son `address`, puis `ticket = "/etc/hostrix/quorum.json"`, et démarrez hostrixd.
+4. `hostrix quorum`, ou la page **Régions**, dit qui dirige, qui suit et combien de
+   serveurs peuvent encore être perdus.
+
+**Où envoyer le trafic.** Seul celui qui dirige répond sur 80 et 443 ; les autres ferment
+aussitôt chaque connexion. Mettez devant un répartiteur TCP qui vérifie
+`https://<adresse de HOSTRIX>/health/leader` (200 sur celui qui dirige), ou changez le
+DNS. Les nœuds et les régions le trouvent seuls : donnez-leur les trois adresses,
+séparées par des virgules (`HOSTRIX_NODE_CONTROL`, `[region] control`).
+
+**Ce qui est gardé.** Un changement demandé par l'API, le tableau de bord ou la ligne de
+commande n'est confirmé qu'une fois chez une majorité : il survit. Ce que HOSTRIX fait de
+lui-même (la fin d'un déploiement, les événements, les mesures) part chaque seconde : la
+dernière peut être perdue. La base, les secrets et les clés, les certificats et les
+plugins sont sur chaque serveur, et les builds y sont copiés quelques secondes après ;
+les journaux, les images de conteneurs et les volumes restent où ils ont été faits.
+
+> **Faites tourner les applications sur les nœuds ou dans les régions**, pas sur ces
+> serveurs : celles d'un serveur perdu le sont avec lui. Celles des nœuds continuent
+> tant que personne ne dirige ; le serveur qui prend la suite les redémarre, sans les
+> reconstruire, et leur envoie les visiteurs. Si un build lui manque, il le refait depuis
+> son commit.
+
+**Avant d'arrêter celui qui dirige** (mise à jour, redémarrage) : `hostrix quorum --lead
+cloud-2`. Arrêté par systemd, il passe la main de lui-même. Mettez à jour d'abord ceux
+qui attendent.
+
+**Pour retirer un serveur** : `hostrix quorum --remove cloud-3`. Pour le faire revenir,
+videz son `/var/lib/hostrix`, puis ajoutez-le à nouveau avec un nouveau ticket.
+
+**Les autres sont perdus pour de bon ?** Celui qui reste attend, exprès. Assurez-vous que
+les autres sont éteints et ne reviendront pas, puis :
+
+```bash
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --quorum-alone
+systemctl start hostrixd
+```
+
+Il continue avec ce qu'il a, et ses ordres passent avant ceux des serveurs d'avant. Videz
+les autres avant de les ajouter à nouveau. Si tous sont perdus, restaurez [une
+sauvegarde](operations.md#sauvegardes) ; celles de la base ont un dossier pour chaque fois
+qu'un serveur a dirigé (`leader-…`, le dernier est le bon).

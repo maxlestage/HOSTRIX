@@ -93,6 +93,7 @@ pub mod oidc;
 pub mod openapi;
 pub mod organizations;
 pub mod plugins;
+pub mod quorum;
 pub mod recovery;
 pub mod regions;
 pub mod repairs;
@@ -210,6 +211,7 @@ const fn route(method: &'static str, path: &'static str, access: Access) -> Rout
 /// Every route of the API and what it takes.
 pub const ROUTES: &[RouteSpec] = &[
     route("GET", "/health", Access::Public),
+    route("GET", "/health/leader", Access::Public),
     route("GET", "/v1/info", Access::Public),
     route("GET", "/v1/openapi.json", Access::Public),
     route("POST", "/v1/auth/sign-in", Access::Public),
@@ -749,6 +751,26 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/quorum",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/quorum/servers",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/quorum/servers/:server",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/quorum/servers/:server/lead",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/regions",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -1020,6 +1042,8 @@ pub struct ApiState {
     /// The link with a global Control Plane, when this server is in one of
     /// its regions.
     pub uplink: Option<Arc<hostrix_nodes::uplink::Uplink>>,
+    /// The other servers this one leads, when there are.
+    pub quorum: Option<Arc<hostrix_quorum::quorum::Leading>>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
     /// The external plugins, when the server holds some or may.
@@ -1075,6 +1099,7 @@ impl ApiState {
             backups: None,
             nodes: None,
             uplink: None,
+            quorum: None,
             updates: None,
             plugins: None,
             logs: None,
@@ -1437,6 +1462,9 @@ pub fn app(state: ApiState) -> App {
     if let Some(dir) = dashboard_dir {
         app.middleware(dashboard::DashboardFiles::new(dir, form_to.as_deref()));
     }
+    // A change is answered once most of the servers have it, its entry in the
+    // audit log included.
+    app.middleware(quorum::Kept);
     // No change goes without an entry of the audit log.
     app.middleware(AuditNet);
     app.problem_details_with(|err, problem| {
@@ -1470,6 +1498,7 @@ pub fn app(state: ApiState) -> App {
     templates::routes(&mut app);
     nodes::routes(&mut app);
     clusters::routes(&mut app);
+    quorum::routes(&mut app);
     regions::routes(&mut app);
     updates::routes(&mut app);
     plugins::routes(&mut app);

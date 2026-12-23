@@ -199,7 +199,9 @@ install_packages() {
     [ -n "$with" ] ||
       die "this system has none of apt, dnf, yum, zypper and pacman: install ${missing[*]}, then run this again"
     say "packages: ${packages[*]}"
+    # A mirror being updated may refuse a file for a moment.
     install_with "$with" "${packages[@]}" ||
+      { say "$with failed: once more in 30 s" && sleep 30 && install_with "$with" "${packages[@]}"; } ||
       die "$with could not install: ${packages[*]}"
   fi
   if [ "$WITH_DOCKER" = 1 ]; then

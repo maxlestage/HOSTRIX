@@ -1819,6 +1819,56 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Quorum",
+        object(
+            &["quorum"],
+            json!({
+                "quorum": {
+                    "type": ["object", "null"],
+                    "description": "Null: this server is alone.",
+                    "required": ["id", "role", "term", "leader", "applied", "members", "fence", "spare"],
+                    "properties": {
+                        "id": { "type": "integer", "description": "The number of the server that answers." },
+                        "role": { "type": "string", "enum": ["leader", "standby", "candidate", "learner"] },
+                        "term": { "type": "integer", "description": "The number of the last election." },
+                        "leader": nullable("integer"),
+                        "applied": { "type": "integer", "description": "The last entry it holds." },
+                        "fence": { "type": "integer", "description": "The number the orders of this leader carry, greater than the one of every leader before." },
+                        "spare": { "type": "integer", "description": "How many more servers may be lost without stopping." },
+                        "members": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["id", "name", "address", "votes", "behind", "reached"],
+                                "properties": {
+                                    "id": { "type": "integer" },
+                                    "name": { "type": "string" },
+                                    "address": { "type": "string" },
+                                    "votes": { "type": "boolean" },
+                                    "behind": { "type": ["integer", "null"], "description": "How many entries it lacks; null: it never answered." },
+                                    "reached": { "type": ["boolean", "null"], "description": "Whether it answers; null: not known." }
+                                }
+                            }
+                        }
+                    }
+                }
+            }),
+        ),
+    )
+    .schema(
+        "QuorumTicket",
+        object(
+            &["id", "me", "identity", "authority", "revoked"],
+            json!({
+                "id": { "type": "integer" },
+                "me": { "type": "object", "description": "Its name and its address." },
+                "identity": { "type": "object", "description": "Its certificate and its private key, given once." },
+                "authority": { "type": "string" },
+                "revoked": { "type": "string" }
+            }),
+        ),
+    )
+    .schema(
         "ResourceState",
         json!({ "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] }),
     )
@@ -1939,6 +1989,7 @@ pub fn spec() -> OpenApi {
             .tag("github", "Repositories of the GitHub App")
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
+            .tag("quorum", "The servers the Control Plane goes on with")
             .tag("regions", "The regions and their availability zones")
             .tag("plugins", "The external plugins: approved, run apart, stopped")
             .security_scheme(
@@ -4358,6 +4409,67 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("showUplink"),
             "The link, or null",
             schema("Uplink"),
+        ),
+        ("GET", "/health/leader") => op
+            .summary("Whether this server leads")
+            .description(
+                "For what shares the traffic between the servers of a quorum: `200` on the one \
+                 that leads (or that is alone), `503` on the others.",
+            )
+            .tag("quorum")
+            .operation_id("healthLeader")
+            .response(200, "This server leads")
+            .response(503, "Another one does"),
+        ("GET", "/v1/quorum") => ok(
+            op.summary("The servers this Control Plane goes on with")
+                .description("Which one leads, and how far each of the others follows (`[quorum]`).")
+                .tag("quorum")
+                .operation_id("showQuorum"),
+            "The quorum, or null",
+            schema("Quorum"),
+        ),
+        ("POST", "/v1/quorum/servers") => invalid(
+            op.summary("Adds a server to the quorum")
+                .description(
+                    "Answers, once, what it needs to join: put it on that server and give its path \
+                     to `[quorum] ticket`. It receives everything as soon as it starts; it votes \
+                     when that helps (an odd number of votes). Nothing keeps a copy. Audited.",
+                )
+                .tag("quorum")
+                .operation_id("addQuorumServer")
+                .body(body(&["name", "address"], json!({
+                    "name": { "type": "string", "description": "Like `cloud-2`." },
+                    "address": { "type": "string", "description": "Where the others reach it, like `cloud-2.example.com:7444`." }
+                })))
+                .response_json(201, "What the server needs, once", schema("QuorumTicket"))
+                .response_json(409, "A server has this name or this address", schema("Problem"))
+                .response_json(503, "This server is alone", schema("Problem")),
+        ),
+        ("DELETE", "/v1/quorum/servers/:server") => missing(
+            op.summary("Sends a server away")
+                .description(
+                    "What it proves itself with is refused from now on. Not the one that leads: \
+                     give the lead first. Audited.",
+                )
+                .tag("quorum")
+                .operation_id("removeQuorumServer")
+                .path_param("server", "The server, like `cloud-2`", json!({ "type": "string" }))
+                .response(204, "It is away")
+                .response_json(409, "It leads", schema("Problem"))
+                .response_json(503, "This server is alone", schema("Problem")),
+        ),
+        ("POST", "/v1/quorum/servers/:server/lead") => missing(
+            op.summary("Gives the lead to a server")
+                .description(
+                    "Before the one that leads is stopped or updated. This one starts again and \
+                     waits; the API is away for some seconds. Audited.",
+                )
+                .tag("quorum")
+                .operation_id("giveQuorumLead")
+                .path_param("server", "The server, like `cloud-2`", json!({ "type": "string" }))
+                .response(202, "It is asked to lead")
+                .response_json(409, "It leads already, or does not have everything", schema("Problem"))
+                .response_json(503, "This server is alone", schema("Problem")),
         ),
         ("GET", "/v1/regions") => ok(
             op.summary("The regions, their zones and the nodes in them")

@@ -51,7 +51,9 @@ async fn control(ca: &ClusterCa) -> (u16, tokio::task::JoinHandle<Result<String,
         };
         let version = negotiate(VERSIONS, &versions).ok_or("no common version")?;
         let mut sender = Sender::new(KEY, "control", version).unwrap();
-        let welcome = sender.seal(&Message::Welcome { version }, now()).unwrap();
+        let welcome = sender
+            .seal(&Message::Welcome { version, fence: 0 }, now())
+            .unwrap();
         frame::write(&mut stream, &welcome)
             .await
             .map_err(|e| e.to_string())?;
@@ -101,7 +103,13 @@ async fn a_node_with_its_certificate_is_welcomed() {
     let answer = node(ca.cert_pem(), &identity, port, "node-1")
         .await
         .unwrap();
-    assert_eq!(answer, Message::Welcome { version: 1 });
+    assert_eq!(
+        answer,
+        Message::Welcome {
+            version: 1,
+            fence: 0
+        }
+    );
     assert_eq!(control.await.unwrap().unwrap(), "node-1");
 }
 

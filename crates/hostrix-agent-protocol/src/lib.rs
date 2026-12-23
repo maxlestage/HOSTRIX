@@ -67,6 +67,15 @@ pub const WINDOW: u64 = 128;
 
 type HmacSha256 = Hmac<Sha256>;
 
+/// Whether a number says nothing.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "what serde calls it with"
+)]
+pub(crate) fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
 /// What the two sides say.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -91,6 +100,11 @@ pub enum Message {
     Welcome {
         /// The version both speak, the highest.
         version: u16,
+        /// The number of the server that leads the Control Plane, greater than
+        /// the one of every leader before; 0: it is on one server, or older
+        /// than this.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        fence: u64,
     },
     /// The Control Plane refuses it, saying why.
     Refused {

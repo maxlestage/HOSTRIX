@@ -88,6 +88,8 @@ pub struct HostrixConfig {
     pub cluster: ClusterSettings,
     /// The global Control Plane, when this server is in one of its regions.
     pub region: RegionSettings,
+    /// The other servers this Control Plane goes on with, when it is lost.
+    pub quorum: QuorumSettings,
     /// Automatic scaling, as each environment's policy says, within these
     /// limits for the whole server.
     pub autoscaling: AutoscalingSettings,
@@ -1159,6 +1161,13 @@ impl Default for ClusterSettings {
     }
 }
 
+/// Whether `text` is a name and a port.
+fn is_address(text: &str) -> bool {
+    text.rsplit_once(':').is_some_and(|(host, port)| {
+        !host.is_empty() && port.parse::<u16>().is_ok_and(|port| port > 0)
+    })
+}
+
 /// The link of this server with a global Control Plane, when it is the
 /// cluster of one of its regions. Cut off, this server goes on alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1167,7 +1176,8 @@ pub struct RegionSettings {
     /// The file given by the global Control Plane when this server was
     /// registered there; none: this server is its own.
     pub enrollment: Option<PathBuf>,
-    /// Where it is (`cloud.example.com:7443`).
+    /// Where it is (`cloud.example.com:7443`); several, separated by commas,
+    /// when it is on several servers.
     pub control: Option<String>,
     /// Whether it may deploy, start again and scale the applications of this
     /// server; without, it only sees them.
@@ -1182,6 +1192,22 @@ impl Default for RegionSettings {
             orders: true,
         }
     }
+}
+
+/// The Control Plane on several servers, of which one leads: another goes on
+/// from the same state when it is lost.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct QuorumSettings {
+    /// Where this server listens to the others (`0.0.0.0:7444`); none: it is
+    /// alone.
+    pub listen: Option<std::net::SocketAddr>,
+    /// Its name among them.
+    pub name: String,
+    /// Where the others reach it (`cloud-1.example.com:7444`).
+    pub address: String,
+    /// The file it was given to join them; none for the first one.
+    pub ticket: Option<PathBuf>,
 }
 
 /// Automatic scaling: what no policy may go past. On one server, more
@@ -1952,16 +1978,28 @@ impl HostrixConfig {
         if self.region.enrollment.is_some() != self.region.control.is_some() {
             out.push("region.enrollment and region.control go together".into());
         }
-        if let Some(control) = &self.region.control {
-            let port = control
-                .rsplit_once(':')
-                .filter(|(host, _)| !host.is_empty());
-            if port
-                .and_then(|(_, port)| port.parse::<u16>().ok())
-                .is_none_or(|p| p == 0)
-            {
-                out.push("region.control is a name and a port, as cloud.example.com:7443".into());
+        if let Some(control) = &self.region.control
+            && !control.split(',').all(|one| is_address(one.trim()))
+        {
+            out.push(
+                "region.control is a name and a port, as cloud.example.com:7443 (or several, \
+                 separated by commas)"
+                    .into(),
+            );
+        }
+        if self.quorum.listen.is_some() {
+            if self.quorum.name.is_empty() {
+                out.push("quorum.name is needed with quorum.listen, as cloud-1".into());
             }
+            if !is_address(&self.quorum.address) {
+                out.push(
+                    "quorum.address is a name and a port the other servers reach, as \
+                     cloud-1.example.com:7444"
+                        .into(),
+                );
+            }
+        } else if self.quorum != QuorumSettings::default() {
+            out.push("quorum.listen is needed with the rest of [quorum]".into());
         }
         if self.deployments.blue_green_keep_mins == 0 {
             out.push("deployments.blue_green_keep_mins must be at least 1".into());
@@ -2370,6 +2408,23 @@ mod tests {
             "[[plugins.publishers]]\nname = \"acme\"\nkeys = [\"{}\"]\nplugins = [\"pushover\"]\n{more}",
             "0a".repeat(32)
         )
+    }
+
+    #[test]
+    fn a_quorum_says_who_this_server_is() {
+        let good = "[quorum]\nlisten = \"0.0.0.0:7444\"\nname = \"cloud-1\"\naddress = \"cloud-1.example.com:7444\"";
+        assert!(problems_of(good).is_empty(), "{:?}", problems_of(good));
+        for (bad, says) in [
+            ("name = \"cloud-1\"", "quorum.listen is needed"),
+            (
+                "listen = \"0.0.0.0:7444\"\naddress = \"a:7444\"",
+                "quorum.name",
+            ),
+            ("listen = \"0.0.0.0:7444\"\nname = \"a\"", "quorum.address"),
+        ] {
+            let said = problems_of(&format!("[quorum]\n{bad}")).join("; ");
+            assert!(said.contains(says), "{bad}: {said}");
+        }
     }
 
     #[test]

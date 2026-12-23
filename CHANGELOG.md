@@ -13,6 +13,13 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- HOSTRIX itself can be on three servers, or five (`[quorum]`, `hostrix quorum`, the
+  Regions page): one leads, the others have the same state, and one of them goes on
+  within about ten seconds when it is lost. What the API confirmed is never lost. Never
+  two lead at once, and the nodes and the regions do not obey one that led before.
+  The applications of the nodes go on meanwhile, and nothing is built again: the
+  builds are copied to every server.
+  `hostrixd --quorum-alone` goes on with the last one left.
 - A region can be a whole HOSTRIX of its own, joined to a global server
   (`[region]`, `hostrix clusters`, the Regions page). The global one sees what it
   runs and what happens there, and has it deploy, restart or scale. Cut off, the

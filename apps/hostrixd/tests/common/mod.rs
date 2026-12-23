@@ -221,3 +221,31 @@ pub fn eventually<T>(what: &str, timeout: Duration, mut check: impl FnMut() -> O
         std::thread::sleep(Duration::from_millis(250));
     }
 }
+
+/// The repository `acme/shop` under `mirror`, `more` in its manifest: its
+/// commit.
+pub fn repository(dir: &Path, mirror: &Path, more: &str) -> String {
+    let work = dir.join("work");
+    std::fs::create_dir_all(work.join("public")).unwrap();
+    std::fs::write(work.join("public/index.html"), "<h1>Shop</h1>\n").unwrap();
+    std::fs::write(
+        work.join("hostrix.toml"),
+        format!("[app]\nstack = \"static\"\nmode = \"native\"\n\n[build]\noutput = \"public\"\n\n[health]\npath = \"/\"\n\n{more}"),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        run(Command::new("git")
+            .args(["-c", "user.name=Shop", "-c", "user.email=shop@example.com"])
+            .args(args)
+            .current_dir(&work))
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "The shop"]);
+    let bare = mirror.join("acme/shop.git");
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    run(Command::new("git")
+        .args(["clone", "-q", "--bare"])
+        .args([&work, &bare]));
+    git(&["rev-parse", "HEAD"]).trim().to_owned()
+}

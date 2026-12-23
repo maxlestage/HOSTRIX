@@ -245,8 +245,20 @@ When this server is the one of a region of a global HOSTRIX:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enrollment` | none | The file given by the global server (`hostrix clusters NAME --register REGION --save FILE`); none: this server is alone |
-| `control` | none | Where the global server is (`cloud.example.com:7443`); goes with `enrollment` |
+| `control` | none | Where the global server is (`cloud.example.com:7443`); goes with `enrollment`. Several, separated by commas, when it is on [several servers](servers.md#the-control-plane-on-several-servers) |
 | `orders` | `true` | Whether it may deploy, restart and scale the applications of this server; otherwise it only sees them |
+
+## `[quorum]`
+
+When the same HOSTRIX is on several servers, of which one leads:
+[The Control Plane on several servers](servers.md#the-control-plane-on-several-servers).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | none | Where the other servers connect (`0.0.0.0:7444`); none: this server is alone |
+| `name` | none | Its name among them (`cloud-1`) |
+| `address` | none | Where the others reach it (`cloud-1.example.com:7444`) |
+| `ticket` | none | The file given to join them (`hostrix quorum --add NAME --address ADDRESS --save FILE`); none: the first server |
 
 ## `[autoscaling]`
 

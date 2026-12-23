@@ -47,6 +47,15 @@ pub const VALID_DAYS: i64 = 365;
 /// certificates.
 pub const CLUSTERS_DOMAIN: &str = "clusters.hostrix.internal";
 
+/// The domain the global Control Planes of a quorum are named in, in their
+/// certificates.
+pub const MEMBERS_DOMAIN: &str = "members.hostrix.internal";
+
+/// The name of the member `id` of a quorum in its certificate.
+pub fn member_name(id: u64) -> String {
+    format!("{id}.{MEMBERS_DOMAIN}")
+}
+
 /// The name of the cluster `id` in its certificate.
 pub fn cluster_name(id: &str) -> String {
     format!("{id}.{CLUSTERS_DOMAIN}")
@@ -71,7 +80,7 @@ fn valid_node_id(id: &str) -> bool {
 }
 
 /// A certificate and its key, in PEM.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Identity {
     /// The name it proves.
     pub name: String,
@@ -205,7 +214,11 @@ impl ClusterCa {
         write_private(&self.dir.join("ledger.json"), &bytes)
     }
 
-    fn issue_named(&self, name: &str, purpose: ExtendedKeyUsagePurpose) -> HostrixResult<Identity> {
+    fn issue_named(
+        &self,
+        name: &str,
+        purposes: &[ExtendedKeyUsagePurpose],
+    ) -> HostrixResult<Identity> {
         let mut ledger = self.ledger.lock().unwrap_or_else(PoisonError::into_inner);
         let serial = ledger.next_serial;
         let mut params = CertificateParams::new(vec![name.to_owned()]).map_err(failed)?;
@@ -214,7 +227,7 @@ impl ClusterCa {
         params.distinguished_name = dn;
         params.serial_number = Some(SerialNumber::from(serial));
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-        params.extended_key_usages = vec![purpose];
+        params.extended_key_usages = purposes.to_vec();
         params.use_authority_key_identifier_extension = true;
         let now = OffsetDateTime::now_utc();
         params.not_before = now - Duration::minutes(5);
@@ -242,7 +255,7 @@ impl ClusterCa {
                 "{id:?} cannot name a node (lower-case letters, digits and dashes)"
             )));
         }
-        self.issue_named(&node_name(id), ExtendedKeyUsagePurpose::ClientAuth)
+        self.issue_named(&node_name(id), &[ExtendedKeyUsagePurpose::ClientAuth])
     }
 
     /// A certificate for the cluster `id` of a region.
@@ -252,7 +265,24 @@ impl ClusterCa {
                 "{id:?} cannot name a cluster (lower-case letters, digits and dashes)"
             )));
         }
-        self.issue_named(&cluster_name(id), ExtendedKeyUsagePurpose::ClientAuth)
+        self.issue_named(&cluster_name(id), &[ExtendedKeyUsagePurpose::ClientAuth])
+    }
+
+    /// A certificate for the member `id` of a quorum: the others connect to
+    /// it, and it connects to them.
+    pub fn issue_member(&self, id: u64) -> HostrixResult<Identity> {
+        self.issue_named(
+            &member_name(id),
+            &[
+                ExtendedKeyUsagePurpose::ServerAuth,
+                ExtendedKeyUsagePurpose::ClientAuth,
+            ],
+        )
+    }
+
+    /// Revokes every certificate issued to the member `id`; how many.
+    pub fn revoke_member(&self, id: u64) -> HostrixResult<usize> {
+        self.revoke_named(&member_name(id))
     }
 
     /// Revokes every certificate issued to the cluster `id`; how many.
@@ -262,7 +292,7 @@ impl ClusterCa {
 
     /// A certificate for the Control Plane.
     pub fn control_identity(&self) -> HostrixResult<Identity> {
-        self.issue_named(CONTROL_NAME, ExtendedKeyUsagePurpose::ServerAuth)
+        self.issue_named(CONTROL_NAME, &[ExtendedKeyUsagePurpose::ServerAuth])
     }
 
     /// Revokes every certificate issued to the node `id`; how many.
@@ -407,6 +437,11 @@ pub fn control_server_name() -> rustls::pki_types::ServerName<'static> {
     rustls::pki_types::ServerName::try_from(CONTROL_NAME).unwrap_or_else(|_| unreachable!())
 }
 
+/// The name the member `id` of a quorum is checked against.
+pub fn member_server_name(id: u64) -> HostrixResult<rustls::pki_types::ServerName<'static>> {
+    rustls::pki_types::ServerName::try_from(member_name(id)).map_err(failed)
+}
+
 /// Who a client certificate names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Peer {
@@ -415,6 +450,8 @@ pub enum Peer {
     /// The cluster of a region, and when its certificate ends (seconds since
     /// 1970).
     Cluster(String, i64),
+    /// A member of the quorum of the global Control Plane.
+    Member(u64),
 }
 
 /// Who a client certificate (already verified by the handshake) names.
@@ -441,7 +478,11 @@ pub fn peer(certificates: &[CertificateDer<'_>]) -> HostrixResult<Peer> {
         .find_map(|name| match name {
             GeneralName::DNSName(dns) => within(dns, NODES_DOMAIN)
                 .map(Peer::Node)
-                .or_else(|| within(dns, CLUSTERS_DOMAIN).map(|id| Peer::Cluster(id, ends))),
+                .or_else(|| within(dns, CLUSTERS_DOMAIN).map(|id| Peer::Cluster(id, ends)))
+                .or_else(|| {
+                    let id = within(dns, MEMBERS_DOMAIN)?.parse().ok()?;
+                    Some(Peer::Member(id))
+                }),
             _ => None,
         })
         .ok_or_else(unknown)
@@ -454,6 +495,9 @@ pub fn peer_node(certificates: &[CertificateDer<'_>]) -> HostrixResult<String> {
         Peer::Node(id) => Ok(id),
         Peer::Cluster(id, _) => Err(HostrixError::Unauthenticated(format!(
             "{id} is the cluster of a region, not a node"
+        ))),
+        Peer::Member(id) => Err(HostrixError::Unauthenticated(format!(
+            "{id} is a member of the quorum, not a node"
         ))),
     }
 }

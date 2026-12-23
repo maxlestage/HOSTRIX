@@ -230,7 +230,8 @@ impl NodeAgent {
             return Ok(Ended::Closed);
         };
         let version = match receiver.open(&answer, self.now_ms())? {
-            Message::Welcome { version } => {
+            Message::Welcome { version, fence } => {
+                self.journal.obey(fence)?;
                 sender.speak(version);
                 version
             }

@@ -220,7 +220,7 @@ async fn cluster(
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let listen = free.local_addr().unwrap();
     drop(free);
-    let registry = start_cluster(config, listen, stores, clock, events, stopped.clone())
+    let registry = start_cluster(config, listen, 0, stores, clock, events, stopped.clone())
         .await
         .unwrap();
     let enrollment = registry.register("node-1", None).await.unwrap();
@@ -255,7 +255,11 @@ async fn cluster(
             hostrix_artifacts::ArtifactStore::new(dir.join("artifacts"), Arc::clone(clock)),
             dir.join("runtimes"),
             dir.join("logs"),
-            Dialer::new(&listen.to_string(), &enrollment).unwrap(),
+            Dialer::new(
+                hostrix_nodes::controls::Controls::parse(&listen.to_string()).unwrap(),
+                &enrollment,
+            )
+            .unwrap(),
         ))),
     };
     let config = tls::client_config(&enrollment.ca_pem, &enrollment.identity()).unwrap();

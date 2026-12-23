@@ -1175,6 +1175,63 @@ pub struct Link {
     pub orders: bool,
 }
 
+/// `GET /v1/quorum`: the servers this Control Plane goes on with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuorumState {
+    /// The quorum; none: the server is alone.
+    pub quorum: Option<Quorum>,
+}
+
+/// The servers of a Control Plane, of which one leads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quorum {
+    /// The number of the server that answers.
+    pub id: u64,
+    /// What it is: `leader`, `standby`, `candidate` or `learner`.
+    pub role: String,
+    /// The number of the last election.
+    pub term: u64,
+    /// The number of the one that leads.
+    pub leader: Option<u64>,
+    /// The last entry it holds.
+    pub applied: u64,
+    /// The number its orders carry.
+    pub fence: u64,
+    /// How many more servers may be lost without stopping.
+    pub spare: usize,
+    /// The servers.
+    pub members: Vec<QuorumServer>,
+}
+
+/// A server of a quorum.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuorumServer {
+    /// Its number.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+    /// Where the others reach it.
+    pub address: String,
+    /// Whether it votes.
+    pub votes: bool,
+    /// How many entries it lacks; none: it never answered.
+    pub behind: Option<u64>,
+    /// Whether it answers; none: not known.
+    pub reached: Option<bool>,
+}
+
+/// `POST /v1/quorum/servers`: what a new server needs to join. Given once:
+/// it holds its private key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuorumTicket(pub serde_json::Value);
+
+impl std::fmt::Debug for QuorumTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("QuorumTicket(…)")
+    }
+}
+
 /// `POST /v1/nodes`: what a new node needs to connect. Given once: it
 /// holds the private key of the node.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

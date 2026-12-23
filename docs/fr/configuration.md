@@ -247,8 +247,20 @@ Quand ce serveur est celui d'une région d'un HOSTRIX global :
 | Clé | Par défaut | Sens |
 | --- | --- | --- |
 | `enrollment` | aucune | Le fichier donné par le serveur global (`hostrix clusters NOM --register RÉGION --save FICHIER`) ; aucune : ce serveur est seul |
-| `control` | aucune | Où est le serveur global (`cloud.example.com:7443`) ; va avec `enrollment` |
+| `control` | aucune | Où est le serveur global (`cloud.example.com:7443`) ; va avec `enrollment`. Plusieurs, séparées par des virgules, quand il est sur [plusieurs serveurs](servers.md#le-control-plane-sur-plusieurs-serveurs) |
 | `orders` | `true` | S'il peut déployer, redémarrer et mettre à l'échelle les applications de ce serveur ; sinon il les voit seulement |
+
+## `[quorum]`
+
+Quand le même HOSTRIX est sur plusieurs serveurs, dont un seul dirige :
+[Le Control Plane sur plusieurs serveurs](servers.md#le-control-plane-sur-plusieurs-serveurs).
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `listen` | aucune | Où les autres serveurs se connectent (`0.0.0.0:7444`) ; aucune : ce serveur est seul |
+| `name` | aucun | Son nom parmi eux (`cloud-1`) |
+| `address` | aucune | Où les autres le joignent (`cloud-1.example.com:7444`) |
+| `ticket` | aucun | Le fichier donné pour les rejoindre (`hostrix quorum --add NOM --address ADRESSE --save FICHIER`) ; aucun : le premier serveur |
 
 ## `[autoscaling]`
 

@@ -282,6 +282,38 @@ impl ArtifactStore {
             .map_err(|e| HostrixError::other(format!("listing the artifacts failed: {e}")))?
     }
 
+    /// The artifacts of every application.
+    pub async fn every(&self) -> HostrixResult<Vec<StoredArtifact>> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut found = Vec::new();
+            for entry in std::fs::read_dir(&store.root).into_iter().flatten() {
+                let name = entry?.file_name();
+                if let Some(app) = name.to_str().and_then(|name| name.parse().ok()) {
+                    found.extend(store.list_blocking(app)?);
+                }
+            }
+            Ok(found)
+        })
+        .await
+        .map_err(|e| HostrixError::other(format!("listing the artifacts failed: {e}")))?
+    }
+
+    /// How long ago `artifact` was made.
+    pub fn age(&self, artifact: &StoredArtifact) -> std::time::Duration {
+        let age = self.clock.now() - artifact.created_at;
+        age.to_std().unwrap_or_default()
+    }
+
+    /// Removes the artifact of `build`, used by nothing any more.
+    pub async fn remove(&self, app: AppId, build: BuildId) -> HostrixResult<()> {
+        let dir = self.dir(app, build);
+        match tokio::fs::remove_dir_all(dir).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// The artifact of `build`.
     pub async fn get(&self, app: AppId, build: BuildId) -> HostrixResult<StoredArtifact> {
         let dir = self.dir(app, build);

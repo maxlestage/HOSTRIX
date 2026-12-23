@@ -128,6 +128,38 @@ struct Uplink {
     link: Option<Link>,
 }
 
+/// `GET /v1/quorum`.
+#[derive(Debug, Deserialize)]
+struct QuorumState {
+    quorum: Option<Quorum>,
+}
+
+/// The servers of this Control Plane, of which one leads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Quorum {
+    /// The number of the one that leads.
+    pub leader: Option<u64>,
+    /// How many more may be lost without stopping.
+    pub spare: usize,
+    /// The servers.
+    pub members: Vec<QuorumServer>,
+}
+
+/// One of them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct QuorumServer {
+    /// Its number.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+    /// Whether it votes.
+    pub votes: bool,
+    /// How many entries it lacks.
+    pub behind: Option<u64>,
+    /// Whether it answers.
+    pub reached: Option<bool>,
+}
+
 /// What is typed on the page.
 #[derive(Debug, Clone, Default)]
 pub struct RegionForm {
@@ -141,6 +173,8 @@ pub struct RegionForm {
     pub moving: Option<String>,
     /// Something was sent, and is not answered.
     pub sending: bool,
+    /// The server about to be given the lead.
+    pub leading: Option<String>,
 }
 
 /// A country as it is sent: `fr ` is `FR`; nothing is none.
@@ -156,6 +190,7 @@ impl Dashboard {
         self.ask(Key::Regions, "GET", "/v1/regions".into(), None);
         self.ask(Key::Clusters, "GET", "/v1/clusters".into(), None);
         self.ask(Key::Uplink, "GET", "/v1/uplink".into(), None);
+        self.ask(Key::Quorum, "GET", "/v1/quorum".into(), None);
     }
 
     fn change_region(&mut self, method: &'static str, path: &str, body: Option<serde_json::Value>) {
@@ -208,6 +243,15 @@ impl Dashboard {
         self.change_region("POST", &path, None);
     }
 
+    /// Gives the lead to the server chosen.
+    pub fn give_the_lead(&mut self) {
+        let Some(server) = self.region_form.leading.clone() else {
+            return;
+        };
+        let path = format!("/v1/quorum/servers/{}/lead", model::encode(&server));
+        self.change_region("POST", &path, None);
+    }
+
     /// Says that the machine being moved is in this zone.
     pub fn move_node(&mut self, region: &str, zone: &str) {
         let Some(node) = &self.region_form.moving else {
@@ -224,7 +268,7 @@ impl Dashboard {
             self.regions = parse(answer);
             return;
         }
-        if matches!(key, Key::Clusters | Key::Uplink) {
+        if matches!(key, Key::Clusters | Key::Uplink | Key::Quorum) {
             self.clusters_data(key, answer);
             return;
         }
@@ -254,6 +298,15 @@ impl Dashboard {
             match parse::<Vec<Cluster>>(answer) {
                 Load::Loaded(clusters) => {
                     self.clusters = clusters;
+                    None
+                }
+                Load::Failed(why) => Some(why),
+                _ => None,
+            }
+        } else if *key == Key::Quorum {
+            match parse::<QuorumState>(answer) {
+                Load::Loaded(state) => {
+                    self.quorum = state.quorum;
                     None
                 }
                 Load::Failed(why) => Some(why),
@@ -316,6 +369,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         joined(ui, &link);
         ui.add_space(12.0);
     }
+    if let Some(state) = d.quorum.clone() {
+        quorum(d, ui, &state);
+        ui.add_space(12.0);
+    }
     for region in &regions {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -347,6 +404,52 @@ fn joined(ui: &mut egui::Ui, link: &Link) {
         );
         ui.label(RichText::new(waiting).color(amber()));
     }
+}
+
+/// The servers this Control Plane goes on with.
+fn quorum(d: &mut Dashboard, ui: &mut egui::Ui, quorum: &Quorum) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(t("Servers of the Control Plane")).strong());
+        for server in &quorum.members {
+            let leads = Some(server.id) == quorum.leader;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&server.name);
+                let (how, color) = match server {
+                    _ if leads => (t("leads"), accent()),
+                    s if s.reached == Some(false) => (t("does not answer"), red()),
+                    s if s.votes => (t("ready to take over"), accent()),
+                    _ => (t("joining"), amber()),
+                };
+                ui.label(RichText::new("●").color(color));
+                ui.label(RichText::new(how).color(color));
+                if leads || !server.votes || server.reached != Some(true) {
+                    return;
+                }
+                if d.region_form.leading.as_ref() != Some(&server.name) {
+                    if ui.button(t("Give it the lead")).clicked() {
+                        d.region_form.leading = Some(server.name.clone());
+                    }
+                    return;
+                }
+                ui.label(t("HOSTRIX is away for some seconds."));
+                if ui.button(t("Confirm")).clicked() {
+                    d.give_the_lead();
+                }
+                if ui.button(t("Cancel")).clicked() {
+                    d.region_form.leading = None;
+                }
+            });
+        }
+        let spare = match quorum.spare {
+            0 => RichText::new(t("The loss of one more server would stop HOSTRIX.")).color(amber()),
+            spare => {
+                let spare = fill(t("{} more server(s) may be lost"), &[&spare.to_string()]);
+                RichText::new(spare).color(muted())
+            }
+        };
+        ui.label(spare);
+    });
 }
 
 /// The server of a region.

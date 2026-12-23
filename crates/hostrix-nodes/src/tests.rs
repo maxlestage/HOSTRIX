@@ -152,7 +152,13 @@ async fn a_registered_node_is_welcomed_followed_lost_and_back() {
 
     let (mut node, served) = connect(&world, "paris-1");
     node.say(&hello("paris-1", vec![1, 7])).await;
-    assert_eq!(node.hear().await, Some(Message::Welcome { version: 1 }));
+    assert_eq!(
+        node.hear().await,
+        Some(Message::Welcome {
+            version: 1,
+            fence: 0
+        })
+    );
     node.say(&heartbeat(4096)).await;
     // A message from a newer version: answered as unknown.
     let at = world.clock.now().timestamp_millis();
@@ -254,7 +260,13 @@ async fn an_unknown_revoked_or_incompatible_node_is_refused() {
     // Revoked: refused at its hello, its connection ended at its heartbeat.
     let (mut node, served) = connect(&world, "lyon-1");
     node.say(&hello("lyon-1", vec![1])).await;
-    assert_eq!(node.hear().await, Some(Message::Welcome { version: 1 }));
+    assert_eq!(
+        node.hear().await,
+        Some(Message::Welcome {
+            version: 1,
+            fence: 0
+        })
+    );
     world.registry.revoke("lyon-1").await.unwrap();
     node.say(&heartbeat(1)).await;
     assert!(served.await.unwrap().is_err());
@@ -312,7 +324,10 @@ async fn a_node_joins_over_mutual_tls_with_its_enrollment() {
     let answer = frame::read(&mut stream).await.unwrap().unwrap();
     assert_eq!(
         Receiver::new(key, CONTROL).open(&answer, at).unwrap(),
-        Message::Welcome { version: 1 }
+        Message::Welcome {
+            version: 1,
+            fence: 0
+        }
     );
     assert_eq!(
         world.stores.nodes().get("paris-1").await.unwrap().state,
@@ -387,7 +402,13 @@ async fn a_deployment_does_not_wait_for_a_node_that_no_longer_answers() {
     world.registry.register("paris-1", None).await.unwrap();
     let (mut node, _served) = connect(&world, "paris-1");
     node.say(&hello("paris-1", vec![1, 2, 3])).await;
-    assert_eq!(node.hear().await, Some(Message::Welcome { version: 3 }));
+    assert_eq!(
+        node.hear().await,
+        Some(Message::Welcome {
+            version: 3,
+            fence: 0
+        })
+    );
     node.sender.speak(3);
     node.say(&heartbeat(4000)).await;
     while world.registry.candidates().await.unwrap()[0].capacity.ports == 0 {
@@ -603,7 +624,14 @@ mod agent {
         ));
         frame::write(
             &mut control_end,
-            &sealed(&mut sender, now(), Message::Welcome { version: 1 }),
+            &sealed(
+                &mut sender,
+                now(),
+                Message::Welcome {
+                    version: 1,
+                    fence: 0,
+                },
+            ),
         )
         .await
         .unwrap();
@@ -692,7 +720,13 @@ async fn placement_follows_drains_incidents_labels_and_volumes() {
         world.registry.register(name, None).await.unwrap();
         let (mut node, served) = connect(&world, name);
         node.say(&hello(name, vec![1])).await;
-        assert_eq!(node.hear().await, Some(Message::Welcome { version: 1 }));
+        assert_eq!(
+            node.hear().await,
+            Some(Message::Welcome {
+                version: 1,
+                fence: 0
+            })
+        );
         node.say(&heartbeat(if name == "paris-1" { 4096 } else { 2048 }))
             .await;
         drop(node);
@@ -885,6 +919,42 @@ mod alone {
     }
 
     #[tokio::test]
+    async fn a_server_that_led_before_another_is_not_obeyed() {
+        let world = world().await;
+        world.registry.register("lyon-1", None).await.unwrap();
+        let state = world._dir.path().join("lyon-1-state");
+        // Who leads, and whether the node goes on with it.
+        for (fence, obeyed) in [
+            (0, true),
+            (8, true),
+            (9, true),
+            (8, false),
+            (0, false),
+            (9, true),
+        ] {
+            // Read again from its disk each time.
+            let journal = Arc::new(Journal::open(&state).unwrap());
+            let agent = agent(&world, "lyon-1", Arc::default(), journal);
+            let registry = world.registry.clone().with_fence(fence);
+            let (control_end, node_end) = tokio::io::duplex(64 * 1024);
+            let serving = tokio::spawn(async move { registry.serve("lyon-1", control_end).await });
+            let within = Duration::from_millis(300);
+            let ended = tokio::time::timeout(within, agent.run(node_end)).await;
+            serving.abort();
+            match ended {
+                Err(_) => assert!(obeyed, "{fence} was obeyed"),
+                Ok(ended) => {
+                    let error = ended.unwrap_err().to_string();
+                    assert!(
+                        !obeyed && error.contains("does not lead"),
+                        "{fence}: {error}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_node_alone_keeps_its_applications_and_resynchronizes() {
         let world = world().await;
         world.registry.register("lyon-1", None).await.unwrap();
@@ -904,7 +974,13 @@ mod alone {
         let mut sender = Sender::new(key, CONTROL, 1).unwrap();
         frame::read(&mut control_end).await.unwrap().unwrap();
         let welcome = sender
-            .seal(&Message::Welcome { version: 1 }, now())
+            .seal(
+                &Message::Welcome {
+                    version: 1,
+                    fence: 0,
+                },
+                now(),
+            )
             .unwrap();
         frame::write(&mut control_end, &welcome).await.unwrap();
         let first = frame::read(&mut control_end).await.unwrap().unwrap();
@@ -1336,7 +1412,13 @@ mod updates {
         world.registry.register("old", None).await.unwrap();
         let (mut node, _served) = connect(&world, "old");
         node.say(&hello("old", vec![1])).await;
-        assert_eq!(node.hear().await, Some(Message::Welcome { version: 1 }));
+        assert_eq!(
+            node.hear().await,
+            Some(Message::Welcome {
+                version: 1,
+                fence: 0
+            })
+        );
         // A newer one, seen first by a Control Plane that only speaks 1.
         assert_eq!(negotiate(&[1], VERSIONS), Some(1));
         let (key, _) = ReleaseKey::generate().unwrap();

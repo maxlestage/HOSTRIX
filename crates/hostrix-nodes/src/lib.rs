@@ -134,6 +134,8 @@ pub struct Registry {
     clusters: Arc<clusters::Clusters>,
     /// The certificate of a cluster is replaced when it ends within this.
     renew_before: chrono::Duration,
+    /// The number this Control Plane gives to those it welcomes.
+    fence: u64,
 }
 
 /// What a node said last, on any of its connections.
@@ -249,6 +251,7 @@ impl Registry {
             links: Arc::default(),
             clusters: Arc::default(),
             renew_before: clusters::RENEW_BEFORE,
+            fence: 0,
         })
     }
 
@@ -257,6 +260,14 @@ impl Registry {
     #[must_use]
     pub fn with_release_keys(mut self, keys: hostrix_update::Keys) -> Self {
         self.release_keys = keys;
+        self
+    }
+
+    /// The number of this server among those of its quorum: the nodes and the
+    /// regions that knew a greater one do not obey it.
+    #[must_use]
+    pub fn with_fence(mut self, fence: u64) -> Self {
+        self.fence = fence;
         self
     }
 
@@ -557,6 +568,11 @@ impl Registry {
                                 chrono::DateTime::from_timestamp(ends, 0).unwrap_or_default();
                             return registry.serve_cluster(&cluster, ends, stream).await;
                         }
+                        tls::Peer::Member(id) => {
+                            return Err(HostrixError::Unauthenticated(format!(
+                                "{id} is a member of a quorum, not a node"
+                            )));
+                        }
                     };
                     if !session {
                         return registry.arrived(&node, stream).await;
@@ -633,7 +649,7 @@ impl Registry {
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .insert(node.to_owned(), link_tx.clone());
-                                Some(Message::Welcome { version })
+                                Some(Message::Welcome { version, fence: self.fence })
                             }
                             Err(reason) => {
                                 let refused = Message::Refused {
@@ -914,6 +930,7 @@ impl Registry {
 pub mod agent;
 pub mod cluster;
 pub mod clusters;
+pub mod controls;
 pub mod journal;
 pub mod outpost;
 pub mod placement;

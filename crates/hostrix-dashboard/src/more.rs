@@ -337,9 +337,11 @@ impl Dashboard {
             | Key::GithubForgotten
             | Key::AppCreated(_)
             | Key::FirstDeployment(_)) => self.github_data(key, &answer),
-            key @ (Key::Regions | Key::RegionChanged | Key::Clusters | Key::Uplink) => {
-                self.regions_data(&key, &answer)
-            }
+            key @ (Key::Regions
+            | Key::RegionChanged
+            | Key::Clusters
+            | Key::Uplink
+            | Key::Quorum) => self.regions_data(&key, &answer),
             Key::Grouped(_, name) => self.grouped_answer(&name, &answer),
             _ => {}
         }

@@ -65,6 +65,12 @@ struct Inner {
 /// Past this many stale lines, the log is rewritten.
 const COMPACT_AFTER: usize = 1000;
 
+/// The highest number of a leader of the Control Plane known here.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Leader {
+    fence: u64,
+}
+
 /// The journal of a node.
 #[derive(Debug)]
 pub struct Journal {
@@ -104,6 +110,27 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> HostrixResult<()> {
 }
 
 impl Journal {
+    /// Whether the server that welcomes with `fence` may be obeyed: not one
+    /// that led before the one known here. Remembered on the disk before
+    /// anything is done for it.
+    pub fn obey(&self, fence: u64) -> HostrixResult<()> {
+        // One at a time.
+        let _inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let path = self.dir.join("leader.json");
+        let known: Leader = read(&path)?;
+        if fence < known.fence {
+            return Err(HostrixError::Conflict(format!(
+                "this server of the Control Plane does not lead any more ({fence}, {} known here): \
+                 it is not obeyed",
+                known.fence
+            )));
+        }
+        if fence > known.fence {
+            write(&path, &Leader { fence })?;
+        }
+        Ok(())
+    }
+
     /// The journal kept in `dir`, as it was left.
     pub fn open(dir: &Path) -> HostrixResult<Self> {
         std::fs::create_dir_all(dir)?;
