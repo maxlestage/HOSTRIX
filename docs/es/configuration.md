@@ -35,9 +35,9 @@ archivo vacío funciona. El ejemplo comentado es
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Dónde escuchan la API y el panel |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | El panel servido en `/` |
-| `public_url` | ninguna | La dirección del panel, si se publica |
+| `public_url` | ninguna | La dirección del panel. En `https://`, en cuanto hay certificados (`proxy.acme_email`), HOSTRIX lo publica allí por sí mismo, con la API y los webhooks ([cómo](install.md#el-panel)) |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Peticiones permitidas por dirección |
-| `trust_proxy` | `false` | Leer la dirección del cliente en `X-Forwarded-For` (solo detrás de un proxy que la escriba) |
+| `trust_proxy` | `false` | Leer la dirección del cliente en `X-Forwarded-For` (solo cuando otro proxy, que la escribe, publica la API en lugar de HOSTRIX) |
 
 ## `[proxy]`
 

@@ -76,7 +76,7 @@ fn under(path: &str, prefix: &str) -> bool {
 }
 
 impl Entry {
-    fn new(route: Route, before: Option<&Entry>) -> Self {
+    pub(crate) fn new(route: Route, before: Option<&Entry>) -> Self {
         let next = before
             .filter(|e| e.route.upstreams == route.upstreams)
             .map_or(0, |e| e.next.load(Ordering::Relaxed));

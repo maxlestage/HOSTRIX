@@ -32,9 +32,9 @@ file works. The commented example is
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Where the API and the dashboard listen |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | The dashboard served at `/` |
-| `public_url` | none | The address the dashboard is reached at, if published |
+| `public_url` | none | The address of the dashboard. In `https://`, once there are certificates (`proxy.acme_email`), HOSTRIX publishes it there itself, with the API and the webhooks ([how](install.md#the-dashboard)) |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requests allowed per address |
-| `trust_proxy` | `false` | Read the client address from `X-Forwarded-For` (only behind a proxy that sets it) |
+| `trust_proxy` | `false` | Read the client address from `X-Forwarded-For` (only when another proxy, that sets it, publishes the API instead of HOSTRIX) |
 
 ## `[proxy]`
 

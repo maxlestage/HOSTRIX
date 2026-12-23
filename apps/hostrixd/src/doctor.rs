@@ -412,7 +412,24 @@ fn configuration(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
             "public address",
             Verdict::Warning,
             "the dashboard has no public address".into(),
-            "set [api] public_url once the dashboard has a domain: links and sign-in on a phone need it",
+            "set [api] public_url to a name that points to this server (https://hostrix.example.com): \
+             HOSTRIX publishes its dashboard there, for a phone and for the webhooks of GitHub",
+        );
+    } else if let Some(host) = config.home() {
+        notes.say(
+            AREA,
+            "public address",
+            Verdict::Ok,
+            format!("the dashboard is published at https://{host}"),
+        );
+    } else if !config.api.trust_proxy {
+        notes.advise(
+            AREA,
+            "public address",
+            Verdict::Warning,
+            "HOSTRIX does not publish its dashboard itself at [api] public_url".into(),
+            "give an https:// name there and [proxy] acme_email, for its certificate; or set \
+             [api] trust_proxy = true when another proxy publishes it",
         );
     }
     if config.alerts.channels.is_empty() {
@@ -1120,6 +1137,13 @@ fn agents(
             Verdict::Ok,
             format!("answers on {}", socket.display()),
         );
+    } else if !config.apps_need_agent() {
+        notes.say(
+            AREA,
+            "hostrix-agent",
+            Verdict::Ok,
+            "not needed by the applications, as they are set".to_owned(),
+        );
     } else {
         notes.say(
             AREA,
@@ -1485,6 +1509,8 @@ mod tests {
 data_dir = "/var/lib/hostrix"
 [api]
 public_url = "https://hostrix.example.com/"
+[proxy]
+acme_email = "admin@example.com"
 [cluster]
 listen = "0.0.0.0:7443"
 [backups]
@@ -1653,7 +1679,10 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
 
     #[test]
     fn what_is_wrong_is_said_with_what_to_do_about_it() {
-        let config = config(CONFIG);
+        // Its applications run as users of their own: they need the agent.
+        let config = config(&format!(
+            "{CONFIG}[deployments]\nnative_isolation = \"systemd\"\n"
+        ));
         let mut host = in_order();
         // hostrixd is stopped and another program took its port.
         host.says("systemctl is-active hostrixd.service", false, "failed");

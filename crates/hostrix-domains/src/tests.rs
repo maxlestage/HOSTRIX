@@ -182,3 +182,19 @@ async fn a_domain_serves_the_environment_it_is_added_to() {
     );
     assert!(domains.add_to(shop, "nowhere", "x.shop.com").await.is_err());
 }
+
+#[tokio::test]
+async fn the_address_of_hostrix_is_no_application_s() {
+    let (_dir, domains, dns, shop, blog) = world(&[SERVER], Some("apps.example.com")).await;
+    let domains = domains.with_home(Some("shop.apps.example.com".into()));
+    dns.set("shop.apps.example.com", &[SERVER]);
+    let error = domains
+        .add(shop, "Shop.Apps.example.com")
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert!(error.to_string().contains("HOSTRIX itself"), "{error}");
+    // Nor given by itself; the others have theirs.
+    assert!(domains.add_automatic(shop).await.unwrap().is_none());
+    assert!(domains.add_automatic(blog).await.unwrap().is_some());
+}

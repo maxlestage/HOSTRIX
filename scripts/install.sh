@@ -9,7 +9,7 @@
 # CentOS Stream, Fedora, Amazon Linux, openSUSE, Arch Linux… and those made
 # from them. It installs what HOSTRIX needs (bubblewrap: the sandbox of builds),
 # makes the user `hostrix`, installs hostrixd, hostrix-agent and the
-# dashboard, the configuration (/etc/hostrix/hostrix.toml, never
+# dashboard, the command line (hostrix), the configuration (/etc/hostrix/hostrix.toml, never
 # overwritten) and the services hostrixd (its ports held by systemd:
 # hostrixd.socket) and hostrix-agent (the firewall, off until asked; the
 # updates: hostrix-agent --update), then starts them. Run again, it
@@ -19,6 +19,10 @@
 #   HOSTRIX_EMAIL=you@example.com   also creates the owner account (the
 #                                   password is asked, or read from
 #                                   HOSTRIX_PASSWORD)
+#   HOSTRIX_DOMAIN=hostrix.you.com  publishes the dashboard there, in HTTPS
+#                                   (its DNS points to this server; needs
+#                                   HOSTRIX_EMAIL, given to Let's Encrypt):
+#                                   in a new configuration
 #   HOSTRIX_NAME="Your name"        its name (Owner by default)
 #   HOSTRIX_DOCKER=1                also installs Docker, for applications
 #                                   in containers
@@ -43,6 +47,7 @@ ROOT="${HOSTRIX_ROOT:-}"
 URL="${HOSTRIX_URL:-https://github.com/maxlestage/HOSTRIX/releases/latest/download}"
 GIVEN_ARCHIVE="${HOSTRIX_ARCHIVE:-}"
 EMAIL="${HOSTRIX_EMAIL:-}"
+DOMAIN="${HOSTRIX_DOMAIN:-}"
 OWNER_NAME="${HOSTRIX_NAME:-Owner}"
 PASSWORD="${HOSTRIX_PASSWORD:-}"
 WITH_DOCKER="${HOSTRIX_DOCKER:-0}"
@@ -52,7 +57,7 @@ START="${HOSTRIX_START:-1}"
 NEW_CONFIG=0
 MOVE_IN="${HOSTRIX_MOVE_IN:-}"
 MOVE_PASSPHRASE="${HOSTRIX_MOVE_PASSPHRASE:-}"
-unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME \
+unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
   HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_FIREWALL HOSTRIX_START \
   HOSTRIX_MOVE_IN HOSTRIX_MOVE_PASSPHRASE HOSTRIX_ANY_OS
 ARCHIVE=hostrix-linux-$(uname -m)
@@ -94,6 +99,14 @@ check_system() {
     LIKE=$(. /etc/os-release && echo "${ID_LIKE:-}")
     # shellcheck disable=SC1091
     pretty=$(. /etc/os-release && echo "${PRETTY_NAME:-}")
+  fi
+  if [ -n "$DOMAIN" ]; then
+    DOMAIN="${DOMAIN#https://}"
+    DOMAIN="${DOMAIN%/}"
+    [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z0-9-]+$ ]] ||
+      die "HOSTRIX_DOMAIN is a name like hostrix.example.com, not $DOMAIN"
+    [[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] ||
+      die "HOSTRIX_DOMAIN needs HOSTRIX_EMAIL: Let's Encrypt asks for an address"
   fi
   real || return 0
   say "system: ${pretty:-$(uname -sr)}"
@@ -177,6 +190,11 @@ install_packages() {
     fi
   done
   [ -d /etc/ssl/certs ] || packages+=(ca-certificates)
+  # The users systemd makes, one for each application (native_isolation), have
+  # a name for the programs that ask: a package of its own on Debian and Ubuntu.
+  if [ "$with" = apt-get ] && [ -d /run/systemd/system ] && ! grep -q '^passwd:.*systemd' /etc/nsswitch.conf; then
+    packages+=(libnss-systemd)
+  fi
   if [ ${#packages[@]} -gt 0 ]; then
     [ -n "$with" ] ||
       die "this system has none of apt, dnf, yum, zypper and pacman: install ${missing[*]}, then run this again"
@@ -234,7 +252,8 @@ let_it_work() {
   # Ubuntu refuses the namespaces of a sandbox to programs without a
   # profile: hostrixd gets one, that allows them to it and to what it starts.
   local restricted=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-  if [ "$(cat "$restricted" 2>/dev/null)" = 1 ] && command -v apparmor_parser >/dev/null 2>&1; then
+  if [ "$(cat "$restricted" 2>/dev/null)" = 1 ] && [ -f "$1/hostrixd.apparmor" ] &&
+    command -v apparmor_parser >/dev/null 2>&1; then
     install -m 0644 "$1/hostrixd.apparmor" /etc/apparmor.d/hostrixd
     if apparmor_parser -r /etc/apparmor.d/hostrixd 2>/dev/null; then
       say "AppArmor: the sandbox of builds allowed to hostrixd"
@@ -317,7 +336,9 @@ install_files() {
   say "HOSTRIX $(cat "$from/VERSION" 2>/dev/null || echo '?')"
   mkdir -p "$BIN" "$SHARE" "$ETC" "$DATA" "$(dirname "$UNIT")"
   # Next to the old ones, then in their place: a running hostrixd keeps its file.
-  for program in hostrixd hostrix-agent; do
+  for program in hostrixd hostrix-agent hostrix; do
+    # The command line: not in the archives of 0.1.0.
+    [ "$program" != hostrix ] || [ -f "$from/hostrix" ] || continue
     install -m 0755 "$from/$program" "$BIN/$program.new"
     mv -f "$BIN/$program.new" "$BIN/$program"
   done
@@ -332,6 +353,9 @@ install_files() {
     if [ "$WITH_FIREWALL" = 1 ]; then
       firewall_on
     fi
+    if [ -n "$DOMAIN" ]; then
+      publish_at
+    fi
   fi
   install -m 0644 "$from/hostrixd.service" "$UNIT"
   install -m 0644 "$from/hostrixd.socket" "$SOCKET_UNIT"
@@ -340,7 +364,17 @@ install_files() {
   if real; then
     chown root:hostrix "$ETC/hostrix.toml"
     chown hostrix:hostrix "$DATA"
+    # What the applications that are services of their own say: written by
+    # systemd as root, read by hostrixd.
+    install -d -m 0750 -o root -g hostrix /var/log/hostrix-apps
   fi
+}
+
+# Publishes the dashboard at $DOMAIN in the configuration just made.
+publish_at() {
+  sed -i -e "/^\[api\]/,/^\[/ s|^# public_url = .*|public_url = \"https://$DOMAIN\"|" \
+    -e "/^\[proxy\]/,/^\[/ s|^# acme_email = .*|acme_email = \"$EMAIL\"|" "$ETC/hostrix.toml"
+  say "dashboard: https://$DOMAIN, once its DNS points to this server"
 }
 
 # Turns the firewall on in the configuration just made, with the ports the
@@ -372,6 +406,16 @@ check_config() {
   say "configuration checked"
 }
 
+# Moves the file $1 to $2, for hostrixd to read and nobody else.
+put_secret() {
+  install -m 0640 "$1" "$2"
+  if real; then
+    chown root:hostrix "$2"
+  fi
+  rm -f "$1"
+  say "brought too: $2"
+}
+
 # Brings here the server put in a folder by hostrixd --move-out, its
 # configuration too when this one was just made.
 move_in() {
@@ -398,12 +442,22 @@ move_in() {
     die "the server could not be brought here: $said"
   fi
   rm -rf "$copy"
-  local restored="$DATA/restored-hostrix.toml"
+  local restored="$DATA/restored-hostrix.toml" env="$DATA/restored-hostrix.env"
+  local key="$DATA/restored-github-app.pem" key_path
   if [ "$NEW_CONFIG" = 1 ] && [ -f "$restored" ]; then
     mv "$ETC/hostrix.toml" "$ETC/hostrix.toml.new-server"
     install -m 0640 "$restored" "$ETC/hostrix.toml"
     if real; then
       chown root:hostrix "$ETC/hostrix.toml"
+    fi
+    # What the configuration does not go without.
+    if [ -f "$env" ] && [ ! -e "$ETC/hostrix.env" ]; then
+      put_secret "$env" "$ETC/hostrix.env"
+    fi
+    key_path=$(awk '/^\[/{ g = /^\[github\]/ } g && /^ *private_key_path *=/{ sub(/^[^"\047]*["\047]/, ""); sub(/["\047].*$/, ""); print; exit }' "$ETC/hostrix.toml")
+    if [ -f "$key" ] && [[ "$key_path" == /* ]] && [ ! -e "$ROOT$key_path" ]; then
+      mkdir -p "$(dirname "$ROOT$key_path")"
+      put_secret "$key" "$ROOT$key_path"
     fi
     if grep -Eq '^ *server_addresses *= *\[ *"' "$ETC/hostrix.toml"; then
       warn "server_addresses, in /etc/hostrix/hostrix.toml, still says the addresses of the old server: put those of this one"
@@ -456,6 +510,8 @@ start_service() {
   for _ in $(seq 1 30); do
     if curl -fsS "http://$listen/health" >/dev/null 2>&1; then
       say "hostrixd is running (http://$listen)"
+      systemctl is-active --quiet hostrix-agent ||
+        die "hostrix-agent does not start: journalctl -u hostrix-agent"
       return 0
     fi
     sleep 1
@@ -471,6 +527,16 @@ firewall_state() {
   fi
 }
 
+dashboard_at() {
+  local url
+  url=$(awk -F'"' '/^\[/{ a = /^\[api\]/ } a && /^ *public_url *=/{ print $2; exit }' "$ETC/hostrix.toml")
+  if [ -n "$url" ]; then
+    echo "$url"
+  else
+    echo "from your computer: ssh -L 7070:127.0.0.1:7070 <server>, then http://localhost:7070"
+  fi
+}
+
 main() {
   check_system
   install_packages
@@ -481,6 +547,8 @@ main() {
   fetch_archive "$work"
   tar -C "$work" -xzf "$work/$ARCHIVE.tar.gz"
   [ -x "$work/$ARCHIVE/hostrixd" ] || die "the archive holds no hostrixd"
+  "$work/$ARCHIVE/hostrixd" --version >/dev/null 2>&1 ||
+    die "the programs of this release do not start on this system: $("$work/$ARCHIVE/hostrixd" --version 2>&1 | head -n 1)"
   install_files "$work/$ARCHIVE"
   let_it_work "$work/$ARCHIVE"
   check_config
@@ -500,8 +568,7 @@ HOSTRIX is installed.
   data           /var/lib/hostrix
   journal        journalctl -u hostrixd -f
   firewall       $(firewall_state)
-  dashboard      from your computer: ssh -L 7070:127.0.0.1:7070 <server>
-                 then http://localhost:7070
+  dashboard      $(dashboard_at)
 EOF
   if [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ]; then
     cat <<EOF

@@ -18,6 +18,7 @@
 
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use gix::remote::Direction;
@@ -25,6 +26,7 @@ use gix::remote::fetch::{Shallow, Tags};
 use hostrix_contracts::model::Checkout;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::secret::Secret;
+use tokio::sync::Semaphore;
 
 /// The user name GitHub expects with an installation token.
 pub const TOKEN_USER: &str = "x-access-token";
@@ -163,8 +165,18 @@ pub(crate) fn check_commit(commit: &str) -> HostrixResult<()> {
     }
 }
 
-pub(crate) fn failed(what: &str, e: impl std::fmt::Display) -> HostrixError {
-    HostrixError::Unavailable(format!("{what}: {e}"))
+/// `what`, with why: what `e` says, then what made it.
+pub(crate) fn failed(what: &str, e: impl std::error::Error) -> HostrixError {
+    let mut why = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        let cause_says = cause.to_string();
+        if !why.contains(&cause_says) {
+            why = format!("{why}: {cause_says}");
+        }
+        source = cause.source();
+    }
+    HostrixError::Unavailable(format!("{what}: {why}"))
 }
 
 /// Opens the bare repository at `dir`, creating it if needed.
@@ -413,10 +425,15 @@ pub fn read_file(
     Ok(Some(object.data.clone()))
 }
 
+/// Checkouts at once: each holds buffers of its own, and a hundred pushes may
+/// come together. The next ones wait for their turn.
+const AT_ONCE: usize = 16;
+
 /// Fetching and checking out from async code.
 #[derive(Debug, Clone)]
 pub struct Git {
     repos: PathBuf,
+    turns: Arc<Semaphore>,
 }
 
 impl Git {
@@ -424,6 +441,7 @@ impl Git {
     pub fn new(repos: impl Into<PathBuf>) -> Self {
         Git {
             repos: repos.into(),
+            turns: Arc::new(Semaphore::new(AT_ONCE)),
         }
     }
 
@@ -460,7 +478,13 @@ impl Git {
         let dest = dest.into();
         let repository = repository.to_owned();
         let (url, token, lfs) = (request.url.clone(), request.token.clone(), request.lfs);
+        let turn = Arc::clone(&self.turns)
+            .acquire_owned()
+            .await
+            .map_err(|e| HostrixError::other(e.to_string()))?;
         let checkout = tokio::task::spawn_blocking(move || {
+            // Held to its end, even when nobody waits for it any more.
+            let _turn = turn;
             let interrupt = AtomicBool::new(false);
             let fetched = fetch(&repo_dir, &request, &interrupt)?;
             let files = if request.submodules {

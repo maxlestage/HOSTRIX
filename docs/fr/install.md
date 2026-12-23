@@ -34,6 +34,7 @@ Réglages, donnés en variables avant `bash` :
 | Variable | Effet |
 | --- | --- |
 | `HOSTRIX_EMAIL=vous@example.com` | Crée aussi le compte propriétaire ; le mot de passe est demandé |
+| `HOSTRIX_DOMAIN=hostrix.example.com` | Publie le tableau de bord à ce nom, en HTTPS (avec `HOSTRIX_EMAIL`, donnée à Let's Encrypt ; dans une nouvelle configuration) |
 | `HOSTRIX_PASSWORD=…` | Le mot de passe, quand personne ne peut le taper (12 caractères ou plus) |
 | `HOSTRIX_NAME="Votre nom"` | Le nom du propriétaire (`Owner` par défaut) |
 | `HOSTRIX_DOCKER=1` | Installe aussi Docker, pour les applications en conteneurs |
@@ -49,6 +50,7 @@ Réglages, donnés en variables avant `bash` :
 | Chemin | Quoi |
 | --- | --- |
 | `/usr/local/bin/hostrixd`, `/usr/local/bin/hostrix-agent` | Les programmes |
+| `/usr/local/bin/hostrix` | [La ligne de commande](cli.md) |
 | `/usr/share/hostrix/dashboard/` | Le tableau de bord |
 | `/etc/hostrix/hostrix.toml` | La configuration (`root:hostrix`, `0640`), jamais écrasée |
 | `/etc/hostrix/hostrix.env` | Facultatif, créé par vous : les secrets de la configuration ([comment](configuration.md)) |
@@ -82,16 +84,32 @@ Le mot de passe est lu sur la première ligne de l'entrée (ou dans
 
 ## Le tableau de bord
 
-hostrixd écoute sur `127.0.0.1:7070`, hors d'atteinte de l'extérieur. Depuis
-votre ordinateur :
+**À un nom à lui**, pour un téléphone et pour les webhooks de GitHub : faites
+pointer le DNS de ce nom vers le serveur, puis dites-le dans
+`/etc/hostrix/hostrix.toml` (`HOSTRIX_DOMAIN` le fait à l'installation) :
+
+```toml
+[api]
+public_url = "https://hostrix.example.com"
+[proxy]
+acme_email = "vous@example.com"
+```
+
+et `systemctl restart hostrixd`. HOSTRIX s'y publie lui-même, par son propre
+proxy, avec un certificat qu'il renouvelle ; en HTTP, il ne fait qu'envoyer
+vers HTTPS. Aucune application ne peut prendre ce nom. Tant que le DNS ne
+pointe pas encore vers le serveur, HOSTRIX réessaie seul.
+
+**Sans nom**, hostrixd n'écoute que sur `127.0.0.1:7070`, hors d'atteinte de
+l'extérieur. Depuis votre ordinateur :
 
 ```sh
 ssh -L 7070:127.0.0.1:7070 root@votre-serveur
 ```
 
-puis <http://localhost:7070>. Pour l'atteindre plutôt sur un domaine à lui,
-placez-le derrière un proxy qui transmet ce domaine à `127.0.0.1:7070`, et
-réglez `api.public_url` et `api.trust_proxy = true`.
+puis <http://localhost:7070>. Si un autre proxy le publie à la place de HOSTRIX,
+qu'il transmette le nom à `127.0.0.1:7070`, et réglez `api.public_url` et
+`api.trust_proxy = true`.
 
 Ce qu'il montre et ce qu'il fait :
 
@@ -140,8 +158,9 @@ une mise à jour qui échoue revient en arrière toute seule.
 ## Changer de VPS
 
 HOSTRIX n'appartient à aucun hébergeur : le serveur entier (applications,
-variables, secrets, volumes, comptes, configuration) déménage dans un seul
-dossier, scellé sous une phrase de votre choix (12 caractères ou plus).
+variables, secrets, volumes, comptes, configuration, avec `hostrix.env` et la
+clé de la GitHub App) déménage dans un seul dossier, scellé sous une phrase de
+votre choix (12 caractères ou plus).
 
 Sur l'ancien serveur :
 
@@ -173,8 +192,8 @@ supprimez-le des deux côtés une fois fini.
 systemctl disable --now hostrixd hostrixd.socket hostrix-agent
 nft delete table inet hostrix
 rm /etc/systemd/system/hostrixd.service /etc/systemd/system/hostrixd.socket /etc/systemd/system/hostrix-agent.service
-rm /usr/local/bin/hostrixd /usr/local/bin/hostrix-agent
-rm -r /usr/share/hostrix
+rm /usr/local/bin/hostrixd /usr/local/bin/hostrix-agent /usr/local/bin/hostrix
+rm -r /usr/share/hostrix /var/log/hostrix-apps
 ```
 
 `/etc/hostrix`, `/var/lib/hostrix` et `/var/lib/hostrix-agent` contiennent la

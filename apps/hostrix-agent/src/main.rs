@@ -39,6 +39,7 @@ use hostrix_firewall::safe::{Confirmation, Outcome};
 use hostrix_firewall::{Cidr, Firewall, GuardPolicy, Nft, NftCommand, Policy};
 use tokio::io::BufReader;
 
+mod ports;
 mod segments;
 mod units;
 mod update;
@@ -69,6 +70,10 @@ struct Cli {
     /// and exits.
     #[arg(long)]
     confirm_firewall: bool,
+    /// Sets the ports of the applications aside in the kernel, for no
+    /// connection to take one, and exits (what its service does first).
+    #[arg(long)]
+    set_ports_aside: bool,
     /// Says whether a newer release is out, and exits.
     #[arg(long)]
     check_update: bool,
@@ -388,7 +393,7 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
             });
         in_use = Some(config.clone());
         let kept_apart = segments::wanted(&config);
-        let services = if config.deployments.native_isolation == "systemd" || kept_apart {
+        let services = if config.apps_need_agent() {
             Some(
                 units::start(
                     &config,
@@ -470,6 +475,13 @@ fn main() -> ExitCode {
         if cli.print_firewall {
             let config = load(path.as_deref())?;
             print!("{}", firewall(&config, &cli.state_dir)?.ruleset());
+            return Ok(());
+        }
+        if cli.set_ports_aside {
+            let config = load(path.as_deref())?;
+            if ports::set_aside(&config, Path::new(ports::RESERVED))? {
+                println!("the ports of the applications set aside in the kernel");
+            }
             return Ok(());
         }
         if cli.confirm_firewall {

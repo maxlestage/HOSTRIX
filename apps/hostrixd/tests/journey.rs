@@ -85,6 +85,7 @@ data_dir = "{data}"
 listen = "127.0.0.1:0"
 rate_limit_per_second = 10000
 rate_limit_burst = 10000
+public_url = "https://hostrix.apps.test"
 
 [proxy]
 http_port = {HTTP_PORT}
@@ -127,14 +128,19 @@ webhook_secret = "{SECRET}"
 /// The page of the shop through the proxy, by `curl`: `https` with the root
 /// `ca`. `None` while it does not answer.
 fn shop(https: Option<&Path>) -> Option<String> {
+    page("shop.apps.test", "/", https)
+}
+
+/// What answers at `path` of `host` through the proxy.
+fn page(host: &str, path: &str, https: Option<&Path>) -> Option<String> {
     let (scheme, port) = match https {
         Some(_) => ("https", HTTPS_PORT),
         None => ("http", HTTP_PORT),
     };
     let mut curl = Command::new("curl");
     curl.args(["-sS", "--fail", "--max-time", "5", "--noproxy", "*"])
-        .args(["--resolve", &format!("shop.apps.test:{port}:127.0.0.1")])
-        .arg(format!("{scheme}://shop.apps.test:{port}/"));
+        .args(["--resolve", &format!("{host}:{port}:127.0.0.1")])
+        .arg(format!("{scheme}://{host}:{port}{path}"));
     if let Some(ca) = https {
         curl.arg("--cacert").arg(ca);
     }
@@ -250,6 +256,21 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
         shop(Some(&root))
     });
     assert!(page.contains(PAGE), "{page}");
+    // HOSTRIX itself, at its own name: in HTTPS, and in HTTP the way to it.
+    let info = eventually("HOSTRIX in HTTPS", Duration::from_secs(60), || {
+        self::page("hostrix.apps.test", "/v1/info", Some(&root))
+    });
+    assert!(info.contains("https://hostrix.apps.test"), "{info}");
+    let clear = self::page("hostrix.apps.test", "/v1/info", None).unwrap();
+    assert!(clear.contains("moved to HTTPS"), "{clear}");
+    let (status, refused) = api(
+        &address,
+        "POST",
+        &format!("/v1/apps/{id}/domains"),
+        &auth,
+        r#"{"hostname":"hostrix.apps.test"}"#,
+    );
+    assert_eq!(status, 409, "{refused}");
     stop(server);
     assert!(shop(None).is_none(), "the server is stopped");
 
@@ -347,6 +368,9 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
     );
     let old = std::fs::read_to_string(third_data.join("restored-hostrix.toml")).unwrap();
     assert!(old.contains("server-2"), "{old}");
+    // With the key of the GitHub App, for hostrixd alone.
+    let kept = third_data.join("restored-github-app.pem");
+    assert_eq!(std::fs::read(&kept).unwrap(), std::fs::read(&key).unwrap());
     let (server, _) = start(&third);
     let page = eventually("the page once moved", Duration::from_secs(180), || {
         shop(Some(&third_data.join("ssl/local-authority.pem")))

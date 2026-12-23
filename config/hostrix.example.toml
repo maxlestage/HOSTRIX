@@ -12,11 +12,15 @@ data_dir = "/var/lib/hostrix"
 listen = "127.0.0.1:7070"
 # The dashboard (scripts/build-dashboard.sh), served at / when installed here.
 dashboard_dir = "/usr/share/hostrix/dashboard"
+# Its address, its DNS pointing to this server: once [proxy] acme_email is
+# given too, HOSTRIX publishes itself there in HTTPS, for a phone and for the
+# webhooks of GitHub (https://hostrix.example.com/v1/webhooks/github).
 # public_url = "https://hostrix.example.com"
 # Requests allowed per second from one address, and the burst above it.
 rate_limit_per_second = 20
 rate_limit_burst = 50
-# Read the client address from X-Forwarded-For: only behind a proxy that sets it.
+# Read the client address from X-Forwarded-For: only when another proxy, that
+# sets it, publishes the API instead of HOSTRIX.
 trust_proxy = false
 
 [proxy]

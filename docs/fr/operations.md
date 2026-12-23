@@ -45,7 +45,9 @@ systemctl start hostrixd
 ```
 
 La configuration de l'ancien serveur est mise de côté dans
-`data_dir/restored-hostrix.toml`, pour la comparer à la nouvelle. Une fois
+`data_dir/restored-hostrix.toml`, pour la comparer à la nouvelle, avec
+`hostrix.env` et la clé de la GitHub App (`restored-hostrix.env`,
+`restored-github-app.pem`). Une fois
 démarré, hostrixd remet chaque application en place : sur un nouveau
 serveur, où ce qui a été construit n'est pas là, chaque version est reconstruite
 depuis son commit (son dépôt doit être joignable), et les certificats sont

@@ -33,9 +33,9 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | --- | --- | --- |
 | `listen` | `127.0.0.1:7070` | Où écoutent l'API et le tableau de bord |
 | `dashboard_dir` | `/usr/share/hostrix/dashboard` | Le tableau de bord servi sur `/` |
-| `public_url` | aucune | L'adresse du tableau de bord, s'il est publié |
+| `public_url` | aucune | L'adresse du tableau de bord. En `https://`, dès qu'il y a des certificats (`proxy.acme_email`), HOSTRIX l'y publie lui-même, avec l'API et les webhooks ([comment](install.md#le-tableau-de-bord)) |
 | `rate_limit_per_second`, `rate_limit_burst` | `20`, `50` | Requêtes permises par adresse |
-| `trust_proxy` | `false` | Lire l'adresse du client dans `X-Forwarded-For` (seulement derrière un proxy qui l'écrit) |
+| `trust_proxy` | `false` | Lire l'adresse du client dans `X-Forwarded-For` (seulement quand un autre proxy, qui l'écrit, publie l'API à la place de HOSTRIX) |
 
 ## `[proxy]`
 

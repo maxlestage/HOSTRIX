@@ -377,6 +377,7 @@ mod tests {
         let settings = UnitSettings {
             user_prefix: "hostrix-app".into(),
             logs: dir.path().join("logs"),
+            logs_for: None,
             env_dir: dir.path().join("env"),
             stop_timeout_secs: 30,
             hidden: Vec::new(),

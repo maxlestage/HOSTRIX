@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 mod certify;
 mod doctor;
+mod home;
 #[cfg(all(test, unix))]
 mod journey;
 mod plugins;
@@ -733,10 +734,15 @@ fn deployer(
         .with_retention(retention(&config.deployments));
     // Each application a service of its own, made by hostrix-agent.
     let mut native = (config.deployments.native_isolation == "systemd").then(|| {
+        let agent = hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET);
+        // The agent makes the files of their logs, where it has a folder for them.
+        let agent = if Path::new(hostrix_native::systemd::APPS_LOGS).is_dir() {
+            agent
+        } else {
+            agent.with_logs(&logs)
+        };
         Arc::new(hostrix_native::systemd::SystemdRuntime::new(
-            Arc::new(hostrix_native::broker::AgentUnits::new(
-                hostrix_native::broker::SOCKET,
-            )),
+            Arc::new(agent),
             Arc::clone(&clock),
         )) as Arc<dyn hostrix_contracts::ports::Runtime>
     });
@@ -1126,10 +1132,27 @@ fn backups(
     })
     .with_drill(drill);
     // The configuration, kept in each backup.
-    let backups = match config_file.filter(|file| file.is_file()) {
+    let mut backups = match config_file.filter(|file| file.is_file()) {
         Some(file) => backups.with_file("hostrix.toml", file),
         None => backups,
     };
+    // And what it does not go without: its file of secrets, the key of the
+    // GitHub App.
+    let beside = [
+        (
+            hostrix_backup::SETTINGS_ENV,
+            config_file.map(|file| file.with_extension("env")),
+        ),
+        (
+            hostrix_backup::SETTINGS_GITHUB_KEY,
+            config.github.private_key_path.clone(),
+        ),
+    ];
+    for (name, file) in beside {
+        if let Some(file) = file.filter(|file| file.is_file()) {
+            backups = backups.with_file(name, file);
+        }
+    }
     // The keys, sealed under the passphrase beside each backup.
     Ok(match &config.backups.passphrase {
         Some(passphrase) => backups.with_sealed_keys(passphrase.clone(), config.paths.secrets()),
@@ -1512,6 +1535,15 @@ fn backup_command(
                         "the configuration of the server the backup comes from: compare it with yours"
                     );
                 }
+                for (name, kept) in &restored.settings {
+                    let into = config.paths.data_dir.join(format!("restored-{name}"));
+                    match std::fs::remove_file(&into) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                        _ => {}
+                    }
+                    write_private(&into, &std::fs::read(kept)?)?;
+                    tracing::info!(file = %into.display(), "what goes with that configuration");
+                }
                 tracing::info!(
                     backup = %restored.name,
                     volumes = restored.volumes,
@@ -1839,6 +1871,12 @@ async fn run(
     ] {
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     }
+    // The keys are for hostrixd alone, whatever the umask it was started with.
+    std::fs::set_permissions(
+        paths.secrets(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .with_context(|| format!("closing {} to the others", paths.secrets().display()))?;
 
     // What HOSTRIX relies on in nuage and memoire, checked on a database of its
     // own before the real one is opened: an engine that lacks it is refused.
@@ -2003,12 +2041,15 @@ async fn run(
         .iter()
         .filter_map(|a| a.parse().ok())
         .collect();
-    api_state.domains = Some(hostrix_domains::Domains::new(
-        stores.clone(),
-        Arc::new(hostrix_domains::SystemResolver),
-        addresses,
-        config.domains.base.as_deref(),
-    )?);
+    api_state.domains = Some(
+        hostrix_domains::Domains::new(
+            stores.clone(),
+            Arc::new(hostrix_domains::SystemResolver),
+            addresses,
+            config.domains.base.as_deref(),
+        )?
+        .with_home(config.home()),
+    );
     // Certificates from Let's Encrypt, once an address is given for it; or
     // from the authority of the server (`certificates = "local"`).
     let ssl = config.paths.data_dir.join("ssl");
@@ -2363,14 +2404,16 @@ async fn run(
     };
     tokio::spawn(recorder.follow(monitor.reports(), Arc::clone(&events), stopped.clone()));
     tokio::spawn(monitor.run(std::time::Duration::from_secs(60), stopped.clone()));
-    tokio::spawn(
-        hostrix_logs::Collector::new(
-            config.paths.logs().join("instances"),
-            node.instances().clone(),
-            logs.clone(),
-        )
-        .run(std::time::Duration::from_secs(1), stopped.clone()),
-    );
+    // Those hostrixd runs itself, and those that are services of their own.
+    for folder in [
+        config.paths.logs().join("instances"),
+        PathBuf::from(hostrix_native::systemd::APPS_LOGS),
+    ] {
+        tokio::spawn(
+            hostrix_logs::Collector::new(folder, node.instances().clone(), logs.clone())
+                .run(std::time::Duration::from_secs(1), stopped.clone()),
+        );
+    }
     tokio::spawn(watch_storage(
         storage.clone(),
         logs.clone(),
@@ -2509,8 +2552,25 @@ async fn run(
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
     }
+    // The dashboard, the API and the webhooks at the address of HOSTRIX.
+    let at_home = match (config.home(), &certificates) {
+        (Some(host), Some(certificates)) => Some((host, home::proof()?, certificates.clone())),
+        _ => None,
+    };
+    api_state.proxy_proof = at_home.as_ref().map(|(_, proof, _)| proof.clone());
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
+    if let Some((host, proof, certificates)) = at_home {
+        proxy.publish_home(&host, home::reached_at(api_addr), proof.expose())?;
+        tracing::info!(%host, "HOSTRIX itself is published there, in HTTPS");
+        tokio::spawn(home::keep_certificate(
+            certificates,
+            host,
+            events.clone(),
+            Arc::clone(&clock),
+            stopped.clone(),
+        ));
+    }
     let api = tokio::spawn(server.with_graceful_shutdown(async move {
         let _ = api_stopped.wait_for(|stopped| *stopped).await;
     }));

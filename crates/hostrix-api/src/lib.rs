@@ -54,7 +54,9 @@ use hostrix_events::EventBus;
 use paquets::securite::prelude::{BodyLimit, Quota, RateLimit};
 use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder, waf::Waf};
 use paquets::vitesse::problem::Problem;
-use paquets::vitesse::{App, IntoResponse, Json, Request, Response, Server};
+use paquets::vitesse::{
+    App, BoxFuture, IntoResponse, Json, Middleware, Next, Request, Response, Server,
+};
 use serde::Serialize;
 
 /// The version of the API served by this HOSTRIX.
@@ -876,6 +878,11 @@ pub struct ApiState {
     /// Whether the client address is read from `X-Forwarded-For`, set by the
     /// proxy in front of the API.
     pub trust_proxy: bool,
+    /// What the proxy of HOSTRIX says in
+    /// [`PROXY_PROOF`](hostrix_contracts::ports::PROXY_PROOF) when it publishes
+    /// this API: the client address is then the one it forwards. Anyone
+    /// else (an application of the server, a tunnel) is taken for itself.
+    pub proxy_proof: Option<Secret<String>>,
     /// The event bus, followed by the WebSocket.
     pub events: Arc<EventBus>,
     /// The tickets of the WebSocket, for browsers.
@@ -940,6 +947,7 @@ impl ApiState {
             public_url: None,
             rate_limit: (20, 50),
             trust_proxy: false,
+            proxy_proof: None,
             events: EventBus::new(256, 1000),
             tickets: events::Tickets::default(),
             recheck_every: events::RECHECK_EVERY,
@@ -1222,6 +1230,34 @@ fn path_version(path: &str) -> Option<&str> {
 
 /// Whether `path` is under a version this HOSTRIX serves, where it serves
 /// it: `/v1/…` and `/api/v2/…`.
+/// Takes away the client address forwarded by someone who is not the proxy.
+struct FromProxy {
+    anyone: bool,
+    proof: Option<Secret<String>>,
+}
+
+impl Middleware for FromProxy {
+    fn handle(&'static self, mut req: Request, next: Next) -> BoxFuture<Response> {
+        let said = req
+            .headers_mut()
+            .remove(hostrix_contracts::ports::PROXY_PROOF);
+        let known = match (&said, &self.proof) {
+            (Some(said), Some(proof)) => same(said.as_bytes(), proof.expose().as_bytes()),
+            _ => false,
+        };
+        if !known && !self.anyone {
+            req.headers_mut().remove("x-forwarded-for");
+        }
+        next.run(req)
+    }
+}
+
+/// Whether two secrets are the same, in a time that says nothing of where
+/// they differ.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
 fn served(path: &str) -> bool {
     let under = |prefix: &str| {
         path.strip_prefix(prefix)
@@ -1254,13 +1290,13 @@ async fn not_found(req: Request) -> Response {
 pub fn app(state: ApiState) -> App {
     let mut app = App::new();
     let (per_second, burst) = state.rate_limit;
-    // Behind the proxy of HOSTRIX the peer is the proxy itself: the client
-    // address is the last one it added.
-    let client_ip = if state.trust_proxy {
-        ClientIpSource::XForwardedFor { trusted_hops: 0 }
-    } else {
-        ClientIpSource::Peer
-    };
+    // Behind a proxy the peer is the proxy itself: the client address is the
+    // last one it added, once `FromProxy` let it through.
+    let client_ip = ClientIpSource::XForwardedFor { trusted_hops: 0 };
+    app.middleware(FromProxy {
+        anyone: state.trust_proxy,
+        proof: state.proxy_proof.clone(),
+    });
     let dashboard_dir = state.dashboard_dir.clone();
     app.state(state);
     app.middleware(

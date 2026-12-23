@@ -11,6 +11,10 @@
 #   WebAssembly, scripts/build-dashboard.sh), and the archive of
 #   scripts/package.sh, installed by scripts/install.sh in containers of
 #   twelve Linux systems (scripts/test-install.sh);
+# - vps: that archive on real servers, the cloud images of three systems in
+#   virtual machines: installed, published in HTTPS through their firewall, an
+#   application deployed with its variables, the machine restarted, everything
+#   moved from one to another (scripts/test-vps.py);
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
 # - secrets: no key, token or password in the files (ripsecrets; a known false
@@ -180,6 +184,36 @@ jobs:
             dist/hostrix-cli.cdx.json
           retention-days: 7
 
+  vps:
+    name: On a server, ${{ matrix.first }} then ${{ matrix.second }}
+    needs: rust
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - first: ubuntu-24.04
+            second: almalinux-10
+          - first: almalinux-9
+            second: debian-13
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: The archive built by the rust job of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name hostrix-linux-x86_64 --dir dist
+      - name: Virtual machines (QEMU, KVM)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils
+          sudo chmod 0666 /dev/kvm
+      - name: Installed, published, deployed, restarted, moved
+        run: python3 scripts/test-vps.py ${{ matrix.first }} ${{ matrix.second }}
+
   dependencies:
     name: Dependencies (cargo audit, cargo deny)
     runs-on: ubuntu-latest
@@ -294,11 +328,11 @@ jobs:
 
   merge:
     name: Merge into master
-    needs: [rust, dependencies, secrets, fuzz, test]
+    needs: [rust, vps, dependencies, secrets, fuzz, test]
     if: >-
       always() && github.event_name == 'push' && github.ref_name != 'master' &&
-      needs.rust.result == 'success' && needs.dependencies.result == 'success' &&
-      needs.secrets.result == 'success' &&
+      needs.rust.result == 'success' && needs.vps.result == 'success' &&
+      needs.dependencies.result == 'success' && needs.secrets.result == 'success' &&
       needs.fuzz.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: ubuntu-latest

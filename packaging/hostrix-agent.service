@@ -20,7 +20,11 @@ Wants=network-pre.target
 
 [Service]
 Type=simple
+# The ports of the applications, that no connection may take: written in the
+# kernel, that the service itself cannot change (+: out of its sandbox).
+ExecStartPre=+-/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml --set-ports-aside
 ExecStart=/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml
+ExecReload=+-/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml --set-ports-aside
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
@@ -34,11 +38,13 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_CHOWN
 # (native_isolation = "systemd"), given to the group hostrix.
 RuntimeDirectory=hostrix
 RuntimeDirectoryMode=0755
+# Kept while the agent starts again: the variables of the applications are there.
+RuntimeDirectoryPreserve=yes
 # No core dump: the memory of the service holds keys.
 LimitCORE=0
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/usr/local/bin /usr/share/hostrix /etc/systemd/system
+ReadWritePaths=/usr/local/bin /usr/share/hostrix /etc/systemd/system -/var/log/hostrix-apps
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true

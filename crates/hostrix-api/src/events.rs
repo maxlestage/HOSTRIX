@@ -149,10 +149,17 @@ fn origin_allowed(req: &Request, public_url: Option<&str>) -> bool {
     let Some(origin) = req.header("origin").map(str::trim) else {
         return true; // not a browser: the credential is enough
     };
-    if let Some(url) = public_url {
-        return origin.eq_ignore_ascii_case(url.trim_end_matches('/'));
-    }
     let host = req.header("host").unwrap_or_default();
+    if let Some(url) = public_url {
+        if origin.eq_ignore_ascii_case(url.trim_end_matches('/')) {
+            return true;
+        }
+        // Or through a tunnel (`ssh -L`), from this computer only.
+        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+        if !matches!(name, "localhost" | "127.0.0.1" | "[::1]") {
+            return false;
+        }
+    }
     ["http://", "https://"]
         .iter()
         .any(|scheme| origin.eq_ignore_ascii_case(&format!("{scheme}{host}")))

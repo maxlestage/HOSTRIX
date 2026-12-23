@@ -42,7 +42,9 @@ systemctl start hostrixd
 ```
 
 The configuration of the old server is put aside in
-`data_dir/restored-hostrix.toml`, to compare with the new one. Once started,
+`data_dir/restored-hostrix.toml`, to compare with the new one, `hostrix.env` and
+the key of the GitHub App beside it (`restored-hostrix.env`,
+`restored-github-app.pem`). Once started,
 hostrixd puts every application back: on a new server, where
 what was built is not there, each release is built again from its commit (its
 repository must be reachable), and the certificates are issued again.

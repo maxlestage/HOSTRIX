@@ -36,7 +36,7 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_update::{ARCHIVE, Keys, Release, Releases, run_fresh};
 
 /// The programs of HOSTRIX.
-const PROGRAMS: [&str; 2] = ["hostrixd", "hostrix-agent"];
+const PROGRAMS: [&str; 3] = ["hostrixd", "hostrix-agent", "hostrix"];
 
 /// The systemd units of HOSTRIX.
 const UNITS: [&str; 3] = [
