@@ -281,6 +281,13 @@ exists or not.
 | `POST /v1/regions/:region/reintegrate` | manage_settings |
 | `POST /v1/regions/:region/zones` | manage_settings |
 | `DELETE /v1/regions/:region/zones/:zone` | manage_settings |
+| `GET /v1/clusters` | manage_settings |
+| `POST /v1/clusters` | manage_settings |
+| `GET /v1/clusters/:cluster` | manage_settings |
+| `DELETE /v1/clusters/:cluster` | manage_settings |
+| `POST /v1/clusters/:cluster/orders` | manage_settings |
+| `DELETE /v1/clusters/:cluster/orders/:order` | manage_settings |
+| `GET /v1/uplink` | manage_settings |
 | `GET /v1/updates` | manage_settings |
 | `POST /v1/updates` | manage_settings |
 | `GET /v1/plugins` | manage_settings |

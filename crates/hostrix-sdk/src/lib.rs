@@ -45,11 +45,12 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
-    Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
-    LogLine, LogQuery, Me, NewApp, Node, Plugin, PluginRevocation, Plugins, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale, SignedIn,
-    Status, Token, Updates, Variables, VariablesChange, VariablesChanged,
+    App, AppBackups, AppChange, AppDetail, BackupPolicy, Cluster, ClusterDetail, ClusterEnrollment,
+    ClusterOrder, ClusterWork, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
+    Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery, Me,
+    NewApp, Node, Plugin, PluginRevocation, Plugins, Recovery, RecoveryOverview, Region, Release,
+    Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
+    Variables, VariablesChange, VariablesChanged,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -974,6 +975,49 @@ impl Client {
         let action = if drain { "drain" } else { "reintegrate" };
         self.call(Method::POST, &["v1", "regions", name, action], &[], NOTHING)
             .await
+    }
+
+    /// The clusters of the regions: servers of HOSTRIX of their own.
+    pub async fn clusters(&self) -> Result<Vec<Cluster>> {
+        self.get(&["v1", "clusters"], &[]).await
+    }
+
+    /// A cluster, what it runs, what happened there and what was asked of it.
+    pub async fn cluster(&self, name: &str) -> Result<ClusterDetail> {
+        self.get(&["v1", "clusters", name], &[]).await
+    }
+
+    /// Registers the cluster of a region. What it needs to join is answered
+    /// once: save it on that server as the file of `[region] enrollment`.
+    pub async fn register_cluster(&self, name: &str, region: &str) -> Result<ClusterEnrollment> {
+        let body = serde_json::json!({ "name": name, "region": region });
+        self.call(Method::POST, &["v1", "clusters"], &[], Some(&body))
+            .await
+    }
+
+    /// Removes a cluster: cut and refused from now on. What it runs goes on.
+    pub async fn remove_cluster(&self, name: &str) -> Result<()> {
+        self.send(Method::DELETE, &["v1", "clusters", name], &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Asks something of a cluster: given now when it is connected, when it
+    /// comes back otherwise, and done there once.
+    pub async fn ask_cluster(&self, name: &str, work: &ClusterWork) -> Result<ClusterOrder> {
+        let path = ["v1", "clusters", name, "orders"];
+        self.call(Method::POST, &path, &[], Some(work)).await
+    }
+
+    /// Cancels an order not given to its cluster yet.
+    pub async fn cancel_order(&self, name: &str, order: &str) -> Result<ClusterOrder> {
+        let path = ["v1", "clusters", name, "orders", order];
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// How this server is joined to a global one.
+    pub async fn uplink(&self) -> Result<Uplink> {
+        self.get(&["v1", "uplink"], &[]).await
     }
 
     /// Registers a node. What it needs to connect is answered once: save

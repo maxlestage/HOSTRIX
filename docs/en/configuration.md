@@ -237,6 +237,17 @@ they could not.
 | `listen` | none | Where the nodes connect (`0.0.0.0:7443`); none: no cluster |
 | `heartbeat_timeout_secs` | `30` | A node not heard from for this long is lost |
 
+## `[region]`
+
+When this server is the one of a region of a global HOSTRIX:
+[A whole server for each region](servers.md#a-whole-server-for-each-region).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enrollment` | none | The file given by the global server (`hostrix clusters NAME --register REGION --save FILE`); none: this server is alone |
+| `control` | none | Where the global server is (`cloud.example.com:7443`); goes with `enrollment` |
+| `orders` | `true` | Whether it may deploy, restart and scale the applications of this server; otherwise it only sees them |
+
 ## `[autoscaling]`
 
 The limits of automatic scaling for the whole server; each environment's

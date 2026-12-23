@@ -1552,3 +1552,95 @@ pub struct NodeMachine {
     /// When it said so.
     pub said_at: DateTime<Utc>,
 }
+
+/// The cluster of a region: a server of HOSTRIX of its own, which this one
+/// follows and gives orders to.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "clusters")]
+pub struct ClusterRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its name, that of its certificate.
+    #[memoire(unique)]
+    pub name: String,
+    /// The name of its region.
+    pub region: String,
+    /// Its resource (`clu_…`).
+    pub resource: String,
+    /// `registered` (never seen), `online` or `lost`.
+    pub state: String,
+    /// The version of its software.
+    pub software: Option<String>,
+    /// The version of the protocol it speaks with this server.
+    pub protocol: Option<i64>,
+    /// Whether it takes orders, as it said last.
+    pub orders: bool,
+    /// What its server has free, in JSON.
+    pub capacity: String,
+    /// What it runs, in JSON.
+    pub report: String,
+    /// When it said so.
+    pub reported_at: Option<DateTime<Utc>>,
+    /// Its events are known up to this number.
+    pub events_upto: i64,
+    /// When it was registered.
+    pub registered_at: DateTime<Utc>,
+    /// Who registered it.
+    pub registered_by: Option<UserId>,
+    /// When it was last heard from.
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+/// Something that happened in the cluster of a region.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "cluster_events")]
+pub struct ClusterEvent {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The cluster.
+    #[memoire(index)]
+    pub cluster: String,
+    /// Its number there.
+    pub seq: i64,
+    /// When it happened there.
+    pub at: DateTime<Utc>,
+    /// Its kind (`deployment_failed`).
+    pub kind: String,
+    /// All of it, in JSON.
+    pub event: String,
+}
+
+/// Something asked of the cluster of a region, done there once.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "cluster_orders")]
+pub struct ClusterOrder {
+    /// Its identifier.
+    #[memoire(primary_key)]
+    pub id: String,
+    /// The cluster.
+    #[memoire(index)]
+    pub cluster: String,
+    /// The key it was asked with: once each.
+    #[memoire(unique)]
+    pub key: String,
+    /// What to do, in JSON.
+    pub work: String,
+    /// The commit that served there when it was decided.
+    pub expect: Option<String>,
+    /// `waiting`, `done`, `conflict`, `expired`, `failed` or `cancelled`.
+    pub state: String,
+    /// What the cluster said of it.
+    pub said: Option<String>,
+    /// Who asked.
+    pub asked_by: Option<UserId>,
+    /// When.
+    pub asked_at: DateTime<Utc>,
+    /// Not done past this.
+    pub until: DateTime<Utc>,
+    /// When it was last given to the cluster.
+    pub sent_at: Option<DateTime<Utc>>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+}

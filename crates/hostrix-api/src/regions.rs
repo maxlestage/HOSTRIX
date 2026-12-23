@@ -100,11 +100,10 @@ fn resources(req: &Request) -> Resources {
     state(req).stores.resources()
 }
 
-/// The key of the operation asked: that of the header, which is of this
-/// person only; one never seen otherwise.
-fn key(req: &Request, who: &Principal) -> Result<String, ApiError> {
+/// The key of the request, when it has one.
+pub(crate) fn key_given(req: &Request) -> Result<Option<&str>, ApiError> {
     let Some(given) = req.header("idempotency-key") else {
-        return Ok(format!("once:{}", TaskId::new()));
+        return Ok(None);
     };
     let fine = (1..=64).contains(&given.len()) && given.bytes().all(|b| b.is_ascii_graphic());
     if !fine {
@@ -113,7 +112,16 @@ fn key(req: &Request, who: &Principal) -> Result<String, ApiError> {
         )
         .into());
     }
-    Ok(format!("{}:{given}", who.user.id))
+    Ok(Some(given))
+}
+
+/// The key of the operation asked: that of the header, which is of this
+/// person only; one never seen otherwise.
+fn key(req: &Request, who: &Principal) -> Result<String, ApiError> {
+    Ok(match key_given(req)? {
+        Some(given) => format!("{}:{given}", who.user.id),
+        None => format!("once:{}", TaskId::new()),
+    })
 }
 
 /// A node, and its region and zone: its labels, or with the server when they

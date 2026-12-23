@@ -44,7 +44,7 @@ pub fn settings(config: &HostrixConfig) -> UnitSettings {
         stop_timeout_secs: 30,
         // Everything HOSTRIX keeps but the artifacts (mounted read-only).
         hidden: [
-            "db", "secrets", "cluster", "backups", "repos", "builds", "volumes",
+            "db", "secrets", "cluster", "region", "backups", "repos", "builds", "volumes",
         ]
         .iter()
         .map(|d| data.join(d))
@@ -140,7 +140,7 @@ mod tests {
         let config = HostrixConfig::default();
         let settings = settings(&config);
         let data = &config.paths.data_dir;
-        for hidden in ["db", "secrets", "cluster", "backups"] {
+        for hidden in ["db", "secrets", "cluster", "region", "backups"] {
             assert!(settings.hidden.contains(&data.join(hidden)), "{hidden}");
         }
         assert!(settings.hidden.contains(&PathBuf::from("/etc/hostrix")));

@@ -72,7 +72,7 @@ pub struct Journal {
     inner: Mutex<Inner>,
 }
 
-fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> HostrixResult<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> HostrixResult<T> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map_err(|e| HostrixError::Config(format!("{} is damaged: {e}", path.display()))),
@@ -81,7 +81,7 @@ fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> HostrixResult<
     }
 }
 
-fn write<T: Serialize>(path: &Path, value: &T) -> HostrixResult<()> {
+pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> HostrixResult<()> {
     let bytes = serde_json::to_vec(value).map_err(|e| HostrixError::other(e.to_string()))?;
     let partial = path.with_extension("partial");
     #[cfg(unix)]
@@ -107,6 +107,8 @@ impl Journal {
     /// The journal kept in `dir`, as it was left.
     pub fn open(dir: &Path) -> HostrixResult<Self> {
         std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         let kept: Vec<Kept> = read(&dir.join("kept.json"))?;
         let mut meta: Meta = read(&dir.join("queue.json"))?;
         let mut events = VecDeque::new();
@@ -266,6 +268,27 @@ impl Journal {
     /// How many events wait.
     pub fn waiting(&self) -> usize {
         self.lock().events.len()
+    }
+
+    /// The other side has the events up to `upto`. When this journal never
+    /// numbered so far (its folder was lost, or restored from a backup), what
+    /// waits is numbered again after it: else it would be taken for known.
+    pub fn resume_after(&self, upto: u64) -> HostrixResult<()> {
+        {
+            let mut inner = self.lock();
+            if inner.next_seq <= upto {
+                let mut next = upto;
+                for queued in &mut inner.events {
+                    next += 1;
+                    queued.seq = next;
+                }
+                inner.next_seq = next + 1;
+                inner.meta.acked_upto = upto;
+                self.compact(&mut inner)?;
+                return self.save_meta(&inner);
+            }
+        }
+        self.ack(upto)
     }
 
     /// Drops the events the Control Plane has, up to `upto`.
@@ -438,5 +461,36 @@ pub(crate) mod tests {
             u64::try_from(COMPACT_AFTER + 5).unwrap()
         );
         assert_eq!(journal.take_lost().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_journal_that_starts_over_is_numbered_after_what_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let alert = |n: u32| {
+            let kind = EventKind::Alert {
+                severity: hostrix_contracts::events::Severity::Info,
+                message: n.to_string(),
+            };
+            Event::new(&SystemClock, None, kind)
+        };
+        let journal = Journal::open(dir.path()).unwrap();
+        for n in 0..3 {
+            journal.push(alert(n)).unwrap();
+        }
+        // The other side knows none, then one: nothing is numbered again.
+        journal.resume_after(0).unwrap();
+        journal.resume_after(1).unwrap();
+        let seqs = |journal: &Journal| -> Vec<u64> {
+            journal.pending(0, 10).iter().map(|e| e.seq).collect()
+        };
+        assert_eq!(seqs(&journal), [2, 3]);
+        // It knows more than was ever numbered here.
+        journal.resume_after(50).unwrap();
+        assert_eq!(seqs(&journal), [51, 52]);
+        drop(journal);
+        let journal = Journal::open(dir.path()).unwrap();
+        assert_eq!(seqs(&journal), [51, 52]);
+        journal.push(alert(9)).unwrap();
+        assert_eq!(seqs(&journal), [51, 52, 53]);
     }
 }

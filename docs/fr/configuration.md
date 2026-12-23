@@ -239,6 +239,17 @@ ou toutes les raisons pour lesquelles elles ne le peuvent pas.
 | `listen` | aucune | Où les nœuds se connectent (`0.0.0.0:7443`) ; aucune : pas de grappe |
 | `heartbeat_timeout_secs` | `30` | Un nœud silencieux depuis ce temps est perdu |
 
+## `[region]`
+
+Quand ce serveur est celui d'une région d'un HOSTRIX global :
+[Un serveur complet par région](servers.md#un-serveur-complet-par-région).
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `enrollment` | aucune | Le fichier donné par le serveur global (`hostrix clusters NOM --register RÉGION --save FICHIER`) ; aucune : ce serveur est seul |
+| `control` | aucune | Où est le serveur global (`cloud.example.com:7443`) ; va avec `enrollment` |
+| `orders` | `true` | S'il peut déployer, redémarrer et mettre à l'échelle les applications de ce serveur ; sinon il les voit seulement |
+
 ## `[autoscaling]`
 
 Les limites du scaling automatique pour tout le serveur ; la politique de

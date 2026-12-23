@@ -35,6 +35,8 @@ impl Fake {
         for (route, schema) in [
             ("/v1/nodes", "Node"),
             ("/v1/regions", "Region"),
+            ("/v1/clusters", "Cluster"),
+            ("/v1/uplink", "Uplink"),
             ("/v1/incidents?limit=50", "Incident"),
             ("/v1/runtimes", "RuntimeInfo"),
             ("/v1/database", "DatabaseInfo"),
@@ -1638,6 +1640,52 @@ fn the_regions_and_their_machines_are_managed_from_their_page() {
     dashboard.receive();
     let zone = serde_json::json!({"name": "a"});
     assert_eq!(sent("/v1/regions/milan/zones"), ("POST", zone));
+}
+
+#[test]
+fn the_servers_of_the_regions_and_the_link_are_shown() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let region = serde_json::json!([{
+        "id": "reg_1", "name": "france", "title": "", "country": "FR", "state": "active",
+        "version": 1, "zones": [], "elsewhere": [],
+        "free": {"cpu_millis": 0, "memory_mib": 0, "disk_mib": 0, "ports": 0}
+    }]);
+    let clusters = serde_json::json!([{
+        "name": "paris", "region": "france", "state": "online", "connected": true,
+        "software": "0.2.0", "protocol": 1, "orders": false, "apps": 3, "nodes": [],
+        "capacity": {"cpu_millis": 0, "memory_mib": 0, "disk_mib": 0, "ports": 0},
+        "registered_at": "2026-12-01T00:00:00Z", "last_seen_at": "2026-12-20T18:00:00Z",
+        "reported_at": "2026-12-20T18:00:00Z"
+    }]);
+    let link = serde_json::json!({"link": {
+        "cluster": "lyon", "region": "france", "control": "cloud.example.com:7443",
+        "state": "alone", "since": "2026-12-20T18:00:00Z", "why": "does not answer",
+        "waiting": 12, "orders": true
+    }});
+    fake.ok("/v1/regions", region.clone());
+    fake.ok("/v1/clusters", clusters);
+    fake.ok("/v1/uplink", link);
+    dashboard.open(Screen::Regions);
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.clusters[0].apps, 3);
+    assert_eq!(dashboard.link.as_ref().unwrap().waiting, 12);
+    assert_eq!(dashboard.said, None);
+    frame(&ctx, &mut dashboard);
+
+    // A server without `[cluster]`: nothing said, nothing wrong.
+    let none = Failure {
+        status: 503,
+        message: "{}".into(),
+    };
+    let (mut dashboard, ctx) = with_apps(&fake);
+    fake.ok("/v1/regions", region);
+    fake.answer("/v1/clusters", Err(none));
+    fake.ok("/v1/uplink", serde_json::json!({"link": null}));
+    dashboard.open(Screen::Regions);
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.clusters.is_empty() && dashboard.link.is_none());
+    assert_eq!(dashboard.said, None);
 }
 
 #[test]

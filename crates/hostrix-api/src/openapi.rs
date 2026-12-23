@@ -1704,6 +1704,121 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Cluster",
+        object(
+            &["name", "region", "state", "connected", "software", "protocol", "orders", "capacity", "apps", "nodes", "registered_at", "last_seen_at", "reported_at"],
+            json!({
+                "name": { "type": "string" },
+                "region": { "type": "string" },
+                "state": { "type": "string", "enum": ["registered", "online", "lost"] },
+                "connected": { "type": "boolean", "description": "Whether it is connected at this moment." },
+                "software": nullable("string"),
+                "protocol": { "type": ["integer", "null"], "description": "The version of the protocol agreed." },
+                "orders": { "type": "boolean", "description": "Whether it takes orders, as it said last." },
+                "capacity": schema("Room"),
+                "apps": { "type": "integer", "minimum": 0, "description": "How many applications it has, in all their environments." },
+                "nodes": { "type": "array", "items": object(&["name", "state"], json!({
+                    "name": { "type": "string" },
+                    "state": { "type": "string" }
+                })) },
+                "registered_at": date(),
+                "last_seen_at": nullable_date(),
+                "reported_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "ClusterDetail",
+        object(
+            &["cluster", "apps", "events", "orders"],
+            json!({
+                "cluster": schema("Cluster"),
+                "apps": { "type": "array", "description": "What it runs, as it said it last.", "items": object(
+                    &["id", "name", "environment", "commit", "version"],
+                    json!({
+                        "id": id("app"),
+                        "name": { "type": "string" },
+                        "environment": { "type": "string" },
+                        "commit": { "type": ["string", "null"], "description": "The commit that serves there; null when nothing was deployed." },
+                        "version": nullable("integer")
+                    }),
+                ) },
+                "events": { "type": "array", "description": "What happened there, the newest first.", "items": object(
+                    &["seq", "at", "kind", "app", "event"],
+                    json!({
+                        "seq": { "type": "integer", "description": "Its number there." },
+                        "at": date(),
+                        "kind": { "type": "string", "description": "What it is, like `deployment_failed`." },
+                        "app": { "type": ["string", "null"], "description": "Its application, when the cluster still has it." },
+                        "event": { "type": "object" }
+                    }),
+                ) },
+                "orders": { "type": "array", "description": "What was asked of it, the newest first.", "items": schema("ClusterOrder") }
+            }),
+        ),
+    )
+    .schema(
+        "ClusterOrder",
+        object(
+            &["id", "work", "state", "said", "expect", "asked_by", "asked_at", "until", "sent_at", "ended_at"],
+            json!({
+                "id": id("tsk"),
+                "work": object(&["do", "app"], json!({
+                    "do": { "type": "string", "enum": ["deploy", "restart", "scale"] },
+                    "app": { "type": "string" },
+                    "environment": { "type": "string" },
+                    "commit": nullable("string"),
+                    "instances": { "type": "integer" }
+                })),
+                "state": { "type": "string", "enum": ["waiting", "done", "conflict", "expired", "failed", "cancelled"], "description": "`conflict`: another commit serves there than the one it was decided on." },
+                "said": { "type": ["string", "null"], "description": "What the cluster said of it." },
+                "expect": { "type": ["string", "null"], "description": "The commit that had to serve there still." },
+                "asked_by": nullable("string"),
+                "asked_at": date(),
+                "until": { "type": "string", "format": "date-time", "description": "Not done past this." },
+                "sent_at": nullable_date(),
+                "ended_at": nullable_date()
+            }),
+        ),
+    )
+    .schema(
+        "ClusterEnrollment",
+        object(
+            &["cluster", "region", "ca_pem", "cert_pem", "key_pem", "protocol_key"],
+            json!({
+                "cluster": { "type": "string" },
+                "region": { "type": "string" },
+                "ca_pem": { "type": "string" },
+                "cert_pem": { "type": "string" },
+                "key_pem": { "type": "string", "writeOnly": true, "description": "Given once." },
+                "protocol_key": { "type": "string", "description": "64 hexadecimal digits, given once." }
+            }),
+        ),
+    )
+    .schema(
+        "Uplink",
+        object(
+            &["link"],
+            json!({
+                "link": {
+                    "type": ["object", "null"],
+                    "description": "Null: this server is not in a region of another.",
+                    "required": ["cluster", "region", "control", "state", "since", "why", "waiting", "orders"],
+                    "properties": {
+                        "cluster": { "type": "string", "description": "The name of this server there." },
+                        "region": { "type": "string" },
+                        "control": { "type": "string", "description": "Where the global Control Plane is." },
+                        "state": { "type": "string", "enum": ["connected", "alone", "refused"] },
+                        "since": date(),
+                        "why": { "type": ["string", "null"], "description": "Why it is not connected." },
+                        "waiting": { "type": "integer", "minimum": 0, "description": "How many events wait to be said." },
+                        "orders": { "type": "boolean", "description": "Whether this server takes orders." }
+                    }
+                }
+            }),
+        ),
+    )
+    .schema(
         "ResourceState",
         json!({ "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] }),
     )
@@ -4142,6 +4257,107 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("showGithub"),
             "The App, or what prevents connecting one",
             schema("Github"),
+        ),
+        ("GET", "/v1/clusters") => ok(
+            op.summary("The clusters of the regions")
+                .description(
+                    "Each is a server of HOSTRIX of its own, in another region: how it is, whether \
+                     it is connected, what its server has free, its nodes. 503 without \
+                     `[cluster] listen`.",
+                )
+                .tag("regions")
+                .operation_id("listClusters")
+                .response_json(503, "No cluster", schema("Problem")),
+            "The clusters, by name",
+            list_of("Cluster"),
+        ),
+        ("POST", "/v1/clusters") => missing(invalid(
+            op.summary("Registers the cluster of a region")
+                .description(
+                    "Answers, once, what it needs to join, to be saved there as the file of \
+                     `[region] enrollment`: its certificate and key (mutual TLS, it connects to \
+                     `[cluster] listen`) and the key of its messages. Nothing keeps a copy. \
+                     Audited, without the keys.",
+                )
+                .tag("regions")
+                .operation_id("registerCluster")
+                .body(body(&["name", "region"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, like `paris`." },
+                    "region": { "type": "string", "description": "A region other than `local`." }
+                })))
+                .response_json(201, "What the cluster needs, once", schema("ClusterEnrollment"))
+                .response_json(409, "The name is taken, or the region takes nothing new", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+        )),
+        ("GET", "/v1/clusters/:cluster") => missing(ok(
+            op.summary("A cluster, what it runs, what happened there, what was asked of it")
+                .tag("regions")
+                .operation_id("showCluster")
+                .path_param("cluster", "The cluster, like `paris`", json!({ "type": "string" }))
+                .response_json(503, "No cluster", schema("Problem")),
+            "The cluster, with its last 100 events and orders",
+            schema("ClusterDetail"),
+        )),
+        ("DELETE", "/v1/clusters/:cluster") => missing(
+            op.summary("Removes a cluster")
+                .description(
+                    "Cut now, its certificates revoked. What it runs goes on, and is no longer \
+                     seen here. Audited.",
+                )
+                .tag("regions")
+                .operation_id("removeCluster")
+                .path_param("cluster", "The cluster", json!({ "type": "string" }))
+                .response(204, "Removed")
+                .response_json(503, "No cluster", schema("Problem")),
+        ),
+        ("POST", "/v1/clusters/:cluster/orders") => missing(invalid(
+            op.summary("Asks something of a cluster")
+                .description(
+                    "To deploy (`commit`: the last of the branch when it is not said), to start \
+                     again or to scale an application it has. Given now when it is connected, when \
+                     it comes back otherwise, and done there once. A deployment is refused there \
+                     (`conflict`) when another commit than `expect` serves by then; without \
+                     `expect`, it is the one that served at its last report. With an \
+                     `Idempotency-Key`, sent twice it is one order. Audited here and there.",
+                )
+                .tag("regions")
+                .operation_id("askCluster")
+                .path_param("cluster", "The cluster", json!({ "type": "string" }))
+                .body(body(&["do", "app"], json!({
+                    "do": { "type": "string", "enum": ["deploy", "restart", "scale"] },
+                    "app": { "type": "string", "description": "The name of the application there." },
+                    "environment": { "type": "string", "default": "production" },
+                    "commit": { "type": ["string", "null"], "description": "40 hexadecimal digits." },
+                    "instances": { "type": ["integer", "null"], "minimum": 1 },
+                    "expect": { "type": ["string", "null"], "description": "The commit that must serve there still." },
+                    "valid_minutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 10080, "description": "Not done past this; a day when it is not said." }
+                })))
+                .response_json(202, "The order", schema("ClusterOrder"))
+                .response_json(409, "It takes no orders, or the key was given for another order", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+        )),
+        ("DELETE", "/v1/clusters/:cluster/orders/:order") => missing(ok(
+            op.summary("Cancels an order")
+                .description("Only one not given to its cluster yet. Audited.")
+                .tag("regions")
+                .operation_id("cancelOrder")
+                .path_param("cluster", "The cluster", json!({ "type": "string" }))
+                .path_param("order", "The order", json!({ "type": "string" }))
+                .response_json(409, "The cluster has it already, or it ended", schema("Problem"))
+                .response_json(503, "No cluster", schema("Problem")),
+            "The order, cancelled",
+            schema("ClusterOrder"),
+        )),
+        ("GET", "/v1/uplink") => ok(
+            op.summary("How this server is joined to a global one")
+                .description(
+                    "For a server that is in a region of another (`[region]`). Cut off, it goes on \
+                     alone; what happens waits to be said.",
+                )
+                .tag("regions")
+                .operation_id("showUplink"),
+            "The link, or null",
+            schema("Uplink"),
         ),
         ("GET", "/v1/regions") => ok(
             op.summary("The regions, their zones and the nodes in them")

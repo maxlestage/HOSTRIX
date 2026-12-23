@@ -933,6 +933,21 @@ impl HostRoom {
     }
 }
 
+impl hostrix_nodes::agent::CapacityProbe for HostRoom {
+    fn capacity(&self) -> hostrix_agent_protocol::Capacity {
+        let sample = self.sample();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let busy = (sample.cpu_percent.clamp(0.0, 100.0) * 10.0) as u64;
+        hostrix_agent_protocol::Capacity {
+            cpu_millis: cores * (1000 - busy.min(1000)),
+            memory_mib: sample.available_memory_mib().unwrap_or(0),
+            disk_mib: sample.free_disk_mib().unwrap_or(0),
+            ports: 0,
+        }
+    }
+}
+
 impl hostrix_deploy::room::Room for HostRoom {
     fn free_disk_mib(&self) -> Option<u64> {
         self.sample().free_disk_mib()
@@ -2164,6 +2179,17 @@ async fn run(
         api_state.nodes =
             Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
     }
+    if let Some(enrollment) = &config.region.enrollment {
+        api_state.uplink = Some(start_uplink(
+            &config,
+            enrollment,
+            &stores,
+            &clock,
+            &events,
+            api_state.nodes.clone(),
+            stopped.clone(),
+        )?);
+    }
     // Pushes marked to deploy become running applications.
     let (mut deployer, node) = deployer(
         &config,
@@ -2784,6 +2810,68 @@ async fn start_cluster(
         }
     });
     Ok(registry)
+}
+
+/// The link with the global Control Plane this server is in a region of:
+/// what happens here is said there, once it is connected.
+fn start_uplink(
+    config: &HostrixConfig,
+    enrollment: &Path,
+    stores: &Stores,
+    clock: &SharedClock,
+    events: &Arc<EventBus>,
+    nodes: Option<hostrix_nodes::Registry>,
+    stop: watch::Receiver<bool>,
+) -> HostrixResult<Arc<hostrix_nodes::uplink::Uplink>> {
+    use hostrix_nodes::uplink::{ThisRegion, Uplink, UplinkOptions};
+    let wrong = |e: &dyn std::fmt::Display| {
+        HostrixError::Config(format!("region.enrollment: {}: {e}", enrollment.display()))
+    };
+    let text = std::fs::read_to_string(enrollment).map_err(|e| wrong(&e))?;
+    let enrollment = serde_json::from_str(&text).map_err(|e| wrong(&e))?;
+    let probe = hostrix_metrics::SystemProbe::new()
+        .ok_or_else(|| HostrixError::Unavailable("the machine cannot be measured".into()))?;
+    let work = ThisRegion {
+        stores: stores.clone(),
+        events: Arc::clone(events) as Arc<dyn hostrix_contracts::events::EventSink>,
+        capacity: Arc::new(HostRoom {
+            probe: std::sync::Mutex::new(probe),
+            data: config.paths.data_dir.clone(),
+        }),
+    };
+    let options = UplinkOptions {
+        control: config.region.control.clone().unwrap_or_default(),
+        orders: config.region.orders,
+        heartbeat: std::time::Duration::from_secs(10),
+        software: hostrix_core::version().to_owned(),
+    };
+    let uplink = Arc::new(Uplink::open(
+        &config.paths.data_dir.join("region"),
+        enrollment,
+        options,
+        Arc::new(work),
+        Arc::clone(clock),
+    )?);
+    let said = hostrix_nodes::uplink::SAID;
+    let filter = said
+        .iter()
+        .fold(hostrix_events::Filter::all(), |all, kind| all.kind(kind));
+    let mut happening = events.every(filter);
+    let queueing = Arc::clone(&uplink);
+    tokio::spawn(async move {
+        while let Some(event) = happening.next().await {
+            // What a region of this server said is not said back to it.
+            if !nodes
+                .as_ref()
+                .is_some_and(|n| n.told_for_a_region(event.id))
+            {
+                queueing.queue(&event);
+            }
+        }
+    });
+    let following = Arc::clone(&uplink);
+    tokio::spawn(async move { following.follow(stop).await });
+    Ok(uplink)
 }
 
 /// `--template NAME FOLDER` and `--template list`.

@@ -6,7 +6,7 @@ use hostrix_core::clock::ManualClock;
 
 const COMMIT: &str = "0123456789abcdef0123456789ABCDEF01234567";
 
-async fn stores() -> (tempfile::TempDir, ManualClock, Stores) {
+pub(super) async fn stores() -> (tempfile::TempDir, ManualClock, Stores) {
     let dir = tempfile::tempdir().unwrap();
     let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
     o.sync = false;

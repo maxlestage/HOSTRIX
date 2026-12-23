@@ -981,6 +981,200 @@ pub struct Region {
     pub elsewhere: Vec<Machine>,
 }
 
+/// A node of a cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterNode {
+    /// Its name.
+    pub name: String,
+    /// `registered`, `online` or `lost`.
+    pub state: String,
+}
+
+/// `GET /v1/clusters`: the cluster of a region, a server of HOSTRIX of its
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cluster {
+    /// Its name.
+    pub name: String,
+    /// Its region.
+    pub region: String,
+    /// `registered`, `online` or `lost`.
+    pub state: String,
+    /// Whether it is connected at this moment.
+    pub connected: bool,
+    /// The version of its HOSTRIX.
+    pub software: Option<String>,
+    /// The version of the protocol agreed.
+    pub protocol: Option<i64>,
+    /// Whether it takes orders.
+    pub orders: bool,
+    /// What its server has free.
+    pub capacity: Room,
+    /// How many applications it has, in all their environments.
+    pub apps: usize,
+    /// Its nodes.
+    pub nodes: Vec<ClusterNode>,
+    /// When it was registered.
+    pub registered_at: DateTime<Utc>,
+    /// When it was last heard from.
+    pub last_seen_at: Option<DateTime<Utc>>,
+    /// When it last said what it runs.
+    pub reported_at: Option<DateTime<Utc>>,
+}
+
+/// An application of a cluster, in one of its environments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterApp {
+    /// Its id there.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The environment.
+    pub environment: String,
+    /// The commit that serves there.
+    pub commit: Option<String>,
+    /// The number of its release.
+    pub version: Option<i64>,
+}
+
+/// Something that happened in a cluster.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClusterEvent {
+    /// Its number there.
+    pub seq: i64,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// What it is, like `deployment_failed`.
+    pub kind: String,
+    /// Its application, when the cluster still has it.
+    pub app: Option<String>,
+    /// All of it.
+    pub event: serde_json::Value,
+}
+
+/// What may be asked of a cluster, about an application it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum ClusterWork {
+    /// Deploys it.
+    Deploy {
+        /// The application.
+        app: String,
+        /// Its environment.
+        environment: String,
+        /// The commit; none: the last of its branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+    },
+    /// Starts its instances again.
+    Restart {
+        /// The application.
+        app: String,
+    },
+    /// Changes how many instances it has.
+    Scale {
+        /// The application.
+        app: String,
+        /// Its environment.
+        environment: String,
+        /// How many.
+        instances: u16,
+    },
+}
+
+/// `POST /v1/clusters/:cluster/orders`: something asked of a cluster.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClusterOrder {
+    /// Its id.
+    pub id: String,
+    /// What was asked, as a [`ClusterWork`] when this version knows it.
+    pub work: serde_json::Value,
+    /// `waiting`, `done`, `conflict`, `expired`, `failed` or `cancelled`.
+    pub state: String,
+    /// What the cluster said of it.
+    pub said: Option<String>,
+    /// The commit that had to serve there still.
+    pub expect: Option<String>,
+    /// Who asked.
+    pub asked_by: Option<String>,
+    /// When.
+    pub asked_at: DateTime<Utc>,
+    /// Not done past this.
+    pub until: DateTime<Utc>,
+    /// When it was last given to the cluster.
+    pub sent_at: Option<DateTime<Utc>>,
+    /// When it ended.
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+/// `GET /v1/clusters/:cluster`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClusterDetail {
+    /// The cluster.
+    pub cluster: Cluster,
+    /// What it runs, as it said it last.
+    pub apps: Vec<ClusterApp>,
+    /// What happened there, the newest first.
+    pub events: Vec<ClusterEvent>,
+    /// What was asked of it, the newest first.
+    pub orders: Vec<ClusterOrder>,
+}
+
+/// `POST /v1/clusters`: what a new cluster needs to join. Given once: it
+/// holds its private key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterEnrollment {
+    /// Its name.
+    pub cluster: String,
+    /// Its region.
+    pub region: String,
+    /// The authority of the global Control Plane.
+    pub ca_pem: String,
+    /// Its certificate.
+    pub cert_pem: String,
+    /// Its private key.
+    pub key_pem: String,
+    /// The key its messages are signed with.
+    pub protocol_key: String,
+}
+
+impl std::fmt::Debug for ClusterEnrollment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClusterEnrollment")
+            .field("cluster", &self.cluster)
+            .field("region", &self.region)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `GET /v1/uplink`: how this server is joined to a global one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uplink {
+    /// The link; none: this server is not in a region of another.
+    pub link: Option<Link>,
+}
+
+/// The link of a server with the global Control Plane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    /// The name of this server there.
+    pub cluster: String,
+    /// Its region.
+    pub region: String,
+    /// Where the global Control Plane is.
+    pub control: String,
+    /// `connected`, `alone` or `refused`.
+    pub state: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+    /// Why it is not connected.
+    pub why: Option<String>,
+    /// How many events wait to be said.
+    pub waiting: usize,
+    /// Whether this server takes orders.
+    pub orders: bool,
+}
+
 /// `POST /v1/nodes`: what a new node needs to connect. Given once: it
 /// holds the private key of the node.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

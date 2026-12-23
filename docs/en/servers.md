@@ -128,6 +128,50 @@ region **drained** takes no instance, for the time of a maintenance. A region no
 of whose nodes answers is **unreachable**: an alert says so, and its instances
 start in another region allowed.
 
+### A whole server for each region
+
+A node decides nothing: far from its server, it keeps what runs, no more. A region
+that must live on its own has a HOSTRIX of its own, with its database, its proxy and
+its nodes. A **global** server follows it and gives it orders.
+
+1. On the global server, `[cluster] listen` is set, as for the nodes, and the region
+   exists. Register the other server there:
+
+   ```bash
+   hostrix clusters paris --register france --save region.json
+   ```
+
+   The file holds a private key and is given **once**.
+2. Put it on the server of the region (`install -m 0640 -g hostrix region.json
+   /etc/hostrix/region.json`), delete the other copies, then in its `hostrix.toml`:
+
+   ```toml
+   [region]
+   enrollment = "/etc/hostrix/region.json"
+   control = "cloud.example.com:7443"
+   ```
+
+   Restart hostrixd there. It connects by itself: no port to open on its side.
+3. `hostrix clusters paris` says what it runs and what happened there; the **Regions**
+   page shows it too.
+
+```bash
+hostrix clusters paris --deploy shop --commit 1a2b3c4   # or --restart shop
+hostrix clusters paris --scale shop --instances 3
+hostrix clusters --uplink                               # seen from the region
+```
+
+**Cut off from the global server**, the server of the region goes on: its
+applications serve, and are deployed there as before. Once back, it says what it
+runs, then what happened (10,000 events kept at most), then gets the orders that
+waited for it.
+
+**An order is done at most once.** It is refused (`conflict`) when another commit
+serves since it was given, and is no longer done past 24 hours (`valid_minutes` in
+the API). With `orders = false`, the region is seen and does not obey.
+
+`hostrix clusters paris --remove` cuts and refuses that server; what it runs goes on.
+
 **What stays on the server**: the applications in a container (and so their
 volumes), whose image is only there.
 

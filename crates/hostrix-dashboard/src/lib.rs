@@ -288,6 +288,8 @@ pub(crate) enum Key {
     NodeChanged,
     Regions,
     RegionChanged,
+    Clusters,
+    Uplink,
     Incidents,
     Alerts,
     AlertsTested,
@@ -453,6 +455,10 @@ pub struct Dashboard {
     pub nodes: Load<Vec<model::Node>>,
     /// The regions.
     pub regions: Load<Vec<regions::Region>>,
+    /// The servers of the regions.
+    pub clusters: Vec<regions::Cluster>,
+    /// The link of this server with a global one.
+    pub link: Option<regions::Link>,
     /// What is typed on their page.
     pub region_form: regions::RegionForm,
     /// The incidents, the newest first.
@@ -522,6 +528,8 @@ impl Dashboard {
             grouped: None,
             nodes: Load::NotAsked,
             regions: Load::NotAsked,
+            clusters: Vec::new(),
+            link: None,
             region_form: regions::RegionForm::default(),
             incidents: Load::NotAsked,
             alerts: Load::NotAsked,
@@ -745,6 +753,8 @@ impl Dashboard {
         self.grouped = None;
         self.nodes = Load::NotAsked;
         self.regions = Load::NotAsked;
+        self.clusters.clear();
+        self.link = None;
         self.region_form = regions::RegionForm::default();
         self.incidents = Load::NotAsked;
         self.alerts = Load::NotAsked;

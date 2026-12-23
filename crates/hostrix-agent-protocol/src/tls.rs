@@ -43,6 +43,15 @@ pub const STREAM: &[u8] = b"hostrix-stream/1";
 /// How long a certificate is valid, in days.
 pub const VALID_DAYS: i64 = 365;
 
+/// The domain the clusters of the regions are named in, in their
+/// certificates.
+pub const CLUSTERS_DOMAIN: &str = "clusters.hostrix.internal";
+
+/// The name of the cluster `id` in its certificate.
+pub fn cluster_name(id: &str) -> String {
+    format!("{id}.{CLUSTERS_DOMAIN}")
+}
+
 /// The name of the node `id` in its certificate.
 pub fn node_name(id: &str) -> String {
     format!("{id}.{NODES_DOMAIN}")
@@ -136,6 +145,8 @@ impl ClusterCa {
     /// The authority kept in `dir`, made the first time.
     pub fn open(dir: &Path) -> HostrixResult<Self> {
         std::fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         let key_file = dir.join("ca.key");
         let key = match std::fs::read_to_string(&key_file) {
             Ok(pem) => KeyPair::from_pem(&pem).map_err(failed)?,
@@ -234,6 +245,21 @@ impl ClusterCa {
         self.issue_named(&node_name(id), ExtendedKeyUsagePurpose::ClientAuth)
     }
 
+    /// A certificate for the cluster `id` of a region.
+    pub fn issue_cluster(&self, id: &str) -> HostrixResult<Identity> {
+        if !valid_node_id(id) {
+            return Err(HostrixError::invalid(format!(
+                "{id:?} cannot name a cluster (lower-case letters, digits and dashes)"
+            )));
+        }
+        self.issue_named(&cluster_name(id), ExtendedKeyUsagePurpose::ClientAuth)
+    }
+
+    /// Revokes every certificate issued to the cluster `id`; how many.
+    pub fn revoke_cluster(&self, id: &str) -> HostrixResult<usize> {
+        self.revoke_named(&cluster_name(id))
+    }
+
     /// A certificate for the Control Plane.
     pub fn control_identity(&self) -> HostrixResult<Identity> {
         self.issue_named(CONTROL_NAME, ExtendedKeyUsagePurpose::ServerAuth)
@@ -241,13 +267,16 @@ impl ClusterCa {
 
     /// Revokes every certificate issued to the node `id`; how many.
     pub fn revoke(&self, id: &str) -> HostrixResult<usize> {
-        let name = node_name(id);
+        self.revoke_named(&node_name(id))
+    }
+
+    fn revoke_named(&self, name: &str) -> HostrixResult<usize> {
         let mut ledger = self.ledger.lock().unwrap_or_else(PoisonError::into_inner);
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let serials: Vec<u64> = ledger
             .issued
             .iter()
-            .filter(|(_, n, _)| *n == name)
+            .filter(|(_, n, _)| n == name)
             .map(|(s, _, _)| *s)
             .filter(|s| !ledger.revoked.iter().any(|(r, _)| r == s))
             .collect();
@@ -378,31 +407,55 @@ pub fn control_server_name() -> rustls::pki_types::ServerName<'static> {
     rustls::pki_types::ServerName::try_from(CONTROL_NAME).unwrap_or_else(|_| unreachable!())
 }
 
-/// The node a client certificate (already verified by the handshake)
-/// names.
-pub fn peer_node(certificates: &[CertificateDer<'_>]) -> HostrixResult<String> {
+/// Who a client certificate names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Peer {
+    /// A node.
+    Node(String),
+    /// The cluster of a region, and when its certificate ends (seconds since
+    /// 1970).
+    Cluster(String, i64),
+}
+
+/// Who a client certificate (already verified by the handshake) names.
+pub fn peer(certificates: &[CertificateDer<'_>]) -> HostrixResult<Peer> {
     use x509_parser::prelude::{FromDer as _, GeneralName, X509Certificate};
-    let unknown =
-        || HostrixError::Unauthenticated("the peer did not prove which node it is".into());
+    let unknown = || HostrixError::Unauthenticated("the peer did not prove who it is".into());
     let first = certificates.first().ok_or_else(unknown)?;
     let (_, certificate) = X509Certificate::from_der(first.as_ref()).map_err(|_| unknown())?;
+    let ends = certificate.validity().not_after.timestamp();
     let names = certificate
         .subject_alternative_name()
         .map_err(|_| unknown())?
         .ok_or_else(unknown)?;
+    let within = |dns: &str, domain: &str| {
+        dns.strip_suffix(domain)
+            .and_then(|id| id.strip_suffix('.'))
+            .filter(|id| valid_node_id(id))
+            .map(str::to_owned)
+    };
     names
         .value
         .general_names
         .iter()
         .find_map(|name| match name {
-            GeneralName::DNSName(dns) => dns
-                .strip_suffix(NODES_DOMAIN)
-                .and_then(|id| id.strip_suffix('.'))
-                .filter(|id| valid_node_id(id))
-                .map(str::to_owned),
+            GeneralName::DNSName(dns) => within(dns, NODES_DOMAIN)
+                .map(Peer::Node)
+                .or_else(|| within(dns, CLUSTERS_DOMAIN).map(|id| Peer::Cluster(id, ends))),
             _ => None,
         })
         .ok_or_else(unknown)
+}
+
+/// The node a client certificate (already verified by the handshake)
+/// names.
+pub fn peer_node(certificates: &[CertificateDer<'_>]) -> HostrixResult<String> {
+    match peer(certificates)? {
+        Peer::Node(id) => Ok(id),
+        Peer::Cluster(id, _) => Err(HostrixError::Unauthenticated(format!(
+            "{id} is the cluster of a region, not a node"
+        ))),
+    }
 }
 
 /// Checks that an envelope says it comes from the node the channel proved.

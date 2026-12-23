@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX agent protocol: versioned messages between the Control Plane and its nodes, sequenced, authenticated, never replayed, over mutual TLS"
 
 [dependencies]
+chrono = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 hostrix-contracts = { workspace = true }

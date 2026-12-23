@@ -133,6 +133,51 @@ région **vidée** ne prend plus d'instance, le temps d'une maintenance. Une ré
 dont aucun nœud ne répond est **injoignable** : une alerte le dit, et ses instances
 démarrent dans une autre région permise.
 
+### Un serveur complet par région
+
+Un nœud ne décide de rien : loin de son serveur, il garde ce qui tourne, sans plus.
+Une région qui doit vivre seule a son propre HOSTRIX, avec sa base, son proxy et
+ses nœuds. Un serveur **global** la suit et lui donne des ordres.
+
+1. Sur le serveur global, `[cluster] listen` est réglé, comme pour les nœuds, et la
+   région existe. Enregistrez-y l'autre serveur :
+
+   ```bash
+   hostrix clusters paris --register france --save region.json
+   ```
+
+   Le fichier contient une clé privée et n'est donné qu'**une fois**.
+2. Mettez-le sur le serveur de la région (`install -m 0640 -g hostrix region.json
+   /etc/hostrix/region.json`), effacez les autres copies, puis dans son `hostrix.toml` :
+
+   ```toml
+   [region]
+   enrollment = "/etc/hostrix/region.json"
+   control = "cloud.example.com:7443"
+   ```
+
+   Redémarrez-y hostrixd. Il se connecte de lui-même : aucun port à ouvrir chez lui.
+3. `hostrix clusters paris` dit ce qu'il fait tourner et ce qui s'y est passé ; la
+   page **Régions** le montre aussi.
+
+```bash
+hostrix clusters paris --deploy shop --commit 1a2b3c4   # ou --restart shop
+hostrix clusters paris --scale shop --instances 3
+hostrix clusters --uplink                               # vu de la région
+```
+
+**Coupé du serveur global**, le serveur de la région continue : ses applications
+servent, et on y déploie comme avant. Au retour, il dit ce qu'il fait tourner, puis
+ce qui s'est passé (10 000 événements gardés au plus), puis reçoit les ordres qui
+l'attendaient.
+
+**Un ordre est fait une fois au plus.** Il est refusé (`conflict`) si un autre
+commit sert depuis qu'il a été donné, et n'est plus fait passé 24 heures
+(`valid_minutes` dans l'API). Avec `orders = false`, la région est vue et n'obéit pas.
+
+`hostrix clusters paris --remove` coupe et refuse ce serveur ; ce qu'il fait tourner
+continue.
+
 **Ce qui reste sur le serveur** : les applications en conteneur (et donc leurs
 volumes), dont l'image n'est que là.
 

@@ -22,6 +22,7 @@
 //! - What it writes on the error output is for a person; the output holds
 //!   only what was asked for.
 
+mod clusters;
 mod config;
 mod plugins;
 
@@ -366,6 +367,9 @@ enum Command {
         #[arg(long, value_name = "REGION")]
         reintegrate: Option<String>,
     },
+    /// The servers of the other regions, each a HOSTRIX of its own: what they
+    /// run, what happened there, and what is asked of them.
+    Clusters(clusters::Clusters),
     /// The version of HOSTRIX that runs, and how its last update went.
     ///
     /// It is installed on the server, by root: hostrix-agent --update.
@@ -1272,6 +1276,7 @@ async fn served(session: &Session, command: Command) -> Done {
                 &rows,
             )
         }),
+        Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
         Command::Regions { drain, reintegrate } => {
             for (region, drain) in [(drain, true), (reintegrate, false)] {
                 if let Some(region) = region {

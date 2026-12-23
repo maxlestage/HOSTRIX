@@ -59,6 +59,19 @@ HOSTRIX suit l'état d'une région par ses nœuds : `degraded` quand certains ne
 répondent plus, `unreachable` quand aucun ne répond, `active` dès leur retour.
 Chaque passage est un événement (`region_changed`).
 
+## Les régions qui vivent seules
+
+Une région peut être un HOSTRIX complet, joint à un serveur **global** ([comment
+faire](servers.md#un-serveur-complet-par-région)). C'est elle qui se connecte, en TLS 1.3
+mutuel ; chaque message est en plus signé, numéroté et daté, donc ni changé ni
+rejoué. Son certificat ne peut pas servir à un nœud, ni celui d'un nœud à une
+région ; il est renouvelé par la liaison avant sa fin.
+
+Ce que la région fait tourner fait foi : le serveur global garde ce qu'elle en a dit
+en dernier, et ne la corrige jamais de lui-même. Un ordre dit le commit qui servait
+quand il a été décidé ; si la région a changé entre-temps, elle le refuse et le dit.
+Elle n'envoie ni secret, ni variable, ni ligne de journal.
+
 Tout ce que le cloud gère suit un même modèle : un identifiant (UUID v7) qui dit
 ce que c'est (`reg_…`, `vol_…`), une organisation, un état, une version, et qui l'a
 créé puis changé.

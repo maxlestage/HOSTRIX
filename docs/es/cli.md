@@ -73,6 +73,7 @@ servidor; `--server` gana sobre ellos.
 | `backups <app> restorable`, `backups <app> restore <nombre> --confirm <app>` | Las copias desde las que se puede restaurar; sus volúmenes traídos de vuelta, o uno (`--volume`), copiando primero lo que sustituyen |
 | `recovery [<app>] [--rpo <horas>] [--rto <minutos>]` | Lo que se perdería y lo que tarda una restauración, medidos frente a los objetivos; fija los de una aplicación (`--as-server` los olvida) |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | El estado del servidor, lo que fue mal, el clúster, sus regiones y sus máquinas |
+| `clusters [NOMBRE] [--register REGIÓN --save ARCHIVO] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDEN] [--remove]`, `clusters --uplink` | Los servidores de las otras regiones, lo que ejecutan y lo que se les pide; el enlace de este servidor con uno global |
 | `updates` | La versión de HOSTRIX que funciona, y cómo fue su última actualización: la copia, cada nodo |
 | `plugins` | Los plugins externos: los instalados, los que esperan en el servidor, lo integrado |
 | `plugins install <nombre> [--accept <huella>]` | Dice quién firmó un paquete y qué podrá hacer; con su huella, lo aprueba y lo instala |

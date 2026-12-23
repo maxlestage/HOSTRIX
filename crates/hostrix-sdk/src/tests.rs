@@ -922,6 +922,11 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<Node>(&doc, "Node", &named("Node"));
     reads::<Region>(&doc, "Region", &named("Region"));
     reads::<Enrollment>(&doc, "Enrollment", &named("Enrollment"));
+    reads::<Cluster>(&doc, "Cluster", &named("Cluster"));
+    reads::<ClusterDetail>(&doc, "ClusterDetail", &named("ClusterDetail"));
+    reads::<ClusterOrder>(&doc, "ClusterOrder", &named("ClusterOrder"));
+    reads::<ClusterEnrollment>(&doc, "ClusterEnrollment", &named("ClusterEnrollment"));
+    reads::<Uplink>(&doc, "Uplink", &named("Uplink"));
     reads::<Deploying>(
         &doc,
         "what a deployment answers",
@@ -965,6 +970,21 @@ fn every_model_reads_what_the_reference_promises() {
         ("post", "/v1/plugins/{name}/disable", "200", "Plugin"),
         ("post", "/v1/plugin-revocations", "201", "PluginRevocation"),
         ("post", "/v1/nodes", "201", "Enrollment"),
+        ("post", "/v1/clusters", "201", "ClusterEnrollment"),
+        ("get", "/v1/clusters/{cluster}", "200", "ClusterDetail"),
+        (
+            "post",
+            "/v1/clusters/{cluster}/orders",
+            "202",
+            "ClusterOrder",
+        ),
+        (
+            "delete",
+            "/v1/clusters/{cluster}/orders/{order}",
+            "200",
+            "ClusterOrder",
+        ),
+        ("get", "/v1/uplink", "200", "Uplink"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
         ("post", "/v1/regions/{region}/drain", "200", "Region"),
         ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),
@@ -990,6 +1010,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/incidents", "Incident"),
         ("/v1/nodes", "Node"),
         ("/v1/regions", "Region"),
+        ("/v1/clusters", "Cluster"),
     ] {
         assert_eq!(
             answered("get", path, "200")["items"]["$ref"],

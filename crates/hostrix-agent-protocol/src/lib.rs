@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 pub mod frame;
+pub mod region;
 pub mod tls;
 
 /// The versions of the protocol this build speaks, the newest last.
@@ -471,6 +472,15 @@ impl Sender {
     /// `message`, numbered, dated `at` (milliseconds since 1970) and
     /// authenticated.
     pub fn seal(&mut self, message: &Message, at: i64) -> HostrixResult<Envelope> {
+        self.seal_as(message, at)
+    }
+
+    /// The same for any vocabulary.
+    pub(crate) fn seal_as<M: Serialize>(
+        &mut self,
+        message: &M,
+        at: i64,
+    ) -> HostrixResult<Envelope> {
         let body = serde_json::to_string(message)
             .map_err(|e| HostrixError::other(format!("the message does not write: {e}")))?;
         Ok(self.seal_body(body, at))
@@ -528,9 +538,22 @@ impl Receiver {
     /// reads its message: refused unless it comes from the peer, in its
     /// session, with the right MAC, on time, and never seen.
     pub fn open(&mut self, envelope: &Envelope, now: i64) -> HostrixResult<Message> {
-        if envelope.v != HELLO && !VERSIONS.contains(&envelope.v) {
+        Ok(self
+            .open_as(envelope, now, VERSIONS)?
+            .unwrap_or(Message::Unknown))
+    }
+
+    /// The same for any vocabulary, spoken in `versions`; `None`: a message
+    /// that this build does not know.
+    pub(crate) fn open_as<M: serde::de::DeserializeOwned>(
+        &mut self,
+        envelope: &Envelope,
+        now: i64,
+        versions: &[u16],
+    ) -> HostrixResult<Option<M>> {
+        if envelope.v != HELLO && !versions.contains(&envelope.v) {
             return Err(refused(format!(
-                "version {} of the protocol is not spoken here ({VERSIONS:?})",
+                "version {} of the protocol is not spoken here ({versions:?})",
                 envelope.v
             )));
         }
@@ -575,7 +598,7 @@ impl Receiver {
             None => self.session = Some(envelope.session.clone()),
         }
         self.take(envelope.seq)?;
-        Ok(serde_json::from_str(&envelope.body).unwrap_or(Message::Unknown))
+        Ok(serde_json::from_str(&envelope.body).ok())
     }
 
     /// Takes the number `seq`, once.
