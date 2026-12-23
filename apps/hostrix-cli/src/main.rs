@@ -31,8 +31,8 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use hostrix_sdk::models::{
-    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Scale, Updates,
-    Variables, VariablesChange,
+    AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Region, Room, Scale,
+    Updates, Variables, VariablesChange,
 };
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
@@ -357,6 +357,15 @@ enum Command {
     },
     /// The nodes of the cluster.
     Nodes,
+    /// The regions, their machines and what these have free.
+    Regions {
+        /// Takes this region out of placement, for a maintenance.
+        #[arg(long, value_name = "REGION", conflicts_with = "reintegrate")]
+        drain: Option<String>,
+        /// Puts this region back in placement.
+        #[arg(long, value_name = "REGION")]
+        reintegrate: Option<String>,
+    },
     /// The version of HOSTRIX that runs, and how its last update went.
     ///
     /// It is installed on the server, by root: hostrix-agent --update.
@@ -1263,6 +1272,14 @@ async fn served(session: &Session, command: Command) -> Done {
                 &rows,
             )
         }),
+        Command::Regions { drain, reintegrate } => {
+            for (region, drain) in [(drain, true), (reintegrate, false)] {
+                if let Some(region) = region {
+                    hostrix.drain_region(&region, drain).await?;
+                }
+            }
+            out.show(&hostrix.regions().await?, |regions| regions_text(regions))
+        }
         Command::Report {
             days,
             format,
@@ -1554,6 +1571,42 @@ fn backups_text(app: &str, known: &AppBackups) -> String {
         ));
     }
     text
+}
+
+/// The regions, one line for each zone and one for each machine under it.
+fn regions_text(regions: &[Region]) -> String {
+    let free = |room: &Room| {
+        let (cores, memory) = (room.cpu_millis / 1000, room.memory_mib / 1024);
+        format!("{cores} cores, {memory} GiB, {} GiB", room.disk_mib / 1024)
+    };
+    let mut rows = Vec::new();
+    for region in regions {
+        rows.push(vec![
+            region.name.clone(),
+            region.state.clone(),
+            or_dash(region.country.as_deref()),
+            free(&region.free),
+            "-".into(),
+        ]);
+        let zones = region.zones.iter().map(|z| (z.name.as_str(), &z.nodes));
+        let none = (!region.elsewhere.is_empty()).then_some(("(no zone)", &region.elsewhere));
+        for (zone, nodes) in zones.chain(none) {
+            for node in nodes {
+                let made = node.machine.as_ref().map(|m| {
+                    let memory = m.memory_mib / 1024;
+                    format!("{} cores, {memory} GiB, {}", m.cores, m.system)
+                });
+                rows.push(vec![
+                    format!("  {zone}/{}", node.name),
+                    node.held.clone().unwrap_or_else(|| node.state.clone()),
+                    "-".into(),
+                    free(&node.capacity),
+                    or_dash(made.as_deref()),
+                ]);
+            }
+        }
+    }
+    table(&["REGION", "STATE", "COUNTRY", "FREE", "MACHINE"], &rows)
 }
 
 fn updates_text(updates: &Updates) -> String {

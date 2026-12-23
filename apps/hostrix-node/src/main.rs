@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use clap::Parser;
-use hostrix_agent_protocol::{Capacity, InstanceUsage, tls};
+use hostrix_agent_protocol::{Capacity, InstanceUsage, Machine, tls};
 use hostrix_contracts::node::{DataPlane, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::{SharedClock, SystemClock};
@@ -109,15 +109,15 @@ enum End {
     Start(PathBuf),
 }
 
-/// What this machine has free, read by sysinfo.
-struct Machine {
+/// What this machine has, read by sysinfo.
+struct ThisMachine {
     probe: Mutex<hostrix_metrics::SystemProbe>,
     data: PathBuf,
     node: Arc<dyn DataPlane>,
     cores: u64,
 }
 
-impl CapacityProbe for Machine {
+impl CapacityProbe for ThisMachine {
     fn capacity(&self) -> Capacity {
         use hostrix_metrics::Probe as _;
         let sample = self
@@ -135,6 +135,21 @@ impl CapacityProbe for Machine {
             disk_mib: sample.free_disk_mib().unwrap_or(0),
             ports: ports.saturating_sub(used),
         }
+    }
+
+    fn machine(&self) -> Option<Machine> {
+        use hostrix_metrics::Probe as _;
+        let mut probe = self.probe.lock().unwrap_or_else(PoisonError::into_inner);
+        let (cpu, system, kernel) = probe.names();
+        let sample = probe.host(&self.data);
+        Some(Machine {
+            cpu,
+            cores: u32::try_from(self.cores).unwrap_or(u32::MAX),
+            memory_mib: sample.memory_total >> 20,
+            disk_mib: sample.disk_total >> 20,
+            system,
+            kernel,
+        })
     }
 
     fn usage(&self, instances: &[NodeInstance]) -> Vec<InstanceUsage> {
@@ -266,7 +281,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
     let agent = NodeAgent {
         name: enrollment.node.clone(),
         key,
-        capacity: Arc::new(Machine {
+        capacity: Arc::new(ThisMachine {
             probe: Mutex::new(probe),
             data: cli.data_dir.clone(),
             node: Arc::clone(&node),

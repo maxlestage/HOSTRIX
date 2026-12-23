@@ -160,6 +160,8 @@ pub struct Monitor {
     damages: Mutex<Option<(DateTime<Utc>, Vec<faults::Damage>)>>,
     /// The rules people added.
     rules: Vec<rules::Rule>,
+    /// Where the backups of the server go.
+    copies: Vec<hostrix_contracts::model::KeptIn>,
 }
 
 /// The proxy, and where it is meant to listen.
@@ -241,6 +243,7 @@ impl Monitor {
             reports: tokio::sync::watch::Sender::new(None),
             damages: Mutex::default(),
             rules: Vec::new(),
+            copies: Vec::new(),
         }
     }
 
@@ -271,6 +274,12 @@ impl Monitor {
     /// policy of their own.
     pub fn with_app_backups(mut self, backups: hostrix_backup::AppBackups) -> Self {
         self.app_backups = Some(backups);
+        self
+    }
+
+    /// The same, knowing where the backups of the server go.
+    pub fn with_copies(mut self, copies: Vec<hostrix_contracts::model::KeptIn>) -> Self {
+        self.copies = copies;
         self
     }
 
@@ -310,6 +319,7 @@ impl Monitor {
             checks.extend(self.check_traffic(&app));
             checks.extend(self.check_app_backups(&app).await?);
             checks.extend(self.check_recovery(Some(&app)).await?);
+            checks.extend(self.check_residency(&app).await?);
             for domain in self.stores.domains().of_app(app.id).await? {
                 if let Some(found) = self.check_certificate(&domain, now).await {
                     checks.push(found);
@@ -345,6 +355,45 @@ impl Monitor {
             level: checks.iter().map(|c| c.level).max().unwrap_or(Level::Ok),
             checks,
         })
+    }
+
+    /// Whether the data of `app` is still only in the countries it asks for:
+    /// the configuration may have changed since its deployment.
+    async fn check_residency(
+        &self,
+        app: &hostrix_database::models::App,
+    ) -> HostrixResult<Option<Check>> {
+        use hostrix_contracts::cloud::{
+            Filter, LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _,
+        };
+        let environment = self.stores.environments().production(app.id).await?;
+        let Some(current) = environment.current_release else {
+            return Ok(None);
+        };
+        let release = self.stores.releases().get(current).await?;
+        let Ok(frozen) = hostrix_release::ReleaseConfig::parse(&release.config) else {
+            return Ok(None);
+        };
+        if frozen.placement.countries.is_empty() {
+            return Ok(None);
+        }
+        let regions = Filter::kind(ResourceKind::Region);
+        let regions = self.stores.resources().list(&regions).await?;
+        let here = match regions.iter().find(|r| r.name == LOCAL_REGION) {
+            Some(region) => region.spec::<RegionSpec>()?.country,
+            None => None,
+        };
+        let leaks = frozen.placement.leaks(here.as_deref(), &self.copies);
+        Ok(leaks.map(|why| {
+            check(
+                Fault::Backup,
+                format!("data of {}", app.name),
+                Some(app.id),
+                Level::Critical,
+                why,
+            )
+            .showing(Symptom::DataAbroad)
+        }))
     }
 
     async fn check_app(&self, app: &hostrix_database::models::App) -> HostrixResult<Vec<Check>> {
@@ -676,6 +725,42 @@ impl Monitor {
                     Symptom::NodeHeld
                 }),
             );
+        }
+        checks.extend(self.check_regions().await?);
+        Ok(checks)
+    }
+
+    /// The regions and the zones lost whole: one trouble, above those of
+    /// each of their nodes.
+    async fn check_regions(&self) -> HostrixResult<Vec<Check>> {
+        use hostrix_contracts::cloud::{Filter, ResourceKind, ResourceState, ResourceStore as _};
+        let resources = self.stores.resources();
+        let regions = resources.list(&Filter::kind(ResourceKind::Region)).await?;
+        let zones = Filter::kind(ResourceKind::AvailabilityZone);
+        let zones = resources.list(&zones).await?;
+        let mut checks = Vec::new();
+        for region in &regions {
+            let mut lost = |place: String| {
+                checks.push(
+                    check(
+                        Fault::Node,
+                        place,
+                        None,
+                        Level::Critical,
+                        "none of its nodes is heard from".to_owned(),
+                    )
+                    .showing(Symptom::RegionLost),
+                );
+            };
+            if region.state == ResourceState::Unreachable {
+                lost(format!("region {}", region.name));
+                continue;
+            }
+            for zone in zones.iter().filter(|z| z.parent == Some(region.id)) {
+                if zone.state == ResourceState::Unreachable {
+                    lost(format!("zone {}/{}", region.name, zone.name));
+                }
+            }
         }
         Ok(checks)
     }

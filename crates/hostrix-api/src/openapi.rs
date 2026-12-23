@@ -1635,7 +1635,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Zone",
         object(
-            &["id", "name", "title", "state", "version", "server", "nodes"],
+            &["id", "name", "title", "state", "version", "server", "free", "nodes"],
             json!({
                 "id": id("zon"),
                 "name": { "type": "string" },
@@ -1643,14 +1643,53 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "state": schema("ResourceState"),
                 "version": { "type": "integer", "minimum": 1 },
                 "server": { "type": "boolean", "description": "Whether the server of the control plane is in it." },
-                "nodes": { "type": "array", "items": { "type": "string" } }
+                "free": schema("Room"),
+                "nodes": list_of("Machine")
+            }),
+        ),
+    )
+    .schema(
+        "Room",
+        object(
+            &["cpu_millis", "memory_mib", "disk_mib", "ports"],
+            json!({
+                "cpu_millis": { "type": "integer", "minimum": 0 },
+                "memory_mib": { "type": "integer", "minimum": 0 },
+                "disk_mib": { "type": "integer", "minimum": 0 },
+                "ports": { "type": "integer", "minimum": 0 }
+            }),
+        ),
+    )
+    .schema(
+        "Machine",
+        object(
+            &["name", "state", "held", "instances", "capacity", "machine"],
+            json!({
+                "name": { "type": "string" },
+                "state": { "type": "string", "enum": ["registered", "online", "lost"] },
+                "held": { "type": ["string", "null"], "description": "Why it takes no new instance, when it does not." },
+                "instances": { "type": "integer" },
+                "capacity": schema("Room"),
+                "machine": {
+                    "type": ["object", "null"],
+                    "description": "What it is made of, all of it; null until it says so.",
+                    "required": ["cpu", "cores", "memory_mib", "disk_mib", "system", "kernel"],
+                    "properties": {
+                        "cpu": { "type": "string" },
+                        "cores": { "type": "integer" },
+                        "memory_mib": { "type": "integer" },
+                        "disk_mib": { "type": "integer" },
+                        "system": { "type": "string" },
+                        "kernel": { "type": "string" }
+                    }
+                }
             }),
         ),
     )
     .schema(
         "Region",
         object(
-            &["id", "name", "title", "country", "state", "version", "zones"],
+            &["id", "name", "title", "country", "state", "version", "free", "zones", "elsewhere"],
             json!({
                 "id": id("reg"),
                 "name": { "type": "string" },
@@ -1658,7 +1697,9 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "country": { "type": ["string", "null"], "description": "Two capital letters, as `FR`." },
                 "state": schema("ResourceState"),
                 "version": { "type": "integer", "minimum": 1, "description": "One more at each change." },
-                "zones": list_of("Zone")
+                "free": schema("Room"),
+                "zones": list_of("Zone"),
+                "elsewhere": { "type": "array", "items": schema("Machine"), "description": "The nodes in none of its zones." }
             }),
         ),
     )
@@ -3767,7 +3808,7 @@ fn describe(method: &str, path: &str) -> Operation {
         )),
         ("PUT", "/v1/nodes/:name/labels") => missing(invalid(ok(
             op.summary("Sets the labels of a node")
-                .description("What the constraints of placement match (`region = eu`). Audited.")
+                .description("What the constraints of placement match (`disk = nvme`). Its region and its zone stay when they are not given. Audited.")
                 .tag("nodes")
                 .operation_id("labelNode")
                 .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
@@ -3796,6 +3837,9 @@ fn describe(method: &str, path: &str) -> Operation {
                         "cpu_millis": { "type": "integer", "description": "Of one instance." },
                         "volumes": { "type": "array", "items": { "type": "string" } },
                         "constraints": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "regions": { "type": "array", "items": { "type": "string" }, "description": "The regions it may run in, the one preferred first." },
+                        "countries": { "type": "array", "items": { "type": "string" }, "description": "The countries its data may be in, as `FR`." },
+                        "spread": { "type": "string", "enum": ["node", "zone", "region"], "description": "What the instances are kept apart by." },
                         "secrets": { "type": "array", "items": { "type": "string" } }
                     })))
                     .response_json(409, "Nowhere, and why", schema("Problem"))
@@ -4144,6 +4188,28 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response(204, "Removed")
                 .response_json(409, "It still has zones, or is the one of this server", schema("Problem")),
         ),
+        ("POST", "/v1/regions/:region/drain") => missing(ok(
+            op.summary("Takes a region out of placement")
+                .description(
+                    "For a maintenance: its nodes take no new instance, what runs there goes on. \
+                     Audited.",
+                )
+                .tag("regions")
+                .operation_id("drainRegion")
+                .path_param("region", "The region", json!({ "type": "string" })),
+            "The region",
+            schema("Region"),
+        ))
+        .response_json(409, "Drained already, or the one of this server", schema("Problem")),
+        ("POST", "/v1/regions/:region/reintegrate") => missing(ok(
+            op.summary("Puts a region back in placement")
+                .tag("regions")
+                .operation_id("reintegrateRegion")
+                .path_param("region", "The region", json!({ "type": "string" })),
+            "The region",
+            schema("Region"),
+        ))
+        .response_json(409, "It takes instances already", schema("Problem")),
         ("POST", "/v1/regions/:region/zones") => missing(invalid(created(
             op.summary("Makes an availability zone in a region")
                 .tag("regions")

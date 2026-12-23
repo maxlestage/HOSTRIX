@@ -182,6 +182,18 @@ async fn three_nodes_one_lost_then_back() {
         cluster.registry.label(name, &labels).await.unwrap();
     }
 
+    // Each said what it is made of.
+    let machines = cluster.stores.nodes().machines().await.unwrap();
+    assert_eq!(machines.len(), 3);
+    for said in machines {
+        let machine: hostrix_agent_protocol::Machine = serde_json::from_str(&said.machine).unwrap();
+        assert!(machine.cores > 0 && machine.memory_mib > 0, "{machine:?}");
+        assert!(
+            machine.disk_mib > 0 && !machine.system.is_empty(),
+            "{machine:?}"
+        );
+    }
+
     // Each answers its own commands, from its own ports.
     for (name, n) in names.iter().zip(0u16..) {
         let port = reserve(&cluster, name).await.unwrap();

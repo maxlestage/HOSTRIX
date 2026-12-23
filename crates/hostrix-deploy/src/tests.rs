@@ -166,6 +166,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         previews: Default::default(),
         safeguard: None,
         canaries: Default::default(),
+        kept_in: Vec::new(),
         blue_green: Default::default(),
         drain: std::time::Duration::from_millis(200),
     };
@@ -598,6 +599,7 @@ mod modes {
             previews: Default::default(),
             safeguard: None,
             canaries: Default::default(),
+            kept_in: Vec::new(),
             blue_green: Default::default(),
             drain: std::time::Duration::from_millis(200),
         };
@@ -1890,6 +1892,83 @@ async fn a_deployment_the_server_cannot_take_is_refused_before_the_build() {
     // Stopped at step 5, before anything was built or started.
     assert_eq!((failed.status, failed.step), (RunStatus::Failed, 5));
     assert!(world.instances.of_app(world.app).is_empty());
+}
+
+#[tokio::test]
+async fn data_that_stays_in_a_country_is_refused_elsewhere_before_the_build() {
+    use hostrix_contracts::cloud::{
+        Change, NewResource, Operation, RegionSpec, ResourceKind, ResourceStore as _,
+    };
+
+    let mut world = world_with(|deployer, _| {
+        deployer.kept_in = vec![KeptIn {
+            name: "bucket".into(),
+            country: Some("US".into()),
+        }];
+    })
+    .await;
+    let resources = world.stores.resources();
+    resources.ensure_local().await.unwrap();
+    let ask = |world: &mut World, placement: &str| {
+        let manifest = format!("{MANIFEST}\n[placement]\n{placement}\n");
+        world.origin.commit("hostrix.toml", &manifest);
+        world.origin.commits.last().unwrap().clone()
+    };
+    let deployed = async |world: &World, commit: &str| {
+        let app = world.app;
+        let done = world.deployer.deploy(app, commit, Trigger::Manual).await;
+        done.map_err(|e| e.to_string())
+    };
+
+    // The country of this server is not said, then it is; the backups go
+    // elsewhere.
+    let commit = ask(&mut world, "countries = [\"FR\"]");
+    let refused = deployed(&world, &commit).await.unwrap_err();
+    assert!(
+        refused.contains("country of the region `local`"),
+        "{refused}"
+    );
+    let regions = hostrix_contracts::cloud::Filter::kind(ResourceKind::Region);
+    let local = resources.list(&regions).await.unwrap().remove(0);
+    let france = RegionSpec {
+        title: String::new(),
+        country: Some("FR".into()),
+    };
+    let here = Change::Update {
+        id: local.id,
+        expect: None,
+        spec: Some(serde_json::to_value(&france).unwrap()),
+        capacity: None,
+    };
+    resources
+        .apply(&Operation::new("here", here))
+        .await
+        .unwrap();
+    let refused = deployed(&world, &commit).await.unwrap_err();
+    assert!(refused.contains("`bucket`, in US"), "{refused}");
+    assert!(world.instances.of_app(world.app).is_empty());
+
+    // A region that is not one, then one this server is not in: containers
+    // stay here, and so does what does not ask for the nodes.
+    let commit = ask(&mut world, "nodes = true\nregions = [\"paris\"]");
+    let refused = deployed(&world, &commit).await.unwrap_err();
+    assert!(refused.contains("there is no region paris"), "{refused}");
+    let new = NewResource::new(ResourceKind::Region, "paris");
+    let paris = Operation::create("paris", new.spec(&france).unwrap());
+    resources.apply(&paris).await.unwrap();
+    let asked = Placement {
+        nodes: true,
+        regions: vec!["paris".into()],
+        ..Placement::default()
+    };
+    let of = async |mode| world.deployer.may_run(&asked, mode).await;
+    of(ExecutionMode::Native).await.unwrap();
+    let refused = of(ExecutionMode::Container).await.unwrap_err().to_string();
+    assert!(refused.contains("on this server only"), "{refused}");
+
+    // Both countries: it goes live.
+    let commit = ask(&mut world, "countries = [\"FR\", \"US\"]");
+    deployed(&world, &commit).await.unwrap();
 }
 
 /// Serves the files of a folder as downloads.

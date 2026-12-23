@@ -107,6 +107,7 @@ fn hello(name: &str, versions: Vec<u16>) -> Message {
         versions,
         software: "0.1.0".into(),
         arch: Some(hostrix_update::ARCH.into()),
+        machine: None,
     }
 }
 
@@ -1352,4 +1353,150 @@ mod updates {
         let note = now.nodes[0].note.as_deref().unwrap();
         assert!(note.contains("too old to update by itself"), "{note}");
     }
+}
+
+#[tokio::test]
+async fn a_region_is_lost_with_its_nodes_and_comes_back_with_them() {
+    use hostrix_contracts::cloud::{
+        Change, NewResource, Operation, RegionSpec, ResourceKind, ResourceState,
+        ResourceStore as _, ZoneSpec,
+    };
+
+    let world = world().await;
+    let resources = world.stores.resources();
+    resources.ensure_local().await.unwrap();
+    let make = async |new: NewResource| {
+        let key = format!("make {} {:?}", new.name, new.parent);
+        let made = resources.apply(&Operation::create(key, new)).await;
+        made.unwrap().resource.id
+    };
+    let mut ids = Vec::new();
+    for (name, country) in [("paris", "FR"), ("milan", "IT")] {
+        let spec = RegionSpec {
+            title: String::new(),
+            country: Some(country.into()),
+        };
+        let region = NewResource::new(ResourceKind::Region, name);
+        let region = make(region.spec(&spec).unwrap()).await;
+        ids.push(region);
+        for zone in ["a", "b"] {
+            let new = NewResource::new(ResourceKind::AvailabilityZone, zone).inside(region);
+            let spec = ZoneSpec::default();
+            make(new.spec(&spec).unwrap()).await;
+        }
+    }
+    let beat = async |name: &str| {
+        let (mut node, served) = connect(&world, name);
+        node.say(&hello(name, vec![1])).await;
+        node.hear().await;
+        node.say(&heartbeat(4096)).await;
+        drop(node);
+        served.await.unwrap().unwrap();
+    };
+    for (name, region, zone) in [
+        ("par-1", "paris", "a"),
+        ("par-2", "paris", "b"),
+        ("mil-1", "milan", "a"),
+    ] {
+        world.registry.register(name, None).await.unwrap();
+        let labels = [
+            ("region".to_owned(), region.to_owned()),
+            ("zone".to_owned(), zone.to_owned()),
+        ];
+        world.registry.label(name, &labels.into()).await.unwrap();
+        beat(name).await;
+    }
+    let said = || {
+        let events = std::mem::take(&mut *world.seen.1.lock().unwrap());
+        let mut said = Vec::new();
+        for event in events {
+            if let EventKind::RegionChanged {
+                region,
+                zone,
+                state,
+            } = event.kind
+            {
+                said.push(format!("{region}/{} {state}", zone.unwrap_or_default()));
+            }
+        }
+        said
+    };
+    world.registry.sweep().await.unwrap();
+    assert!(said().is_empty(), "all is well");
+    let found = world.registry.candidates().await.unwrap();
+    let paris = found.iter().find(|c| c.name == "par-1").unwrap();
+    assert_eq!(paris.country.as_deref(), Some("FR"));
+
+    // One zone of Paris goes silent, then all of it.
+    world.clock.advance(Duration::from_secs(40));
+    beat("par-1").await;
+    beat("mil-1").await;
+    world.registry.sweep().await.unwrap();
+    assert_eq!(said(), ["paris/b unreachable", "paris/ degraded"]);
+    world.clock.advance(Duration::from_secs(40));
+    beat("mil-1").await;
+    world.registry.sweep().await.unwrap();
+    assert_eq!(said(), ["paris/a unreachable", "paris/ unreachable"]);
+    world.registry.sweep().await.unwrap();
+    assert!(said().is_empty(), "once");
+
+    // Back.
+    beat("par-1").await;
+    beat("par-2").await;
+    beat("mil-1").await;
+    world.registry.sweep().await.unwrap();
+    assert_eq!(
+        said(),
+        ["paris/a active", "paris/b active", "paris/ active"]
+    );
+
+    // Drained by a person: it takes nothing, and stays so whatever its nodes
+    // do.
+    let drain = Change::Move {
+        id: ids[1],
+        expect: None,
+        to: ResourceState::Draining,
+    };
+    resources
+        .apply(&Operation::new("drain", drain))
+        .await
+        .unwrap();
+    let found = world.registry.candidates().await.unwrap();
+    let milan = found.iter().find(|c| c.name == "mil-1").unwrap();
+    assert_eq!(milan.held.as_deref(), Some("its region milan is drained"));
+    world.clock.advance(Duration::from_secs(40));
+    beat("par-1").await;
+    beat("par-2").await;
+    world.registry.sweep().await.unwrap();
+    assert_eq!(said(), ["milan/a unreachable"]);
+    let milan = resources.get(ids[1]).await.unwrap();
+    assert_eq!(milan.state, ResourceState::Draining);
+}
+
+#[tokio::test]
+async fn a_node_says_what_it_is_made_of() {
+    use hostrix_agent_protocol::Machine;
+
+    let world = world().await;
+    world.registry.register("paris-1", None).await.unwrap();
+    for cores in [4, 8] {
+        let (mut node, served) = connect(&world, "paris-1");
+        let mut said = hello("paris-1", vec![1]);
+        if let Message::Hello { machine, .. } = &mut said {
+            *machine = Some(Machine {
+                cpu: format!("  AMD\n{}", "x".repeat(300)),
+                cores,
+                ..Machine::default()
+            });
+        }
+        node.say(&said).await;
+        assert!(matches!(node.hear().await, Some(Message::Welcome { .. })));
+        drop(node);
+        served.await.unwrap().unwrap();
+    }
+    let kept = world.stores.nodes().machines().await.unwrap();
+    assert_eq!(kept.len(), 1);
+    let machine: Machine = serde_json::from_str(&kept[0].machine).unwrap();
+    assert_eq!(machine.cores, 8);
+    assert!(machine.cpu.starts_with("AMDx") && machine.cpu.len() <= 100);
 }

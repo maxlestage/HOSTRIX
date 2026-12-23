@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hostrix_agent_protocol::{
-    Capacity, Command, HELLO, InstanceUsage, Message, Outcome, Receiver, Sender, TAKES_INSTANCES,
-    VERSIONS, frame,
+    Capacity, Command, HELLO, InstanceUsage, Machine, Message, Outcome, Receiver, Sender,
+    TAKES_INSTANCES, VERSIONS, frame,
 };
 use hostrix_contracts::node::{DataPlane, NodeInfo, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -38,6 +38,11 @@ use crate::software::Software;
 pub trait CapacityProbe: Send + Sync {
     /// Now.
     fn capacity(&self) -> Capacity;
+
+    /// What the machine is made of; `None`: it cannot say.
+    fn machine(&self) -> Option<Machine> {
+        None
+    }
 
     /// What `instances` use now, those that can be measured.
     fn usage(&self, instances: &[NodeInstance]) -> Vec<InstanceUsage> {
@@ -218,6 +223,7 @@ impl NodeAgent {
             versions: VERSIONS.to_vec(),
             software: self.software.clone(),
             arch: Some(hostrix_update::ARCH.to_owned()),
+            machine: self.capacity.machine(),
         };
         frame::write(&mut writer, &sender.seal(&hello, self.now_ms())?).await?;
         let Some(answer) = frame::read(&mut reader).await? else {

@@ -74,6 +74,7 @@ where
     migrations::migrate(&db).await.unwrap();
     let clock: SharedClock = Arc::new(hostrix_core::clock::SystemClock);
     let stores = Stores::new(Arc::new(db), clock.clone());
+    stores.resources().ensure_local().await.unwrap();
     let mut state = ApiState::new(stores.clone());
     state.rate_limit = (10_000, 10_000);
     state
@@ -512,6 +513,13 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     assert_eq!(ok!("incidents", "--open").out, "No incident.\n");
     let updates = run(&["updates"]).await;
     assert_eq!(updates.code, 6, "this server does not prepare any");
+    let regions = ok!("regions").out;
+    assert!(
+        regions.lines().nth(1).unwrap().starts_with("local"),
+        "{regions}"
+    );
+    let drained = run(&["regions", "--drain", "local"]).await;
+    assert_ne!(drained.code, 0, "that of this server stays");
     let nodes = run(&["nodes"]).await;
     assert_eq!(nodes.code, 6, "a server without a cluster cannot answer");
     assert!(

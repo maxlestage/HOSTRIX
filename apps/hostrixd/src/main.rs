@@ -831,6 +831,7 @@ fn deployer(
         },
         safeguard: None,
         canaries: Default::default(),
+        kept_in: kept_in(config),
         blue_green: hostrix_deploy::bluegreen::BlueGreen::new(std::time::Duration::from_secs(
             u64::from(config.deployments.blue_green_keep_mins) * 60,
         )),
@@ -1074,6 +1075,17 @@ fn without_plugins(config: &HostrixConfig) -> hostrix_plugins::Context<'_> {
         config,
         plugins: None,
     }
+}
+
+/// Where the backups go, and in which country.
+fn kept_in(config: &HostrixConfig) -> Vec<hostrix_contracts::model::KeptIn> {
+    let places = config.backups.every_destination().into_iter();
+    places
+        .map(|place| hostrix_contracts::model::KeptIn {
+            name: place.name,
+            country: place.country,
+        })
+        .collect()
 }
 
 /// Where the backups go, each place by its name.
@@ -2342,6 +2354,7 @@ async fn run(
         Arc::clone(&plugins),
         &config,
     )));
+    monitor = monitor.with_copies(kept_in(&config));
     // The alerts people added: a measure that stays at a level for a while.
     monitor = monitor.with_rules(
         config

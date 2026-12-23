@@ -167,6 +167,7 @@ See [Operations](operations.md#backups).
 | `dir` | none | A directory destination (another disk) |
 | `s3.endpoint`, `s3.bucket`, `s3.prefix`, `s3.access_key_id`, `s3.secret_access_key` | none | An S3-compatible destination (Cloudflare R2, Scaleway, OVHcloud, AWS…) |
 | `[[backups.destinations]]` | none | More destinations: a `name`, and either `dir` or `s3.…` as above. `dir` and `s3` of `[backups]` are named `folder` and `bucket` |
+| `country` | none | The country of `dir` and `s3`, in two letters (`FR`); each destination of `[[backups.destinations]]` has its own. It counts for the applications whose [data stays in a country](servers.md#choosing-the-region-and-the-country-and-keeping-instances-apart) |
 | `passphrase` | none | Seals the keys of the server beside each backup: the backups and it bring a new server back (better `HOSTRIX_BACKUPS__PASSPHRASE`; 12 characters or more) |
 
 ## `[alerts]`

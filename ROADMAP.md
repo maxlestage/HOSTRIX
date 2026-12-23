@@ -344,14 +344,14 @@ Objectif : préparer le passage du PaaS multi-serveurs à une plateforme cloud c
 ### Phase 35 · Multi-Region Orchestrator
 Objectif : gérer plusieurs infrastructures géographiques.
 
-- [ ] 35.1 Gestion de plusieurs régions
+- [x] 35.1 Gestion de plusieurs régions
 - [ ] 35.2 Enregistrement des clusters régionaux
-- [ ] 35.3 Inventaire des machines et des capacités
-- [ ] 35.4 Placement géographique des applications
-- [ ] 35.5 Contraintes de résidence des données
+- [x] 35.3 Inventaire des machines et des capacités
+- [x] 35.4 Placement géographique des applications
+- [x] 35.5 Contraintes de résidence des données
 - [ ] 35.6 Communication inter-régions sécurisée
-- [ ] 35.7 Détection de la perte d'une région
-- [ ] 35.8 Répartition des applications selon les politiques
+- [x] 35.7 Détection de la perte d'une région
+- [x] 35.8 Répartition des applications selon les politiques
 - [ ] 35.9 Mode déconnecté et resynchronisation
 
 ### Phase 36 · Global Control Plane HA

@@ -70,7 +70,7 @@ tout seul.
 | --- | --- |
 | Le mettre à l'écart, avant un arrêt | `hostrix api POST /v1/nodes/node-1/drain` |
 | Le reprendre, aussi après une perte | `hostrix api POST /v1/nodes/node-1/reintegrate` |
-| Dire ce qu'il est | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"region":"eu"}}'` |
+| Dire ce qu'il est | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
 | Le révoquer, pour de bon | `hostrix api DELETE /v1/nodes/node-1` |
 
 Un nœud silencieux depuis 30 secondes est perdu : une alerte le dit. Les
@@ -87,7 +87,7 @@ instances = 2
 
 [placement]
 nodes = true
-labels = { region = "eu" }   # facultatif : seulement les nœuds ainsi étiquetés
+labels = { disk = "nvme" }  # facultatif : seulement les nœuds ainsi étiquetés
 ```
 
 Le build se fait sur le serveur ; ce qu'il produit est envoyé à chaque nœud,
@@ -104,6 +104,34 @@ comme ceux des autres.
 | Un nœud est perdu | Ses instances démarrent sur les autres, aux mêmes adresses ; revenu, il doit arrêter celles qu'il a gardées, et ne prend rien avant d'être réintégré |
 | hostrixd redémarre | Les nœuds ont 15 secondes pour se connecter, puis les applications démarrent |
 | Le nœud est à l'écart | Ce qu'il fait tourner y reste jusqu'au prochain déploiement |
+
+### Choisir la région, le pays, et séparer les instances
+
+```toml
+[placement]
+nodes = true
+regions = ["paris", "lyon"]  # là et nulle part ailleurs, la préférée d'abord
+countries = ["FR"]           # ses données restent dans ces pays
+spread = "zone"              # node (défaut), zone ou region
+```
+
+- **`regions`** : les instances vont dans la première qui peut les prendre ; si
+  aucune ne peut, le démarrage échoue en disant pourquoi. Elles ne reviennent sur
+  le serveur que si sa région, `local`, est dans la liste.
+- **`countries`** : les requêtes, les journaux, les secrets et les builds passent
+  par le serveur, et une sauvegarde du serveur contient les données de toutes les
+  applications. Le pays de la région `local` et celui de chaque destination de
+  [`[backups]`](configuration.md#backups) doivent donc être dits et être dans la
+  liste ; sinon le déploiement est refusé avant le build. Si un réglage change
+  ensuite, une alerte critique le dit, mais rien n'est arrêté ni effacé.
+- **`spread`** : les instances vont d'abord là où l'application en a le moins :
+  la région, puis la zone, puis le nœud.
+
+La page **Régions** du tableau de bord (ou `hostrix regions`) crée les régions et
+les zones, dit où est chaque nœud, de quoi il est fait et ce qu'il a de libre. Une
+région **vidée** ne prend plus d'instance, le temps d'une maintenance. Une région
+dont aucun nœud ne répond est **injoignable** : une alerte le dit, et ses instances
+démarrent dans une autre région permise.
 
 **Ce qui reste sur le serveur** : les applications en conteneur (et donc leurs
 volumes), dont l'image n'est que là.

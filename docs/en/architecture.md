@@ -49,8 +49,14 @@ application.
 ## Regions, zones and resources
 
 A **region** is a place, a **zone** a part of it that fails on its own. They are
-made by the [API](api.md) (`/v1/regions`), and `PUT /v1/nodes/:name/zone` says where
-a node is; placement uses it through the labels `region` and `zone`.
+made on the **Regions** page of the dashboard or by the [API](api.md)
+(`/v1/regions`), and `PUT /v1/nodes/:name/zone` says where a node is. An application
+[chooses its regions, its countries and what keeps its instances
+apart](servers.md#choosing-the-region-and-the-country-and-keeping-instances-apart).
+
+HOSTRIX follows a region through its nodes: `degraded` when some no longer answer,
+`unreachable` when none does, `active` as soon as they are back. Each change is an
+event (`region_changed`).
 
 Everything the cloud manages follows one model: an identifier (UUID v7) that says
 what it is (`reg_…`, `vol_…`), an organisation, a state, a version, and who made and

@@ -193,7 +193,9 @@ pub fn diagnose(
         | Symptom::BackupNone
         | Symptom::BackupBroken
         | Symptom::AuditBroken
+        | Symptom::DataAbroad
         | Symptom::NodeLost
+        | Symptom::RegionLost
         | Symptom::NodeHeld
         | Symptom::PluginDown
         | Symptom::PluginHeld

@@ -48,8 +48,8 @@ use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, CreatedToken, Deploying, Deployment,
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
     LogLine, LogQuery, Me, NewApp, Node, Plugin, PluginRevocation, Plugins, Recovery,
-    RecoveryOverview, Release, Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token,
-    Updates, Variables, VariablesChange, VariablesChanged,
+    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale, SignedIn,
+    Status, Token, Updates, Variables, VariablesChange, VariablesChanged,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -961,6 +961,19 @@ impl Client {
     /// The nodes of the cluster.
     pub async fn nodes(&self) -> Result<Vec<Node>> {
         self.get(&["v1", "nodes"], &[]).await
+    }
+
+    /// The regions, their zones, and the machines in them.
+    pub async fn regions(&self) -> Result<Vec<Region>> {
+        self.get(&["v1", "regions"], &[]).await
+    }
+
+    /// Takes a region out of placement for a maintenance (`true`), or puts
+    /// it back.
+    pub async fn drain_region(&self, name: &str, drain: bool) -> Result<Region> {
+        let action = if drain { "drain" } else { "reintegrate" };
+        self.call(Method::POST, &["v1", "regions", name, action], &[], NOTHING)
+            .await
     }
 
     /// Registers a node. What it needs to connect is answered once: save

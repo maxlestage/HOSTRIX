@@ -1536,3 +1536,19 @@ pub struct OperationRecord {
     #[memoire(index)]
     pub at: DateTime<Utc>,
 }
+
+/// What a node is made of, as it said when it last connected.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "node_machines")]
+pub struct NodeMachine {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The node.
+    #[memoire(unique)]
+    pub node: String,
+    /// Its processor, its memory, its disk, its system, in JSON.
+    pub machine: String,
+    /// When it said so.
+    pub said_at: DateTime<Utc>,
+}

@@ -733,6 +733,16 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "POST",
+        "/v1/regions/:region/drain",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/regions/:region/reintegrate",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
         "/v1/regions/:region/zones",
         Access::Needs(Permission::ManageSettings),
     ),

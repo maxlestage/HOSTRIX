@@ -6,10 +6,12 @@
 //! this server, but those of an application that asks for the nodes
 //! (`[placement] nodes = true` in its `hostrix.toml`):
 //!
-//! - **placed** on the node that runs the fewest instances of the
+//! - **placed** in the regions and the countries it asks for, apart from its
+//!   other instances as it asks, on the node that runs the fewest instances of the
 //!   application, then has the most memory left, among those that have its
 //!   labels and room; on this server when none can, or when a node fails to
-//!   start it: an application runs rather than waits;
+//!   start it: an application runs rather than waits, but never in a region
+//!   or a country it does not ask for;
 //! - **sent**: its artifact, once per node ([`Registry::send_artifact`]);
 //!   the folders of this server are written as [`ARTIFACTS`] and
 //!   [`RUNTIMES`], which the node replaces by its own;
@@ -37,7 +39,10 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use hostrix_agent_protocol::{ARTIFACTS, Command, Outcome, RUNTIMES};
 use hostrix_artifacts::ArtifactStore;
-use hostrix_contracts::model::{ExecutionMode, InstanceSpec, InstanceState, InstanceStatus};
+use hostrix_contracts::cloud::LOCAL_REGION;
+use hostrix_contracts::model::{
+    ExecutionMode, InstanceSpec, InstanceState, InstanceStatus, Placement,
+};
 use hostrix_contracts::node::HealthWatch;
 use hostrix_contracts::ports::{LogSink, Runtime};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -47,7 +52,7 @@ use tokio::time::Instant;
 
 use crate::Registry;
 use crate::agent::AbortOnDrop;
-use crate::placement::{Candidate, Request, unfit};
+use crate::placement::{Around, Candidate, Request, unfit};
 use crate::streams::done;
 
 /// How long a node has to do what takes no time.
@@ -140,7 +145,11 @@ fn choose(
     given: &HashMap<String, (usize, u64)>,
 ) -> Result<String, Vec<String>> {
     let mut reasons = Vec::new();
-    let mut best: Option<(usize, Reverse<u64>, &str)> = None;
+    let mut around = Around::default();
+    for node in candidates {
+        around.add(node, given.get(&node.name).map_or(0, |(of_app, _)| *of_app));
+    }
+    let mut best: Option<([usize; 3], usize, Reverse<u64>, &str)> = None;
     for node in candidates {
         let (of_app, memory) = given.get(&node.name).copied().unwrap_or_default();
         let mut left = node.capacity;
@@ -149,12 +158,17 @@ fn choose(
             reasons.push(why);
             continue;
         }
-        let rank = (of_app, Reverse(left.memory_mib), node.name.as_str());
+        let rank = (
+            around.rank(node, &request.placement),
+            of_app,
+            Reverse(left.memory_mib),
+            node.name.as_str(),
+        );
         if best.is_none_or(|b| rank < b) {
             best = Some(rank);
         }
     }
-    best.map(|(_, _, name)| name.to_owned()).ok_or(reasons)
+    best.map(|(_, _, _, name)| name.to_owned()).ok_or(reasons)
 }
 
 impl ClusterRuntime {
@@ -225,14 +239,18 @@ impl ClusterRuntime {
         Ok(())
     }
 
-    /// Starts `spec` on a node; `None` when none can take it.
+    /// Starts `spec` on a node; `None` when none can take it and it may run
+    /// on this server.
     async fn start_there(&self, spec: &InstanceSpec) -> HostrixResult<Option<InstanceStatus>> {
         self.settled().await?;
+        let country = self.registry.country_of(LOCAL_REGION).await?;
+        let not_here = spec.placement.refuses(LOCAL_REGION, country.as_deref());
         let request = Request {
             instances: 1,
             memory_mib: spec.limits.memory_mib.unwrap_or(0).into(),
             cpu_millis: spec.limits.cpu_millis.unwrap_or(0).into(),
             constraints: spec.placement.labels.clone(),
+            placement: spec.placement.clone(),
             ..Request::default()
         };
         let mut failed: BTreeSet<String> = BTreeSet::new();
@@ -263,6 +281,14 @@ impl ClusterRuntime {
                 let node = match choose(&candidates, &request, &given) {
                     Ok(node) => node,
                     Err(reasons) => {
+                        if let Some(why) = &not_here {
+                            let mut reasons = reasons;
+                            reasons.push(format!("this server: {why}"));
+                            return Err(HostrixError::Unavailable(format!(
+                                "nowhere it may run: {}",
+                                reasons.join("; ")
+                            )));
+                        }
                         tracing::warn!(
                             app = %spec.app,
                             instance = %spec.instance,
@@ -365,6 +391,8 @@ impl ClusterRuntime {
     fn spec_there(&self, spec: &InstanceSpec, port: u16) -> InstanceSpec {
         let mut spec = spec.clone();
         spec.port = port;
+        // Where it runs is decided: an older node need not understand why.
+        spec.placement = Placement::default();
         if let Some(named) = there(
             &spec.artifact.location,
             self.sources.artifacts.root(),
@@ -707,6 +735,7 @@ mod tests {
             state: "online".into(),
             held: None,
             labels: [("zone".to_owned(), zone.to_owned())].into(),
+            country: None,
             capacity: Capacity {
                 cpu_millis: 1000,
                 memory_mib,

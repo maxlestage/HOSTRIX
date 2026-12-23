@@ -385,10 +385,28 @@ async fn a_deployment_runs_on_the_nodes_and_outlives_one() {
     let logs = world.dir.path().join(rest).join("logs");
     assert!(!logs.join(format!("{}.log", two.instance)).exists());
 
+    // What asks for a region runs there or nowhere: not here.
+    let port = world.node.reserve(app, InstanceId::new()).unwrap();
+    let mut abroad = one.clone();
+    abroad.instance = InstanceId::new();
+    abroad.port = port;
+    abroad.placement = Placement {
+        nodes: true,
+        regions: vec!["moon".into()],
+        ..Placement::default()
+    };
+    let refused = world.node.start(&abroad).await.unwrap_err().to_string();
+    assert!(
+        refused.contains("the region local is not one of moon"),
+        "{refused}"
+    );
+    assert!(world.runtime.node_of(abroad.instance).is_none());
+
     // What no node can take, and what did not ask for them, runs here.
     let nowhere = Placement {
         nodes: true,
         labels: [("zone".to_owned(), "moon".to_owned())].into(),
+        ..Placement::default()
     };
     for placement in [nowhere, Placement::default()] {
         let here = world.deploy(&artifact, placement).await;

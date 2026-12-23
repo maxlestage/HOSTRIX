@@ -603,6 +603,103 @@ pub struct Placement {
     pub nodes: bool,
     /// The labels a node must have to take them.
     pub labels: BTreeMap<String, String>,
+    /// The regions they may run in, the one preferred first; none said: any.
+    /// They run nowhere else, this server included.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// The countries its data may be in (`FR`), for it to run, be kept and be
+    /// backed up in; none said: any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub countries: Vec<String>,
+    /// What its instances are kept apart by.
+    #[serde(skip_serializing_if = "Spread::is_node")]
+    pub spread: Spread,
+}
+
+/// What the instances of an application are kept apart by, so that losing
+/// one loses as few of them as possible.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spread {
+    /// The nodes.
+    #[default]
+    Node,
+    /// The availability zones, then the nodes.
+    Zone,
+    /// The regions, then the zones, then the nodes.
+    Region,
+}
+
+impl Spread {
+    fn is_node(&self) -> bool {
+        *self == Spread::Node
+    }
+}
+
+/// A place that keeps a copy of the data of the server: where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptIn {
+    /// Its name.
+    pub name: String,
+    /// Its country, when it is said.
+    pub country: Option<String>,
+}
+
+impl Placement {
+    /// Why the data may not be here, on this server, or in one of the places
+    /// its backups go: the requests, the logs and the secrets go through
+    /// this server wherever the instances run, and a backup of the server
+    /// holds the data of every application.
+    pub fn leaks(&self, here: Option<&str>, copies: &[KeptIn]) -> Option<String> {
+        if self.countries.is_empty() {
+            return None;
+        }
+        let within = |country: Option<&str>| {
+            country.is_some_and(|country| self.countries.iter().any(|c| c == country))
+        };
+        let said = |country: Option<&str>| {
+            country.map_or("in a country not said".to_owned(), |c| format!("in {c}"))
+        };
+        let countries = self.countries.join(", ");
+        if !within(here) {
+            return Some(format!(
+                "its data stays in {countries}, and goes through this server, {}: say the \
+                 country of the region `local`",
+                said(here)
+            ));
+        }
+        let away = copies.iter().find(|c| !within(c.country.as_deref()))?;
+        Some(format!(
+            "its data stays in {countries}, and the backups go to `{}`, {}: say its country in \
+             the configuration of the backups",
+            away.name,
+            said(away.country.as_deref())
+        ))
+    }
+
+    /// Why the region `name`, in `country`, may not have it, if it may not.
+    pub fn refuses(&self, name: &str, country: Option<&str>) -> Option<String> {
+        if !self.regions.is_empty() && !self.regions.iter().any(|r| r == name) {
+            return Some(format!(
+                "the region {name} is not one of {}",
+                self.regions.join(", ")
+            ));
+        }
+        if self.countries.is_empty() {
+            return None;
+        }
+        match country {
+            Some(country) if self.countries.iter().any(|c| c == country) => None,
+            Some(country) => Some(format!(
+                "the region {name} is in {country}, its data stays in {}",
+                self.countries.join(", ")
+            )),
+            None => Some(format!(
+                "the country of the region {name} is not said, its data stays in {}",
+                self.countries.join(", ")
+            )),
+        }
+    }
 }
 
 /// A change of the routes of the proxy, made at once.

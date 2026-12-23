@@ -62,7 +62,7 @@ chaque minute :
 
 | Quoi | Où | Chaque message |
 | --- | --- | --- |
-| Builds, déploiements, instances, alertes, incidents, nœuds d'un cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`…) | Un événement |
+| Builds, déploiements, instances, alertes, incidents, nœuds d'un cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`, `region_changed`…) | Un événement |
 | Les journaux d'une application | `GET /v1/apps/:id/logs/live` | Une ligne : `{"seq", "at", "instance", "line"}` |
 | Les mesures du serveur | `GET /v1/metrics/live` | `{"type": "host", "sample": {…}}` |
 | Les mesures d'une application | `GET /v1/apps/:id/metrics/live` | `{"type": "app", "sample": {…}}`, et `"traffic"` pour ses requêtes |
@@ -285,6 +285,8 @@ existe ou non.
 | `POST /v1/regions` | manage_settings |
 | `PUT /v1/regions/:region` | manage_settings |
 | `DELETE /v1/regions/:region` | manage_settings |
+| `POST /v1/regions/:region/drain` | manage_settings |
+| `POST /v1/regions/:region/reintegrate` | manage_settings |
 | `POST /v1/regions/:region/zones` | manage_settings |
 | `DELETE /v1/regions/:region/zones/:zone` | manage_settings |
 | `GET /v1/updates` | manage_settings |

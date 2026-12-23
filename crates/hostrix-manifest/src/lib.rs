@@ -403,6 +403,21 @@ impl Manifest {
                 "placement.labels chooses among the nodes: add placement.nodes = true".to_owned(),
             );
         }
+        let apart = self.placement.spread != hostrix_contracts::model::Spread::Node;
+        if !self.placement.nodes && (apart || !self.placement.regions.is_empty()) {
+            out.push(
+                "placement.regions and placement.spread choose among the nodes: add \
+                 placement.nodes = true"
+                    .to_owned(),
+            );
+        }
+        for country in &self.placement.countries {
+            if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
+                out.push(format!(
+                    "placement.countries: `{country}` is not a country: two capital letters, as FR"
+                ));
+            }
+        }
         out.extend(self.canary.problems());
         for path in &self.migrations.paths {
             check_relative("migrations.paths", path, &mut out);

@@ -211,6 +211,16 @@ pub enum EventKind {
         /// `online`, `lost` or `revoked`.
         state: String,
     },
+    /// The nodes of a region, or of one of its zones, stopped answering or
+    /// answer again.
+    RegionChanged {
+        /// The region.
+        region: String,
+        /// Its zone; none: all of it.
+        zone: Option<String>,
+        /// `active`, `degraded` or `unreachable`.
+        state: crate::cloud::ResourceState,
+    },
     /// A line written by a build.
     BuildLog {
         /// The build.
@@ -318,7 +328,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// The name of every kind.
-    pub const NAMES: [&'static str; 28] = [
+    pub const NAMES: [&'static str; 29] = [
         "app_created",
         "app_deleted",
         "deployment_queued",
@@ -336,6 +346,7 @@ impl EventKind {
         "deploy_requested",
         "environment_deleted",
         "node_changed",
+        "region_changed",
         "build_log",
         "instance_changed",
         "instance_restarting",
@@ -369,6 +380,7 @@ impl EventKind {
             EventKind::DeployRequested { .. } => "deploy_requested",
             EventKind::EnvironmentDeleted { .. } => "environment_deleted",
             EventKind::NodeChanged { .. } => "node_changed",
+            EventKind::RegionChanged { .. } => "region_changed",
             EventKind::BuildLog { .. } => "build_log",
             EventKind::InstanceChanged { .. } => "instance_changed",
             EventKind::InstanceRestarting { .. } => "instance_restarting",
@@ -504,6 +516,11 @@ mod tests {
             EventKind::NodeChanged {
                 node: "paris-1".into(),
                 state: "lost".into(),
+            },
+            EventKind::RegionChanged {
+                region: "paris".into(),
+                zone: None,
+                state: crate::cloud::ResourceState::Unreachable,
             },
             EventKind::BuildLog {
                 build: BuildId::new(),

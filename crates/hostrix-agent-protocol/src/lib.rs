@@ -82,6 +82,9 @@ pub enum Message {
         /// not say it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         arch: Option<String>,
+        /// What it is made of; a node older than this does not say it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<Machine>,
     },
     /// The Control Plane takes it, in `version`.
     Welcome {
@@ -166,6 +169,40 @@ pub struct InstanceUsage {
     pub cpu_percent: f64,
     /// Memory, in bytes.
     pub memory_bytes: u64,
+}
+
+/// What a machine is made of, all of it: what is free is its [`Capacity`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Machine {
+    /// Its processor, as it names itself.
+    pub cpu: String,
+    /// Its cores.
+    pub cores: u32,
+    /// Its memory, in MiB.
+    pub memory_mib: u64,
+    /// The disk of its data, in MiB.
+    pub disk_mib: u64,
+    /// Its system (`Debian GNU/Linux 13`).
+    pub system: String,
+    /// Its kernel.
+    pub kernel: String,
+}
+
+impl Machine {
+    /// The same, its texts cut to what is kept: a node writes them.
+    pub fn tidy(mut self) -> Self {
+        for text in [&mut self.cpu, &mut self.system, &mut self.kernel] {
+            *text = text
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(100)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+        }
+        self
+    }
 }
 
 /// What a node has free.

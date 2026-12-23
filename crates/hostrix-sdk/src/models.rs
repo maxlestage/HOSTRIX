@@ -890,6 +890,97 @@ pub struct Node {
     pub last_seen_at: Option<DateTime<Utc>>,
 }
 
+/// What machines have free.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Room {
+    /// Thousandths of a core.
+    pub cpu_millis: u64,
+    /// MiB of memory.
+    pub memory_mib: u64,
+    /// MiB of disk.
+    pub disk_mib: u64,
+    /// Ports for instances.
+    pub ports: u64,
+}
+
+/// What a machine is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hardware {
+    /// Its processor.
+    pub cpu: String,
+    /// Its cores.
+    pub cores: u32,
+    /// Its memory, in MiB.
+    pub memory_mib: u64,
+    /// The disk of its data, in MiB.
+    pub disk_mib: u64,
+    /// Its system.
+    pub system: String,
+    /// Its kernel.
+    pub kernel: String,
+}
+
+/// A machine of a region.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    /// Its name.
+    pub name: String,
+    /// `registered`, `online` or `lost`.
+    pub state: String,
+    /// Why nothing new is placed on it, when held out.
+    pub held: Option<String>,
+    /// How many instances it runs.
+    pub instances: i64,
+    /// What it has free.
+    pub capacity: Room,
+    /// What it is made of; none until it says so.
+    pub machine: Option<Hardware>,
+}
+
+/// An availability zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Zone {
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it is called.
+    pub title: String,
+    /// `active`, `degraded`, `unreachable`, `draining`…
+    pub state: String,
+    /// One more at each change.
+    pub version: u64,
+    /// Whether the server of HOSTRIX is in it.
+    pub server: bool,
+    /// What its nodes have free, all together.
+    pub free: Room,
+    /// Its nodes.
+    pub nodes: Vec<Machine>,
+}
+
+/// `GET /v1/regions`: a region.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Region {
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it is called.
+    pub title: String,
+    /// Its country, as `FR`.
+    pub country: Option<String>,
+    /// `active`, `degraded`, `unreachable`, `draining`…
+    pub state: String,
+    /// One more at each change.
+    pub version: u64,
+    /// What its nodes have free, all together.
+    pub free: Room,
+    /// Its zones.
+    pub zones: Vec<Zone>,
+    /// Its nodes in none of its zones.
+    pub elsewhere: Vec<Machine>,
+}
+
 /// `POST /v1/nodes`: what a new node needs to connect. Given once: it
 /// holds the private key of the node.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -51,8 +51,11 @@ use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
+use hostrix_contracts::cloud::{LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
-use hostrix_contracts::model::{Artifact, ExecutionMode, Route, RouteChange, Routing};
+use hostrix_contracts::model::{
+    Artifact, ExecutionMode, KeptIn, Placement, Route, RouteChange, Routing,
+};
 use hostrix_contracts::node::{DataPlane, HealthWatch, NodeInstance};
 use hostrix_contracts::ports::{LogSink, Proxy};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -185,6 +188,9 @@ pub struct Deployer {
     pub blue_green: bluegreen::BlueGreen,
     /// The canary releases under way.
     pub canaries: hostrix_release::canary::Canaries,
+    /// Where the backups of this server go: an application whose data stays
+    /// in some countries looks at them.
+    pub kept_in: Vec<KeptIn>,
 }
 
 /// What is asked of each application, one at a time and in order; the
@@ -673,6 +679,7 @@ impl Deployer {
             )));
         }
         tracing::info!(%app, mode = ?selection.mode, by = ?selection.decided_by, "mode chosen");
+        self.may_run(&plan.placement, selection.mode).await?;
         // The server can take it: disk, memory, ports; said before anything
         // is built, rather than a failure halfway.
         if let Some(room) = &self.room {
@@ -1924,6 +1931,40 @@ impl Deployer {
         }
     }
 
+    /// Refuses, before anything is built, what may run nowhere: its data
+    /// may not be where this server and its backups are, or it stays on
+    /// this server, in a region it does not ask for.
+    async fn may_run(&self, placement: &Placement, mode: ExecutionMode) -> HostrixResult<()> {
+        let regions = self
+            .stores
+            .resources()
+            .list(&hostrix_contracts::cloud::Filter::kind(
+                ResourceKind::Region,
+            ))
+            .await?;
+        let here = match regions.iter().find(|r| r.name == LOCAL_REGION) {
+            Some(region) => region.spec::<RegionSpec>()?.country,
+            None => None,
+        };
+        if let Some(why) = placement.leaks(here.as_deref(), &self.kept_in) {
+            return Err(HostrixError::Conflict(why));
+        }
+        for asked in &placement.regions {
+            if asked != LOCAL_REGION && !regions.iter().any(|r| r.name == *asked) {
+                return Err(HostrixError::invalid(format!(
+                    "placement.regions: there is no region {asked}"
+                )));
+            }
+        }
+        let stays = mode == ExecutionMode::Container || !placement.nodes;
+        match placement.refuses(LOCAL_REGION, here.as_deref()) {
+            Some(why) if stays => Err(HostrixError::Conflict(format!(
+                "it runs on this server only, and {why}"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     /// Goes back to an earlier release of `app` (version `to`, or the one
     /// before the current), started again from its frozen configuration,
     /// with no build: the 19 steps, those a rollback does not need marked
@@ -2478,6 +2519,7 @@ impl Deployer {
 
         // 10. Verify the artifact: still there, still the same.
         t.begin().await?;
+        self.may_run(&frozen.placement, frozen.mode).await?;
         match frozen.mode {
             ExecutionMode::Native => {
                 let stored = self

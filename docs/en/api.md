@@ -58,7 +58,7 @@ signed like the events (header or ticket) and checked again every minute:
 
 | What | Where | Each message |
 | --- | --- | --- |
-| Builds, deployments, instances, alerts, incidents, the nodes of a cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`…) | An event |
+| Builds, deployments, instances, alerts, incidents, the nodes of a cluster | `GET /v1/events` (`kinds=build_step,build_log`, `deployment_step`, `alert`, `incident_changed`, `node_changed`, `region_changed`…) | An event |
 | The logs of an application | `GET /v1/apps/:id/logs/live` | A line: `{"seq", "at", "instance", "line"}` |
 | The measures of the server | `GET /v1/metrics/live` | `{"type": "host", "sample": {…}}` |
 | The measures of an application | `GET /v1/apps/:id/metrics/live` | `{"type": "app", "sample": {…}}`, and `"traffic"` for its requests |
@@ -277,6 +277,8 @@ exists or not.
 | `POST /v1/regions` | manage_settings |
 | `PUT /v1/regions/:region` | manage_settings |
 | `DELETE /v1/regions/:region` | manage_settings |
+| `POST /v1/regions/:region/drain` | manage_settings |
+| `POST /v1/regions/:region/reintegrate` | manage_settings |
 | `POST /v1/regions/:region/zones` | manage_settings |
 | `DELETE /v1/regions/:region/zones/:zone` | manage_settings |
 | `GET /v1/updates` | manage_settings |

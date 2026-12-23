@@ -532,6 +532,91 @@ async fn a_lost_node_is_critical_and_one_held_out_is_said() {
     assert_eq!(level_of(&report, "node drained"), Level::Ok);
 }
 
+#[tokio::test]
+async fn a_lost_region_and_data_gone_abroad_are_critical() {
+    use hostrix_contracts::cloud::{
+        Change, Filter, NewResource, Operation, RegionSpec, ResourceKind, ResourceState,
+        ResourceStore as _,
+    };
+    use hostrix_contracts::model::KeptIn;
+
+    let w = world().await;
+    let copies = |country: Option<&str>| {
+        vec![KeptIn {
+            name: "bucket".into(),
+            country: country.map(Into::into),
+        }]
+    };
+    let watching = |country| {
+        let (stores, instances) = (w.stores.clone(), w.instances.clone());
+        Monitor::new(stores, instances, w.bus.clone(), w.clock.clone()).with_copies(copies(country))
+    };
+    let resources = w.stores.resources();
+    resources.ensure_local().await.unwrap();
+    let new = NewResource::new(ResourceKind::Region, "milan");
+    let new = new.spec(&RegionSpec::default()).unwrap();
+    let made = resources.apply(&Operation::create("milan", new)).await;
+    let id = made.unwrap().resource.id;
+    let about = |report: &Report| {
+        let subjects = report.checks.iter().map(|c| c.subject.clone());
+        subjects
+            .filter(|s| s.starts_with("region") || s.starts_with("data of"))
+            .collect::<Vec<_>>()
+    };
+    let report = watching(None).check().await.unwrap();
+    assert!(about(&report).is_empty(), "nothing asked, nothing lost");
+
+    let lost = Change::Move {
+        id,
+        expect: None,
+        to: ResourceState::Unreachable,
+    };
+    resources
+        .apply(&Operation::new("lost", lost))
+        .await
+        .unwrap();
+    let report = watching(None).check().await.unwrap();
+    assert_eq!(level_of(&report, "region milan"), Level::Critical);
+
+    // Its data stays in France: this server must be there, and its backups.
+    let release = w.stores.releases().get(w.release).await.unwrap();
+    let mut config: serde_json::Value = serde_json::from_str(&release.config).unwrap();
+    config["placement"] = serde_json::json!({ "countries": ["FR"] });
+    let environment = w.stores.environments().production(w.app).await.unwrap().id;
+    let releases = w.stores.releases();
+    let again = releases.create(environment, release.build, &config).await;
+    let (environments, again) = (w.stores.environments(), again.unwrap().id);
+    let moved = environments.set_current_release(environment, again).await;
+    moved.unwrap();
+    let report = watching(Some("FR")).check().await.unwrap();
+    let said = found(&report, "data of shop").message.clone();
+    assert!(said.contains("in a country not said"), "{said}");
+
+    let regions = resources.list(&Filter::kind(ResourceKind::Region)).await;
+    let regions = regions.unwrap();
+    let local = regions.iter().find(|r| r.name == "local").unwrap();
+    let france = RegionSpec {
+        title: String::new(),
+        country: Some("FR".into()),
+    };
+    let here = Change::Update {
+        id: local.id,
+        expect: None,
+        spec: Some(serde_json::to_value(france).unwrap()),
+        capacity: None,
+    };
+    resources
+        .apply(&Operation::new("here", here))
+        .await
+        .unwrap();
+    let report = watching(Some("FR")).check().await.unwrap();
+    assert_eq!(about(&report), ["region milan"]);
+    let report = watching(Some("US")).check().await.unwrap();
+    let abroad = found(&report, "data of shop");
+    assert_eq!(abroad.level, Level::Critical);
+    assert!(abroad.message.contains("`bucket`, in US"), "{abroad:?}");
+}
+
 /// Plugins that are as they are told.
 struct Plugged(Mutex<Vec<PluginSeen>>);
 

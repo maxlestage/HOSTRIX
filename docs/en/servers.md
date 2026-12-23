@@ -66,7 +66,7 @@ It opens no port: it dials out, over mutual TLS, and connects again by itself.
 | --- | --- |
 | Hold it out, before a stop | `hostrix api POST /v1/nodes/node-1/drain` |
 | Take it back, also after it was lost | `hostrix api POST /v1/nodes/node-1/reintegrate` |
-| Say what it is | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"region":"eu"}}'` |
+| Say what it is | `hostrix api PUT /v1/nodes/node-1/labels --data '{"labels":{"disk":"nvme"}}'` |
 | Revoke it, for good | `hostrix api DELETE /v1/nodes/node-1` |
 
 A node not heard from for 30 seconds is lost: an alert says so. The
@@ -83,7 +83,7 @@ instances = 2
 
 [placement]
 nodes = true
-labels = { region = "eu" }   # optional: only the nodes labelled so
+labels = { disk = "nvme" }  # optional: only the nodes labelled so
 ```
 
 The build is done on the server; what it made is sent to each node, checked
@@ -99,6 +99,34 @@ over mutual TLS. Their logs, health and use are read as those of the others.
 | A node is lost | Its instances start on the others, at the same addresses; back, it is told to stop those it kept, and takes nothing until reintegrated |
 | hostrixd restarts | The nodes have 15 seconds to connect, then the applications start |
 | The node is held out | What it runs stays until the next deployment |
+
+### Choosing the region and the country, and keeping instances apart
+
+```toml
+[placement]
+nodes = true
+regions = ["paris", "lyon"]  # there and nowhere else, the preferred first
+countries = ["FR"]           # its data stays in these countries
+spread = "zone"              # node (the default), zone or region
+```
+
+- **`regions`**: the instances go to the first one that can take them; when none
+  can, the start fails and says why. They come back to the server only when its
+  region, `local`, is in the list.
+- **`countries`**: the requests, the logs, the secrets and the builds go through
+  the server, and a backup of the server holds the data of every application. So
+  the country of the region `local` and that of each destination of
+  [`[backups]`](configuration.md#backups) must be said and be in the list;
+  otherwise the deployment is refused before the build. When a setting changes
+  afterwards, a critical alert says so, but nothing is stopped or erased.
+- **`spread`**: the instances first go where the application has the fewest: the
+  region, then the zone, then the node.
+
+The **Regions** page of the dashboard (or `hostrix regions`) makes the regions and
+the zones, says where each node is, what it is made of and what it has free. A
+region **drained** takes no instance, for the time of a maintenance. A region none
+of whose nodes answers is **unreachable**: an alert says so, and its instances
+start in another region allowed.
 
 **What stays on the server**: the applications in a container (and so their
 volumes), whose image is only there.

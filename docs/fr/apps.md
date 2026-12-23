@@ -120,7 +120,10 @@ sticky = false
 
 [placement]               # dans un cluster seulement
 nodes = false             # true : sur ses nœuds ; ici quand aucun ne peut
-labels = {}               # { region = "eu" } : sur les nœuds ainsi étiquetés
+labels = {}               # { disk = "nvme" } : sur les nœuds ainsi étiquetés
+regions = []              # ["paris", "lyon"] : là seulement, la préférée d'abord
+countries = []            # ["FR"] : ses données n'en sortent pas (sans cluster aussi)
+spread = "node"           # node, zone, region : ce qui sépare ses instances
 
 [env]                     # réglages en clair ; les secrets vont dans le tableau de bord
 RUST_LOG = "info"

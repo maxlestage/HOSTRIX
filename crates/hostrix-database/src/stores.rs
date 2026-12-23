@@ -903,6 +903,35 @@ impl NodeStore<'_> {
             .map_err(db_error)
     }
 
+    /// Keeps what the node `name` is made of, in JSON.
+    pub async fn set_machine(&self, name: &str, machine: String) -> HostrixResult<()> {
+        let found = NodeMachine::query()
+            .filter(NodeMachine::NODE.eq(name))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let mut record = NodeMachine {
+            id: found.as_ref().map_or(0, |m| m.id),
+            node: name.to_owned(),
+            machine,
+            said_at: self.0.now(),
+        };
+        if found.is_some() {
+            record.update(self.0.db()).await.map_err(db_error)?;
+        } else {
+            record.insert(self.0.db()).await.map_err(db_error)?;
+        }
+        Ok(())
+    }
+
+    /// What the nodes are made of, those that said it.
+    pub async fn machines(&self) -> HostrixResult<Vec<NodeMachine>> {
+        NodeMachine::query()
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
     /// What people decided about the node `name`; the defaults when
     /// nothing was.
     pub async fn settings(&self, name: &str) -> HostrixResult<NodeSettings> {
