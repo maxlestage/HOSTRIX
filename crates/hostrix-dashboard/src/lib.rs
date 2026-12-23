@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 
 pub mod backups;
 pub mod buckets;
+pub mod disks;
 pub mod github;
 pub mod i18n;
 pub mod machines;
@@ -303,12 +304,15 @@ pub(crate) enum Key {
     MachineHosts,
     /// Those of an organisation.
     Machines(String),
+    /// Of an organisation, apart from its machines.
+    Disks(String),
     MachineChanged,
     /// The console opened that many times ago, counted.
     MachineConsole(u64),
     MachineTyped,
+    /// Of that machine, or of that disk apart.
+    MachineSnapshots(String, bool),
     /// Of that machine.
-    MachineSnapshots(String),
     MachineUsage(String),
     BucketOrganizations,
     /// Those of an organisation.

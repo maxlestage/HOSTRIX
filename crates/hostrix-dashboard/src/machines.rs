@@ -4,6 +4,7 @@
 use egui::RichText;
 use serde::Deserialize;
 
+use crate::disks::{self, Disk, DiskForm};
 use crate::i18n::{fill, t, tw};
 use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
@@ -156,11 +157,13 @@ pub struct Snapshot {
     pub taken_at: String,
 }
 
-/// The snapshots of a machine, open on the page.
+/// The snapshots of a machine, or of a disk apart, open on the page.
 #[derive(Debug, Clone)]
 pub struct Snapshots {
-    /// The machine.
-    pub machine: String,
+    /// The machine, or the disk.
+    pub of: String,
+    /// Whether it is a disk apart.
+    pub disk: bool,
     /// Those it has.
     pub all: Load<Vec<Snapshot>>,
     /// The name of the next one, as typed.
@@ -237,6 +240,10 @@ pub struct Machines {
     pub organization: String,
     /// Its machines.
     pub all: Load<Vec<Virtual>>,
+    /// Its disks apart.
+    pub disks: Load<Vec<Disk>>,
+    /// What is typed about them.
+    pub disk: DiskForm,
     /// The images.
     pub images: Vec<MachineImage>,
     /// What runs them, for who may choose it.
@@ -261,6 +268,8 @@ impl Default for Machines {
             organizations: Load::NotAsked,
             organization: String::new(),
             all: Load::NotAsked,
+            disks: Load::NotAsked,
+            disk: DiskForm::default(),
             images: Vec::new(),
             hosts: Vec::new(),
             off: false,
@@ -278,6 +287,7 @@ impl Machines {
         self.form.sending
             || matches!(self.organizations, Load::Loading)
             || matches!(self.all, Load::Loading)
+            || matches!(self.disks, Load::Loading)
     }
 }
 
@@ -301,6 +311,7 @@ impl Dashboard {
     pub fn show_machines(&mut self, organization: &str) {
         organization.clone_into(&mut self.machines.organization);
         self.machines.all = Load::Loading;
+        self.machines.disks = Load::Loading;
         self.read_machines();
     }
 
@@ -308,9 +319,15 @@ impl Dashboard {
         let organization = self.machines.organization.clone();
         let path = self.machines_path();
         self.ask(Key::Machines(organization), "GET", path, None);
+        self.read_disks();
     }
 
-    fn change_machine(&mut self, method: &'static str, path: String, body: Option<String>) {
+    pub(crate) fn change_machine(
+        &mut self,
+        method: &'static str,
+        path: String,
+        body: Option<String>,
+    ) {
         if std::mem::replace(&mut self.machines.form.sending, true) {
             return;
         }
@@ -407,8 +424,18 @@ impl Dashboard {
 
     /// Opens the snapshots of `machine`.
     pub fn open_snapshots(&mut self, machine: &str) {
+        self.open_snapshots_of(machine, false);
+    }
+
+    /// Opens the snapshots of a disk apart.
+    pub fn open_disk_snapshots(&mut self, disk: &str) {
+        self.open_snapshots_of(disk, true);
+    }
+
+    fn open_snapshots_of(&mut self, of: &str, disk: bool) {
         self.machines.snapshots = Some(Snapshots {
-            machine: machine.to_owned(),
+            of: of.to_owned(),
+            disk,
             all: Load::Loading,
             name: String::new(),
             restoring: None,
@@ -416,10 +443,17 @@ impl Dashboard {
         self.read_snapshots();
     }
 
+    fn of_open(&self, open: &Snapshots, what: &str) -> String {
+        match open.disk {
+            true => self.of_disk(&open.of, &format!("/{what}")),
+            false => self.of_machine(&open.of, what),
+        }
+    }
+
     fn read_snapshots(&mut self) {
         if let Some(open) = &self.machines.snapshots {
-            let path = self.of_machine(&open.machine, "snapshots");
-            let key = Key::MachineSnapshots(open.machine.clone());
+            let path = self.of_open(open, "snapshots");
+            let key = Key::MachineSnapshots(open.of.clone(), open.disk);
             self.ask(key, "GET", path, None);
         }
     }
@@ -428,7 +462,7 @@ impl Dashboard {
     pub fn take_snapshot(&mut self) {
         if let Some(open) = &self.machines.snapshots {
             let body = serde_json::json!({ "name": open.name.trim() }).to_string();
-            let path = self.of_machine(&open.machine, "snapshots");
+            let path = self.of_open(open, "snapshots");
             self.change_machine("POST", path, Some(body));
         }
     }
@@ -439,7 +473,7 @@ impl Dashboard {
             && let Some(name) = &open.restoring
         {
             let what = format!("snapshots/{}/restore", model::encode(name));
-            let path = self.of_machine(&open.machine, &what);
+            let path = self.of_open(open, &what);
             self.change_machine("POST", path, None);
         }
     }
@@ -448,7 +482,7 @@ impl Dashboard {
     pub fn forget_snapshot(&mut self, name: &str) {
         if let Some(open) = &self.machines.snapshots {
             let what = format!("snapshots/{}", model::encode(name));
-            let path = self.of_machine(&open.machine, &what);
+            let path = self.of_open(open, &what);
             self.change_machine("DELETE", path, None);
         }
     }
@@ -495,6 +529,9 @@ impl Dashboard {
             Key::Machines(of) if *of == self.machines.organization => {
                 self.machines.all = parse(answer);
             }
+            Key::Disks(of) if *of == self.machines.organization => {
+                self.machines.disks = parse(answer);
+            }
             Key::MachineChanged => {
                 self.machines.form.sending = false;
                 match answer {
@@ -506,6 +543,7 @@ impl Dashboard {
                         form.organization.clear();
                         form.resizing = None;
                         form.removing = None;
+                        self.machines.disk = DiskForm::default();
                         if let Some(open) = &mut self.machines.snapshots {
                             open.name.clear();
                             open.restoring = None;
@@ -520,9 +558,9 @@ impl Dashboard {
                     Err(failure) => self.said = Some((false, problem(failure))),
                 }
             }
-            Key::MachineSnapshots(of) => {
+            Key::MachineSnapshots(of, disk) => {
                 if let Some(open) = &mut self.machines.snapshots
-                    && open.machine == *of
+                    && (&open.of, &open.disk) == (of, disk)
                 {
                     open.all = parse(answer);
                 }
@@ -622,7 +660,11 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
         let after = std::time::Duration::from_millis(200);
         ui.ctx().request_repaint_after(after);
     }
-    if machines.iter().any(|m| !m.settled()) {
+    let disks = match &d.machines.disks {
+        Load::Loaded(disks) => disks.iter().any(|disk| !disk.settled()),
+        _ => false,
+    };
+    if disks || machines.iter().any(|m| !m.settled()) {
         let now = ui.input(|i| i.time);
         if now - d.machines.form.asked_at > AGAIN {
             d.machines.form.asked_at = now;
@@ -633,6 +675,8 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     ui.add_space(12.0);
     new_machine(d, ui);
+    let names: Vec<String> = machines.into_iter().map(|machine| machine.name).collect();
+    disks::part(d, ui, &names);
 }
 
 fn first_organization(d: &mut Dashboard, ui: &mut egui::Ui) {
@@ -747,7 +791,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, machine: &Virtual) {
             d.type_line();
         }
     }
-    snapshots(d, ui, machine);
+    snapshots(d, ui, &machine.name, false);
 }
 
 /// The console: whether it stays open, and whether its line is to be typed.
@@ -780,9 +824,10 @@ fn console(ui: &mut egui::Ui, open: &mut Console) -> (bool, bool) {
     .inner
 }
 
-fn snapshots(d: &mut Dashboard, ui: &mut egui::Ui, machine: &Virtual) {
+/// The snapshots of a machine, or of a disk apart, when they are open.
+pub(crate) fn snapshots(d: &mut Dashboard, ui: &mut egui::Ui, of: &str, disk: bool) {
     let open = d.machines.snapshots.clone();
-    let Some(open) = open.filter(|open| open.machine == machine.name) else {
+    let Some(open) = open.filter(|open| open.of == of && open.disk == disk) else {
         return;
     };
     ui.separator();

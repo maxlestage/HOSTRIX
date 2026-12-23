@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hostrix_contracts::cloud::{
     Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus, MachineUse,
+    Plugged, ResourceId, ResourceKind, VolumeStatus,
 };
 use hostrix_contracts::prelude::*;
 
@@ -28,7 +29,9 @@ struct Kept {
     /// What the next calls answer, by their name.
     wrong: BTreeMap<String, Vec<HostrixError>>,
     said: BTreeMap<InstanceId, Vec<u8>>,
-    snapshots: BTreeMap<InstanceId, Vec<MachineSnapshot>>,
+    snapshots: BTreeMap<ResourceId, Vec<MachineSnapshot>>,
+    volumes: BTreeMap<ResourceId, VolumeStatus>,
+    plugged: BTreeMap<InstanceId, Vec<Plugged>>,
     slow: Duration,
     next_port: u16,
 }
@@ -74,6 +77,13 @@ impl SimulatedHost {
         self.kept().plans.get(&id).cloned()
     }
 
+    /// The names of the disks a machine has.
+    pub fn plugged(&self, id: InstanceId) -> Vec<String> {
+        let kept = self.kept();
+        let all = kept.plugged.get(&id).into_iter().flatten();
+        all.map(|volume| volume.name.clone()).collect()
+    }
+
     /// The machine says `text` on its console.
     pub fn says(&self, id: InstanceId, text: &str) {
         let mut kept = self.kept();
@@ -98,15 +108,27 @@ impl SimulatedHost {
 
     /// Everything on it is lost.
     pub fn wipe(&self) {
-        self.kept().machines.clear();
+        let mut kept = self.kept();
+        kept.machines.clear();
+        kept.volumes.clear();
     }
 
     async fn call(&self, what: &str, id: InstanceId) -> HostrixResult<()> {
+        let name = self.plan(id).map(|plan| plan.name);
+        self.call_on(what, name.unwrap_or_default()).await
+    }
+
+    async fn call_of(&self, what: &str, of: ResourceId) -> HostrixResult<()> {
+        let machine = InstanceId::from_uuid(*of.as_uuid());
+        let name = self.plan(machine).map(|plan| plan.name);
+        self.call_on(what, name.unwrap_or_else(|| of.to_string()))
+            .await
+    }
+
+    async fn call_on(&self, what: &str, name: String) -> HostrixResult<()> {
         let slow = {
             let mut kept = self.kept();
-            let name = kept.plans.get(&id).map(|p| p.name.clone());
-            kept.calls
-                .push(format!("{what} {}", name.unwrap_or_default()));
+            kept.calls.push(format!("{what} {name}"));
             if let Some(errors) = kept.wrong.get_mut(what)
                 && !errors.is_empty()
             {
@@ -208,7 +230,8 @@ impl Hypervisor for SimulatedHost {
         self.call("remove", id).await?;
         let mut kept = self.kept();
         kept.machines.remove(&id);
-        kept.snapshots.remove(&id);
+        kept.snapshots.remove(&id.into());
+        kept.plugged.remove(&id);
         Ok(())
     }
 
@@ -238,14 +261,82 @@ impl Hypervisor for SimulatedHost {
         Ok(())
     }
 
-    async fn snapshots(&self, id: InstanceId) -> HostrixResult<Vec<MachineSnapshot>> {
-        Ok(self.kept().snapshots.get(&id).cloned().unwrap_or_default())
+    fn keeps_volumes(&self) -> bool {
+        !self.paid
     }
 
-    async fn snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
-        self.call("snapshot", id).await?;
+    async fn volumes(&self) -> HostrixResult<Vec<VolumeStatus>> {
+        let kept = self.kept();
+        let has = |id: ResourceId| {
+            let mut all = kept.plugged.iter();
+            let found = all.find(|(_, volumes)| volumes.iter().any(|v| v.id == id));
+            found.map(|(machine, _)| *machine)
+        };
+        let all = kept.volumes.values().cloned();
+        Ok(all
+            .map(|volume| VolumeStatus {
+                machine: has(volume.id),
+                ..volume
+            })
+            .collect())
+    }
+
+    async fn make_volume(&self, id: ResourceId, size_mib: u64) -> HostrixResult<()> {
+        self.call_on("make", id.to_string()).await?;
+        self.kept().volumes.entry(id).or_insert(VolumeStatus {
+            id,
+            size_mib,
+            machine: None,
+        });
+        Ok(())
+    }
+
+    async fn grow_volume(&self, id: ResourceId, size_mib: u64) -> HostrixResult<()> {
+        self.call_on("grow", id.to_string()).await?;
         let mut kept = self.kept();
-        let all = kept.snapshots.entry(id).or_default();
+        let volume = kept.volumes.get_mut(&id);
+        let volume = volume.ok_or_else(|| HostrixError::not_found("disk", id))?;
+        if size_mib < volume.size_mib {
+            return Err(HostrixError::invalid("a disk only grows"));
+        }
+        volume.size_mib = size_mib;
+        Ok(())
+    }
+
+    async fn remove_volume(&self, id: ResourceId) -> HostrixResult<()> {
+        self.call_on("unmake", id.to_string()).await?;
+        let all = self.volumes().await?;
+        if all.iter().any(|v| v.id == id && v.machine.is_some()) {
+            return Err(HostrixError::Conflict("a machine has this disk".into()));
+        }
+        let mut kept = self.kept();
+        kept.volumes.remove(&id);
+        kept.snapshots.remove(&id);
+        Ok(())
+    }
+
+    async fn plug(&self, id: InstanceId, volumes: &[Plugged]) -> HostrixResult<()> {
+        self.call("plug", id).await?;
+        let there = self.volumes().await?;
+        for volume in volumes {
+            let status = there.iter().find(|v| v.id == volume.id);
+            let status = status.ok_or_else(|| HostrixError::not_found("disk", &volume.name))?;
+            if status.machine.is_some_and(|machine| machine != id) {
+                return Err(HostrixError::Conflict("another machine has it".into()));
+            }
+        }
+        self.kept().plugged.insert(id, volumes.to_vec());
+        Ok(())
+    }
+
+    async fn snapshots(&self, of: ResourceId) -> HostrixResult<Vec<MachineSnapshot>> {
+        Ok(self.kept().snapshots.get(&of).cloned().unwrap_or_default())
+    }
+
+    async fn snapshot(&self, of: ResourceId, name: &str) -> HostrixResult<()> {
+        self.call_of("snapshot", of).await?;
+        let mut kept = self.kept();
+        let all = kept.snapshots.entry(of).or_default();
         if all.iter().any(|s| s.name == name) {
             return Err(HostrixError::Conflict(format!("`{name}` is there already")));
         }
@@ -256,21 +347,31 @@ impl Hypervisor for SimulatedHost {
         Ok(())
     }
 
-    async fn restore(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
-        self.call("restore", id).await?;
-        if !self.snapshots(id).await?.iter().any(|s| s.name == name) {
+    async fn restore(&self, of: ResourceId, name: &str) -> HostrixResult<()> {
+        self.call_of("restore", of).await?;
+        if !self.snapshots(of).await?.iter().any(|s| s.name == name) {
             return Err(HostrixError::not_found("snapshot", name));
         }
-        self.change(id, |machine| match machine.state {
+        let machine = match of.kind() {
+            ResourceKind::Volume => {
+                let all = self.volumes().await?;
+                all.into_iter().find(|v| v.id == of).and_then(|v| v.machine)
+            }
+            _ => Some(InstanceId::from_uuid(*of.as_uuid())),
+        };
+        let Some(machine) = machine else {
+            return Ok(());
+        };
+        self.change(machine, |machine| match machine.state {
             MachineState::Running => Err(HostrixError::Conflict("it runs: stop it first".into())),
             _ => Ok(()),
         })
     }
 
-    async fn forget_snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
-        self.call("forget", id).await?;
+    async fn forget_snapshot(&self, of: ResourceId, name: &str) -> HostrixResult<()> {
+        self.call_of("forget", of).await?;
         let mut kept = self.kept();
-        let all = kept.snapshots.entry(id).or_default();
+        let all = kept.snapshots.entry(of).or_default();
         let before = all.len();
         all.retain(|s| s.name != name);
         match all.len() < before {

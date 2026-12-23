@@ -150,9 +150,12 @@ pub fn move_out(config: &HostrixConfig, to: &std::path::Path) -> HostrixResult<(
     };
     let runtime = tokio::runtime::Runtime::new()?;
     let folder = folder(config);
-    let gone = runtime.block_on(moving::take_out(&folder, to, &seal))?;
+    let (gone, volumes) = runtime.block_on(moving::take_out(&folder, to, &seal))?;
     if !gone.is_empty() {
         println!("hostrixd: with its machines: {}", gone.join(", "));
+    }
+    if volumes > 0 {
+        println!("hostrixd: with its disks apart: {volumes}");
     }
     Ok(())
 }
@@ -166,6 +169,9 @@ pub fn move_in(config: &HostrixConfig, from: &std::path::Path) -> HostrixResult<
     let moved = moving::bring_in(from, &folder(config), &open)?;
     if !moved.here.is_empty() {
         println!("hostrixd: its machines are here: {}", moved.here.join(", "));
+    }
+    if moved.volumes > 0 {
+        println!("hostrixd: its disks apart are here: {}", moved.volumes);
     }
     if !moved.left.is_empty() {
         println!(

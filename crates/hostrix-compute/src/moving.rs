@@ -10,6 +10,7 @@ use std::path::Path;
 use hostrix_contracts::prelude::*;
 
 use crate::images::qemu_img;
+use crate::qemu::disks::{self, VOLUME, VOLUMES};
 use crate::qemu::{DISK, RECORD, Record, SEED, arch, folders, record, word};
 
 /// Where they are in the folder of the server that moves.
@@ -25,13 +26,31 @@ pub type Passed<'a> = &'a dyn Fn(&str, &Path, &Path) -> HostrixResult<()>;
 pub struct Moved {
     /// The names of the machines that are here now.
     pub here: Vec<String>,
+    /// How many disks apart are here now.
+    pub volumes: usize,
     /// Those this server cannot run, for they are of another architecture.
     pub left: Vec<String>,
 }
 
-/// Puts the machines of `folder` in `to`, each file through `seal`; their
-/// names.
-pub async fn take_out(folder: &Path, to: &Path, seal: Passed<'_>) -> HostrixResult<Vec<String>> {
+/// Makes a disk whole in `there`, sealed under `name`.
+async fn whole(from: &Path, there: &Path, name: &str, seal: Passed<'_>) -> HostrixResult<()> {
+    std::fs::create_dir_all(there)?;
+    let whole = there.join("disk.partial");
+    let words = ["convert", "-q", "-f", "qcow2", "-O", "qcow2"].map(OsStr::new);
+    let disk = from.join(DISK);
+    let files = [disk.as_os_str(), whole.as_os_str()];
+    qemu_img(&[&words[..], &files].concat()).await?;
+    seal(&format!("{name}/{DISK}"), &whole, &there.join(DISK))?;
+    Ok(std::fs::remove_file(&whole)?)
+}
+
+/// Puts the machines of `folder` in `to`, and the disks apart, each file
+/// through `seal`; the names of the machines, and how many disks.
+pub async fn take_out(
+    folder: &Path,
+    to: &Path,
+    seal: Passed<'_>,
+) -> HostrixResult<(Vec<String>, usize)> {
     let mut all = Vec::new();
     for (id, from) in folders(folder) {
         let Some(record) = record(&from) else {
@@ -46,8 +65,12 @@ pub async fn take_out(folder: &Path, to: &Path, seal: Passed<'_>) -> HostrixResu
         }
         all.push((id, from, record));
     }
-    if all.is_empty() {
-        return Ok(Vec::new());
+    let volumes: Vec<_> = disks::all(folder)
+        .into_iter()
+        .filter(|(_, from)| disks::size(from).is_some())
+        .collect();
+    if all.is_empty() && volumes.is_empty() {
+        return Ok((Vec::new(), 0));
     }
     let there = to.join(MACHINES);
     std::fs::create_dir_all(&there)?;
@@ -56,14 +79,7 @@ pub async fn take_out(folder: &Path, to: &Path, seal: Passed<'_>) -> HostrixResu
     for (id, from, record) in all {
         let name = format!("{MACHINES}/{}/{id}", arch());
         let there = to.join(&name);
-        std::fs::create_dir_all(&there)?;
-        let whole = there.join("disk.partial");
-        let words = ["convert", "-q", "-f", "qcow2", "-O", "qcow2"].map(OsStr::new);
-        let disk = from.join(DISK);
-        let files = [disk.as_os_str(), whole.as_os_str()];
-        qemu_img(&[&words[..], &files].concat()).await?;
-        seal(&format!("{name}/{DISK}"), &whole, &there.join(DISK))?;
-        std::fs::remove_file(&whole)?;
+        whole(&from, &there, &name, seal).await?;
         for file in [SEED, RECORD] {
             seal(
                 &format!("{name}/{file}"),
@@ -73,7 +89,14 @@ pub async fn take_out(folder: &Path, to: &Path, seal: Passed<'_>) -> HostrixResu
         }
         names.push(record.name);
     }
-    Ok(names)
+    for (id, from) in &volumes {
+        let name = format!("{MACHINES}/{VOLUMES}/{id}");
+        let there = to.join(&name);
+        whole(from, &there, &name, seal).await?;
+        let file = format!("{name}/{VOLUME}");
+        seal(&file, &from.join(VOLUME), &there.join(VOLUME))?;
+    }
+    Ok((names, volumes.len()))
 }
 
 /// Brings in `folder` the machines that are in `from`, each file through
@@ -88,6 +111,21 @@ pub fn bring_in(from: &Path, folder: &Path, open: Passed<'_>) -> HostrixResult<M
     if !folder.join(HOST).exists() {
         // They look for their host by its name.
         open("machines/host", &there.join(HOST), &folder.join(HOST))?;
+    }
+    // Whatever runs there: they are read everywhere.
+    for (id, from) in disks::all(&there) {
+        let here = folder.join(VOLUMES).join(id.to_string());
+        if here.exists() {
+            continue;
+        }
+        let partial = folder.join(VOLUMES).join(format!("{id}.partial"));
+        std::fs::create_dir_all(&partial)?;
+        for file in [VOLUME, DISK] {
+            let name = format!("{MACHINES}/{VOLUMES}/{id}/{file}");
+            open(&name, &from.join(file), &partial.join(file))?;
+        }
+        std::fs::rename(&partial, &here)?;
+        moved.volumes += 1;
     }
     for kind in std::fs::read_dir(&there)? {
         let kind = kind?;
@@ -129,6 +167,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use hostrix_contracts::cloud::{ResourceId, ResourceKind};
 
     #[test]
     fn a_machine_comes_where_it_can_run_and_nowhere_else() {
@@ -152,6 +191,11 @@ mod tests {
         let web = put(arch(), "web");
         let other = put("other", "far");
         std::fs::write(from.join(MACHINES).join(HOST), "cloud-1").unwrap();
+        let volume = ResourceId::new(ResourceKind::Volume).to_string();
+        let there = from.join(MACHINES).join(VOLUMES).join(&volume);
+        std::fs::create_dir_all(&there).unwrap();
+        std::fs::write(there.join(VOLUME), "{\"size_mib\":1024}").unwrap();
+        std::fs::write(there.join(DISK), "data").unwrap();
         let moved = bring_in(&from, &folder, &copied).unwrap();
         let named = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
         assert_eq!(moved.here, named(&["web"]));
@@ -160,15 +204,19 @@ mod tests {
         assert_eq!(read(&folder.join(HOST)), "cloud-1");
         assert_eq!(read(&folder.join(&web).join(DISK)), "disk");
         assert!(!folder.join(other).exists());
+        assert_eq!(moved.volumes, 1);
+        let volume = folder.join(VOLUMES).join(volume);
+        assert_eq!(read(&volume.join(DISK)), "data");
+        assert_eq!(disks::size(&volume), Some(1024));
         assert_eq!(
             std::fs::read_dir(&folder).unwrap().count(),
-            2,
+            3,
             "nothing half made"
         );
         // Again: what is here is not written over.
         std::fs::write(folder.join(&web).join(DISK), "newer").unwrap();
         let again = bring_in(&from, &folder, &copied).unwrap();
-        assert_eq!(again.here, named(&[]));
+        assert_eq!((again.here, again.volumes), (named(&[]), 0));
         assert_eq!(read(&folder.join(&web).join(DISK)), "newer");
     }
 }

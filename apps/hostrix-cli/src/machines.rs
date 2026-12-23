@@ -241,11 +241,11 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
         Some(Action::Console { name }) => return console(hostrix, &org, &name).await,
         Some(Action::Snapshots { name }) => {
             let all = hostrix.machine_snapshots(&org, &name).await?;
-            return out.show(&all, |all| snapshots(all));
+            return out.show(&all, |all| snapshots(all, "machines"));
         }
         Some(Action::Snapshot { name, snapshot }) => {
             let all = hostrix.snapshot_machine(&org, &name, &snapshot).await?;
-            return out.show(&all, |all| snapshots(all));
+            return out.show(&all, |all| snapshots(all, "machines"));
         }
         Some(Action::Restore {
             name,
@@ -265,7 +265,7 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
                 .remove_machine_snapshot(&org, &name, &snapshot)
                 .await?;
             let all = hostrix.machine_snapshots(&org, &name).await?;
-            return out.show(&all, |all| snapshots(all));
+            return out.show(&all, |all| snapshots(all, "machines"));
         }
         Some(Action::Remove { name, confirm }) => {
             if name != confirm {
@@ -317,9 +317,10 @@ async fn console(hostrix: &Client, org: &str, name: &str) -> Done {
     ended
 }
 
-fn snapshots(all: &[MachineSnapshot]) -> String {
+/// The snapshots of what `hostrix {of}` speaks of.
+pub fn snapshots(all: &[MachineSnapshot], of: &str) -> String {
     if all.is_empty() {
-        return "No snapshot: `hostrix machines snapshot` takes one.\n".into();
+        return format!("No snapshot: `hostrix {of} snapshot` takes one.\n");
     }
     let rows: Vec<Vec<String>> = all
         .iter()

@@ -342,6 +342,41 @@ Lo que conviene saber:
 - Probado de verdad con una máquina Debian 13, en un servidor Ubuntu 24.04 x86_64. Los demás
   sistemas, las demás imágenes y ARM64 aún no se han probado.
 
+### Discos aparte
+
+Lo que debe sobrevivir a una máquina va en un disco aparte: una máquina lo tiene, luego otra,
+sin detenerse, y eliminarla no lo elimina. En la página **Máquinas**, o:
+
+```bash
+hostrix disks create data --size 20480 --machine web
+hostrix disks                                  # cuáles hay, y dónde los encuentra su máquina
+hostrix disks grow data --size 40960            # con su máquina en marcha o no
+hostrix disks detach data                    # desmóntelo antes en la máquina
+hostrix disks attach data other
+hostrix disks snapshot data antes
+hostrix disks remove data --confirm data
+```
+
+En la máquina, está en `/dev/disk/by-id/virtio-data`, vacío la primera vez:
+
+```bash
+sudo mkfs.ext4 /dev/disk/by-id/virtio-data
+echo '/dev/disk/by-id/virtio-data /data ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+sudo mkdir -p /data && sudo mount /data
+```
+
+- **Una sola máquina a la vez**: un disco pasa a otra cuando la primera lo ha soltado. Una
+  máquina tiene cuatro como máximo, además del suyo.
+- **Crece en marcha**; amplíe después su sistema de archivos en la máquina
+  (`sudo resize2fs /dev/disk/by-id/virtio-data`).
+- **Sus instantáneas** solo ocupan lo que cambia después. Para volver a una, detenga su máquina
+  o desconéctelo. Como él, se quedan en este servidor: no son una copia de seguridad.
+- **Una microVM** toma y suelta sus discos al reiniciarse.
+- Está en el mismo servidor que su máquina, toma su parte de lo que da `[compute]`, cuenta en
+  lo que la organización puede tener, y sigue al servidor a
+  [otro VPS](install.md#cambiar-de-vps), sea cual sea su arquitectura, sin sus instantáneas.
+  Las máquinas de un proveedor no tienen.
+
 ### Máquinas en un proveedor
 
 HOSTRIX también puede pedir un servidor a un proveedor y ocuparse de él como de los demás: la

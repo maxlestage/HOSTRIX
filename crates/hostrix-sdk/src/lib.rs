@@ -47,9 +47,9 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
     Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CreatedToken, Deploying,
-    Deployment, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
+    Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
     IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
-    MachineSnapshot, MachineUsage, Me, NewApp, NewMachine, NewObjectKey, Node, ObjectKey,
+    MachineSnapshot, MachineUsage, Me, NewApp, NewDisk, NewMachine, NewObjectKey, Node, ObjectKey,
     ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins, QuorumState,
     QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
     Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
@@ -1178,6 +1178,110 @@ impl Client {
     pub async fn remove_machine(&self, organization: &str, name: &str) -> Result<VirtualMachine> {
         let path = ["v1", "organizations", organization, "machines", name];
         self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// The disks apart of an organisation.
+    pub async fn disks(&self, organization: &str) -> Result<Vec<Disk>> {
+        let path = ["v1", "organizations", organization, "disks"];
+        self.get(&path, &[]).await
+    }
+
+    /// A disk apart, by its name or its identifier.
+    pub async fn disk(&self, organization: &str, name: &str) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        self.get(&path, &[]).await
+    }
+
+    /// Makes a disk, empty: answered now, there in a moment.
+    pub async fn create_disk(&self, organization: &str, new: &NewDisk) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks"];
+        self.call(Method::POST, &path, &[], Some(new)).await
+    }
+
+    /// Makes a disk larger; `version`: the one it was decided on.
+    pub async fn grow_disk(
+        &self,
+        organization: &str,
+        name: &str,
+        size_mib: u64,
+        version: Option<u64>,
+    ) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let body = serde_json::json!({ "size_mib": size_mib, "version": version });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Gives a disk to a virtual machine.
+    pub async fn attach_disk(&self, organization: &str, name: &str, machine: &str) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["attach"]].concat();
+        let body = serde_json::json!({ "machine": machine });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Takes a disk back from its virtual machine.
+    pub async fn detach_disk(&self, organization: &str, name: &str) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["detach"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Tries again what failed of a disk.
+    pub async fn retry_disk(&self, organization: &str, name: &str) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["retry"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Removes a disk and what it holds.
+    pub async fn remove_disk(&self, organization: &str, name: &str) -> Result<Disk> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// The snapshots of a disk, the oldest first.
+    pub async fn disk_snapshots(
+        &self,
+        organization: &str,
+        name: &str,
+    ) -> Result<Vec<MachineSnapshot>> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["snapshots"]].concat();
+        self.get(&path, &[]).await
+    }
+
+    /// Keeps a disk as it is now.
+    pub async fn snapshot_disk(
+        &self,
+        organization: &str,
+        name: &str,
+        snapshot: &str,
+    ) -> Result<Vec<MachineSnapshot>> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["snapshots"]].concat();
+        let body = serde_json::json!({ "name": snapshot });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Puts a disk back as it was: what it holds since is lost.
+    pub async fn restore_disk(&self, organization: &str, name: &str, snapshot: &str) -> Result<()> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["snapshots", snapshot, "restore"]].concat();
+        self.send(Method::POST, &path, &[], NOTHING).await.map(drop)
+    }
+
+    /// Lets a snapshot of a disk go.
+    pub async fn remove_disk_snapshot(
+        &self,
+        organization: &str,
+        name: &str,
+        snapshot: &str,
+    ) -> Result<()> {
+        let path = ["v1", "organizations", organization, "disks", name];
+        let path = [&path[..], &["snapshots", snapshot]].concat();
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
     }
 
     /// The buckets of an organisation.

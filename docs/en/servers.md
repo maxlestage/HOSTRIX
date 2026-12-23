@@ -336,6 +336,41 @@ What is good to know:
 - Tried for real with a Debian 13 machine, on a server with Ubuntu 24.04 and x86_64. The
   other systems, the other images and ARM64 are not tried yet.
 
+### Disks apart
+
+What is to outlive a machine goes on a disk apart: one machine has it, then another, without
+being stopped, and removing a machine does not remove it. On the **Machines** page, or:
+
+```bash
+hostrix disks create data --size 20480 --machine web
+hostrix disks                                  # which there are, and where their machine finds them
+hostrix disks grow data --size 40960            # its machine running or not
+hostrix disks detach data                    # unmount it in the machine first
+hostrix disks attach data other
+hostrix disks snapshot data before
+hostrix disks remove data --confirm data
+```
+
+In the machine, it is at `/dev/disk/by-id/virtio-data`, empty the first time:
+
+```bash
+sudo mkfs.ext4 /dev/disk/by-id/virtio-data
+echo '/dev/disk/by-id/virtio-data /data ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+sudo mkdir -p /data && sudo mount /data
+```
+
+- **One machine at a time**: a disk goes to another once the first has let it go. A machine
+  has four at most, beside its own.
+- **It grows while it is used**; then grow its file system in the machine
+  (`sudo resize2fs /dev/disk/by-id/virtio-data`).
+- **Its snapshots** take only what changes since. To go back to one, stop its machine or detach
+  it. Like it, they stay on this server: they are no backup.
+- **A microVM** takes and leaves its disks as it starts again.
+- It is on the same server as its machine, takes its part of what `[compute]` gives, counts in
+  what the organisation may have, and follows the server to
+  [another VPS](install.md#moving-to-another-vps), whatever its architecture, without its
+  snapshots. The machines of a provider have none.
+
 ### Machines at a provider
 
 HOSTRIX can also ask a provider for a server and look after it as after the others: same

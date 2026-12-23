@@ -343,10 +343,11 @@ impl Dashboard {
             | Key::MachineImages
             | Key::MachineHosts
             | Key::Machines(_)
+            | Key::Disks(_)
             | Key::MachineChanged
             | Key::MachineConsole(_)
             | Key::MachineTyped
-            | Key::MachineSnapshots(_)
+            | Key::MachineSnapshots(..)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
             key @ (Key::BucketOrganizations
             | Key::Buckets(_)

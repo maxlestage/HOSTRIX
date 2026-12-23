@@ -24,11 +24,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hostrix_contracts::cloud::{
     Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus, MachineUse,
+    Plugged, ResourceId, VolumeStatus,
 };
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
+
+#[path = "disks.rs"]
+pub(crate) mod disks;
 
 use crate::console::Consoles;
 use crate::images::{Images, qemu_img};
@@ -76,6 +80,8 @@ pub struct QemuHost {
     version: OnceLock<String>,
     /// One port is not given twice.
     making: tokio::sync::Mutex<()>,
+    /// The disks apart change hands one at a time.
+    plugging: tokio::sync::Mutex<()>,
     consoles: Consoles,
 }
 
@@ -85,6 +91,9 @@ pub(crate) struct Record {
     capacity: Capacity,
     image: PathBuf,
     port: u16,
+    /// The disks apart it has.
+    #[serde(default)]
+    volumes: Vec<disks::Slotted>,
 }
 
 pub(crate) fn arch() -> &'static str {
@@ -284,6 +293,7 @@ fn programs(
         // of Debian waits for it).
         qemu.extend(["-device".to_owned(), "VGA".to_owned()]);
     }
+    qemu.extend(disks::words(&record.volumes, settings.microvm));
     Ok([
         Program {
             command: network,
@@ -451,6 +461,7 @@ impl QemuHost {
             launcher,
             version: OnceLock::new(),
             making: tokio::sync::Mutex::default(),
+            plugging: tokio::sync::Mutex::default(),
             consoles: Consoles::default(),
         })
     }
@@ -646,6 +657,7 @@ impl Hypervisor for QemuHost {
             capacity: plan.capacity,
             image: image.file,
             port: self.port()?,
+            volumes: Vec::new(),
         };
         keep(&folder, RECORD, &record)
     }
@@ -746,59 +758,84 @@ impl Hypervisor for QemuHost {
         self.consoles.type_in(id, text).await
     }
 
-    async fn snapshots(&self, id: InstanceId) -> HostrixResult<Vec<MachineSnapshot>> {
-        let (folder, _) = self.made(id)?;
-        let mut taken: Vec<MachineSnapshot> = disk(&folder).await?.snapshots;
+    fn keeps_volumes(&self) -> bool {
+        true
+    }
+
+    async fn volumes(&self) -> HostrixResult<Vec<VolumeStatus>> {
+        Ok(self.volumes_there())
+    }
+
+    async fn make_volume(&self, id: ResourceId, size_mib: u64) -> HostrixResult<()> {
+        self.make(id, size_mib).await
+    }
+
+    async fn grow_volume(&self, id: ResourceId, size_mib: u64) -> HostrixResult<()> {
+        self.enlarge(id, size_mib).await
+    }
+
+    async fn remove_volume(&self, id: ResourceId) -> HostrixResult<()> {
+        self.unmake(id).await
+    }
+
+    async fn plug(&self, id: InstanceId, volumes: &[Plugged]) -> HostrixResult<()> {
+        self.give(id, volumes).await
+    }
+
+    async fn snapshots(&self, of: ResourceId) -> HostrixResult<Vec<MachineSnapshot>> {
+        let of = self.of(of).await?;
+        let mut taken: Vec<MachineSnapshot> = disk(&of.folder).await?.snapshots;
         taken.sort_by_key(|snapshot| snapshot.taken_at);
         Ok(taken)
     }
 
-    async fn snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
-        let (folder, _) = self.made(id)?;
-        let now = disk(&folder).await?;
+    async fn snapshot(&self, of: ResourceId, name: &str) -> HostrixResult<()> {
+        let of = self.of(of).await?;
+        let now = disk(&of.folder).await?;
         if now.snapshots.iter().any(|s| s.name == name) {
             return Err(HostrixError::Conflict(format!(
                 "it has a snapshot named `{name}` already"
             )));
         }
         // From now on, all it holds may be written a second time.
-        if room(&folder).await? < now.takes {
+        if room(&of.folder).await? < now.takes {
             return Err(HostrixError::StorageFull(format!(
                 "the server has less room left than this disk takes ({} MiB)",
                 now.takes >> 20
             )));
         }
-        if word(&folder).await?.is_some() {
-            let asked = json!({ "device": "disk", "name": name });
-            let socket = folder.join(QMP);
+        if let Some(machine) = &of.with {
+            let asked = json!({ "device": of.node, "name": name });
+            let socket = machine.join(QMP);
             qmp::ask(&socket, "blockdev-snapshot-internal-sync", asked).await?;
             return Ok(());
         }
-        on_disk(&folder, &["snapshot", "-c", name]).await
+        on_disk(&of.folder, &["snapshot", "-c", name]).await
     }
 
-    async fn restore(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
-        let (folder, record) = self.made(id)?;
-        if word(&folder).await?.is_some() {
-            return Err(HostrixError::Conflict("it runs: stop it first".into()));
+    async fn restore(&self, of: ResourceId, name: &str) -> HostrixResult<()> {
+        let of = self.of(of).await?;
+        if of.with.is_some() {
+            return Err(HostrixError::Conflict(
+                "a machine that runs has this disk: stop it first".into(),
+            ));
         }
-        has(&folder, name).await?;
-        on_disk(&folder, &["snapshot", "-a", name]).await?;
+        has(&of.folder, name).await?;
+        on_disk(&of.folder, &["snapshot", "-a", name]).await?;
         // It may have grown since: it stays as large as it is said to be.
-        let size = format!("{}M", record.capacity.disk_mib);
-        grow(&folder, &size).await
+        grow(&of.folder, &format!("{}M", of.size_mib)).await
     }
 
-    async fn forget_snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
-        let (folder, _) = self.made(id)?;
-        has(&folder, name).await?;
-        if word(&folder).await?.is_some() {
-            let asked = json!({ "device": "disk", "name": name });
-            let socket = folder.join(QMP);
+    async fn forget_snapshot(&self, of: ResourceId, name: &str) -> HostrixResult<()> {
+        let of = self.of(of).await?;
+        has(&of.folder, name).await?;
+        if let Some(machine) = &of.with {
+            let asked = json!({ "device": of.node, "name": name });
+            let socket = machine.join(QMP);
             qmp::ask(&socket, "blockdev-snapshot-delete-internal-sync", asked).await?;
             return Ok(());
         }
-        on_disk(&folder, &["snapshot", "-d", name]).await
+        on_disk(&of.folder, &["snapshot", "-d", name]).await
     }
 }
 
