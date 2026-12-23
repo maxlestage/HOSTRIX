@@ -2938,6 +2938,22 @@
         ],
         "type": "object"
       },
+      "MachineConsole": {
+        "properties": {
+          "next": {
+            "description": "To give as `after` the next time.",
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "next"
+        ],
+        "type": "object"
+      },
       "MachineHost": {
         "properties": {
           "about": {
@@ -3052,6 +3068,49 @@
           "cpus",
           "memory_mib",
           "disk_mib"
+        ],
+        "type": "object"
+      },
+      "MachineSnapshot": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "taken_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "taken_at"
+        ],
+        "type": "object"
+      },
+      "MachineUsage": {
+        "properties": {
+          "cpu_percent": {
+            "description": "Of one processor: 200 for two that are busy.",
+            "type": "number"
+          },
+          "cpu_secs": {
+            "description": "Of processor, since it started.",
+            "type": "number"
+          },
+          "disk_bytes": {
+            "description": "What its disk takes beside the image it was made from, which is shared; its snapshots too.",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "description": "What it touched, freed since or not.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_percent",
+          "cpu_secs",
+          "memory_bytes",
+          "disk_bytes"
         ],
         "type": "object"
       },
@@ -21786,6 +21845,305 @@
         ]
       }
     },
+    "/v1/organizations/{org}/machines/{machine}/console": {
+      "get": {
+        "description": "For the one SSH does not open. The last 64 KiB are kept while hostrixd runs. Without anything new, it answers in ten seconds. What commands a terminal (colors, the cursor) is taken out.",
+        "operationId": "readMachineConsole",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` of the last answer; 0, or none: all that is kept",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineConsole"
+                }
+              }
+            },
+            "description": "What it said since"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What the console of a virtual machine says",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "Audited, without what is typed.",
+        "operationId": "typeOnMachineConsole",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "description": "4096 bytes at most; a line ends with `\\n`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Typed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Types on the console of a virtual machine",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/machines/{machine}/restart": {
       "post": {
         "description": "Audited.",
@@ -22026,6 +22384,574 @@
         ]
       }
     },
+    "/v1/organizations/{org}/machines/{machine}/snapshots": {
+      "get": {
+        "operationId": "listMachineSnapshots",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MachineSnapshot"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The snapshots, the oldest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The snapshots of the disk of a virtual machine",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "Running or not; running, as if its power had been cut then. Kept beside its disk, five at most: to go back, never a backup. Audited.",
+        "operationId": "takeMachineSnapshot",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, a letter first.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MachineSnapshot"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Its snapshots, this one too"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "507": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server has less room left than the disk takes"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Keeps the disk of a virtual machine as it is now",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/machines/{machine}/snapshots/{snapshot}": {
+      "delete": {
+        "description": "Audited.",
+        "operationId": "deleteMachineSnapshot",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the snapshot",
+            "in": "path",
+            "name": "snapshot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a snapshot of a virtual machine go",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/machines/{machine}/snapshots/{snapshot}/restore": {
+      "post": {
+        "description": "It is cut, put back, and started again when it is to run. What its disk holds since is lost; the snapshot stays. Audited.",
+        "operationId": "restoreMachineSnapshot",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the snapshot",
+            "in": "path",
+            "name": "snapshot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Put back"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Puts the disk of a virtual machine back as it was",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/machines/{machine}/start": {
       "post": {
         "description": "It starts again with its server from now on. Audited.",
@@ -22261,6 +23187,139 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/machines/{machine}/usage": {
+      "get": {
+        "description": "Measured over a second.",
+        "operationId": "showMachineUsage",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineUsage"
+                }
+              }
+            },
+            "description": "What it takes"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not there yet, does not run, or something is being done to it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host does not do this: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What a virtual machine takes of its server now",
+        "tags": [
+          "machines"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]

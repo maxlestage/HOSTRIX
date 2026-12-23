@@ -264,6 +264,7 @@ Après un changement : `systemctl restart hostrix-machines hostrixd`.
 | `listen` | `127.0.0.1` | Où répond leur SSH : depuis le serveur seulement ; `0.0.0.0` : depuis partout |
 | `ssh_port_start`, `ssh_port_end` | `42000`, `42099` | Les ports de leur SSH, un par machine |
 | `emulate` | `false` | Les faire tourner même sans KVM : bien plus lent, pour un essai |
+| `microvm` | `false` | En faire des microVM : ni bus PCI ni écran, donc moins de QEMU à attaquer pour une machine. Sur x86_64 avec KVM, et pas avec toutes les images ; à partir de leur prochain démarrage |
 | `[[compute.images]]` | aucune | Vos propres images, avec cloud-init : `name`, `url` (HTTPS), `checksum` (SHA-256 ou SHA-512), `user`, `arch` (`x86_64` par défaut) |
 | `[compute.providers.NOM]` | aucun | Un [hébergeur](servers.md#des-machines-chez-un-hébergeur) à qui demander des machines sous ce nom, et à payer : `kind` (`hetzner`), `token` (plutôt dans `hostrix.env`), `location`, `arch` (`x86_64` par défaut), et au plus, toutes ensemble, `cpus`, `memory_mib`, `disk_mib` |
 

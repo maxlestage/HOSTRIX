@@ -48,10 +48,11 @@ use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Cluster, ClusterDetail, ClusterEnrollment,
     ClusterOrder, ClusterWork, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
     Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery,
-    MachineHost, MachineImage, MachineSize, Me, NewApp, NewMachine, Node, Organization, Plugin,
-    PluginRevocation, Plugins, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region,
-    Release, Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
-    Variables, VariablesChange, VariablesChanged, VirtualMachine,
+    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage, Me,
+    NewApp, NewMachine, Node, Organization, Plugin, PluginRevocation, Plugins, QuorumState,
+    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
+    Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
+    VirtualMachine,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1089,6 +1090,87 @@ impl Client {
         let path = ["v1", "organizations", organization, "machines", name];
         let body = serde_json::json!({ "size": size, "version": version });
         self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// What a virtual machine takes of its server now.
+    pub async fn machine_usage(&self, organization: &str, name: &str) -> Result<MachineUsage> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["usage"]].concat();
+        self.get(&path, &[]).await
+    }
+
+    /// What the console of a virtual machine said after `after` (0: all that
+    /// is kept). Without anything new, it answers in ten seconds.
+    pub async fn machine_console(
+        &self,
+        organization: &str,
+        name: &str,
+        after: u64,
+    ) -> Result<MachineConsole> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["console"]].concat();
+        self.get(&path, &[("after", after.to_string())]).await
+    }
+
+    /// Types on the console of a virtual machine.
+    pub async fn type_on_machine(&self, organization: &str, name: &str, text: &str) -> Result<()> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["console"]].concat();
+        let body = serde_json::json!({ "text": text });
+        self.send(Method::POST, &path, &[], Some(&body))
+            .await
+            .map(drop)
+    }
+
+    /// The snapshots of a virtual machine, the oldest first.
+    pub async fn machine_snapshots(
+        &self,
+        organization: &str,
+        name: &str,
+    ) -> Result<Vec<MachineSnapshot>> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["snapshots"]].concat();
+        self.get(&path, &[]).await
+    }
+
+    /// Keeps the disk of a virtual machine as it is now.
+    pub async fn snapshot_machine(
+        &self,
+        organization: &str,
+        name: &str,
+        snapshot: &str,
+    ) -> Result<Vec<MachineSnapshot>> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["snapshots"]].concat();
+        let body = serde_json::json!({ "name": snapshot });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Puts the disk of a virtual machine back as it was: what it holds
+    /// since is lost.
+    pub async fn restore_machine(
+        &self,
+        organization: &str,
+        name: &str,
+        snapshot: &str,
+    ) -> Result<()> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["snapshots", snapshot, "restore"]].concat();
+        self.send(Method::POST, &path, &[], NOTHING).await.map(drop)
+    }
+
+    /// Lets a snapshot of a virtual machine go.
+    pub async fn remove_machine_snapshot(
+        &self,
+        organization: &str,
+        name: &str,
+        snapshot: &str,
+    ) -> Result<()> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let path = [&path[..], &["snapshots", snapshot]].concat();
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
     }
 
     /// Removes a virtual machine and its disk.

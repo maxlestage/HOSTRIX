@@ -45,7 +45,8 @@ use uuid::Uuid;
 pub use capacity::{Capacity, Exceeded, Meter, Quota, Usage};
 pub use contract::{Contract, ContractVersion, Envelope};
 pub use machine::{
-    Checksum, Hypervisor, Image, MachinePlan, MachineSpec, MachineState, MachineStatus, Power, Seen,
+    Checksum, Hypervisor, Image, MachinePlan, MachineSnapshot, MachineSpec, MachineState,
+    MachineStatus, MachineUse, Power, Seen,
 };
 pub use place::{LOCAL_REGION, LOCAL_ZONE, RegionSpec, ZoneSpec, local_place};
 

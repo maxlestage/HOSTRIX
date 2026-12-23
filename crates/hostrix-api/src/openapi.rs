@@ -1880,6 +1880,38 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "MachineUsage",
+        object(
+            &["cpu_percent", "cpu_secs", "memory_bytes", "disk_bytes"],
+            json!({
+                "cpu_percent": { "type": "number", "description": "Of one processor: 200 for two that are busy." },
+                "cpu_secs": { "type": "number", "description": "Of processor, since it started." },
+                "memory_bytes": { "type": "integer", "description": "What it touched, freed since or not." },
+                "disk_bytes": { "type": "integer", "description": "What its disk takes beside the image it was made from, which is shared; its snapshots too." }
+            }),
+        ),
+    )
+    .schema(
+        "MachineConsole",
+        object(
+            &["text", "next"],
+            json!({
+                "text": { "type": "string" },
+                "next": { "type": "integer", "description": "To give as `after` the next time." }
+            }),
+        ),
+    )
+    .schema(
+        "MachineSnapshot",
+        object(
+            &["name", "taken_at"],
+            json!({
+                "name": { "type": "string" },
+                "taken_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
         "MachineHost",
         object(
             &["name", "about", "paid", "offers", "trouble", "used", "machines"],
@@ -2210,6 +2242,32 @@ fn describe(method: &str, path: &str) -> Operation {
         op.path_param(
             "org",
             "The organisation: its id or its name",
+            json!({ "type": "string" }),
+        )
+    };
+    let of_machine = |op: Operation| {
+        missing(org(op))
+            .path_param(
+                "machine",
+                "Its name or its identifier",
+                json!({ "type": "string" }),
+            )
+            .response_json(
+                409,
+                "It is not there yet, does not run, or something is being done to it",
+                schema("Problem"),
+            )
+            .response_json(
+                501,
+                "Its host does not do this: a provider of servers",
+                schema("Problem"),
+            )
+            .response_json(503, "This server makes no machines", schema("Problem"))
+    };
+    let of_snapshot = |op: Operation| {
+        of_machine(op).path_param(
+            "snapshot",
+            "The name of the snapshot",
             json!({ "type": "string" }),
         )
     };
@@ -4610,6 +4668,77 @@ fn describe(method: &str, path: &str) -> Operation {
                 .tag("machines")
                 .operation_id("retryMachine"),
         ),
+        ("GET", "/v1/organizations/:org/machines/:machine/usage") => ok(
+            of_machine(op.summary("What a virtual machine takes of its server now")
+                .description("Measured over a second.")
+                .tag("machines")
+                .operation_id("showMachineUsage")),
+            "What it takes",
+            schema("MachineUsage"),
+        ),
+        ("GET", "/v1/organizations/:org/machines/:machine/console") => ok(
+            of_machine(invalid(op.summary("What the console of a virtual machine says")
+                .description(
+                    "For the one SSH does not open. The last 64 KiB are kept while hostrixd runs. \
+                     Without anything new, it answers in ten seconds. What commands a terminal \
+                     (colors, the cursor) is taken out.",
+                )
+                .tag("machines")
+                .operation_id("readMachineConsole")
+                .query("after", "The `next` of the last answer; 0, or none: all that is kept", json!({ "type": "integer" })))),
+            "What it said since",
+            schema("MachineConsole"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/console") => of_machine(invalid(
+            op.summary("Types on the console of a virtual machine")
+                .description("Audited, without what is typed.")
+                .tag("machines")
+                .operation_id("typeOnMachineConsole")
+                .body(body(&["text"], json!({
+                    "text": { "type": "string", "description": "4096 bytes at most; a line ends with `\\n`." }
+                })))
+                .response(204, "Typed"),
+        )),
+        ("GET", "/v1/organizations/:org/machines/:machine/snapshots") => ok(
+            of_machine(op.summary("The snapshots of the disk of a virtual machine")
+                .tag("machines")
+                .operation_id("listMachineSnapshots")),
+            "The snapshots, the oldest first",
+            list_of("MachineSnapshot"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/snapshots") => of_machine(invalid(
+            op.summary("Keeps the disk of a virtual machine as it is now")
+                .description(
+                    "Running or not; running, as if its power had been cut then. Kept beside its \
+                     disk, five at most: to go back, never a backup. Audited.",
+                )
+                .tag("machines")
+                .operation_id("takeMachineSnapshot")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, a letter first." }
+                })))
+                .response_json(201, "Its snapshots, this one too", list_of("MachineSnapshot"))
+                .response_json(507, "The server has less room left than the disk takes", schema("Problem")),
+        )),
+        ("DELETE", "/v1/organizations/:org/machines/:machine/snapshots/:snapshot") => of_snapshot(
+            op.summary("Lets a snapshot of a virtual machine go")
+                .description("Audited.")
+                .tag("machines")
+                .operation_id("deleteMachineSnapshot")
+                .response(204, "Gone"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore") => {
+            of_snapshot(
+                op.summary("Puts the disk of a virtual machine back as it was")
+                    .description(
+                        "It is cut, put back, and started again when it is to run. What its disk \
+                         holds since is lost; the snapshot stays. Audited.",
+                    )
+                    .tag("machines")
+                    .operation_id("restoreMachineSnapshot")
+                    .response(204, "Put back"),
+            )
+        }
         ("GET", "/v1/quorum") => ok(
             op.summary("The servers this Control Plane goes on with")
                 .description("Which one leads, and how far each of the others follows (`[quorum]`).")

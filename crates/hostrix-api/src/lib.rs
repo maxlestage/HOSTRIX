@@ -803,6 +803,41 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/organizations/:org/machines/:machine/usage",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/machines/:machine/console",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/console",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/machines/:machine/snapshots",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/snapshots",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/machines/:machine/snapshots/:snapshot",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
         "/v1/quorum",
         Access::Needs(Permission::ManageSettings),
     ),

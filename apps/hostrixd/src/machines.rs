@@ -7,11 +7,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use hostrix_backup::BackupKey;
 use hostrix_compute::Compute;
 use hostrix_compute::catalog::Catalog;
 use hostrix_compute::hetzner::{HetznerHost, HetznerSettings};
 use hostrix_compute::images::Images;
 use hostrix_compute::launcher::{Served, serve};
+use hostrix_compute::moving;
 use hostrix_compute::qemu::{QemuHost, QemuSettings};
 use hostrix_config::{HostrixConfig, ProviderKind};
 use hostrix_contracts::cloud::{Capacity, Checksum, Hypervisor, Image};
@@ -123,6 +125,7 @@ async fn here(config: &HostrixConfig) -> HostrixResult<(String, QemuHost)> {
         listen: wanted.listen,
         ports: wanted.ssh_port_start..=wanted.ssh_port_end,
         emulate: wanted.emulate,
+        microvm: wanted.microvm,
     };
     let images = Images::new(folder.join("images"), Arc::new(HttpFetch::new()?));
     let launcher = Arc::new(Served(socket(config)));
@@ -133,6 +136,45 @@ async fn here(config: &HostrixConfig) -> HostrixResult<(String, QemuHost)> {
         tracing::error!(%error, "this server runs no machines");
     }
     Ok((host_name(config)?, host))
+}
+
+/// `--move-out`: puts the machines in `to`, sealed under the key of the
+/// backups.
+pub fn move_out(config: &HostrixConfig, to: &std::path::Path) -> HostrixResult<()> {
+    if !folder(config).is_dir() {
+        return Ok(());
+    }
+    let key = BackupKey::load_or_create(&config.paths.secrets().join("backup.key"))?;
+    let seal = |name: &str, from: &std::path::Path, to: &std::path::Path| {
+        hostrix_backup::crypt::seal_file(&key, name, from, to)
+    };
+    let runtime = tokio::runtime::Runtime::new()?;
+    let folder = folder(config);
+    let gone = runtime.block_on(moving::take_out(&folder, to, &seal))?;
+    if !gone.is_empty() {
+        println!("hostrixd: with its machines: {}", gone.join(", "));
+    }
+    Ok(())
+}
+
+/// `--move-in`: brings here the machines that are in `from`.
+pub fn move_in(config: &HostrixConfig, from: &std::path::Path) -> HostrixResult<()> {
+    let key = BackupKey::load_or_create(&config.paths.secrets().join("backup.key"))?;
+    let open = |name: &str, from: &std::path::Path, to: &std::path::Path| {
+        hostrix_backup::crypt::open_file(&key, name, from, to)
+    };
+    let moved = moving::bring_in(from, &folder(config), &open)?;
+    if !moved.here.is_empty() {
+        println!("hostrixd: its machines are here: {}", moved.here.join(", "));
+    }
+    if !moved.left.is_empty() {
+        println!(
+            "hostrixd: left behind, this server cannot run them (made for another architecture): \
+             {}",
+            moved.left.join(", ")
+        );
+    }
+    Ok(())
 }
 
 /// `--machines`: the service that starts them.

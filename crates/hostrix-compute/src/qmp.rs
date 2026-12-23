@@ -12,13 +12,33 @@ const WITHIN: Duration = Duration::from_secs(10);
 
 /// Whether QEMU runs there: something listens on its socket.
 pub(crate) async fn listens(socket: &Path) -> bool {
-    UnixStream::connect(socket).await.is_ok()
+    match UnixStream::connect(socket).await {
+        Ok(_) => true,
+        // Others wait for it already: it is there, and busy.
+        Err(error) => error.kind() == std::io::ErrorKind::WouldBlock,
+    }
+}
+
+/// Connects to a socket of QEMU, in turn when it is busy.
+pub(crate) async fn connect(socket: &Path) -> std::io::Result<UnixStream> {
+    let end = tokio::time::Instant::now() + WITHIN;
+    loop {
+        match UnixStream::connect(socket).await {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && tokio::time::Instant::now() < end =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Asks `command` of the QEMU of `socket`, and gives what it returns.
 pub(crate) async fn ask(socket: &Path, command: &str, arguments: Value) -> HostrixResult<Value> {
     let asked = async {
-        let stream = UnixStream::connect(socket)
+        let stream = connect(socket)
             .await
             .map_err(|e| HostrixError::Unavailable(format!("QEMU does not run: {e}")))?;
         let mut stream = BufReader::new(stream);
@@ -59,5 +79,35 @@ async fn answer(stream: &mut BufReader<UnixStream>) -> HostrixResult<Value> {
             let returned = message.get_mut("return").map(Value::take);
             return Ok(returned.unwrap_or(message));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_qemu_too_busy_to_answer_is_not_said_to_be_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qmp.sock");
+        assert!(!listens(&path).await);
+        let socket = tokio::net::UnixSocket::new_stream().unwrap();
+        socket.bind(&path).unwrap();
+        let listener = socket.listen(1).unwrap();
+        let mut waiting = Vec::new();
+        while let Ok(stream) = UnixStream::connect(&path).await {
+            waiting.push(stream);
+        }
+        assert!(listens(&path).await);
+        // Its turn comes.
+        let connecting = tokio::spawn(async move { connect(&path).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!connecting.is_finished());
+        listener.accept().await.unwrap();
+        connecting.await.unwrap().unwrap();
+        drop(listener);
+        assert!(!listens(&dir.path().join("qmp.sock")).await);
     }
 }

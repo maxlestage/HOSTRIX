@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use hostrix_sdk::Client;
-use hostrix_sdk::models::{MachineHost, MachineImage, MachineSize, NewMachine, VirtualMachine};
+use hostrix_sdk::models::{
+    MachineHost, MachineImage, MachineSize, MachineSnapshot, NewMachine, VirtualMachine,
+};
 
 use crate::{Done, Failure, Out, or_dash, table};
 
@@ -87,6 +89,48 @@ enum Action {
         /// Its disk, in MiB: it only grows.
         #[arg(long, value_name = "MIB")]
         disk: Option<u64>,
+    },
+    /// What a machine takes of its server now.
+    Usage {
+        /// Its name.
+        name: String,
+    },
+    /// Shows what the console of a machine says, as it says it; each line
+    /// typed goes there. For the one SSH does not open. Ctrl-C leaves it.
+    Console {
+        /// Its name.
+        name: String,
+    },
+    /// The snapshots of a machine.
+    Snapshots {
+        /// Its name.
+        name: String,
+    },
+    /// Keeps the disk of a machine as it is now, beside it: to go back,
+    /// never a backup.
+    Snapshot {
+        /// Its name.
+        name: String,
+        /// The name of the snapshot.
+        snapshot: String,
+    },
+    /// Puts the disk of a machine back as it was: what it holds since is
+    /// lost.
+    Restore {
+        /// Its name.
+        name: String,
+        /// The name of the snapshot.
+        snapshot: String,
+        /// The name of the machine again: nothing is lost without it.
+        #[arg(long, value_name = "NAME")]
+        confirm: String,
+    },
+    /// Lets a snapshot of a machine go.
+    Forget {
+        /// Its name.
+        name: String,
+        /// The name of the snapshot.
+        snapshot: String,
     },
     /// Removes a machine and its disk: nothing keeps a copy.
     Remove {
@@ -181,6 +225,47 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
                 .resize_machine(&org, &name, size, Some(now.version))
                 .await?
         }
+        Some(Action::Usage { name }) => {
+            let used = hostrix.machine_usage(&org, &name).await?;
+            return out.show(&used, |used| {
+                let (cpu, secs) = (used.cpu_percent, used.cpu_secs);
+                format!(
+                    "Processor: {cpu:.0} % of one, {secs:.0} s since it started\n\
+                     Memory: {} MiB\nDisk, with its snapshots: {} MiB\n",
+                    used.memory_bytes >> 20,
+                    used.disk_bytes >> 20
+                )
+            });
+        }
+        Some(Action::Console { name }) => return console(hostrix, &org, &name).await,
+        Some(Action::Snapshots { name }) => {
+            let all = hostrix.machine_snapshots(&org, &name).await?;
+            return out.show(&all, |all| snapshots(all));
+        }
+        Some(Action::Snapshot { name, snapshot }) => {
+            let all = hostrix.snapshot_machine(&org, &name, &snapshot).await?;
+            return out.show(&all, |all| snapshots(all));
+        }
+        Some(Action::Restore {
+            name,
+            snapshot,
+            confirm,
+        }) => {
+            if name != confirm {
+                return Err(Failure::usage(format!(
+                    "nothing is put back: say --confirm {name}"
+                )));
+            }
+            hostrix.restore_machine(&org, &name, &snapshot).await?;
+            hostrix.machine(&org, &name).await?
+        }
+        Some(Action::Forget { name, snapshot }) => {
+            hostrix
+                .remove_machine_snapshot(&org, &name, &snapshot)
+                .await?;
+            let all = hostrix.machine_snapshots(&org, &name).await?;
+            return out.show(&all, |all| snapshots(all));
+        }
         Some(Action::Remove { name, confirm }) => {
             if name != confirm {
                 return Err(Failure::usage(format!(
@@ -194,6 +279,55 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Machines) -> Done {
     out.show(&machine, |machine| {
         machines(std::slice::from_ref(machine)) + "Asked: `hostrix machines` says how far it is.\n"
     })
+}
+
+/// Shows the console until it is left, and types there each line given.
+async fn console(hostrix: &Client, org: &str, name: &str) -> Done {
+    use std::io::Write as _;
+    use tokio::io::AsyncBufReadExt as _;
+
+    let typed = tokio::spawn({
+        let (hostrix, org, name) = (hostrix.clone(), org.to_owned(), name.to_owned());
+        async move {
+            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = line + "\n";
+                if let Err(error) = hostrix.type_on_machine(&org, &name, &line).await {
+                    eprintln!("not typed: {error}");
+                }
+            }
+        }
+    });
+    let mut after = 0;
+    let ended = loop {
+        match hostrix.machine_console(org, name, after).await {
+            Ok(said) => {
+                after = said.next;
+                let mut out = std::io::stdout();
+                // Read by nobody any more (`| head`): it is left.
+                if out.write_all(said.text.as_bytes()).is_err() || out.flush().is_err() {
+                    break Ok(());
+                }
+            }
+            Err(error) => break Err(error.into()),
+        }
+    };
+    typed.abort();
+    ended
+}
+
+fn snapshots(all: &[MachineSnapshot]) -> String {
+    if all.is_empty() {
+        return "No snapshot: `hostrix machines snapshot` takes one.\n".into();
+    }
+    let rows: Vec<Vec<String>> = all
+        .iter()
+        .map(|s| {
+            let at = s.taken_at.format("%Y-%m-%d %H:%M UTC").to_string();
+            vec![s.name.clone(), at]
+        })
+        .collect();
+    table(&["NAME", "TAKEN"], &rows)
 }
 
 fn state(machine: &VirtualMachine) -> &str {

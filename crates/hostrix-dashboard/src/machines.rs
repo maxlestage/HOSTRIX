@@ -147,6 +147,62 @@ impl Typed {
     }
 }
 
+/// The disk of a machine as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Snapshot {
+    /// Its name.
+    pub name: String,
+    /// When it was taken.
+    pub taken_at: String,
+}
+
+/// The snapshots of a machine, open on the page.
+#[derive(Debug, Clone)]
+pub struct Snapshots {
+    /// The machine.
+    pub machine: String,
+    /// Those it has.
+    pub all: Load<Vec<Snapshot>>,
+    /// The name of the next one, as typed.
+    pub name: String,
+    /// The one the disk is about to go back to.
+    pub restoring: Option<String>,
+}
+
+/// What a machine takes of its server.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Used {
+    /// Of one processor, in percent.
+    pub cpu_percent: f64,
+    /// Bytes of memory.
+    pub memory_bytes: u64,
+    /// Bytes of disk.
+    pub disk_bytes: u64,
+}
+
+/// How much of a console the page keeps.
+const CONSOLE: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Deserialize)]
+struct Said {
+    text: String,
+    next: u64,
+}
+
+/// The console of a machine, open on the page.
+#[derive(Debug, Clone, Default)]
+pub struct Console {
+    /// The machine.
+    pub machine: String,
+    /// What it said.
+    pub text: String,
+    /// The line to type there.
+    pub line: String,
+    /// Why it is no longer read.
+    pub ended: Option<String>,
+    next: u64,
+}
+
 /// What is typed on the page.
 #[derive(Debug, Clone, Default)]
 pub struct MachineForm {
@@ -189,6 +245,14 @@ pub struct Machines {
     pub off: bool,
     /// What is typed.
     pub form: MachineForm,
+    /// What a machine takes, once asked: its name, and the answer.
+    pub used: Option<(String, Load<Used>)>,
+    /// The snapshots open.
+    pub snapshots: Option<Snapshots>,
+    /// The console open.
+    pub console: Option<Console>,
+    /// How many consoles were opened: only the last one is read.
+    opened: u64,
 }
 
 impl Default for Machines {
@@ -201,6 +265,10 @@ impl Default for Machines {
             hosts: Vec::new(),
             off: false,
             form: MachineForm::default(),
+            used: None,
+            snapshots: None,
+            console: None,
+            opened: 0,
         }
     }
 }
@@ -294,6 +362,97 @@ impl Dashboard {
         self.change_machine("DELETE", path, None);
     }
 
+    fn of_machine(&self, machine: &str, what: &str) -> String {
+        format!("{}/{}/{what}", self.machines_path(), model::encode(machine))
+    }
+
+    /// Asks what `machine` takes now.
+    pub fn measure_machine(&mut self, machine: &str) {
+        self.machines.used = Some((machine.to_owned(), Load::Loading));
+        let path = self.of_machine(machine, "usage");
+        self.ask(Key::MachineUsage(machine.to_owned()), "GET", path, None);
+    }
+
+    /// Opens the console of `machine`.
+    pub fn open_console(&mut self, machine: &str) {
+        self.machines.opened += 1;
+        self.machines.console = Some(Console {
+            machine: machine.to_owned(),
+            ..Console::default()
+        });
+        self.read_console();
+    }
+
+    fn read_console(&mut self) {
+        let Some(console) = &self.machines.console else {
+            return;
+        };
+        let what = format!("console?after={}", console.next);
+        let path = self.of_machine(&console.machine, &what);
+        let key = Key::MachineConsole(self.machines.opened);
+        self.ask(key, "GET", path, None);
+    }
+
+    /// Types the line on the console.
+    pub fn type_line(&mut self) {
+        let Some(console) = &mut self.machines.console else {
+            return;
+        };
+        let line = std::mem::take(&mut console.line) + "\n";
+        let machine = console.machine.clone();
+        let body = serde_json::json!({ "text": line }).to_string();
+        let path = self.of_machine(&machine, "console");
+        self.ask(Key::MachineTyped, "POST", path, Some(body));
+    }
+
+    /// Opens the snapshots of `machine`.
+    pub fn open_snapshots(&mut self, machine: &str) {
+        self.machines.snapshots = Some(Snapshots {
+            machine: machine.to_owned(),
+            all: Load::Loading,
+            name: String::new(),
+            restoring: None,
+        });
+        self.read_snapshots();
+    }
+
+    fn read_snapshots(&mut self) {
+        if let Some(open) = &self.machines.snapshots {
+            let path = self.of_machine(&open.machine, "snapshots");
+            let key = Key::MachineSnapshots(open.machine.clone());
+            self.ask(key, "GET", path, None);
+        }
+    }
+
+    /// Takes the snapshot typed.
+    pub fn take_snapshot(&mut self) {
+        if let Some(open) = &self.machines.snapshots {
+            let body = serde_json::json!({ "name": open.name.trim() }).to_string();
+            let path = self.of_machine(&open.machine, "snapshots");
+            self.change_machine("POST", path, Some(body));
+        }
+    }
+
+    /// Puts the disk back to the snapshot chosen.
+    pub fn restore_snapshot(&mut self) {
+        if let Some(open) = &self.machines.snapshots
+            && let Some(name) = &open.restoring
+        {
+            let what = format!("snapshots/{}/restore", model::encode(name));
+            let path = self.of_machine(&open.machine, &what);
+            self.change_machine("POST", path, None);
+        }
+    }
+
+    /// Lets the snapshot `name` go.
+    pub fn forget_snapshot(&mut self, name: &str) {
+        if let Some(open) = &self.machines.snapshots {
+            let what = format!("snapshots/{}", model::encode(name));
+            let path = self.of_machine(&open.machine, &what);
+            self.change_machine("DELETE", path, None);
+        }
+    }
+
     /// Makes the first organisation.
     pub fn create_organization(&mut self) {
         let body = serde_json::json!({ "name": self.machines.form.organization.trim() });
@@ -347,6 +506,11 @@ impl Dashboard {
                         form.organization.clear();
                         form.resizing = None;
                         form.removing = None;
+                        if let Some(open) = &mut self.machines.snapshots {
+                            open.name.clear();
+                            open.restoring = None;
+                        }
+                        self.read_snapshots();
                         if self.machines.organization.is_empty() {
                             self.ask_machines();
                         } else {
@@ -354,6 +518,47 @@ impl Dashboard {
                         }
                     }
                     Err(failure) => self.said = Some((false, problem(failure))),
+                }
+            }
+            Key::MachineSnapshots(of) => {
+                if let Some(open) = &mut self.machines.snapshots
+                    && open.machine == *of
+                {
+                    open.all = parse(answer);
+                }
+            }
+            Key::MachineUsage(of) => {
+                if let Some((machine, used)) = &mut self.machines.used
+                    && machine == of
+                {
+                    *used = parse(answer);
+                }
+            }
+            Key::MachineTyped => {
+                if let Err(failure) = answer {
+                    self.said = Some((false, problem(failure)));
+                }
+            }
+            Key::MachineConsole(opened) if *opened == self.machines.opened => {
+                let Some(console) = &mut self.machines.console else {
+                    return;
+                };
+                match parse::<Said>(answer) {
+                    Load::Loaded(said) => {
+                        console.next = said.next;
+                        console.text.push_str(&said.text);
+                        let over = console.text.len().saturating_sub(CONSOLE);
+                        let over = console.text.ceil_char_boundary(over);
+                        console.text.drain(..over);
+                        // Nobody looks at it on another page.
+                        if self.screen == Screen::Machines {
+                            self.read_console();
+                        } else {
+                            self.machines.console = None;
+                        }
+                    }
+                    Load::Failed(why) => console.ended = Some(why),
+                    _ => {}
                 }
             }
             _ => {}
@@ -412,6 +617,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             ui.set_width(ui.available_width());
             one(d, ui, machine);
         });
+    }
+    if d.machines.console.is_some() {
+        let after = std::time::Duration::from_millis(200);
+        ui.ctx().request_repaint_after(after);
     }
     if machines.iter().any(|m| !m.settled()) {
         let now = ui.input(|i| i.time);
@@ -508,10 +717,128 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, machine: &Virtual) {
                 let size = Typed::of(&machine.capacity);
                 d.machines.form.resizing = Some((machine.name.clone(), size));
             }
+            if ui.button(t("Usage")).clicked() {
+                d.measure_machine(&machine.name);
+            }
+            if ui.button(t("Console")).clicked() {
+                d.open_console(&machine.name);
+            }
+            if ui.button(t("Snapshots")).clicked() {
+                d.open_snapshots(&machine.name);
+            }
             if ui.button(t("Delete")).clicked() {
                 d.machines.form.removing = Some(machine.name.clone());
             }
         });
+    });
+    if let Some((_, used)) = d.machines.used.as_ref().filter(|u| u.0 == machine.name)
+        && !loading(ui, used)
+        && let Load::Loaded(used) = used
+    {
+        let cpu = format!("{:.0}", used.cpu_percent);
+        let (memory, disk) = (gib(used.memory_bytes >> 20), gib(used.disk_bytes >> 20));
+        let text = t("It takes {} % of a processor, {} GiB of memory, {} GiB of disk.");
+        ui.label(fill(text, &[&cpu, &memory, &disk]));
+    }
+    if let Some(mut open) = d.machines.console.take_if(|c| c.machine == machine.name) {
+        let (kept, typed) = console(ui, &mut open);
+        d.machines.console = kept.then_some(open);
+        if typed {
+            d.type_line();
+        }
+    }
+    snapshots(d, ui, machine);
+}
+
+/// The console: whether it stays open, and whether its line is to be typed.
+fn console(ui: &mut egui::Ui, open: &mut Console) -> (bool, bool) {
+    ui.separator();
+    let text = t("For when SSH does not open it. Sign in with a password the machine knows.");
+    ui.label(RichText::new(text).color(muted()));
+    egui::ScrollArea::both()
+        .id_salt("machine-console")
+        .max_height(260.0)
+        .stick_to_bottom(true)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let text = RichText::new(&open.text).monospace().size(11.0);
+            ui.add(egui::Label::new(text).extend());
+        });
+    if let Some(why) = &open.ended {
+        ui.label(RichText::new(why).color(red()));
+    }
+    let line = egui::TextEdit::singleline(&mut open.line).desired_width(ui.available_width());
+    let line = ui.add(line.hint_text(t("A line to type there")));
+    let enter = line.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if enter {
+        line.request_focus();
+    }
+    ui.horizontal_wrapped(|ui| {
+        let send = ui.button(t("Send the line")).clicked();
+        (!ui.button(t("Close")).clicked(), send || enter)
+    })
+    .inner
+}
+
+fn snapshots(d: &mut Dashboard, ui: &mut egui::Ui, machine: &Virtual) {
+    let open = d.machines.snapshots.clone();
+    let Some(open) = open.filter(|open| open.machine == machine.name) else {
+        return;
+    };
+    ui.separator();
+    let text = t("The disk as it was, kept beside it: to go back, never a backup.");
+    ui.label(RichText::new(text).color(muted()));
+    if loading(ui, &open.all) {
+        return;
+    }
+    let sending = d.machines.form.sending;
+    let Load::Loaded(all) = &open.all else { return };
+    if let Some(name) = &open.restoring {
+        let text = fill(t("Back to {}: what its disk holds since is lost."), &[name]);
+        ui.label(RichText::new(text).color(red()));
+        ui.horizontal_wrapped(|ui| {
+            let confirm = egui::Button::new(t("Confirm"));
+            if ui.add_enabled(!sending, confirm).clicked() {
+                d.restore_snapshot();
+            }
+            if ui.button(t("Cancel")).clicked()
+                && let Some(open) = &mut d.machines.snapshots
+            {
+                open.restoring = None;
+            }
+        });
+        return;
+    }
+    for one in all {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&one.name).strong());
+            let at = one.taken_at.get(..16).unwrap_or(&one.taken_at);
+            ui.label(RichText::new(at.replace('T', " ") + " UTC").color(muted()));
+            ui.add_enabled_ui(!sending, |ui| {
+                if ui.button(t("Go back to it")).clicked()
+                    && let Some(open) = &mut d.machines.snapshots
+                {
+                    open.restoring = Some(one.name.clone());
+                }
+                if ui.button(t("Let it go")).clicked() {
+                    d.forget_snapshot(&one.name);
+                }
+            });
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        if let Some(open) = &mut d.machines.snapshots {
+            let name = egui::TextEdit::singleline(&mut open.name).desired_width(140.0);
+            ui.add(name.hint_text(t("Its name")));
+        }
+        let ready = !sending && !open.name.trim().is_empty();
+        let take = egui::Button::new(t("Take a snapshot"));
+        if ui.add_enabled(ready, take).clicked() {
+            d.take_snapshot();
+        }
+        if ui.button(t("Close")).clicked() {
+            d.machines.snapshots = None;
+        }
     });
 }
 

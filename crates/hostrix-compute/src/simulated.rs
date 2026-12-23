@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hostrix_contracts::cloud::{Capacity, Hypervisor, MachinePlan, MachineState, MachineStatus};
+use hostrix_contracts::cloud::{
+    Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus, MachineUse,
+};
 use hostrix_contracts::prelude::*;
 
 /// A host in memory. A clone is the same one.
@@ -25,6 +27,8 @@ struct Kept {
     calls: Vec<String>,
     /// What the next calls answer, by their name.
     wrong: BTreeMap<String, Vec<HostrixError>>,
+    said: BTreeMap<InstanceId, Vec<u8>>,
+    snapshots: BTreeMap<InstanceId, Vec<MachineSnapshot>>,
     slow: Duration,
     next_port: u16,
 }
@@ -68,6 +72,12 @@ impl SimulatedHost {
     /// What a machine was made with.
     pub fn plan(&self, id: InstanceId) -> Option<MachinePlan> {
         self.kept().plans.get(&id).cloned()
+    }
+
+    /// The machine says `text` on its console.
+    pub fn says(&self, id: InstanceId, text: &str) {
+        let mut kept = self.kept();
+        kept.said.entry(id).or_default().extend(text.as_bytes());
     }
 
     /// The machine becomes `state` by itself.
@@ -196,7 +206,76 @@ impl Hypervisor for SimulatedHost {
 
     async fn remove(&self, id: InstanceId) -> HostrixResult<()> {
         self.call("remove", id).await?;
-        self.kept().machines.remove(&id);
+        let mut kept = self.kept();
+        kept.machines.remove(&id);
+        kept.snapshots.remove(&id);
         Ok(())
+    }
+
+    async fn used(&self, id: InstanceId) -> HostrixResult<MachineUse> {
+        let kept = self.kept();
+        let machine = kept.machines.get(&id);
+        let runs = machine.is_some_and(|m| m.state == MachineState::Running);
+        Ok(MachineUse {
+            cpu_percent: if runs { 50.0 } else { 0.0 },
+            cpu_secs: if runs { 10.0 } else { 0.0 },
+            memory_bytes: if runs { 256 << 20 } else { 0 },
+            disk_bytes: 1 << 30,
+        })
+    }
+
+    async fn console(&self, id: InstanceId, after: u64) -> HostrixResult<(Vec<u8>, u64)> {
+        let said = self.kept().said.get(&id).cloned().unwrap_or_default();
+        let from = usize::try_from(after).unwrap_or(usize::MAX);
+        let new = said.get(from..).unwrap_or(&said).to_vec();
+        Ok((new, said.len() as u64))
+    }
+
+    /// It is said again, as a terminal does.
+    async fn type_in(&self, id: InstanceId, text: &[u8]) -> HostrixResult<()> {
+        self.call("type", id).await?;
+        self.says(id, &String::from_utf8_lossy(text));
+        Ok(())
+    }
+
+    async fn snapshots(&self, id: InstanceId) -> HostrixResult<Vec<MachineSnapshot>> {
+        Ok(self.kept().snapshots.get(&id).cloned().unwrap_or_default())
+    }
+
+    async fn snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
+        self.call("snapshot", id).await?;
+        let mut kept = self.kept();
+        let all = kept.snapshots.entry(id).or_default();
+        if all.iter().any(|s| s.name == name) {
+            return Err(HostrixError::Conflict(format!("`{name}` is there already")));
+        }
+        all.push(MachineSnapshot {
+            name: name.to_owned(),
+            taken_at: Timestamp::default(),
+        });
+        Ok(())
+    }
+
+    async fn restore(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
+        self.call("restore", id).await?;
+        if !self.snapshots(id).await?.iter().any(|s| s.name == name) {
+            return Err(HostrixError::not_found("snapshot", name));
+        }
+        self.change(id, |machine| match machine.state {
+            MachineState::Running => Err(HostrixError::Conflict("it runs: stop it first".into())),
+            _ => Ok(()),
+        })
+    }
+
+    async fn forget_snapshot(&self, id: InstanceId, name: &str) -> HostrixResult<()> {
+        self.call("forget", id).await?;
+        let mut kept = self.kept();
+        let all = kept.snapshots.entry(id).or_default();
+        let before = all.len();
+        all.retain(|s| s.name != name);
+        match all.len() < before {
+            true => Ok(()),
+            false => Err(HostrixError::not_found("snapshot", name)),
+        }
     }
 }

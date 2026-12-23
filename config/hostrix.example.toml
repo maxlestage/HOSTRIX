@@ -334,6 +334,9 @@ ssh_port_start = 42000
 ssh_port_end = 42099
 # Without KVM too, many times slower: for a try.
 emulate = false
+# As microVMs: less of QEMU for a machine to attack. On x86_64 with KVM, and not with
+# every image; from their next start on.
+microvm = false
 # An image of your own, with cloud-init:
 # [[compute.images]]
 # name = "mine"

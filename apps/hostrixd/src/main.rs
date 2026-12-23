@@ -79,7 +79,8 @@ struct Cli {
     #[arg(long, value_name = "NAME")]
     restore_backup: Option<String>,
     /// Puts the whole server into this folder, to move it to another one:
-    /// the database, the volumes, the configuration, and the keys sealed
+    /// the database, the volumes, the virtual machines (hostrix-machines
+    /// stopped), the configuration, and the keys sealed
     /// under a passphrase, read from HOSTRIX_MOVE_PASSPHRASE or else from the
     /// first line of the input. hostrixd must be stopped.
     #[arg(long, value_name = "FOLDER", conflicts_with = "move_in")]
@@ -409,6 +410,10 @@ fn move_command(
     config.backups.destinations = Vec::new();
     config.backups.passphrase = Some(Secret::new(passphrase));
     if out {
+        if let Err(error) = machines::move_out(&config, folder) {
+            eprintln!("hostrixd: the machines: {error}");
+            return ExitCode::FAILURE;
+        }
         let done = backup_command(&config, config_file, true, None);
         if done == ExitCode::SUCCESS {
             println!(
@@ -426,7 +431,16 @@ fn move_command(
             .max()
     });
     match newest {
-        Ok(Some(name)) => backup_command(&config, config_file, false, Some(&name)),
+        Ok(Some(name)) => {
+            let done = backup_command(&config, config_file, false, Some(&name));
+            if done == ExitCode::SUCCESS
+                && let Err(error) = machines::move_in(&config, folder)
+            {
+                eprintln!("hostrixd: the server is here, its machines are not: {error}");
+                return ExitCode::FAILURE;
+            }
+            done
+        }
         Ok(None) => {
             eprintln!(
                 "hostrixd: {} holds no server: it is made by hostrixd --move-out",
