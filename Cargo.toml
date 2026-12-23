@@ -28,6 +28,7 @@ hostrix-backup = { path = "crates/hostrix-backup" }
 hostrix-build = { path = "crates/hostrix-build" }
 hostrix-build-isolation = { path = "crates/hostrix-build-isolation" }
 hostrix-buildpacks = { path = "crates/hostrix-buildpacks" }
+hostrix-compute = { path = "crates/hostrix-compute" }
 hostrix-config = { path = "crates/hostrix-config" }
 hostrix-container = { path = "crates/hostrix-container" }
 hostrix-core = { path = "crates/hostrix-core" }

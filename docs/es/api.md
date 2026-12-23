@@ -294,6 +294,17 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/clusters/:cluster/orders` | manage_settings |
 | `DELETE /v1/clusters/:cluster/orders/:order` | manage_settings |
 | `GET /v1/uplink` | manage_settings |
+| `GET /v1/machine-images` | con sesión |
+| `GET /v1/machine-hosts` | manage_settings |
+| `GET /v1/organizations/:org/machines` | view_apps |
+| `POST /v1/organizations/:org/machines` | manage_apps |
+| `GET /v1/organizations/:org/machines/:machine` | view_apps |
+| `PUT /v1/organizations/:org/machines/:machine` | manage_apps |
+| `DELETE /v1/organizations/:org/machines/:machine` | delete_apps |
+| `POST /v1/organizations/:org/machines/:machine/start` | manage_apps |
+| `POST /v1/organizations/:org/machines/:machine/stop` | manage_apps |
+| `POST /v1/organizations/:org/machines/:machine/restart` | manage_apps |
+| `POST /v1/organizations/:org/machines/:machine/retry` | manage_apps |
 | `GET /v1/quorum` | manage_settings |
 | `POST /v1/quorum/servers` | manage_settings |
 | `DELETE /v1/quorum/servers/:server` | manage_settings |

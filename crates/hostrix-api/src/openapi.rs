@@ -1819,6 +1819,81 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "MachineSize",
+        object(
+            &["cpus", "memory_mib", "disk_mib"],
+            json!({
+                "cpus": { "type": "integer", "minimum": 1 },
+                "memory_mib": { "type": "integer", "minimum": 1 },
+                "disk_mib": { "type": "integer", "minimum": 1, "description": "It only grows." }
+            }),
+        ),
+    )
+    .schema(
+        "CloudSize",
+        json!({
+            "type": "object",
+            "properties": {
+                "cpu_millis": { "type": "integer", "description": "Thousandths of a processor." },
+                "memory_mib": { "type": "integer" },
+                "disk_mib": { "type": "integer" },
+                "gpus": { "type": "integer" }
+            }
+        }),
+    )
+    .schema(
+        "VirtualMachine",
+        object(
+            &["id", "name", "image", "user", "state", "version", "capacity", "power", "running", "ssh", "host", "note", "keys", "created_at"],
+            json!({
+                "id": { "type": "string" },
+                "name": { "type": "string", "description": "Its host name too." },
+                "image": { "type": "string" },
+                "user": { "type": ["string", "null"], "description": "The user its keys open." },
+                "state": { "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] },
+                "version": { "type": "integer" },
+                "capacity": schema("CloudSize"),
+                "power": { "type": "string", "enum": ["on", "off"], "description": "Whether it is to run." },
+                "running": { "type": "boolean", "description": "Whether it runs." },
+                "ssh": { "type": ["string", "null"], "description": "Where its SSH answers, `host:port`." },
+                "host": { "type": ["string", "null"], "description": "What runs it." },
+                "note": { "type": ["string", "null"], "description": "What it waits for, or why it is not as it should be." },
+                "keys": { "type": "array", "items": { "type": "string" }, "description": "The public SSH keys it was made with." },
+                "created_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "MachineImage",
+        object(
+            &["name", "title", "arch", "url", "checksum", "user", "min_memory_mib", "min_disk_mib"],
+            json!({
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "arch": { "type": "string", "enum": ["x86_64", "aarch64"] },
+                "url": { "type": "string" },
+                "checksum": { "type": "object", "description": "`sha256`, `sha512`, or `listed`: the address of the list its publisher keeps." },
+                "user": { "type": "string", "description": "The user the keys of a machine open." },
+                "min_memory_mib": { "type": "integer" },
+                "min_disk_mib": { "type": "integer" }
+            }),
+        ),
+    )
+    .schema(
+        "MachineHost",
+        object(
+            &["name", "about", "offers", "trouble", "used", "machines"],
+            json!({
+                "name": { "type": "string" },
+                "about": { "type": "string", "description": "What it is, like `QEMU 10.0.2, KVM`." },
+                "offers": { "anyOf": [schema("CloudSize"), { "type": "null" }], "description": "What it gives, all together; null when it does not say." },
+                "trouble": { "type": ["string", "null"], "description": "Why it gives nothing." },
+                "used": schema("CloudSize"),
+                "machines": { "type": "integer" }
+            }),
+        ),
+    )
+    .schema(
         "Quorum",
         object(
             &["quorum"],
@@ -1989,6 +2064,7 @@ pub fn spec() -> OpenApi {
             .tag("github", "Repositories of the GitHub App")
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
+            .tag("machines", "Virtual machines, opened by SSH")
             .tag("quorum", "The servers the Control Plane goes on with")
             .tag("regions", "The regions and their availability zones")
             .tag("plugins", "The external plugins: approved, run apart, stopped")
@@ -2135,6 +2211,21 @@ fn describe(method: &str, path: &str) -> Operation {
             "The organisation: its id or its name",
             json!({ "type": "string" }),
         )
+    };
+    let machine_asked = |op: Operation| {
+        missing(org(op))
+            .path_param(
+                "machine",
+                "Its name or its identifier",
+                json!({ "type": "string" }),
+            )
+            .response_json(202, "The machine, as it is now", schema("VirtualMachine"))
+            .response_json(
+                409,
+                "It changed in the meantime, or cannot",
+                schema("Problem"),
+            )
+            .response_json(503, "This server makes no machines", schema("Problem"))
     };
     let project = |op: Operation| {
         op.path_param(
@@ -4420,6 +4511,103 @@ fn describe(method: &str, path: &str) -> Operation {
             .operation_id("healthLeader")
             .response(200, "This server leads")
             .response(503, "Another one does"),
+        ("GET", "/v1/machine-images") => ok(
+            op.summary("What virtual machines are made from")
+                .description("The images the distributions publish, checked when they are fetched, and those of `[[compute.images]]`.")
+                .tag("machines")
+                .operation_id("listMachineImages")
+                .response_json(503, "This server makes no machines", schema("Problem")),
+            "The images",
+            list_of("MachineImage"),
+        ),
+        ("GET", "/v1/machine-hosts") => ok(
+            op.summary("What runs the virtual machines, and what is taken of it")
+                .tag("machines")
+                .operation_id("listMachineHosts")
+                .response_json(503, "This server makes no machines", schema("Problem")),
+            "The hosts",
+            list_of("MachineHost"),
+        ),
+        ("GET", "/v1/organizations/:org/machines") => missing(ok(
+            org(op.summary("The virtual machines of an organisation")
+                .tag("machines")
+                .operation_id("listMachines"))
+                .response_json(503, "This server makes no machines", schema("Problem")),
+            "The machines",
+            list_of("VirtualMachine"),
+        )),
+        ("POST", "/v1/organizations/:org/machines") => missing(invalid(
+            org(op.summary("Makes a virtual machine")
+                .description(
+                    "Written and answered now, there in a moment: `running` and `ssh` say it. It \
+                     counts in what the organisation may have. `setup` is run at the first start, \
+                     and never shown again. Audited.",
+                )
+                .tag("machines")
+                .operation_id("createMachine")
+                .body(body(&["name", "image", "size"], json!({
+                    "name": { "type": "string" },
+                    "image": { "type": "string", "description": "One of the images, like `debian-13`." },
+                    "size": schema("MachineSize"),
+                    "keys": { "type": "array", "items": { "type": "string" }, "description": "The public SSH keys that open it." },
+                    "setup": { "type": "string", "description": "A script (`#!`) or `#cloud-config`." }
+                }))))
+                .response_json(202, "The machine, being made", schema("VirtualMachine"))
+                .response_json(409, "The name is taken, or the organisation has no room", schema("Problem"))
+                .response_json(503, "This server makes no machines", schema("Problem")),
+        )),
+        ("GET", "/v1/organizations/:org/machines/:machine") => missing(ok(
+            org(op.summary("A virtual machine")
+                .tag("machines")
+                .operation_id("readMachine"))
+                .path_param("machine", "Its name or its identifier", json!({ "type": "string" }))
+                .response_json(503, "This server makes no machines", schema("Problem")),
+            "The machine",
+            schema("VirtualMachine"),
+        )),
+        ("PUT", "/v1/organizations/:org/machines/:machine") => machine_asked(invalid(
+            op.summary("Gives a virtual machine another size")
+                .description(
+                    "One that runs is stopped and started again with it. The disk only grows. \
+                     Audited.",
+                )
+                .tag("machines")
+                .operation_id("resizeMachine")
+                .body(body(&["size"], json!({
+                    "size": schema("MachineSize"),
+                    "version": { "type": ["integer", "null"], "description": "The version it was decided on." }
+                }))),
+        )),
+        ("DELETE", "/v1/organizations/:org/machines/:machine") => machine_asked(
+            op.summary("Removes a virtual machine and its disk")
+                .description("Nothing keeps a copy. Audited.")
+                .tag("machines")
+                .operation_id("deleteMachine"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/start") => machine_asked(
+            op.summary("Starts a virtual machine")
+                .description("It starts again with its server from now on. Audited.")
+                .tag("machines")
+                .operation_id("startMachine"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/stop") => machine_asked(
+            op.summary("Stops a virtual machine")
+                .description("As its power button does; cut after a minute and a half. Its disk is kept. Audited.")
+                .tag("machines")
+                .operation_id("stopMachine"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/restart") => machine_asked(
+            op.summary("Stops then starts a virtual machine")
+                .description("Audited.")
+                .tag("machines")
+                .operation_id("restartMachine"),
+        ),
+        ("POST", "/v1/organizations/:org/machines/:machine/retry") => machine_asked(
+            op.summary("Tries again what failed of a virtual machine")
+                .description("Its `note` says what failed. Audited.")
+                .tag("machines")
+                .operation_id("retryMachine"),
+        ),
         ("GET", "/v1/quorum") => ok(
             op.summary("The servers this Control Plane goes on with")
                 .description("Which one leads, and how far each of the others follows (`[quorum]`).")

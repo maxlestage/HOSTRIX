@@ -1175,6 +1175,120 @@ pub struct Link {
     pub orders: bool,
 }
 
+/// `GET /v1/organizations`: an organisation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Organization {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its name for people.
+    pub title: String,
+}
+
+/// What a virtual machine, or a host, has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudSize {
+    /// Processor, in thousandths of one.
+    pub cpu_millis: u64,
+    /// Memory.
+    pub memory_mib: u64,
+    /// Disk.
+    pub disk_mib: u64,
+    /// Graphics cards.
+    pub gpus: u64,
+}
+
+/// The size asked of a virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineSize {
+    /// Its processors.
+    pub cpus: u32,
+    /// Its memory.
+    pub memory_mib: u64,
+    /// Its disk: it only grows.
+    pub disk_mib: u64,
+}
+
+/// `POST /v1/organizations/:org/machines`: a virtual machine to make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewMachine {
+    /// Its name, and its host name.
+    pub name: String,
+    /// The image it is made from.
+    pub image: String,
+    /// What it is given.
+    pub size: MachineSize,
+    /// The public SSH keys that open it.
+    pub keys: Vec<String>,
+    /// What it runs at its first start; empty: nothing.
+    pub setup: String,
+}
+
+/// A virtual machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualMachine {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The image it was made from.
+    pub image: String,
+    /// The user its keys open.
+    pub user: Option<String>,
+    /// `pending`, `active`, `degraded`, `unreachable`, `failed`, `deleting`.
+    pub state: String,
+    /// Its version, one more at each change.
+    pub version: u64,
+    /// What it is given.
+    pub capacity: CloudSize,
+    /// Whether it is to run: `on` or `off`.
+    pub power: String,
+    /// Whether it runs.
+    pub running: bool,
+    /// Where its SSH answers, `host:port`.
+    pub ssh: Option<String>,
+    /// What runs it.
+    pub host: Option<String>,
+    /// What it waits for, or why it is not as it should be.
+    pub note: Option<String>,
+}
+
+/// An image virtual machines are made from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineImage {
+    /// Its name.
+    pub name: String,
+    /// Its name for people.
+    pub title: String,
+    /// The processor it is for.
+    pub arch: String,
+    /// The user the keys open.
+    pub user: String,
+    /// The least memory it runs with.
+    pub min_memory_mib: u64,
+    /// The least disk it takes.
+    pub min_disk_mib: u64,
+}
+
+/// What runs virtual machines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineHost {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub about: String,
+    /// What it gives, all together; none: it does not say.
+    pub offers: Option<CloudSize>,
+    /// Why it does not.
+    pub trouble: Option<String>,
+    /// What is taken of it.
+    pub used: CloudSize,
+    /// How many machines it has.
+    pub machines: u64,
+}
+
 /// `GET /v1/quorum`: the servers this Control Plane goes on with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuorumState {

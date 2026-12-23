@@ -377,17 +377,17 @@ réplication (36.4).
 ### Phase 37 · Compute Cloud
 Objectif : aller au-delà des applications hébergées, sans écrire d'hyperviseur.
 
-- [ ] 37.1 Service de création d'instances
-- [ ] 37.2 Catalogue d'images Linux
-- [ ] 37.3 Gestion du CPU, de la RAM et du disque
-- [ ] 37.4 Cycle de vie des instances
+- [x] 37.1 Service de création d'instances
+- [x] 37.2 Catalogue d'images Linux
+- [x] 37.3 Gestion du CPU, de la RAM et du disque
+- [x] 37.4 Cycle de vie des instances
 - [ ] 37.5 Adaptateurs de VPS et d'hyperviseurs
-- [ ] 37.6 Backend KVM/QEMU
+- [x] 37.6 Backend KVM/QEMU
 - [ ] 37.7 Backend microVM facultatif
 - [ ] 37.8 Console distante sécurisée
 - [ ] 37.9 Snapshots de machines
 - [ ] 37.10 Migration des instances compatibles
-- [ ] 37.11 Quotas par organisation
+- [x] 37.11 Quotas par organisation
 - [ ] 37.12 Mesure des ressources consommées
 
 ### Phase 38 · Storage Cloud

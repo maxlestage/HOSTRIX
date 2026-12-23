@@ -18,6 +18,7 @@ hostrix-contracts = { workspace = true }
 chrono = { workspace = true }
 async-trait = { workspace = true }
 hostrix-core = { workspace = true }
+hostrix-compute = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-alerts = { workspace = true }
 hostrix-api = { workspace = true }

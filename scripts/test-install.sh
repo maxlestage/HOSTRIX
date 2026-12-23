@@ -60,6 +60,7 @@ grep -q "configuration made" /tmp/first.log
 [ -f /usr/share/hostrix/dashboard/index.html ]
 grep -q "^User=hostrix" /etc/systemd/system/hostrixd.service
 grep -q "^CapabilityBoundingSet=$" /etc/systemd/system/hostrixd.service
+grep -q -- "--machines$" /etc/systemd/system/hostrix-machines.service
 grep -q "^ListenStream=443$" /etc/systemd/system/hostrixd.socket
 grep -q "^CapabilityBoundingSet=CAP_NET_ADMIN" /etc/systemd/system/hostrix-agent.service
 

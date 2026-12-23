@@ -252,6 +252,22 @@ Cuando este servidor es el de una región de un HOSTRIX global:
 | `control` | ninguna | Dónde está el servidor global (`cloud.example.com:7443`); va con `enrollment`. Varias, separadas por comas, cuando está en [varios servidores](servers.md#el-control-plane-en-varios-servidores) |
 | `orders` | `true` | Si puede desplegar, reiniciar y escalar las aplicaciones de este servidor; si no, solo las ve |
 
+## `[compute]`
+
+Máquinas virtuales en este servidor: [Máquinas virtuales](servers.md#máquinas-virtuales).
+Tras un cambio: `systemctl restart hostrix-machines hostrixd`.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enabled` | `false` | Si este servidor crea máquinas |
+| `cpus` | `2` | Los procesadores de sus máquinas, todas juntas |
+| `memory_mib` | `4096` | Su memoria, todas juntas |
+| `disk_mib` | `40960` | Su disco, todas juntas |
+| `listen` | `127.0.0.1` | Dónde responde su SSH: solo desde el servidor; `0.0.0.0`: desde todas partes |
+| `ssh_port_start`, `ssh_port_end` | `42000`, `42099` | Los puertos de su SSH, uno por máquina |
+| `emulate` | `false` | Ejecutarlas también sin KVM: mucho más lento, para una prueba |
+| `[[compute.images]]` | ninguna | Imágenes propias, con cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 o SHA-512), `user`, `arch` (`x86_64` por defecto) |
+
 ## `[quorum]`
 
 Cuando el mismo HOSTRIX está en varios servidores, de los que uno solo dirige:

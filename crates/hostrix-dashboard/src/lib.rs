@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 pub mod backups;
 pub mod github;
 pub mod i18n;
+pub mod machines;
 pub mod model;
 mod more;
 mod pages;
@@ -240,6 +241,8 @@ pub enum Screen {
     Github,
     /// The regions and their machines.
     Regions,
+    /// The virtual machines.
+    Machines,
 }
 
 /// The tabs of an application.
@@ -291,6 +294,11 @@ pub(crate) enum Key {
     Clusters,
     Uplink,
     Quorum,
+    Organizations,
+    MachineImages,
+    /// Those of an organisation.
+    Machines(String),
+    MachineChanged,
     Incidents,
     Alerts,
     AlertsTested,
@@ -464,6 +472,8 @@ pub struct Dashboard {
     pub quorum: Option<regions::Quorum>,
     /// What is typed on their page.
     pub region_form: regions::RegionForm,
+    /// The virtual machines.
+    pub machines: machines::Machines,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The channels of the alerts and their last deliveries.
@@ -535,6 +545,7 @@ impl Dashboard {
             link: None,
             quorum: None,
             region_form: regions::RegionForm::default(),
+            machines: machines::Machines::default(),
             incidents: Load::NotAsked,
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
@@ -760,6 +771,7 @@ impl Dashboard {
         self.clusters.clear();
         self.link = None;
         self.region_form = regions::RegionForm::default();
+        self.machines = machines::Machines::default();
         self.incidents = Load::NotAsked;
         self.alerts = Load::NotAsked;
         self.runtimes = Load::NotAsked;
@@ -803,6 +815,10 @@ impl Dashboard {
                 self.said = None;
                 self.region_form = regions::RegionForm::default();
                 self.ask_regions();
+            }
+            Screen::Machines => {
+                self.said = None;
+                self.ask_machines();
             }
             Screen::Alerts => {
                 self.said = None;
@@ -1097,6 +1113,7 @@ impl Dashboard {
             || matches!(self.nodes, Load::Loading)
             || matches!(self.regions, Load::Loading)
             || self.region_form.sending
+            || self.machines.waiting()
             || matches!(self.incidents, Load::Loading)
             || matches!(self.runtimes, Load::Loading)
             || matches!(self.database, Load::Loading)

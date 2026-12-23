@@ -30,6 +30,7 @@ cp "$from/hostrixd" "$from/hostrix-agent" "$from/hostrix-node" "$from/hostrix" \
 cp -R dist/dashboard "$work/$name/dashboard"
 cp config/hostrix.example.toml packaging/hostrixd.service packaging/hostrixd.socket \
   packaging/hostrix-agent.service packaging/hostrix-node.service \
+  packaging/hostrix-machines.service \
   packaging/hostrixd.apparmor "$work/$name/"
 version=$(awk -F'"' '/^version = /{ print $2; exit }' Cargo.toml)
 echo "$version" > "$work/$name/VERSION"

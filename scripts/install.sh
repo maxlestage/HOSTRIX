@@ -26,6 +26,9 @@
 #   HOSTRIX_NAME="Your name"        its name (Owner by default)
 #   HOSTRIX_DOCKER=1                also installs Docker, for applications
 #                                   in containers
+#   HOSTRIX_MACHINES=1              also installs what virtual machines need
+#                                   (QEMU and passt), and turns them on in a
+#                                   new configuration
 #   HOSTRIX_FIREWALL=1              turns the firewall on in a new
 #                                   configuration (SSH, 80 and 443 only)
 #   HOSTRIX_ARCHIVE=/path.tar.gz    installs this archive (made by
@@ -51,6 +54,7 @@ DOMAIN="${HOSTRIX_DOMAIN:-}"
 OWNER_NAME="${HOSTRIX_NAME:-Owner}"
 PASSWORD="${HOSTRIX_PASSWORD:-}"
 WITH_DOCKER="${HOSTRIX_DOCKER:-0}"
+WITH_MACHINES="${HOSTRIX_MACHINES:-0}"
 WITH_FIREWALL="${HOSTRIX_FIREWALL:-0}"
 START="${HOSTRIX_START:-1}"
 # Whether this run made the configuration.
@@ -58,7 +62,7 @@ NEW_CONFIG=0
 MOVE_IN="${HOSTRIX_MOVE_IN:-}"
 MOVE_PASSPHRASE="${HOSTRIX_MOVE_PASSPHRASE:-}"
 unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME HOSTRIX_DOMAIN \
-  HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_FIREWALL HOSTRIX_START \
+  HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_MACHINES HOSTRIX_FIREWALL HOSTRIX_START \
   HOSTRIX_MOVE_IN HOSTRIX_MOVE_PASSPHRASE HOSTRIX_ANY_OS
 ARCHIVE=hostrix-linux-$(uname -m)
 BIN="$ROOT/usr/local/bin"
@@ -67,6 +71,7 @@ ETC="$ROOT/etc/hostrix"
 DATA="$ROOT/var/lib/hostrix"
 UNIT="$ROOT/etc/systemd/system/hostrixd.service"
 AGENT_UNIT="$ROOT/etc/systemd/system/hostrix-agent.service"
+MACHINES_UNIT="$ROOT/etc/systemd/system/hostrix-machines.service"
 SOCKET_UNIT="$ROOT/etc/systemd/system/hostrixd.socket"
 CONFIG=/etc/hostrix/hostrix.toml
 # The oldest C library the programs of a release start on
@@ -207,6 +212,26 @@ install_packages() {
   if [ "$WITH_DOCKER" = 1 ]; then
     install_docker "$with"
   fi
+  if [ "$WITH_MACHINES" = 1 ]; then
+    install_qemu "$with"
+  fi
+}
+
+# What virtual machines need: QEMU for this processor, qemu-img, passt.
+install_qemu() {
+  local with="$1" names=()
+  say "QEMU and passt"
+  case "$with:$(uname -m)" in
+    apt-get:aarch64) names=(qemu-system-arm qemu-efi-aarch64 qemu-utils passt) ;;
+    apt-get:*) names=(qemu-system-x86 qemu-utils passt) ;;
+    dnf:* | yum:*) names=(qemu-kvm qemu-img passt) ;;
+    zypper:*) names=(qemu qemu-tools passt) ;;
+    pacman:*) names=(qemu-base passt) ;;
+  esac
+  install_with "$with" "${names[@]}" ||
+    warn "virtual machines need QEMU and passt, that $with could not install: ${names[*]}"
+  [ -e /dev/kvm ] ||
+    warn "this server has no /dev/kvm: ask its provider for nested virtualization, or a dedicated server"
 }
 
 install_docker() {
@@ -288,6 +313,10 @@ make_user() {
     useradd --system --home-dir /var/lib/hostrix --no-create-home \
       --shell "$shell" --user-group hostrix
   fi
+  # Virtual machines: the user reaches /dev/kvm.
+  if getent group kvm >/dev/null 2>&1; then
+    usermod -aG kvm hostrix
+  fi
   # Applications in containers: the user reaches the Docker socket.
   if getent group docker >/dev/null 2>&1; then
     usermod -aG docker hostrix
@@ -355,6 +384,9 @@ install_files() {
     if [ "$WITH_FIREWALL" = 1 ]; then
       firewall_on
     fi
+    if [ "$WITH_MACHINES" = 1 ]; then
+      machines_on
+    fi
     if [ -n "$DOMAIN" ]; then
       publish_at
     fi
@@ -362,6 +394,10 @@ install_files() {
   install -m 0644 "$from/hostrixd.service" "$UNIT"
   install -m 0644 "$from/hostrixd.socket" "$SOCKET_UNIT"
   install -m 0644 "$from/hostrix-agent.service" "$AGENT_UNIT"
+  # Not in the archives of 0.1.0.
+  if [ -f "$from/hostrix-machines.service" ]; then
+    install -m 0644 "$from/hostrix-machines.service" "$MACHINES_UNIT"
+  fi
   chmod 0750 "$DATA"
   if real; then
     chown root:hostrix "$ETC/hostrix.toml"
@@ -377,6 +413,10 @@ publish_at() {
   sed -i -e "/^\[api\]/,/^\[/ s|^# public_url = .*|public_url = \"https://$DOMAIN\"|" \
     -e "/^\[proxy\]/,/^\[/ s|^# acme_email = .*|acme_email = \"$EMAIL\"|" "$ETC/hostrix.toml"
   say "dashboard: https://$DOMAIN, once its DNS points to this server"
+}
+
+machines_on() {
+  sed -i '/^\[compute\]/,/^\[/ s/^enabled *= *false/enabled = true/' "$ETC/hostrix.toml"
 }
 
 # Turns the firewall on in the configuration just made, with the ports the
@@ -495,6 +535,11 @@ start_service() {
   fi
   systemctl daemon-reload
   systemctl enable hostrix-agent hostrixd.socket hostrixd >/dev/null 2>&1
+  # Started, never restarted: that would shut the virtual machines down.
+  if [ -f "$MACHINES_UNIT" ]; then
+    systemctl enable --now hostrix-machines >/dev/null 2>&1 ||
+      warn "hostrix-machines does not start: journalctl -u hostrix-machines"
+  fi
   # The firewall first (when on), then HOSTRIX.
   systemctl restart hostrix-agent
   if systemctl is-active --quiet hostrixd.socket; then

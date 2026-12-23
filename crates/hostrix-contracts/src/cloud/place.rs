@@ -7,7 +7,7 @@
 use hostrix_core::error::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
-use super::{NewResource, Operation, Quota, ResourceId, ResourceKind};
+use super::{MachineSpec, NewResource, Operation, Quota, ResourceId, ResourceKind};
 
 /// The region of the server of the control plane.
 pub const LOCAL_REGION: &str = "local";
@@ -51,6 +51,9 @@ pub(super) fn check_spec(kind: ResourceKind, spec: &serde_json::Value) -> Hostri
         ResourceKind::ResourceQuota => {
             Quota::deserialize(spec).map_err(wrong)?;
             return Ok(());
+        }
+        ResourceKind::Instance => {
+            return MachineSpec::deserialize(spec).map_err(wrong)?.check();
         }
         _ if spec.is_object() => return Ok(()),
         _ => {

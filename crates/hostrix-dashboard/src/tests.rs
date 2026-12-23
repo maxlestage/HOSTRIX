@@ -38,6 +38,9 @@ impl Fake {
             ("/v1/clusters", "Cluster"),
             ("/v1/uplink", "Uplink"),
             ("/v1/quorum", "Quorum"),
+            ("/v1/organizations", "Organization"),
+            ("/v1/machine-images", "MachineImage"),
+            ("/v1/organizations/acme/machines", "VirtualMachine"),
             ("/v1/incidents?limit=50", "Incident"),
             ("/v1/runtimes", "RuntimeInfo"),
             ("/v1/database", "DatabaseInfo"),
@@ -1246,6 +1249,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("ui_pages.rs"),
         include_str!("variables.rs"),
         include_str!("github.rs"),
+        include_str!("machines.rs"),
         include_str!("regions.rs"),
         include_str!("web.rs"),
     ];
@@ -1502,6 +1506,7 @@ fn everything_is_searched_from_one_field() {
             "Node",
             "Page",
             "Page",
+            "Page",
             "Page"
         ],
         "applications first, then nodes, then pages"
@@ -1709,6 +1714,132 @@ fn the_servers_of_the_regions_and_the_link_are_shown() {
     frame(&ctx, &mut dashboard);
     assert!(dashboard.clusters.is_empty() && dashboard.link.is_none());
     assert_eq!(dashboard.said, None);
+}
+
+#[test]
+fn the_virtual_machines_have_their_page() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let machine = |version: u64, state: &str, running: bool| {
+        serde_json::json!([{
+            "id": "ins_1", "name": "web", "image": "debian-13", "user": "debian",
+            "state": state, "version": version, "power": "on", "running": running,
+            "capacity": {"cpu_millis": 1000, "memory_mib": 1536, "disk_mib": 10240, "gpus": 0},
+            "ssh": running.then_some("cloud.example.com:42000"), "host": "server",
+            "note": null, "keys": [], "created_at": "2026-12-23T18:00:00Z"
+        }])
+    };
+    let acme = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let images = serde_json::json!([{
+        "name": "debian-13", "title": "Debian 13", "arch": "x86_64", "url": "https://d.test/i",
+        "checksum": {"listed": "https://d.test/s"}, "user": "debian", "min_memory_mib": 256,
+        "min_disk_mib": 3072
+    }]);
+    // Nobody has an organisation yet: the first one is made here.
+    fake.answer("/v1/organizations", Ok("[]".into()));
+    fake.ok("/v1/machine-images", images.clone());
+    dashboard.open(Screen::Machines);
+    frame(&ctx, &mut dashboard);
+    dashboard.machines.form.organization = " acme ".into();
+    frame(&ctx, &mut dashboard);
+    fake.answer("/v1/organizations", Ok("{}".into()));
+    fake.answer("/v1/organizations", Ok(acme.to_string()));
+    fake.ok("/v1/machine-images", images);
+    fake.answer("/v1/organizations/acme/machines", Ok("[]".into()));
+    dashboard.create_organization();
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert_eq!(dashboard.machines.organization, "acme");
+    assert_eq!(dashboard.machines.form.image, "debian-13");
+
+    let sent = |path: &str, method: &str| {
+        let calls = fake.asked.lock().unwrap();
+        let call = calls
+            .iter()
+            .rfind(|c| c.path == path && c.method == method)
+            .unwrap();
+        call.body.clone()
+    };
+    let all = "/v1/organizations/acme/machines";
+    let form = &mut dashboard.machines.form;
+    form.name = "web".into();
+    form.size.memory = "1,5".into();
+    form.keys = "ssh-ed25519 AAAA me\n\n".into();
+    fake.answer(all, Ok("{}".into()));
+    fake.ok(all, machine(1, "pending", false));
+    dashboard.create_machine();
+    let body: serde_json::Value = serde_json::from_str(&sent(all, "POST").unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "name": "web", "image": "debian-13", "keys": ["ssh-ed25519 AAAA me"],
+            "size": {"cpus": 1, "memory_mib": 1536, "disk_mib": 10240}
+        })
+    );
+    // On its way: the page is read again by itself.
+    fake.ok(all, machine(3, "active", true));
+    dashboard.receive();
+    dashboard.machines.form.asked_at = -10.0;
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    let Load::Loaded(machines) = dashboard.machines.all.clone() else {
+        panic!("{:?}", dashboard.machines.all)
+    };
+    let web = &machines[0];
+    assert!(web.settled());
+    let command = web.command().unwrap();
+    assert_eq!(command, "ssh -p 42000 debian@cloud.example.com");
+
+    // Another size, decided on the version read.
+    let one = format!("{all}/web");
+    let size = crate::machines::Typed {
+        cpus: "2".into(),
+        memory: "2".into(),
+        disk: "20".into(),
+    };
+    dashboard.machines.form.resizing = Some(("web".into(), size));
+    frame(&ctx, &mut dashboard);
+    let changed = Failure {
+        status: 409,
+        message: r#"{"detail":"it changed in the meantime"}"#.into(),
+    };
+    fake.answer(&one, Err(changed));
+    dashboard.resize_machine(web);
+    dashboard.receive();
+    let body = sent(&one, "PUT").unwrap();
+    assert!(body.contains(r#""version":3"#) && body.contains(r#""cpus":2"#));
+    assert!(matches!(&dashboard.said, Some((false, why)) if why.contains("in the meantime")));
+    dashboard.machines.form.resizing = None;
+
+    fake.answer(&format!("{one}/stop"), Ok("{}".into()));
+    fake.ok(all, machine(4, "active", true));
+    dashboard.ask_machine("web", "stop");
+    dashboard.receive();
+    dashboard.machines.form.removing = Some("web".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer(&one, Ok("{}".into()));
+    fake.answer(all, Ok("[]".into()));
+    dashboard.remove_machine();
+    dashboard.receive();
+    assert_eq!(sent(&one, "DELETE"), None);
+    assert_eq!(dashboard.machines.form.removing, None);
+
+    // A server that makes none says how to have some.
+    let none = Failure {
+        status: 503,
+        message: "{}".into(),
+    };
+    fake.answer("/v1/organizations", Ok(acme.to_string()));
+    fake.answer("/v1/machine-images", Err(none.clone()));
+    fake.answer(all, Err(none));
+    dashboard.open(Screen::Machines);
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.machines.off);
 }
 
 #[test]

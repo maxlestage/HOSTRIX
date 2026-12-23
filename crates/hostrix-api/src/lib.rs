@@ -85,6 +85,7 @@ pub mod incidents;
 pub mod inventory;
 pub mod live;
 pub mod logs;
+pub mod machines;
 pub mod metrics;
 pub mod needs;
 pub mod network;
@@ -749,6 +750,57 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/uplink",
         Access::Needs(Permission::ManageSettings),
     ),
+    route("GET", "/v1/machine-images", Access::Signed),
+    route(
+        "GET",
+        "/v1/machine-hosts",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/machines",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/machines/:machine",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/machines/:machine",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/machines/:machine",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/start",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/stop",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/restart",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/machines/:machine/retry",
+        Access::Needs(Permission::ManageApps),
+    ),
     route(
         "GET",
         "/v1/quorum",
@@ -1044,6 +1096,8 @@ pub struct ApiState {
     pub uplink: Option<Arc<hostrix_nodes::uplink::Uplink>>,
     /// The other servers this one leads, when there are.
     pub quorum: Option<Arc<hostrix_quorum::quorum::Leading>>,
+    /// The virtual machines, when this server makes some.
+    pub compute: Option<hostrix_compute::Compute>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
     /// The external plugins, when the server holds some or may.
@@ -1100,6 +1154,7 @@ impl ApiState {
             nodes: None,
             uplink: None,
             quorum: None,
+            compute: None,
             updates: None,
             plugins: None,
             logs: None,
@@ -1498,6 +1553,7 @@ pub fn app(state: ApiState) -> App {
     templates::routes(&mut app);
     nodes::routes(&mut app);
     clusters::routes(&mut app);
+    machines::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);
     updates::routes(&mut app);

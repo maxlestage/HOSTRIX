@@ -9467,3 +9467,151 @@ mod quorum {
         }
     }
 }
+
+mod machines {
+    use super::given_roles::world_with;
+    use super::*;
+    use hostrix_compute::Compute;
+    use hostrix_compute::catalog::Catalog;
+    use hostrix_compute::simulated::SimulatedHost;
+    use hostrix_contracts::cloud::{Capacity, Hypervisor, MachineState};
+
+    #[tokio::test]
+    async fn a_machine_is_made_resized_stopped_and_removed() {
+        let host = Arc::new(SimulatedHost::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 8192,
+            disk_mib: 100_000,
+            gpus: 0,
+        }));
+        let mut made = None;
+        let w = world_with(|state, _| {
+            let host: Arc<dyn Hypervisor> = host.clone();
+            let store = Arc::new(state.stores.resources());
+            let compute = Compute::new(store, [("server".into(), host)], Catalog::default());
+            state.compute = Some(compute.clone());
+            made = Some(compute);
+        })
+        .await;
+        let compute = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let guest = w.of(Role::Guest);
+        for name in ["acme", "other"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+        }
+
+        let images = "/v1/machine-images";
+        let (status, all) = w.get(images, guest).await;
+        assert_eq!(status, 200);
+        documented::conforms(&doc, "GET", images, 200, &all);
+        assert!(
+            all.as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["name"] == "debian-13")
+        );
+
+        let all = "/v1/organizations/acme/machines";
+        let route = "/v1/organizations/:org/machines";
+        let key = format!("ssh-ed25519 {} me@home", "A".repeat(68));
+        let new = |name: &str, cpus: u32| {
+            serde_json::json!({
+                "name": name, "image": "debian-13", "keys": [key], "setup": "#!/bin/sh\nsecret\n",
+                "size": { "cpus": cpus, "memory_mib": 1024, "disk_mib": 10_240 },
+            })
+        };
+        assert_eq!(w.status("POST", all, guest, new("web", 1)).await, 403);
+        let (status, web) = w.call("POST", all, developer, new("web", 1)).await;
+        assert_eq!(status, 202, "{web}");
+        documented::conforms(&doc, "POST", route, 202, &web);
+        assert_eq!(
+            (&web["state"], &web["running"]),
+            (&"pending".into(), &false.into())
+        );
+        assert_eq!(w.status("POST", all, developer, new("web", 1)).await, 409);
+        // What the organisation may have counts, whoever asks.
+        let limits = "/v1/organizations/acme/capacity";
+        let one = serde_json::json!({ "limits": { "instances": 1 } });
+        assert_eq!(w.status("PUT", limits, admin, one).await, 200);
+        let (status, over) = w.call("POST", all, admin, new("second", 1)).await;
+        assert!([409, 429].contains(&status), "{status} {over}");
+        let none = serde_json::json!({ "limits": { "memory_mib": 4096 } });
+        assert_eq!(w.status("PUT", limits, admin, none).await, 200);
+        // More than the host gives, even empty.
+        assert_ne!(w.status("POST", all, developer, new("big", 64)).await, 202);
+        let mut closed = new("closed", 1);
+        closed["keys"] = serde_json::json!([]);
+        closed["setup"] = "".into();
+        assert_eq!(w.status("POST", all, developer, closed).await, 400);
+
+        compute.settle().await.unwrap();
+        compute.settle().await.unwrap();
+        let one = "/v1/organizations/acme/machines/web";
+        let of_one = "/v1/organizations/:org/machines/:machine";
+        let (status, web) = w.get(one, developer).await;
+        documented::conforms(&doc, "GET", of_one, 200, &web);
+        assert_eq!((status, &web["running"]), (200, &true.into()), "{web}");
+        assert_eq!(web["user"], "debian");
+        assert!(web["ssh"].is_string());
+        // What it ran at its first start may hold a secret: not shown.
+        assert!(!web.to_string().contains("secret"));
+        // Of its organisation only.
+        let elsewhere = "/v1/organizations/other/machines/web";
+        assert_eq!(w.get(elsewhere, admin).await.0, 404);
+        assert_eq!(w.get(one, guest).await.0, 403);
+
+        let hosts = "/v1/machine-hosts";
+        let (_, seen) = w.get(hosts, admin).await;
+        documented::conforms(&doc, "GET", hosts, 200, &seen);
+        assert_eq!(
+            (&seen[0]["machines"], &seen[0]["used"]["memory_mib"]),
+            (&1.into(), &1024.into())
+        );
+        assert_eq!(w.get(hosts, developer).await.0, 403);
+
+        let size = serde_json::json!({
+            "size": { "cpus": 2, "memory_mib": 2048, "disk_mib": 20_480 },
+            "version": web["version"],
+        });
+        let (status, larger) = w.call("PUT", one, developer, size.clone()).await;
+        assert_eq!(status, 202, "{larger}");
+        documented::conforms(&doc, "PUT", of_one, 202, &larger);
+        // Decided on what it no longer is.
+        assert_eq!(w.status("PUT", one, developer, size).await, 409);
+        for action in ["restart", "stop", "start", "stop"] {
+            let path = format!("{one}/{action}");
+            let route = format!("{of_one}/{action}");
+            let (status, now) = w.call("POST", &path, developer, Value::Null).await;
+            assert_eq!(status, 202, "{action}: {now}");
+            documented::conforms(&doc, "POST", &route, 202, &now);
+            for _ in 0..4 {
+                compute.settle().await.unwrap();
+            }
+        }
+        let machines = host.machines().await.unwrap();
+        assert_eq!(machines[0].state, MachineState::Stopped);
+        assert_eq!(machines[0].capacity.cpu_millis, 2000);
+
+        assert_eq!(w.status("DELETE", one, guest, Value::Null).await, 403);
+        let (status, gone) = w.call("DELETE", one, admin, Value::Null).await;
+        assert_eq!((status, &gone["state"]), (202, &"deleting".into()));
+        documented::conforms(&doc, "DELETE", of_one, 202, &gone);
+        for _ in 0..2 {
+            compute.settle().await.unwrap();
+        }
+        assert_eq!(w.get(all, admin).await.1, serde_json::json!([]));
+        assert!(host.machines().await.unwrap().is_empty());
+        let audit = w.stores.audit().list(&Default::default()).await.unwrap();
+        for action in ["create", "resize", "start", "stop", "restart", "delete"] {
+            let action = format!("machine.{action}");
+            assert!(
+                audit
+                    .iter()
+                    .any(|e| e.action == action && e.target.as_deref() == Some("acme/web")),
+                "{action}"
+            );
+        }
+    }
+}

@@ -1,0 +1,256 @@
+//! A real machine, run by QEMU: made, opened by SSH, turned off from inside,
+//! crashed, grown, removed.
+//!
+//! Only with `HOSTRIX_MACHINE_IMAGE`, the file of a cloud image of Debian
+//! (qcow2); QEMU, passt and ssh are to be there. With KVM, a minute.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use hostrix_compute::images::Images;
+use hostrix_compute::launcher::{Served, serve};
+use hostrix_compute::qemu::{QemuHost, QemuSettings};
+use hostrix_contracts::cloud::{
+    Capacity, Checksum, Hypervisor, Image, MachinePlan, MachineState, MachineStatus,
+};
+use hostrix_contracts::prelude::*;
+use hostrix_dependency::install::Fetch;
+
+/// The image as its publisher would give it: a file, and its checksum.
+#[derive(Debug)]
+struct Shelf(PathBuf);
+
+#[async_trait]
+impl Fetch for Shelf {
+    async fn text(&self, _url: &str) -> HostrixResult<String> {
+        let out = Command::new("sha256sum").arg(&self.0).output().unwrap();
+        let sum = String::from_utf8(out.stdout).unwrap();
+        Ok(format!("{}  debian.qcow2\n", &sum[..64]))
+    }
+
+    async fn download(&self, _url: &str, dest: &Path) -> HostrixResult<()> {
+        std::fs::copy(&self.0, dest)?;
+        Ok(())
+    }
+}
+
+struct World {
+    host: QemuHost,
+    id: InstanceId,
+    key: PathBuf,
+    /// What the machine says as it starts.
+    console: PathBuf,
+}
+
+impl World {
+    async fn status(&self) -> MachineStatus {
+        let all = self.host.machines().await.unwrap();
+        all.into_iter().find(|m| m.id == self.id).unwrap()
+    }
+
+    async fn until(&self, what: &str, seen: impl Fn(&MachineState) -> bool) {
+        let end = Instant::now() + Duration::from_secs(240);
+        loop {
+            let status = self.status().await;
+            if seen(&status.state) {
+                return;
+            }
+            assert!(Instant::now() < end, "never {what}: {status:?}");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// What `command` says inside, once SSH answers.
+    async fn inside(&self, command: &str) -> String {
+        let ssh = self.status().await.ssh.unwrap();
+        let (address, port) = ssh.rsplit_once(':').unwrap();
+        let end = Instant::now() + Duration::from_secs(300);
+        loop {
+            let out = Command::new("ssh")
+                .args(["-i", self.key.to_str().unwrap(), "-p", port])
+                .args(["-o", "StrictHostKeyChecking=no"])
+                .args(["-o", "UserKnownHostsFile=/dev/null"])
+                .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+                .arg(format!("debian@{address}"))
+                .arg(command)
+                .output()
+                .unwrap();
+            if out.status.code() != Some(255) {
+                return String::from_utf8(out.stdout).unwrap().trim().to_owned();
+            }
+            if Instant::now() > end {
+                let console = std::fs::read_to_string(&self.console).unwrap_or_default();
+                let last: Vec<&str> = console.lines().rev().take(60).collect();
+                let last: Vec<&str> = last.into_iter().rev().collect();
+                let said = String::from_utf8_lossy(&out.stderr);
+                panic!("SSH: {said}\n{}", last.join("\n"));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+}
+
+fn size(memory_mib: u64, disk_mib: u64) -> Capacity {
+    Capacity {
+        cpu_millis: 2000,
+        memory_mib,
+        disk_mib,
+        gpus: 0,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_machine() {
+    let Some(image) = std::env::var_os("HOSTRIX_MACHINE_IMAGE") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("key");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status();
+    assert!(made.unwrap().success());
+    let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+
+    let settings = QemuSettings {
+        folder: dir.path().join("machines"),
+        offers: size(4096, 50_000),
+        listen: [127, 0, 0, 1].into(),
+        ports: 27_200..=27_209,
+        emulate: true,
+    };
+    let folder = settings.folder.clone();
+    std::fs::create_dir_all(&folder).unwrap();
+    let socket = dir.path().join("machines.sock");
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let service = tokio::spawn(serve(folder.clone(), socket.clone(), stopped));
+    let images = Images::new(dir.path().join("images"), Arc::new(Shelf(image.into())));
+    let host = QemuHost::new(settings, images, Arc::new(Served(socket))).unwrap();
+    assert_eq!(host.offers().await.unwrap(), size(4096, 50_000));
+    println!("{}", host.about());
+    if std::env::var_os("HOSTRIX_MACHINE_KVM").is_some() {
+        assert!(host.about().ends_with("KVM"), "{}", host.about());
+    }
+
+    let id = InstanceId::new();
+    let plan = MachinePlan {
+        id,
+        name: "web-1".into(),
+        image: Image {
+            name: "debian".into(),
+            title: "Debian".into(),
+            arch: host.arch(),
+            url: "https://example.test/debian.qcow2".into(),
+            checksum: Checksum::Listed("https://example.test/SHA256SUMS".into()),
+            user: "debian".into(),
+            min_memory_mib: 256,
+            min_disk_mib: 1024,
+        },
+        capacity: size(768, 4096),
+        keys: vec![public.trim().to_owned()],
+        setup: "#!/bin/sh\necho made > /made\n".into(),
+    };
+    // Twice: once done, it changes nothing.
+    host.prepare(&plan).await.unwrap();
+    host.prepare(&plan).await.unwrap();
+    let console = dir.path().join("console");
+    let w = World {
+        host,
+        id,
+        key,
+        console: console.clone(),
+    };
+    assert_eq!(w.status().await.state, MachineState::Stopped);
+    let began = Instant::now();
+    w.host.start(id).await.unwrap();
+    w.host.start(id).await.unwrap();
+    let from = folder.join(id.to_string()).join("console.sock");
+    tokio::spawn(async move {
+        let mut from = tokio::net::UnixStream::connect(from).await.unwrap();
+        let mut to = tokio::fs::File::create(console).await.unwrap();
+        tokio::io::copy(&mut from, &mut to).await
+    });
+    assert_eq!(w.status().await.state, MachineState::Running);
+    assert_eq!(w.inside("hostname").await, "web-1");
+    println!("SSH after {:?}", began.elapsed());
+    w.inside("cloud-init status --wait").await;
+    assert_eq!(w.inside("cat /made").await, "made");
+    assert_eq!(w.inside("nproc").await, "2");
+
+    // It goes out; what the server keeps for itself does not answer it.
+    let private = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = private.local_addr().unwrap().port();
+    let gateway = "$(ip route | awk '/default/ {print $3; exit}')";
+    let reach = format!(
+        "for a in {gateway} 10.0.2.2 127.0.0.1; do timeout 5 bash -c \"echo > /dev/tcp/$a/{port}\" 2>/dev/null && echo reached $a; done; echo end"
+    );
+    assert_eq!(w.inside(&reach).await, "end");
+    // What the server gives to everyone does, by its address.
+    let open = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = open.local_addr().unwrap().port();
+    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    // Nothing is sent: it says by which address one leaves.
+    route.connect("192.0.2.1:9").unwrap();
+    let server = route.local_addr().unwrap().ip();
+    let reach =
+        format!("timeout 10 bash -c 'echo > /dev/tcp/{server}/{port}' && echo reached {server}");
+    assert_eq!(w.inside(&reach).await, format!("reached {server}"));
+    // The Internet and its names, where the server has them itself.
+    if std::env::var_os("HOSTRIX_MACHINE_KVM").is_some() {
+        let out = "curl -fsS --max-time 30 -o /dev/null https://deb.debian.org/ && echo out";
+        assert_eq!(w.inside(out).await, "out");
+    }
+    let grown = "df --output=size -BM / | tail -1 | tr -dc 0-9";
+    let before: u64 = w.inside(grown).await.parse().unwrap();
+
+    // Turned off from inside.
+    w.inside("sudo systemctl poweroff").await;
+    w.until("off", |s| *s == MachineState::TurnedOff).await;
+    assert_eq!(w.status().await.state, MachineState::TurnedOff);
+
+    // Larger, it finds its files again.
+    w.host.resize(id, &size(1024, 8192)).await.unwrap();
+    w.host.start(id).await.unwrap();
+    let running = w.host.resize(id, &size(1024, 9000)).await.unwrap_err();
+    assert_eq!(running.kind(), ErrorKind::Conflict);
+    assert_eq!(w.inside("cat /made").await, "made");
+    w.inside("cloud-init status --wait").await;
+    let after: u64 = w.inside(grown).await.parse().unwrap();
+    assert!(after > before + 3000, "{before} then {after}");
+
+    // Killed: it is said, and it starts again.
+    let killed = Command::new("pkill")
+        .args(["-KILL", "-f", &id.as_uuid().to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+    w.until("crashed", |s| matches!(s, MachineState::Crashed(_)))
+        .await;
+    w.host.start(id).await.unwrap();
+    assert_eq!(w.inside("cat /made").await, "made");
+
+    // So is the end of its network, without which nobody reaches it.
+    let network = std::fs::read_to_string(folder.join(id.to_string()).join("net.pid")).unwrap();
+    let ended = Command::new("kill").arg(network.trim()).status();
+    assert!(ended.unwrap().success());
+    w.until("without its network", |s| {
+        matches!(s, MachineState::Crashed(_))
+    })
+    .await;
+    w.host.start(id).await.unwrap();
+    assert_eq!(w.inside("cat /made").await, "made");
+
+    // The server stops: the machine is shut down properly first.
+    stop.send_replace(true);
+    service.await.unwrap().unwrap();
+    assert_eq!(w.status().await.state, MachineState::Stopped);
+
+    w.host.remove(id).await.unwrap();
+    w.host.remove(id).await.unwrap();
+    assert!(!folder.join(id.to_string()).exists());
+    assert_eq!(w.host.machines().await.unwrap(), []);
+}

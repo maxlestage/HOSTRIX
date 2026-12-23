@@ -1,12 +1,13 @@
 # Plusieurs serveurs
 
-Trois façons, pour trois besoins :
+Trois façons, pour trois besoins, et des machines sur un serveur :
 
 | | Ce que cela donne |
 | --- | --- |
 | **Des serveurs côte à côte** | Chacun son HOSTRIX, ses applications, ses sauvegardes ; une ligne de commande et un téléphone pour tous |
 | **Un cluster** | Un HOSTRIX qui fait aussi tourner des applications sur d'autres machines, les surveille et les met à jour |
 | **[Le Control Plane sur plusieurs serveurs](#le-control-plane-sur-plusieurs-serveurs)** | Le même HOSTRIX sur trois machines : si l'une est perdue, une autre continue |
+| **[Des machines virtuelles](#machines-virtuelles)** | Des systèmes à vous sur le serveur, ouverts par SSH, à côté des applications |
 
 > **Ce qu'un cluster n'est pas.** Le proxy, la base et les builds restent sur la
 > machine de `hostrixd` : perdre un nœud déplace ses instances, perdre cette
@@ -265,3 +266,65 @@ Il continue avec ce qu'il a, et ses ordres passent avant ceux des serveurs d'ava
 les autres avant de les ajouter à nouveau. Si tous sont perdus, restaurez [une
 sauvegarde](operations.md#sauvegardes) ; celles de la base ont un dossier pour chaque fois
 qu'un serveur a dirigé (`leader-…`, le dernier est le bon).
+
+## Machines virtuelles
+
+Pour ce qui n'est pas une application : un Linux à vous, ouvert par SSH, avec ses
+processeurs, sa mémoire et son disque. HOSTRIX utilise QEMU et KVM ; il n'écrit pas
+d'hyperviseur.
+
+**Ce qu'il faut** : `/dev/kvm` sur le serveur. Un serveur dédié l'a ; un VPS ne l'a que si
+son hébergeur permet la virtualisation imbriquée (`ls /dev/kvm` le dit). Puis QEMU et
+passt, installés par l'installateur avec `HOSTRIX_MACHINES=1`, ou à la main :
+
+```bash
+apt install qemu-system-x86 qemu-utils passt      # Debian, Ubuntu (ARM64 : qemu-system-arm qemu-efi-aarch64)
+usermod -aG kvm hostrix
+```
+
+Dans `/etc/hostrix/hostrix.toml`, dites ce que les machines peuvent prendre du serveur,
+toutes ensemble, et laissez le reste aux applications :
+
+```toml
+[compute]
+enabled = true
+cpus = 4
+memory_mib = 8192
+disk_mib = 102400
+listen = "0.0.0.0"   # leur SSH depuis partout ; 127.0.0.1 : depuis le serveur seulement
+```
+
+puis `systemctl restart hostrix-machines hostrixd`. Avec le pare-feu de HOSTRIX, ouvrez
+aussi les ports : `open_tcp = [42000]` pour la première machine, 42001 pour la deuxième.
+
+Ensuite, depuis la page **Machines** ou un terminal :
+
+```bash
+hostrix machines images
+hostrix machines create web --image debian-13 --cpus 2 --memory 2048 --disk 20480 --key ~/.ssh/id_ed25519.pub
+hostrix machines                       # leur état, et la commande ssh de chacune
+hostrix machines resize web --memory 4096
+hostrix machines stop web
+hostrix machines remove web --confirm web
+```
+
+Ce qu'il est bon de savoir :
+
+- **Les images** sont celles que publient les distributions (Debian, Ubuntu, AlmaLinux,
+  Rocky Linux, Arch Linux), vérifiées avec la somme de contrôle qu'elles donnent. Ajoutez
+  les vôtres avec `[[compute.images]]`.
+- **Une machine prend des processeurs entiers**, et toutes ensemble jamais plus que ce que
+  donne `[compute]` : sans place, une machine attend, et le dit. `PUT
+  /v1/organizations/:org/capacity` limite une organisation.
+- **Une mise à jour de HOSTRIX n'arrête aucune machine** : elles appartiennent à leur
+  propre service, `hostrix-machines`. Arrêter ce service, ou le serveur, les éteint
+  proprement ; elles repartent avec lui.
+- **Elles sortent sur Internet ; de l'extérieur, seul leur SSH répond.** Elles n'atteignent
+  pas ce qui écoute sur le `127.0.0.1` du serveur, mais elles atteignent ses réseaux privés,
+  comme lui : ne donnez des machines qu'à des personnes de confiance. Pour un site dans une machine, utilisez
+  un tunnel SSH, ou une application de HOSTRIX.
+- **Leurs disques ne sont dans aucune sauvegarde de HOSTRIX**, et ne suivent pas
+  `--move-out` : sauvegardez de l'intérieur ce qu'elles contiennent. Sans son disque, une
+  machine est dite en échec ; elle n'est jamais refaite, vide, en silence.
+- Essayé pour de vrai avec une machine Debian 13, sur un serveur Ubuntu 24.04 en x86_64. Les
+  autres systèmes, les autres images et ARM64 ne sont pas encore essayés.

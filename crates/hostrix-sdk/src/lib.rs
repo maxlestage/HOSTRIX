@@ -47,10 +47,11 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Cluster, ClusterDetail, ClusterEnrollment,
     ClusterOrder, ClusterWork, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
-    Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery, Me,
-    NewApp, Node, Plugin, PluginRevocation, Plugins, QuorumState, QuorumTicket, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale, SignedIn,
-    Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
+    Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery,
+    MachineHost, MachineImage, MachineSize, Me, NewApp, NewMachine, Node, Organization, Plugin,
+    PluginRevocation, Plugins, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region,
+    Release, Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
+    Variables, VariablesChange, VariablesChanged, VirtualMachine,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1018,6 +1019,82 @@ impl Client {
     /// How this server is joined to a global one.
     pub async fn uplink(&self) -> Result<Uplink> {
         self.get(&["v1", "uplink"], &[]).await
+    }
+
+    /// The organisations shown to the client.
+    pub async fn organizations(&self) -> Result<Vec<Organization>> {
+        self.get(&["v1", "organizations"], &[]).await
+    }
+
+    /// What virtual machines are made from.
+    pub async fn machine_images(&self) -> Result<Vec<MachineImage>> {
+        self.get(&["v1", "machine-images"], &[]).await
+    }
+
+    /// What runs the virtual machines, and what is taken of it.
+    pub async fn machine_hosts(&self) -> Result<Vec<MachineHost>> {
+        self.get(&["v1", "machine-hosts"], &[]).await
+    }
+
+    /// The virtual machines of an organisation.
+    pub async fn machines(&self, organization: &str) -> Result<Vec<VirtualMachine>> {
+        let path = ["v1", "organizations", organization, "machines"];
+        self.get(&path, &[]).await
+    }
+
+    /// A virtual machine, by its name or its identifier.
+    pub async fn machine(&self, organization: &str, name: &str) -> Result<VirtualMachine> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        self.get(&path, &[]).await
+    }
+
+    /// Makes a virtual machine: answered now, there in a moment.
+    pub async fn create_machine(
+        &self,
+        organization: &str,
+        new: &NewMachine,
+    ) -> Result<VirtualMachine> {
+        let path = ["v1", "organizations", organization, "machines"];
+        self.call(Method::POST, &path, &[], Some(new)).await
+    }
+
+    /// Asks a virtual machine to `start`, `stop`, `restart`, or to `retry`
+    /// what failed.
+    pub async fn ask_machine(
+        &self,
+        organization: &str,
+        name: &str,
+        action: &str,
+    ) -> Result<VirtualMachine> {
+        let path = [
+            "v1",
+            "organizations",
+            organization,
+            "machines",
+            name,
+            action,
+        ];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Gives a virtual machine another size; `version`: the one it was
+    /// decided on.
+    pub async fn resize_machine(
+        &self,
+        organization: &str,
+        name: &str,
+        size: MachineSize,
+        version: Option<u64>,
+    ) -> Result<VirtualMachine> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        let body = serde_json::json!({ "size": size, "version": version });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Removes a virtual machine and its disk.
+    pub async fn remove_machine(&self, organization: &str, name: &str) -> Result<VirtualMachine> {
+        let path = ["v1", "organizations", organization, "machines", name];
+        self.call(Method::DELETE, &path, &[], NOTHING).await
     }
 
     /// The servers this Control Plane goes on with.

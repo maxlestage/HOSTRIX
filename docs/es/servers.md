@@ -1,12 +1,13 @@
 # Varios servidores
 
-Tres maneras, para tres necesidades:
+Tres maneras, para tres necesidades, y máquinas en un servidor:
 
 | | Lo que da |
 | --- | --- |
 | **Servidores en paralelo** | Cada uno con su HOSTRIX, sus aplicaciones, sus copias; una línea de comandos y un teléfono para todos |
 | **Un clúster** | Un HOSTRIX que ejecuta aplicaciones también en otras máquinas, las vigila y las actualiza |
 | **[El Control Plane en varios servidores](#el-control-plane-en-varios-servidores)** | El mismo HOSTRIX en tres máquinas: si se pierde una, otra sigue |
+| **[Máquinas virtuales](#máquinas-virtuales)** | Sistemas propios en el servidor, abiertos por SSH, junto a las aplicaciones |
 
 > **Lo que un clúster no es.** El proxy, la base de datos y las compilaciones se
 > quedan en la máquina de `hostrixd`: perder un nodo mueve sus instancias, perder
@@ -261,3 +262,64 @@ Sigue con lo que tiene, y sus órdenes pasan por delante de las de los servidore
 Vacíe los demás antes de añadirlos de nuevo. Si se han perdido todos, restaure [una
 copia](operations.md#copias-de-seguridad); las de la base de datos tienen una carpeta por
 cada vez que un servidor dirigió (`leader-…`, la última es la buena).
+
+## Máquinas virtuales
+
+Para lo que no es una aplicación: un Linux propio, abierto por SSH, con sus procesadores,
+su memoria y su disco. HOSTRIX usa QEMU y KVM; no escribe ningún hipervisor.
+
+**Lo que hace falta**: `/dev/kvm` en el servidor. Un servidor dedicado lo tiene; un VPS solo
+lo tiene si su proveedor permite la virtualización anidada (`ls /dev/kvm` lo dice). Después,
+QEMU y passt, instalados por el instalador con `HOSTRIX_MACHINES=1`, o a mano:
+
+```bash
+apt install qemu-system-x86 qemu-utils passt      # Debian, Ubuntu (ARM64: qemu-system-arm qemu-efi-aarch64)
+usermod -aG kvm hostrix
+```
+
+En `/etc/hostrix/hostrix.toml`, diga lo que las máquinas pueden tomar del servidor, todas
+juntas, y deje el resto a las aplicaciones:
+
+```toml
+[compute]
+enabled = true
+cpus = 4
+memory_mib = 8192
+disk_mib = 102400
+listen = "0.0.0.0"   # su SSH desde todas partes; 127.0.0.1: solo desde el servidor
+```
+
+y después `systemctl restart hostrix-machines hostrixd`. Con el cortafuegos de HOSTRIX, abra
+también los puertos: `open_tcp = [42000]` para la primera máquina, 42001 para la segunda.
+
+Luego, desde la página **Máquinas** o un terminal:
+
+```bash
+hostrix machines images
+hostrix machines create web --image debian-13 --cpus 2 --memory 2048 --disk 20480 --key ~/.ssh/id_ed25519.pub
+hostrix machines                       # su estado, y el comando ssh de cada una
+hostrix machines resize web --memory 4096
+hostrix machines stop web
+hostrix machines remove web --confirm web
+```
+
+Lo que conviene saber:
+
+- **Las imágenes** son las que publican las distribuciones (Debian, Ubuntu, AlmaLinux, Rocky
+  Linux, Arch Linux), comprobadas con la suma que dan. Añada las suyas con
+  `[[compute.images]]`.
+- **Una máquina toma procesadores enteros**, y todas juntas nunca más de lo que da
+  `[compute]`: sin sitio, una máquina espera, y lo dice. `PUT
+  /v1/organizations/:org/capacity` limita una organización.
+- **Una actualización de HOSTRIX no detiene ninguna máquina**: pertenecen a su propio
+  servicio, `hostrix-machines`. Detener ese servicio, o el servidor, las apaga bien; arrancan
+  de nuevo con él.
+- **Salen a Internet; desde fuera, solo responde su SSH.** No alcanzan lo que escucha en el
+  `127.0.0.1` del servidor, pero sí sus redes privadas, como él: dé máquinas solo a personas de
+  confianza. Para un sitio en una máquina, use un túnel SSH, o una aplicación
+  de HOSTRIX.
+- **Sus discos no están en ninguna copia de seguridad de HOSTRIX**, y no siguen a
+  `--move-out`: guarde desde dentro lo que contienen. Sin su disco, una máquina se declara
+  fallida; nunca se rehace, vacía, en silencio.
+- Probado de verdad con una máquina Debian 13, en un servidor Ubuntu 24.04 x86_64. Los demás
+  sistemas, las demás imágenes y ARM64 aún no se han probado.
