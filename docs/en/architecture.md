@@ -58,6 +58,25 @@ HOSTRIX follows a region through its nodes: `degraded` when some no longer answe
 `unreachable` when none does, `active` as soon as they are back. Each change is an
 event (`region_changed`).
 
+## What the database guarantees
+
+All HOSTRIX knows is in NUAGE, an encrypted database inside `hostrixd`. Tests check
+this at every change of the code:
+
+- **All or nothing**: what a transaction writes is seen whole or not at all, even when
+  the server is cut in the middle.
+- **One after the other**: a transaction that read a table changed since is refused,
+  then done again. Two decisions that contradict each other never both pass.
+- **Confirmed means kept**: nothing is confirmed, nor even shown, before it is on the
+  disk.
+- **A backup is a moment of the database**: it may be behind, never inconsistent.
+- **One `hostrixd` at a time** opens the database; a second one is refused.
+
+One limit: NUAGE does not copy its data from one server to another, and does not tell
+two copies of the same database apart. A server restored elsewhere **while the old one
+still runs** would lose, without a word, what one of the two confirmed. Always stop the
+old server before restoring its backup on another.
+
 ## The regions that live on their own
 
 A region can be a whole HOSTRIX, joined to a **global** server ([how

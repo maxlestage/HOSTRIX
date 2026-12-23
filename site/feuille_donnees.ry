@@ -317,7 +317,7 @@ versions = [
       ["36.7" false false "Prévention du split-brain"]
       ["36.8" false false "Reprise après la perte du serveur principal"]
       ["36.9" false false "Tests de partition réseau"]
-      ["36.10" false false "Vérification des garanties de cohérence de NUAGE"]
+      ["36.10" true false "Vérification des garanties de cohérence de NUAGE"]
     ]]
   ]]
   ["3.0" "IaaS et infrastructure cloud" [
