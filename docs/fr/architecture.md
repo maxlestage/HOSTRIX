@@ -59,6 +59,27 @@ HOSTRIX suit l'état d'une région par ses nœuds : `degraded` quand certains ne
 répondent plus, `unreachable` quand aucun ne répond, `active` dès leur retour.
 Chaque passage est un événement (`region_changed`).
 
+## Ce que la base garantit
+
+Tout ce que HOSTRIX sait est dans NUAGE, une base chiffrée intégrée à `hostrixd`.
+Des essais le vérifient à chaque changement du code :
+
+- **Tout ou rien** : ce qu'une transaction écrit se voit en entier ou pas du tout,
+  même si le serveur est coupé au milieu.
+- **L'une après l'autre** : une transaction qui a lu une table changée depuis est
+  refusée, puis refaite. Deux décisions qui se contredisent ne passent jamais toutes
+  les deux.
+- **Confirmé veut dire gardé** : rien n'est confirmé, ni même montré, avant d'être sur
+  le disque.
+- **Une sauvegarde est un instant de la base** : elle peut être en retard, jamais
+  incohérente.
+- **Un seul `hostrixd` à la fois** ouvre la base ; un second est refusé.
+
+Une limite : NUAGE ne copie pas ses données d'un serveur à l'autre et ne reconnaît pas
+deux copies de la même base. Un serveur restauré ailleurs **pendant que l'ancien tourne
+encore** ferait perdre, sans un mot, ce que l'un des deux a confirmé. Arrêtez toujours
+l'ancien serveur avant de restaurer sa sauvegarde sur un autre.
+
 ## Les régions qui vivent seules
 
 Une région peut être un HOSTRIX complet, joint à un serveur **global** ([comment

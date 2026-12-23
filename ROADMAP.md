@@ -357,6 +357,9 @@ Objectif : gérer plusieurs infrastructures géographiques.
 ### Phase 36 · Global Control Plane HA
 Objectif : la perte du serveur principal n'arrête ni les applications ni l'administration. Terminée
 seulement après démonstration de la cohérence des données et de la reprise après panne ; 36.10 d'abord.
+36.10 l'a montré : sur un serveur, NUAGE est sérialisable et durable, mais il ne distingue pas deux copies
+d'une même base. L'élection (36.2) et la mise à l'écart de l'ancien leader (36.7) passent donc avant la
+réplication (36.4).
 
 - [ ] 36.1 Control Plane redondant
 - [ ] 36.2 Élection d'un leader
@@ -367,7 +370,7 @@ seulement après démonstration de la cohérence des données et de la reprise a
 - [ ] 36.7 Prévention du split-brain
 - [ ] 36.8 Reprise après la perte du serveur principal
 - [ ] 36.9 Tests de partition réseau
-- [ ] 36.10 Vérification des garanties de cohérence de NUAGE
+- [x] 36.10 Vérification des garanties de cohérence de NUAGE
 
 ## Version 3.0 — IaaS et infrastructure cloud
 
