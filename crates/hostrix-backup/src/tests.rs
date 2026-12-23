@@ -960,9 +960,12 @@ async fn a_backup_holds_the_configuration_and_its_keys_under_a_passphrase() {
     }
     let config = w.dir.path().join("hostrix.toml");
     std::fs::write(&config, "[api]\nlisten = \"127.0.0.1:7070\"\n").unwrap();
+    let beside = w.dir.path().join("hostrix.env");
+    std::fs::write(&beside, "HOSTRIX_OIDC__CLIENT_SECRET=of-the-provider\n").unwrap();
     let passphrase = "correct horse battery staple";
     let all = backups(&w, vec![folder.clone()], 1)
         .with_file("hostrix.toml", &config)
+        .with_file(SETTINGS_ENV, &beside)
         .with_sealed_keys(Secret::new(passphrase.to_owned()), &secrets);
     let report = all.run(&w.database).await.unwrap();
 
@@ -1010,6 +1013,15 @@ async fn a_backup_holds_the_configuration_and_its_keys_under_a_passphrase() {
         .restore_full(&report.name, options)
         .await
         .unwrap();
+    let [(name, file)] = restored.settings.as_slice() else {
+        panic!("{:?}", restored.settings);
+    };
+    assert_eq!(name, SETTINGS_ENV);
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap()
+            .contains("of-the-provider")
+    );
     let configuration = restored.configuration.unwrap();
     assert!(
         std::fs::read_to_string(configuration)

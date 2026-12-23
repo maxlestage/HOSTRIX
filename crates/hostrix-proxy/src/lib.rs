@@ -73,6 +73,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
+mod home;
 mod routes;
 mod traffic;
 
@@ -149,6 +150,8 @@ pub struct HttpProxy {
     tracing: Arc<std::sync::RwLock<Tracing>>,
     /// Where the spans of the requests recorded go.
     spans: Option<Arc<dyn SpanSink>>,
+    /// The address of HOSTRIX itself, once published.
+    home: Arc<std::sync::RwLock<Option<Arc<home::Home>>>>,
 }
 
 /// How the proxy traces the requests.
@@ -322,6 +325,7 @@ impl HttpProxy {
             own_ports: Arc::default(),
             tracing: Arc::default(),
             spans: None,
+            home: Arc::default(),
         }
     }
 
@@ -529,6 +533,9 @@ impl HttpProxy {
         let Some(host) = host else {
             return page(StatusCode::BAD_REQUEST, "no host in the request");
         };
+        if let Some(home) = self.home().filter(|home| home.is(&host)) {
+            return self.at_home(&home, request, host, peer).await;
+        }
         let Some(entry) = self.routes.find(&host) else {
             return page(
                 StatusCode::NOT_FOUND,
@@ -1239,7 +1246,10 @@ impl Proxy for HttpProxy {
             .flat_map(|route| std::iter::once(route.app).chain(route.paths.iter().map(|p| p.app)))
             .collect();
         self.traffic.retain(|app| routed.contains(&app));
-        Ok(Some(self.traffic.all()))
+        let mut counted = self.traffic.all();
+        // Open sockets of the dashboard are no application's.
+        counted.retain(|app, _| routed.contains(app));
+        Ok(Some(counted))
     }
 }
 

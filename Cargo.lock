@@ -4345,6 +4345,7 @@ dependencies = [
  "chrono",
  "clap",
  "command-fds",
+ "getrandom 0.4.4",
  "hostrix-agent-protocol",
  "hostrix-alerts",
  "hostrix-api",

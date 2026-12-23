@@ -121,7 +121,14 @@ pub struct FullRestore {
     pub volumes: usize,
     /// The configuration of the server it was made on, when it holds one.
     pub configuration: Option<PathBuf>,
+    /// What went with it ([`SETTINGS_ENV`], [`SETTINGS_GITHUB_KEY`]), by name.
+    pub settings: Vec<(String, PathBuf)>,
 }
+
+/// The file of secrets beside the configuration, as a backup names it.
+pub const SETTINGS_ENV: &str = "hostrix.env";
+/// The private key of the GitHub App, as a backup names it.
+pub const SETTINGS_GITHUB_KEY: &str = "github-app.pem";
 
 /// What a restore drill found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -770,12 +777,19 @@ impl Backups {
             .map_err(|e| HostrixError::other(format!("the restore stopped: {e}")))??;
         let volumes = self.snapshots.restore_volumes(id, None).await?;
         tracing::info!(%name, volumes, "server restored from a backup");
-        let configuration = self.snapshots.path(id).join("server").join("hostrix.toml");
+        let kept = self.snapshots.path(id).join("server");
+        let configuration = kept.join("hostrix.toml");
+        let settings = [SETTINGS_ENV, SETTINGS_GITHUB_KEY]
+            .into_iter()
+            .map(|name| (name.to_owned(), kept.join(name)))
+            .filter(|(_, file)| file.is_file())
+            .collect();
         Ok(FullRestore {
             name: name.to_owned(),
             snapshot: id,
             volumes,
             configuration: configuration.is_file().then_some(configuration),
+            settings,
         })
     }
 

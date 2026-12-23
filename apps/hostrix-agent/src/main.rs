@@ -39,6 +39,7 @@ use hostrix_firewall::safe::{Confirmation, Outcome};
 use hostrix_firewall::{Cidr, Firewall, GuardPolicy, Nft, NftCommand, Policy};
 use tokio::io::BufReader;
 
+mod ports;
 mod segments;
 mod units;
 mod update;
@@ -375,6 +376,14 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
     // What the rules in place were written from.
     let mut in_use: Option<HostrixConfig> = None;
     loop {
+        match ports::set_aside(&config, Path::new(ports::RESERVED)) {
+            Ok(true) => tracing::info!("the ports of the applications set aside in the kernel"),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(
+                %error,
+                "the ports of the applications could not be set aside in the kernel: a connection may take one"
+            ),
+        }
         let watching = firewall_of(&mut config, in_use.as_ref(), &state_dir)
             .await?
             .map(|firewall| {

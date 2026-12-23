@@ -88,6 +88,11 @@ pub trait HealthChecker: Send + Sync {
     async fn check(&self, check: &HealthCheck, port: u16) -> HostrixResult<HealthReport>;
 }
 
+/// The header by which the API knows a request comes from the proxy of
+/// HOSTRIX, and so that the address it forwards is the one of the client: a
+/// secret of this start of hostrixd, that no application receives.
+pub const PROXY_PROOF: &str = "x-hostrix-proxy";
+
 /// The reverse proxy in front of the applications.
 #[async_trait]
 pub trait Proxy: Send + Sync {

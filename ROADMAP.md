@@ -309,3 +309,6 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 33.3 Programmes qui démarrent dès glibc 2.28 (2018), sur x86_64 et ARM64
 - [x] 33.4 Installateur pour tout Linux avec systemd : essayé par la CI sur douze systèmes (Debian, Ubuntu, AlmaLinux, Fedora, Amazon Linux, openSUSE, Arch Linux)
 - [x] 33.5 Changer de VPS : le serveur entier dans un dossier scellé (`--move-out`, `HOSTRIX_MOVE_IN`)
+- [x] 33.6 Tableau de bord, API et webhooks GitHub publiés par HOSTRIX lui-même à un nom à lui, en HTTPS (`api.public_url`, `HOSTRIX_DOMAIN`) : plus besoin de tunnel, un téléphone suffit
+- [x] 33.7 La commande `hostrix` installée et mise à jour avec le serveur ; un déménagement emporte aussi `hostrix.env` et la clé de la GitHub App
+- [x] 33.8 Essai sur de vrais systèmes en machines virtuelles (images des hébergeurs, pare-feu actif, SELinux, AppArmor) : installer, déployer, redémarrer la machine, déménager

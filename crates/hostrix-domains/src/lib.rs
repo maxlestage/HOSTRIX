@@ -115,6 +115,7 @@ pub struct Domains {
     resolver: Arc<dyn Resolve>,
     addresses: Vec<IpAddr>,
     base: Option<String>,
+    home: Option<String>,
 }
 
 impl std::fmt::Debug for Domains {
@@ -141,13 +142,24 @@ impl Domains {
             resolver,
             addresses,
             base,
+            home: None,
         })
+    }
+
+    /// The same, `home` being the address of HOSTRIX itself: no application
+    /// has it.
+    pub fn with_home(mut self, home: Option<String>) -> Self {
+        self.home = home;
+        self
     }
 
     /// The automatic sub-domain of the application `name`, when there is a
     /// base domain.
     pub fn subdomain(&self, name: &str) -> Option<String> {
-        self.base.as_ref().map(|base| format!("{name}.{base}"))
+        self.base
+            .as_ref()
+            .map(|base| format!("{name}.{base}"))
+            .filter(|hostname| Some(hostname) != self.home.as_ref())
     }
 
     /// The addresses of the server: those configured, or else those of
@@ -244,6 +256,11 @@ impl Domains {
         hostname: &str,
     ) -> HostrixResult<(Domain, Option<Verification>)> {
         let hostname = normalize_hostname(hostname)?;
+        if self.home.as_ref() == Some(&hostname) {
+            return Err(HostrixError::Conflict(format!(
+                "{hostname} is the address of HOSTRIX itself (api.public_url)"
+            )));
+        }
         let record = self.stores.apps().get(app).await?;
         if self.reserved(&hostname, &record.name) {
             return Err(HostrixError::Conflict(format!(

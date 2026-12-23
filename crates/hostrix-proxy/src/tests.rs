@@ -64,11 +64,15 @@ async fn instance(name: &'static str) -> SocketAddr {
                             }
                             "/headers" => {
                                 *response.body_mut() = Full::new(Bytes::from(format!(
-                                    "for={} proto={} host={} id={}",
+                                    "for={} proto={} host={} id={}{}",
                                     header_of("x-forwarded-for"),
                                     header_of("x-forwarded-proto"),
                                     header_of("x-forwarded-host"),
                                     header_of("x-request-id"),
+                                    match header_of("x-hostrix-proxy").as_str() {
+                                        "-" => String::new(),
+                                        proof => format!(" proof={proof}"),
+                                    },
                                 )));
                                 return Ok(response);
                             }
@@ -794,6 +798,78 @@ mod https {
             connector: client(&[b"h2", b"http/1.1"]),
             h1: client(&[b"http/1.1"]),
         }
+    }
+
+    #[tokio::test]
+    async fn hostrix_itself_is_reached_in_https_only_and_no_application_takes_its_place() {
+        let (api, app) = (instance("api").await, instance("app").await);
+        let s = secure().await;
+        let p = &s.running.proxy;
+        p.publish_home("Shop.example.com", api, "the-proof")
+            .unwrap();
+        assert!(p.publish_home("shop.example.com", api, "a\nb").is_err());
+        // An application routed there: never answers for HOSTRIX.
+        p.set_route(route("shop.example.com", &[app]))
+            .await
+            .unwrap();
+
+        let tcp = TcpStream::connect(s.running.addr).await.unwrap();
+        let name = ServerName::try_from("shop.example.com").unwrap();
+        let tls = s.h1.connect(name, tcp).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        let request = Request::builder()
+            .uri("/headers")
+            .header(header::HOST, "shop.example.com")
+            // What a client says of itself does not count.
+            .header("x-forwarded-for", "203.0.113.9")
+            .header("x-hostrix-proxy", "a-guess")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        assert_eq!(response.headers()["x-instance"], "api");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("for=127.0.0.1 proto=https"), "{body}");
+        assert!(body.contains("proof=the-proof"), "{body}");
+        // No application's: neither listed nor counted.
+        assert_eq!(p.routes().await.unwrap().len(), 1);
+        assert!(p.traffic().await.unwrap().unwrap().is_empty());
+        s.running.stop.send_replace(true);
+        s.running.served.await.unwrap();
+
+        // In HTTP: nothing before the certificate, then the way to HTTPS.
+        let certificates = Resolver::default();
+        let plain = proxy(HttpProxy::new().with_certificates(certificates.clone())).await;
+        plain
+            .proxy
+            .publish_home("shop.example.com", api, "the-proof")
+            .unwrap();
+        let (status, headers, body) = get(plain.addr, "shop.example.com", "/v1/info").await;
+        assert_eq!(status, 503, "{body}");
+        assert!(!headers.contains_key("x-instance"));
+        let issued = LocalIssuer::new()
+            .unwrap()
+            .issue("shop.example.com", &hostrix_ssl::Challenges::default())
+            .await
+            .unwrap();
+        certificates.set("shop.example.com", &issued).unwrap();
+        let (status, headers, _) = get(plain.addr, "shop.example.com:80", "/v1/info?a=1").await;
+        assert_eq!(status, 308);
+        assert_eq!(headers["location"], "https://shop.example.com/v1/info?a=1");
+        // The others are as they were, without the proof.
+        plain
+            .proxy
+            .set_route(route("app.example.com", &[app]))
+            .await
+            .unwrap();
+        let (_, headers, body) = get(plain.addr, "app.example.com", "/headers").await;
+        assert_eq!(headers["x-instance"], "app");
+        assert!(!body.contains("proof"), "{body}");
+        plain.stop.send_replace(true);
+        plain.served.await.unwrap();
     }
 
     #[tokio::test]

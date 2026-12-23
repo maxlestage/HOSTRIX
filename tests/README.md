@@ -34,6 +34,10 @@ from its commit and answers again in HTTPS.
   (`NFT_REQUIRED` in the CI).
 - `scripts/test-install.sh`: the installer, the agent, the firewall and the move
   to another server, in containers of twelve Linux systems.
+- `scripts/test-vps.py`: HOSTRIX on servers as one rents them, the cloud images
+  of Debian, Ubuntu and AlmaLinux in virtual machines, their firewall on: the
+  dashboard in HTTPS at its name, a push deployed with its variables, hostrixd
+  killed, the machine restarted, everything moved to another Linux.
 
 ## Fuzzing
 

@@ -823,6 +823,42 @@ async fn behind_a_trusted_proxy_each_client_is_counted_apart() {
 }
 
 #[tokio::test]
+async fn only_the_proxy_of_hostrix_says_who_the_client_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let mut state = ApiState::new(Stores::new(Arc::new(db), Arc::new(ManualClock::default())));
+    state.proxy_proof = Some(Secret::new("of this start".to_owned()));
+    let client = TestClient::new(app(state));
+    let guess = |n: usize, proof: &'static str, from: String| {
+        client
+            .post("/v1/auth/sign-in")
+            .header("x-hostrix-proxy", proof)
+            .header("x-forwarded-for", &from)
+            .json(&serde_json::json!({
+                "email": format!("guess{n}@example.com"),
+                "password": "a wrong guess!!"
+            }))
+    };
+    // Through the proxy, each client is counted apart.
+    for n in 0..25 {
+        let res = guess(n, "of this start", format!("203.0.113.{n}")).await;
+        assert_eq!(res.status(), 401, "{n}");
+    }
+    // Someone else who changes of address at each try stays the same one.
+    let mut last = 0;
+    for n in 0..25 {
+        last = guess(n, "of another one", format!("198.51.100.{n}"))
+            .await
+            .status()
+            .as_u16();
+    }
+    assert_eq!(last, 429);
+}
+
+#[tokio::test]
 async fn applications_are_created_listed_changed_and_deleted() {
     let (_dir, client, sessions) = client_with_every_role().await;
     let (viewer, dev, admin) = (&sessions[0].1, &sessions[1].1, &sessions[2].1);
@@ -1210,6 +1246,10 @@ mod live {
             ("origin", "https://hostrix.example.com"),
         ];
         assert!(open(url.clone(), &dashboard).await.is_ok());
+        // Through a tunnel too: a page of this very computer.
+        let here = format!("http://{addr}");
+        let tunnel = [("authorization", owner.as_str()), ("origin", here.as_str())];
+        assert!(open(url.clone(), &tunnel).await.is_ok());
 
         // A browser uses a ticket, once.
         let (status, ticket) = http(addr, "POST", "/v1/events/ticket", &owner, "").await;

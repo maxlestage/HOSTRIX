@@ -21,8 +21,16 @@ repository variable `PUBLISH_RELEASES` is `true`
   Linux, RHEL, Fedora, Amazon Linux, openSUSE, Arch Linux… Its programs start
   from glibc 2.28 on, the installer uses the packages of the system, and
   `HOSTRIX_ANY_OS` is no longer needed.
+- HOSTRIX publishes its own dashboard, its API and the webhooks of GitHub at
+  `api.public_url`, in HTTPS, through its proxy (`HOSTRIX_DOMAIN` at
+  installation): no tunnel, no other proxy, a phone is enough. Each client is
+  counted by its own address there, and no application can take that name.
 - `hostrixd --move-out` and `HOSTRIX_MOVE_IN` move a whole server to another VPS,
-  in one folder sealed under a passphrase.
+  in one folder sealed under a passphrase, with `hostrix.env` and the key of the
+  GitHub App.
+- The ports of the applications are set aside in the kernel: no outgoing
+  connection of the server can take the port of an application starting again.
+- `hostrix`, the command line, is installed on the server and updated with it.
 - The shield of the API no longer takes, once in some twenty thousand, the
   random key of a WebSocket for an attack.
 - Plugins: a channel of alerts can be a program written by others. Its package

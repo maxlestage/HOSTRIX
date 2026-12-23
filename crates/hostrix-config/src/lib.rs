@@ -211,14 +211,15 @@ impl Paths {
 pub struct Api {
     /// The address the API listens on. Kept local by default: the proxy publishes it.
     pub listen: SocketAddr,
-    /// The public address of the dashboard, when it has a domain.
+    /// The public address of the dashboard, when it has a domain
+    /// ([`HostrixConfig::home`]: published there by HOSTRIX itself).
     pub public_url: Option<String>,
     /// Requests allowed per second from one address.
     pub rate_limit_per_second: u32,
     /// Requests allowed at once above that rate.
     pub rate_limit_burst: u32,
-    /// Whether the client address comes from `X-Forwarded-For`: only when a
-    /// proxy that sets it stands in front of the API.
+    /// Whether the client address comes from `X-Forwarded-For`: only when
+    /// another proxy, that sets it, publishes the API instead of HOSTRIX.
     pub trust_proxy: bool,
     /// The folder of the dashboard (built by `scripts/build-dashboard.sh`),
     /// served at `/` when it holds an `index.html`.
@@ -1414,6 +1415,31 @@ impl HostrixConfig {
         Ok(config)
     }
 
+    /// The name HOSTRIX publishes its own dashboard and API at, through its
+    /// proxy: that of `api.public_url`, in `https://`, once there are
+    /// certificates (`proxy.acme_email`, or the local authority). None when
+    /// another proxy does it (`api.trust_proxy`).
+    pub fn home(&self) -> Option<String> {
+        let url = self.api.public_url.as_deref()?;
+        let certified = self.proxy.certificates == "local" || self.proxy.acme_email.is_some();
+        if self.api.trust_proxy || !certified {
+            return None;
+        }
+        let rest = url.strip_prefix("https://")?;
+        let authority = rest.split(['/', '?', '#']).next()?;
+        let host = authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host)
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let name = host.contains('.')
+            && host.parse::<std::net::IpAddr>().is_err()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+        name.then_some(host)
+    }
+
     /// Where the database is backed up, `None` when it is not.
     pub fn database_backup_dir(&self) -> Option<PathBuf> {
         self.database.backup.then(|| {
@@ -2505,6 +2531,44 @@ mod tests {
             .map(DestinationSettings::kind)
             .collect();
         assert_eq!(kinds, ["folder", "s3"]);
+    }
+
+    #[test]
+    fn hostrix_publishes_itself_at_a_name_it_can_have_a_certificate_for() {
+        let home = |api: &str, proxy: &str| {
+            HostrixConfig::from_toml_str(&format!("[api]\n{api}\n[proxy]\n{proxy}\n"))
+                .unwrap()
+                .home()
+        };
+        let mail = "acme_email = \"admin@example.com\"";
+        for url in [
+            "https://Hostrix.example.com",
+            "https://hostrix.example.com/",
+            "https://hostrix.example.com.:443/x?y",
+        ] {
+            assert_eq!(
+                home(&format!("public_url = \"{url}\""), mail).as_deref(),
+                Some("hostrix.example.com"),
+                "{url}"
+            );
+        }
+        let url = "public_url = \"https://hostrix.example.com\"";
+        assert!(home(url, "certificates = \"local\"").is_some());
+        // No certificate, another proxy, no name, in the clear.
+        assert_eq!(home(url, ""), None);
+        assert_eq!(home(&format!("{url}\ntrust_proxy = true"), mail), None);
+        assert_eq!(home("", mail), None);
+        for url in [
+            "http://hostrix.example.com",
+            "https://203.0.113.7",
+            "https://localhost",
+        ] {
+            assert_eq!(
+                home(&format!("public_url = \"{url}\""), mail),
+                None,
+                "{url}"
+            );
+        }
     }
 
     #[test]

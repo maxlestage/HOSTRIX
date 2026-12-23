@@ -412,7 +412,24 @@ fn configuration(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
             "public address",
             Verdict::Warning,
             "the dashboard has no public address".into(),
-            "set [api] public_url once the dashboard has a domain: links and sign-in on a phone need it",
+            "set [api] public_url to a name that points to this server (https://hostrix.example.com): \
+             HOSTRIX publishes its dashboard there, for a phone and for the webhooks of GitHub",
+        );
+    } else if let Some(host) = config.home() {
+        notes.say(
+            AREA,
+            "public address",
+            Verdict::Ok,
+            format!("the dashboard is published at https://{host}"),
+        );
+    } else if !config.api.trust_proxy {
+        notes.advise(
+            AREA,
+            "public address",
+            Verdict::Warning,
+            "HOSTRIX does not publish its dashboard itself at [api] public_url".into(),
+            "give an https:// name there and [proxy] acme_email, for its certificate; or set \
+             [api] trust_proxy = true when another proxy publishes it",
         );
     }
     if config.alerts.channels.is_empty() {
@@ -1485,6 +1502,8 @@ mod tests {
 data_dir = "/var/lib/hostrix"
 [api]
 public_url = "https://hostrix.example.com/"
+[proxy]
+acme_email = "admin@example.com"
 [cluster]
 listen = "0.0.0.0:7443"
 [backups]

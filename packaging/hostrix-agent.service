@@ -42,6 +42,8 @@ ReadWritePaths=/usr/local/bin /usr/share/hostrix /etc/systemd/system
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true
+# But for the ports of the applications, that no connection may take.
+ReadWritePaths=-/proc/sys/net/ipv4/ip_local_reserved_ports
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RestrictSUIDSGID=true
