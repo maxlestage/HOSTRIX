@@ -86,7 +86,61 @@ permite ver sus buckets, administrarlas permite escribir en ellos; las claves re
 - **Comprobados**: cada objeto se vuelve a leer cada `check_days` (30). Uno alterado nunca se
   entrega como si fuera bueno: la lectura se detiene, salta una alerta, y la página y
   `hostrix buckets` dicen cuál. Envíelo de nuevo, o recupere una versión anterior.
-- **En un solo servidor, una sola vez**: los archivos aún no están en ninguna copia de seguridad de
-  HOSTRIX, ni copiados en otro servidor. Para lo que no pueda perder, guarde una copia en otro
-  lugar (`aws s3 sync`, `rclone`). Por la misma razón, `[objects]` y `[quorum]` se rechazan juntos.
-  Sí siguen al servidor a [otro VPS](install.md#cambiar-de-vps).
+- **En un solo servidor, copiados en otro lugar si dice dónde**: vea justo debajo. Como solo están en
+  un servidor, `[objects]` y `[quorum]` se rechazan juntos.
+
+## Copias en otro lugar
+
+Las copias de seguridad del servidor contienen la base y los volúmenes de las aplicaciones. Los
+buckets, los discos de las máquinas virtuales y los discos aparte, mucho más pesados, se copian al
+lado, en los destinos de `[backups]` que usted nombre:
+
+```toml
+[[backups.destinations]]
+name = "fuera"
+s3.endpoint = "https://s3.example.com"
+s3.bucket = "hostrix"
+
+[copies]
+to = ["fuera"]
+```
+
+Ese destino puede ser otro servidor HOSTRIX, con sus propios [buckets](#buckets): cada uno puede
+guardar las copias del otro. Tome allí una clave hecha solo para ese bucket
+(`hostrix buckets add-key copies --bucket copies --write`).
+
+- **Solo sale lo que cambia.** Un bucket se mira cada 15 minutos, un disco cada 24 horas. El
+  contenido se corta en trozos, y uno que ya está allí no se vuelve a enviar.
+- **Cifradas** con `data_dir/secrets/backup.key`, como las copias de seguridad: el destino no lee ni
+  el contenido ni los nombres. Sin esa clave, son ilegibles.
+- **Los discos se toman en marcha**, como si se cortara la corriente en ese instante. Para una base
+  de datos dentro de una máquina, guarde también su exportación.
+- **Releídas.** La más reciente de cada destino se relee entera cada `backups.check_every_hours`. Un
+  trozo perdido o alterado se envía de nuevo, y una alerta lo dice.
+- **Un objeto alterado en este servidor se repara solo** desde su copia.
+- **Guardadas**: las 3 últimas, luego la última de cada uno de 7 días y de 4 semanas. Las de lo que
+  eliminó se quedan 30 días. Todo ello se ajusta en [`[copies]`](configuration.md#copies).
+- **No las máquinas de un proveedor**: sus discos están allí.
+
+```sh
+hostrix copies                              # todo lo copiado, y de cuándo
+hostrix copies show data                    # cada copia, y dónde está
+hostrix copies now data                     # una copia ahora
+hostrix copies restore data --confirm data  # la más reciente, de vuelta en su sitio
+hostrix copies restore data --at 2026-12-20T03:00:00Z --into prueba --confirm prueba
+```
+
+Las páginas **Máquinas** y **Buckets** también las muestran, y reponen la que elija.
+
+- **En un bucket**, vuelve lo que falta, y lo que está se queda. Un bucket eliminado no vuelve: su
+  clave se destruyó con él.
+- **Un disco se reemplaza**: lo que contiene desde entonces se pierde, y sus instantáneas también. Su
+  copia se trae primero entera y se comprueba; si falta algo, nada cambia. Una máquina en marcha se
+  detiene para ello y luego se vuelve a iniciar. Un disco aparte se desconecta antes, o se detiene su máquina.
+- **`--into`** pone el contenido en otro disco aparte, al menos igual de grande: para mirar antes de
+  reemplazar, o recuperar lo que había en una máquina eliminada.
+
+**¿Ha perdido el servidor?** En el nuevo, restaure la
+[copia de seguridad del servidor](operations.md#copias-de-seguridad): sus claves, y la lista de lo que
+había. Ponga la misma sección `[copies]`, arranque, y `hostrix copies` dice lo que puede volver, y
+`hostrix copies restore` repone cada máquina, cada disco y cada bucket.

@@ -343,11 +343,11 @@ versions = [
       ["38.5" true false "Block Storage"]
       ["38.6" true false "Volumes attachables"]
       ["38.7" true false "Snapshots incrémentaux"]
-      ["38.8" false false "Réplication entre nœuds"]
+      ["38.8" true false "Réplication entre nœuds"]
       ["38.9" true false "Chiffrement et gestion des clés"]
       ["38.10" true false "Quotas et rétention"]
       ["38.11" true false "Vérification de l'intégrité"]
-      ["38.12" false false "Restauration automatisée et vérifiée"]
+      ["38.12" true false "Restauration automatisée et vérifiée"]
     ]]
     ["39" "Database Cloud" [
       ["39.1" false false "Catalogue de moteurs"]

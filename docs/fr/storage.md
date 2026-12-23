@@ -88,8 +88,63 @@ applications permet de voir ses buckets, les gérer permet d'y écrire ; les cl�
 - **Vérifiés** : chaque objet est relu tous les `check_days` (30). Un objet altéré n'est jamais
   rendu comme s'il était bon : la lecture s'arrête, une alerte est levée, et la page comme
   `hostrix buckets` disent lequel. Renvoyez-le, ou reprenez une version antérieure.
-- **Sur un seul serveur, une seule fois** : les fichiers ne sont encore dans aucune sauvegarde de
-  HOSTRIX, ni copiés sur un autre serveur. Pour ce que vous ne pouvez pas perdre, gardez une
-  copie ailleurs (`aws s3 sync`, `rclone`). Pour la même raison, `[objects]` et `[quorum]` sont
-  refusés ensemble. Ils suivent bien le serveur vers
-  [un autre VPS](install.md#changer-de-vps).
+- **Sur un seul serveur, copiés ailleurs si vous dites où** : voir juste après. Comme ils ne sont que
+  sur un serveur, `[objects]` et `[quorum]` sont refusés ensemble.
+
+## Copies ailleurs
+
+Les sauvegardes du serveur contiennent la base et les volumes des applications. Les buckets, les
+disques des machines virtuelles et les disques à part, bien plus lourds, sont copiés à côté, vers les
+destinations de `[backups]` que vous nommez :
+
+```toml
+[[backups.destinations]]
+name = "ailleurs"
+s3.endpoint = "https://s3.example.com"
+s3.bucket = "hostrix"
+
+[copies]
+to = ["ailleurs"]
+```
+
+Cette destination peut être un autre serveur HOSTRIX, avec ses propres
+[buckets](#buckets) : chacun peut garder les copies de l'autre. Prenez-y une clé faite pour ce seul
+bucket (`hostrix buckets add-key copies --bucket copies --write`).
+
+- **Seul ce qui change part.** Un bucket est regardé toutes les 15 minutes, un disque toutes les
+  24 heures. Le contenu est découpé en morceaux, et un morceau déjà là-bas n'est pas renvoyé.
+- **Chiffrées** avec `data_dir/secrets/backup.key`, comme les sauvegardes : la destination ne lit ni
+  le contenu ni les noms. Sans cette clé, elles sont illisibles.
+- **Les disques sont pris en marche**, comme si l'on coupait le courant à cet instant. Pour une base
+  de données dans une machine, gardez aussi son export.
+- **Relues.** La plus récente de chaque destination est relue en entier toutes les
+  `backups.check_every_hours`. Un morceau perdu ou altéré est renvoyé, et une alerte le dit.
+- **Un objet altéré sur ce serveur est réparé tout seul** depuis sa copie.
+- **Gardées** : les 3 dernières, puis la dernière de chacun des 7 jours et des 4 semaines. Celles de
+  ce que vous avez supprimé restent 30 jours. Tout cela se règle dans
+  [`[copies]`](configuration.md#copies).
+- **Pas les machines d'un hébergeur** : leurs disques sont chez lui.
+
+```sh
+hostrix copies                              # tout ce qui est copié, et de quand
+hostrix copies show data                    # chaque copie, et où elle est
+hostrix copies now data                     # une copie maintenant
+hostrix copies restore data --confirm data  # la plus récente, remise à sa place
+hostrix copies restore data --at 2026-12-20T03:00:00Z --into essai --confirm essai
+```
+
+Les pages **Machines** et **Buckets** les montrent aussi, et remettent celle que vous choisissez.
+
+- **Dans un bucket**, ce qui manque revient, ce qui est là reste. Un bucket supprimé ne revient pas :
+  sa clé a été détruite avec lui.
+- **Un disque est remplacé** : ce qu'il contient depuis est perdu, ses snapshots aussi. Sa copie est
+  d'abord ramenée en entier et vérifiée ; si quelque chose manque, rien ne change. Une machine qui
+  tourne est arrêtée pour cela, puis redémarrée. Un disque à part se détache d'abord, ou sa
+  machine s'arrête.
+- **`--into`** remet le contenu dans un autre disque à part, d'au moins la même taille : pour regarder
+  avant de remplacer, ou reprendre ce qui était dans une machine supprimée.
+
+**Le serveur est perdu ?** Sur le nouveau, restaurez la
+[sauvegarde du serveur](operations.md#sauvegardes) : ses clés, et la liste de ce qu'il y avait.
+Remettez la même section `[copies]`, démarrez, puis `hostrix copies` dit ce qui peut revenir, et
+`hostrix copies restore` remet chaque machine, chaque disque et chaque bucket.

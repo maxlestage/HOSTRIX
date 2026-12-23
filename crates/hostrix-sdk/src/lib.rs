@@ -46,14 +46,14 @@ pub mod models;
 
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
-    Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CreatedToken, Deploying,
-    Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
-    IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
-    MachineSnapshot, MachineUsage, Me, NewApp, NewDisk, NewMachine, NewObjectKey, Node, ObjectKey,
-    ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins, QuorumState,
-    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
-    VirtualMachine,
+    Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
+    Deploying, Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health,
+    Incident, IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
+    MachineSize, MachineSnapshot, MachineUsage, Me, NewApp, NewDisk, NewMachine, NewObjectKey,
+    Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins,
+    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
+    RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange,
+    VariablesChanged, VirtualMachine,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1268,6 +1268,33 @@ impl Client {
         let path = ["v1", "organizations", organization, "disks", name];
         let path = [&path[..], &["snapshots", snapshot, "restore"]].concat();
         self.send(Method::POST, &path, &[], NOTHING).await.map(drop)
+    }
+
+    /// The copies of the disks and of the buckets, away from the server.
+    pub async fn copies(&self, organization: &str) -> Result<Vec<CopiesOf>> {
+        let path = ["v1", "organizations", organization, "copies"];
+        self.get(&path, &[]).await
+    }
+
+    /// Copies a machine, a disk or a bucket now, by its name or its
+    /// identifier.
+    pub async fn copy_now(&self, organization: &str, of: &str) -> Result<CopiesOf> {
+        let path = ["v1", "organizations", organization, "copies", of];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Puts back the copy of `at`, or the newest; in the disk `into`, or
+    /// where it comes from.
+    pub async fn restore_copy(
+        &self,
+        organization: &str,
+        of: &str,
+        at: Option<&str>,
+        into: Option<&str>,
+    ) -> Result<CopiesOf> {
+        let path = ["v1", "organizations", organization, "copies", of, "restore"];
+        let body = serde_json::json!({ "at": at, "into": into });
+        self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
     /// Lets a snapshot of a disk go.

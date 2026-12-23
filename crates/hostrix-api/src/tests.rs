@@ -9621,6 +9621,133 @@ mod machines {
     }
 
     #[tokio::test]
+    async fn a_disk_is_copied_elsewhere_and_put_back() {
+        use hostrix_backup::{
+            BackupKey, Copies, CopyPlan, Destination, DirectoryTarget, Retention,
+        };
+        let host = Arc::new(SimulatedHost::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 8192,
+            disk_mib: 100_000,
+            gpus: 0,
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let mut made = None;
+        let w = world_with(|state, _| {
+            let host: Arc<dyn Hypervisor> = host.clone();
+            let store = Arc::new(state.stores.resources());
+            let compute = Compute::new(store, [("server".into(), host)], Catalog::default());
+            let day = std::time::Duration::from_secs(86_400);
+            let copies = Copies::open(
+                vec![Arc::new(compute.clone())],
+                vec![Destination {
+                    name: "offsite".into(),
+                    target: Arc::new(DirectoryTarget::new(dir.path().join("offsite"))),
+                }],
+                BackupKey::from_bytes([3; 32]),
+                dir.path().join("copies"),
+                CopyPlan {
+                    buckets_every: day,
+                    disks_every: day,
+                    keep: Retention::newest(3),
+                    keep_removed_days: 30,
+                    check_every: None,
+                },
+                Arc::clone(&state.events) as _,
+                Arc::new(hostrix_core::clock::SystemClock),
+            )
+            .unwrap();
+            state.compute = Some(compute.clone());
+            state.copies = Some(copies.clone());
+            made = Some((compute, copies));
+        })
+        .await;
+        let (compute, copies) = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        for name in ["acme", "other"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+        }
+        let disks = "/v1/organizations/acme/disks";
+        for name in ["data", "spare"] {
+            let new = serde_json::json!({ "name": name, "size_mib": 2048 });
+            assert_eq!(w.status("POST", disks, admin, new).await, 202);
+        }
+        for _ in 0..4 {
+            compute.settle().await.unwrap();
+        }
+        let find = async |name: &str| {
+            let all = compute.volumes(None).await.unwrap();
+            all.into_iter().find(|disk| disk.name == name).unwrap().id
+        };
+        let (data, spare) = (find("data").await, find("spare").await);
+        host.writes(data, b"first");
+        copies.round().await;
+
+        let all = "/v1/organizations/acme/copies";
+        let route = "/v1/organizations/:org/copies";
+        let (status, listed) = w.get(all, developer).await;
+        assert_eq!(status, 200, "{listed}");
+        documented::conforms(&doc, "GET", route, 200, &listed);
+        assert_eq!(
+            (&listed[0]["name"], &listed[0]["kind"]),
+            (&"data".into(), &"disk".into())
+        );
+        assert_eq!(listed[0]["copies"][0]["places"][0], "offsite");
+        let first = listed[0]["copies"][0]["at"].clone();
+        let elsewhere = "/v1/organizations/other/copies";
+        assert_eq!(w.get(elsewhere, admin).await, (200, serde_json::json!([])));
+
+        host.writes(data, b"second");
+        let one = format!("{all}/data");
+        let nothing = Value::Null;
+        assert_eq!(
+            w.status("POST", &one, w.of(Role::Guest), nothing.clone())
+                .await,
+            403
+        );
+        assert_eq!(
+            w.status("POST", &format!("{all}/none"), admin, nothing.clone())
+                .await,
+            404
+        );
+        let (status, asked) = w.call("POST", &one, developer, nothing).await;
+        assert_eq!(
+            (status, &asked["doing"]),
+            (202, &"waiting".into()),
+            "{asked}"
+        );
+        documented::conforms(&doc, "POST", &format!("{route}/:copy"), 202, &asked);
+        copies.round().await;
+
+        // Into another disk, then back where it was.
+        let back = format!("{one}/restore");
+        let empty = serde_json::json!({});
+        assert_eq!(w.status("POST", &back, developer, empty.clone()).await, 403);
+        let into = |disk: &str| serde_json::json!({ "at": first, "into": disk });
+        assert_eq!(w.status("POST", &back, admin, into("none")).await, 404);
+        let (status, asked) = w.call("POST", &back, admin, into("spare")).await;
+        assert_eq!(status, 202, "{asked}");
+        let of_back = format!("{route}/:copy/restore");
+        documented::conforms(&doc, "POST", &of_back, 202, &asked);
+        copies.round().await;
+        assert_eq!(host.holds(spare), b"first");
+        assert_eq!(host.holds(data), b"second");
+        host.writes(data, b"broken");
+        assert_eq!(w.status("POST", &back, admin, empty).await, 202);
+        copies.round().await;
+        assert_eq!(host.holds(data), b"second");
+        let (_, listed) = w.get(all, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &listed);
+        assert!(listed[0]["restored_at"].is_string() && listed[0]["restore_error"].is_null());
+        let audit = w.stores.audit().list(&Default::default()).await.unwrap();
+        for action in ["copy.make", "copy.restore"] {
+            assert!(audit.iter().any(|e| e.action == action), "{action}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_disk_goes_to_a_machine_and_comes_back() {
         let host = Arc::new(SimulatedHost::new(Capacity {
             cpu_millis: 4000,

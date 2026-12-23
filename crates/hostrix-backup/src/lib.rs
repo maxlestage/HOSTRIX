@@ -33,6 +33,7 @@
 pub mod apps;
 pub mod audit;
 pub mod checks;
+pub mod copies;
 pub mod crypt;
 pub mod keys;
 pub mod manifest;
@@ -60,6 +61,7 @@ pub use apps::{
 };
 pub use audit::{AuditCopy, Copied, SetAside};
 pub use checks::{FreeSpace, Outcome};
+pub use copies::{Copies, CopiesOf, CopyAt, CopyPlan, Doing, Restore};
 pub use crypt::BackupKey;
 pub use keys::{KEY_FILES, KEYS_SUFFIX};
 pub use manifest::{MANIFEST, Manifest};

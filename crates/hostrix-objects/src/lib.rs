@@ -14,10 +14,13 @@
 //!   refers to are left; [`Objects::sweep`] takes them away.
 //! - **Every object is read again** from time to time ([`Objects::check`]):
 //!   one that is not right is said, never given.
+//! - **Copied elsewhere** as they are written ([`CopySource`]): what is
+//!   lost or damaged here comes back from there ([`Objects::mend`]).
 //! - **What is kept cannot go**: with [`Settings::keep_days`], no version is
 //!   removed before, by anyone who has a key.
 
 mod blob;
+mod copies;
 mod keys;
 pub mod s3;
 mod uploads;
@@ -32,8 +35,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures_util::{Stream, StreamExt as _};
 use hostrix_contracts::cloud::{
-    Applied, Capacity, Change, Filter, NewResource, Operation, Resource, ResourceId, ResourceKind,
-    ResourceStore,
+    Applied, Capacity, Change, CopySource, Filter, NewResource, Operation, Resource, ResourceId,
+    ResourceKind, ResourceStore,
 };
 use hostrix_contracts::prelude::*;
 pub use hostrix_database::models::{ObjectKey, StoredObject};

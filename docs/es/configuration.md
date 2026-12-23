@@ -281,6 +281,19 @@ Los buckets, para los programas que hablan S3: [Buckets](storage.md#buckets).
 | `domain` | ninguno | El nombre donde se publican, en HTTPS (`s3.example.com`): su DNS lleva aquí, y necesita `proxy.acme_email`; sin él, solo están en este servidor |
 | `check_days` | `30` | Tras cuántos días se vuelve a leer un objeto, para encontrar lo alterado |
 
+## `[copies]`
+
+Los discos de las máquinas virtuales, los discos aparte y los buckets, copiados en otro lugar:
+[Copias en otro lugar](storage.md#copias-en-otro-lugar).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `to` | ninguno | Los destinos de `[backups]` a los que van, por su nombre (`folder`, `bucket`, o los suyos); vacío: no se copia nada |
+| `buckets_every_minutes` | `15` | Tras cuántos minutos se vuelve a mirar un bucket |
+| `disks_every_hours` | `24` | Tras cuántas horas se mira un disco |
+| `keep`, `keep_daily`, `keep_weekly` | `3`, `7`, `4` | Las que se guardan de cada uno: las más recientes, luego la última de cada día, de cada semana |
+| `keep_removed_days` | `30` | Durante cuántos días se guardan las de lo eliminado |
+
 ## `[quorum]`
 
 Cuando el mismo HOSTRIX está en varios servidores, de los que uno solo dirige:

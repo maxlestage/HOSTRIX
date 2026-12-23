@@ -87,7 +87,7 @@ enum Action {
         /// The name of the snapshot.
         snapshot: String,
     },
-    /// Removes a disk and what it holds: nothing keeps a copy.
+    /// Removes a disk and what it holds: only a copy elsewhere stays, for a while.
     Remove {
         /// Its name.
         name: String,

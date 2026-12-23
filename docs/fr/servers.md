@@ -327,8 +327,9 @@ Ce qu'il est bon de savoir :
   pas ce qui écoute sur le `127.0.0.1` du serveur, mais elles atteignent ses réseaux privés,
   comme lui : ne donnez des machines qu'à des personnes de confiance. Pour un site dans une machine, utilisez
   un tunnel SSH, ou une application de HOSTRIX.
-- **Leurs disques ne sont dans aucune sauvegarde de HOSTRIX** : sauvegardez de l'intérieur ce
-  qu'elles contiennent. Ils suivent en revanche le serveur vers
+- **Leurs disques sont copiés ailleurs** chaque jour, si `[copies]` dit où :
+  [Copies ailleurs](storage.md#copies-ailleurs). Ils ne sont pas dans la sauvegarde du
+  serveur. Ils suivent le serveur vers
   [un autre VPS](install.md#changer-de-vps), sans leurs snapshots, s'il a la même
   architecture ; `hostrixd` dit celles qu'il laisse. Sans son disque, une
   machine est dite en échec ; elle n'est jamais refaite, vide, en silence.
@@ -377,7 +378,8 @@ sudo mkdir -p /data && sudo mount /data
 - **Il grandit en marche** ; agrandissez ensuite son système de fichiers dans la machine
   (`sudo resize2fs /dev/disk/by-id/virtio-data`).
 - **Ses snapshots** ne prennent que ce qui change ensuite. Pour y revenir, arrêtez sa machine
-  ou détachez-le. Comme lui, ils restent sur ce serveur : ce n'est pas une sauvegarde.
+  ou détachez-le. Comme lui, ils restent sur ce serveur : ce n'est pas une sauvegarde ;
+  ses [copies ailleurs](storage.md#copies-ailleurs) en sont une.
 - **Une microVM** prend et rend ses disques en redémarrant.
 - Il est sur le même serveur que sa machine, prend sa part de ce que donne `[compute]`, compte
   dans ce que l'organisation peut avoir, et suit le serveur vers

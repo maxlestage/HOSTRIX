@@ -3,13 +3,14 @@
 //! it is told to do wrong.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hostrix_contracts::cloud::{
-    Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus, MachineUse,
-    Plugged, ResourceId, ResourceKind, VolumeStatus,
+    COPY_DISK, Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus,
+    MachineUse, Plugged, ResourceId, ResourceKind, VolumeStatus,
 };
 use hostrix_contracts::prelude::*;
 
@@ -32,6 +33,9 @@ struct Kept {
     snapshots: BTreeMap<ResourceId, Vec<MachineSnapshot>>,
     volumes: BTreeMap<ResourceId, VolumeStatus>,
     plugged: BTreeMap<InstanceId, Vec<Plugged>>,
+    /// What the disks hold, and held at their snapshots.
+    disks: BTreeMap<ResourceId, Vec<u8>>,
+    held: BTreeMap<(ResourceId, String), Vec<u8>>,
     slow: Duration,
     next_port: u16,
 }
@@ -84,6 +88,30 @@ impl SimulatedHost {
         all.map(|volume| volume.name.clone()).collect()
     }
 
+    /// Something is written on a disk, in place of what it holds.
+    pub fn writes(&self, disk: ResourceId, what: &[u8]) {
+        self.kept().disks.insert(disk, what.to_vec());
+    }
+
+    /// What a disk holds.
+    pub fn holds(&self, disk: ResourceId) -> Vec<u8> {
+        self.kept().disks.get(&disk).cloned().unwrap_or_default()
+    }
+
+    /// The names of the snapshots there are of a disk.
+    pub fn snapshots_of(&self, disk: ResourceId) -> Vec<String> {
+        let kept = self.kept();
+        let all = kept.snapshots.get(&disk).into_iter().flatten();
+        all.map(|snapshot| snapshot.name.clone()).collect()
+    }
+
+    /// Whether a machine runs.
+    pub fn runs(&self, id: InstanceId) -> bool {
+        let kept = self.kept();
+        let machine = kept.machines.get(&id);
+        machine.is_some_and(|machine| machine.state == MachineState::Running)
+    }
+
     /// The machine says `text` on its console.
     pub fn says(&self, id: InstanceId, text: &str) {
         let mut kept = self.kept();
@@ -111,6 +139,9 @@ impl SimulatedHost {
         let mut kept = self.kept();
         kept.machines.clear();
         kept.volumes.clear();
+        kept.snapshots.clear();
+        kept.plugged.clear();
+        kept.disks.clear();
     }
 
     async fn call(&self, what: &str, id: InstanceId) -> HostrixResult<()> {
@@ -344,6 +375,8 @@ impl Hypervisor for SimulatedHost {
             name: name.to_owned(),
             taken_at: Timestamp::default(),
         });
+        let now = kept.disks.get(&of).cloned().unwrap_or_default();
+        kept.held.insert((of, name.to_owned()), now);
         Ok(())
     }
 
@@ -378,5 +411,66 @@ impl Hypervisor for SimulatedHost {
             true => Ok(()),
             false => Err(HostrixError::not_found("snapshot", name)),
         }
+    }
+
+    fn gives_copies(&self) -> bool {
+        !self.paid
+    }
+
+    async fn copy_out(&self, of: ResourceId, name: &str, to: &Path) -> HostrixResult<()> {
+        self.call_of("copy", of).await?;
+        let kept = self.kept();
+        let held = kept.held.get(&(of, name.to_owned()));
+        let held = held.ok_or_else(|| HostrixError::not_found("snapshot", name))?;
+        std::fs::write(to.join(COPY_DISK), held)?;
+        let machine = kept.machines.get(&InstanceId::from_uuid(*of.as_uuid()));
+        let size = kept.volumes.get(&of).map(|volume| volume.size_mib);
+        let capacity = machine
+            .map(|machine| machine.capacity)
+            .or(size.map(|size| Capacity {
+                disk_mib: size,
+                ..Capacity::default()
+            }));
+        let capacity = serde_json::to_vec(&capacity.unwrap_or_default());
+        let capacity = capacity.map_err(|e| HostrixError::other(e.to_string()))?;
+        Ok(std::fs::write(to.join("capacity.json"), capacity)?)
+    }
+
+    async fn copy_in(&self, of: ResourceId, from: &Path) -> HostrixResult<()> {
+        self.call_of("bring", of).await?;
+        let capacity = std::fs::read(from.join("capacity.json"))?;
+        let capacity: Capacity =
+            serde_json::from_slice(&capacity).map_err(|e| HostrixError::other(e.to_string()))?;
+        let id = InstanceId::from_uuid(*of.as_uuid());
+        let there = self.volumes().await?.into_iter().find(|v| v.id == of);
+        let mut kept = self.kept();
+        let machine = match of.kind() {
+            ResourceKind::Volume => there.and_then(|volume| volume.machine),
+            _ => Some(id),
+        };
+        let runs = machine.and_then(|machine| kept.machines.get(&machine));
+        if runs.is_some_and(|machine| machine.state == MachineState::Running) {
+            return Err(HostrixError::Conflict("it runs: stop it first".into()));
+        }
+        match of.kind() {
+            ResourceKind::Volume => {
+                kept.volumes.entry(of).or_insert(VolumeStatus {
+                    id: of,
+                    size_mib: capacity.disk_mib,
+                    machine: None,
+                });
+            }
+            _ => {
+                kept.machines.entry(id).or_insert(MachineStatus {
+                    id,
+                    state: MachineState::Stopped,
+                    capacity,
+                    ssh: Some("127.0.0.1:2200".into()),
+                });
+            }
+        }
+        kept.snapshots.remove(&of);
+        kept.disks.insert(of, std::fs::read(from.join(COPY_DISK))?);
+        Ok(())
     }
 }

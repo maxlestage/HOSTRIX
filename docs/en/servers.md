@@ -318,7 +318,8 @@ What is good to know:
   what listens on the `127.0.0.1` of the server, but they do reach its private networks, as
   it does: give machines only to people you trust there. For a site in a machine, use an SSH
   tunnel, or an application of HOSTRIX.
-- **Their disks are in no backup of HOSTRIX**: save what they hold from inside. They do follow
+- **Their disks are copied elsewhere** each day, if `[copies]` says where:
+  [Copies elsewhere](storage.md#copies-elsewhere). They are not in the backup of the server. They follow
   the server to [another VPS](install.md#moving-to-another-vps), without their snapshots, when
   it has the same architecture; `hostrixd` says those it leaves. Without its disk, a machine is said to have failed; it is never
   made again, empty, in silence.
@@ -364,7 +365,8 @@ sudo mkdir -p /data && sudo mount /data
 - **It grows while it is used**; then grow its file system in the machine
   (`sudo resize2fs /dev/disk/by-id/virtio-data`).
 - **Its snapshots** take only what changes since. To go back to one, stop its machine or detach
-  it. Like it, they stay on this server: they are no backup.
+  it. Like it, they stay on this server: they are no backup;
+  its [copies elsewhere](storage.md#copies-elsewhere) are one.
 - **A microVM** takes and leaves its disks as it starts again.
 - It is on the same server as its machine, takes its part of what `[compute]` gives, counts in
   what the organisation may have, and follows the server to

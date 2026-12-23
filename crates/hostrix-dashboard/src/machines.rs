@@ -4,6 +4,7 @@
 use egui::RichText;
 use serde::Deserialize;
 
+use crate::copies;
 use crate::disks::{self, Disk, DiskForm};
 use crate::i18n::{fill, t, tw};
 use crate::ui::{accent, amber, loading, muted, red, said};
@@ -318,6 +319,7 @@ impl Dashboard {
     fn read_machines(&mut self) {
         let organization = self.machines.organization.clone();
         let path = self.machines_path();
+        self.ask_copies(&organization);
         self.ask(Key::Machines(organization), "GET", path, None);
         self.read_disks();
     }
@@ -677,6 +679,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     new_machine(d, ui);
     let names: Vec<String> = machines.into_iter().map(|machine| machine.name).collect();
     disks::part(d, ui, &names);
+    copies::part(d, ui, &["machine", "disk"]);
 }
 
 fn first_organization(d: &mut Dashboard, ui: &mut egui::Ui) {
@@ -734,7 +737,12 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, machine: &Virtual) {
     }
     ui.add_space(4.0);
     if d.machines.form.removing.as_ref() == Some(&machine.name) {
-        ui.label(RichText::new(t("Its disk goes with it: nothing keeps a copy.")).color(red()));
+        ui.label(
+            RichText::new(t(
+                "Its disk goes with it: only a copy elsewhere stays, for a while.",
+            ))
+            .color(red()),
+        );
         ui.horizontal_wrapped(|ui| {
             if ui.button(t("Confirm")).clicked() {
                 d.remove_machine();

@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use hostrix_backup::Copies;
 use hostrix_config::HostrixConfig;
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::*;
 use hostrix_core::clock::Clock;
 use hostrix_database::stores::Stores;
-use hostrix_objects::Objects;
+use hostrix_objects::{Objects, StoredObject};
 use hostrix_secrets::Vault;
 use tokio::sync::watch;
 
@@ -37,10 +38,18 @@ pub fn objects(config: &HostrixConfig, stores: &Stores, secrets: &Vault) -> Opti
     })
 }
 
+/// Puts a damaged object back from the copies.
+async fn mend(objects: &Objects, copies: &Copies, object: &StoredObject) -> HostrixResult<()> {
+    let files = objects.files(object)?;
+    let from = copies.files(object.bucket.parse()?, &files).await?;
+    objects.mend(object, &from).await
+}
+
 /// Takes away what is over and reads again what was not for `check_days`,
 /// until `stop` turns true.
 pub async fn look_after(
     objects: Objects,
+    copies: Option<Copies>,
     check_days: u32,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
@@ -69,6 +78,14 @@ pub async fn look_after(
             match objects.check(since, READ).await {
                 Ok((_, broken)) => {
                     for object in broken {
+                        let mended = match &copies {
+                            Some(copies) => mend(&objects, copies, &object).await,
+                            None => Err(HostrixError::not_found("copy", "none")),
+                        };
+                        if mended.is_ok() {
+                            tracing::warn!(bucket = %object.bucket, key = %object.key, "a damaged object was mended from its copy");
+                            continue;
+                        }
                         let why = object.broken.unwrap_or_default();
                         tracing::error!(bucket = %object.bucket, key = %object.key, why, "an object is not right");
                         events.publish(Event::new(

@@ -3539,6 +3539,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
+ "hostrix-backup",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-dependency",
@@ -4044,6 +4045,7 @@ dependencies = [
 name = "hostrix-objects"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "bytes",
  "chacha20poly1305",

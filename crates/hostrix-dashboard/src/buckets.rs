@@ -4,6 +4,7 @@
 use egui::RichText;
 use serde::Deserialize;
 
+use crate::copies;
 use crate::i18n::{fill, t};
 use crate::machines::{Organization, gib, mib};
 use crate::ui::{accent, amber, loading, muted, red, said};
@@ -250,6 +251,7 @@ impl Dashboard {
     fn read_buckets(&mut self) {
         let of = self.buckets.organization.clone();
         let (all, keys) = (self.of_buckets("buckets"), self.of_buckets("object-keys"));
+        self.ask_copies(&of);
         self.ask(Key::Buckets(of.clone()), "GET", all, None);
         self.ask(Key::BucketKeys(of), "GET", keys, None);
     }
@@ -515,6 +517,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     ui.add_space(12.0);
     new_bucket(d, ui);
+    copies::part(d, ui, &["bucket"]);
     if d.buckets.sees_keys {
         ui.add_space(12.0);
         keys(d, ui, &buckets);

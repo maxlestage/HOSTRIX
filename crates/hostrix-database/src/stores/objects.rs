@@ -293,6 +293,35 @@ impl ObjectStore<'_> {
             .map_err(db_error)
     }
 
+    /// Writes again a version a copy has, unless there is one of that name.
+    /// It is the one there now when it was, and none is. False: nothing was
+    /// written.
+    pub async fn bring(&self, object: StoredObject) -> HostrixResult<bool> {
+        self.0
+            .database()
+            .transaction(|tx| {
+                let mut object = object.clone();
+                Box::pin(async move {
+                    let there = StoredObject::query()
+                        .filter(StoredObject::BUCKET.eq(object.bucket.as_str()))
+                        .filter(StoredObject::KEY.eq(object.key.as_str()))
+                        .all(tx)
+                        .await?;
+                    if there.iter().any(|o| o.version == object.version) {
+                        return Ok(false);
+                    }
+                    if object.latest && there.iter().any(|o| o.latest) {
+                        object.latest = false;
+                        object.replaced_at = there.iter().map(|o| o.written_at).max();
+                    }
+                    object.insert(tx).await?;
+                    Ok(true)
+                })
+            })
+            .await
+            .map_err(db_error)
+    }
+
     /// What the objects of a bucket say of their files.
     pub async fn parts(&self, bucket: &str) -> HostrixResult<Vec<String>> {
         StoredObject::query()

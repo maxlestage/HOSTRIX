@@ -327,6 +327,9 @@ existe ou non.
 | `POST /v1/organizations/:org/disks/:disk/snapshots` | manage_apps |
 | `DELETE /v1/organizations/:org/disks/:disk/snapshots/:snapshot` | delete_apps |
 | `POST /v1/organizations/:org/disks/:disk/snapshots/:snapshot/restore` | delete_apps |
+| `GET /v1/organizations/:org/copies` | view_apps |
+| `POST /v1/organizations/:org/copies/:copy` | manage_apps |
+| `POST /v1/organizations/:org/copies/:copy/restore` | delete_apps |
 | `GET /v1/organizations/:org/buckets` | view_apps |
 | `POST /v1/organizations/:org/buckets` | manage_apps |
 | `GET /v1/organizations/:org/buckets/:bucket` | view_apps |

@@ -77,6 +77,7 @@ pub mod auth;
 pub mod backups;
 pub mod buckets;
 pub mod clusters;
+pub mod copies;
 pub mod dashboard;
 pub mod disks;
 pub mod domains;
@@ -900,6 +901,21 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/organizations/:org/copies",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/copies/:copy",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/copies/:copy/restore",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
         "/v1/organizations/:org/buckets",
         Access::Needs(Permission::ViewApps),
     ),
@@ -1252,6 +1268,8 @@ pub struct ApiState {
     pub compute: Option<hostrix_compute::Compute>,
     /// The buckets, when this server has some.
     pub buckets: Option<buckets::Buckets>,
+    /// The copies of the disks and of the buckets, when they go somewhere.
+    pub copies: Option<hostrix_backup::Copies>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
     /// The external plugins, when the server holds some or may.
@@ -1310,6 +1328,7 @@ impl ApiState {
             quorum: None,
             compute: None,
             buckets: None,
+            copies: None,
             updates: None,
             plugins: None,
             logs: None,
@@ -1710,6 +1729,7 @@ pub fn app(state: ApiState) -> App {
     clusters::routes(&mut app);
     machines::routes(&mut app);
     disks::routes(&mut app);
+    copies::routes(&mut app);
     buckets::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);

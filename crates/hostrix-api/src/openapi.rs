@@ -2028,6 +2028,33 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Copy",
+        object(
+            &["id", "kind", "name", "bytes", "copies", "same_at", "doing", "error", "proved_at", "proof_error", "restored_at", "restore_error"],
+            json!({
+                "id": { "type": "string" },
+                "kind": { "type": "string", "enum": ["machine", "disk", "bucket"] },
+                "name": { "type": "string" },
+                "bytes": { "type": "integer", "description": "What it held at its last copy." },
+                "copies": {
+                    "type": "array",
+                    "description": "The newest first.",
+                    "items": object(&["at", "places"], json!({
+                        "at": { "type": "string", "format": "date-time" },
+                        "places": { "type": "array", "items": { "type": "string" }, "description": "The destinations that have it." }
+                    }))
+                },
+                "same_at": { "type": ["string", "null"], "format": "date-time", "description": "When it was last as its newest copy says." },
+                "doing": { "type": ["string", "null"], "enum": ["waiting", "copying", "checking", "restoring", null] },
+                "error": { "type": ["string", "null"], "description": "Why the last copy failed, or did not reach every destination." },
+                "proved_at": { "type": ["string", "null"], "format": "date-time", "description": "When its newest copy was last read again, whole." },
+                "proof_error": { "type": ["string", "null"], "description": "What was wrong then." },
+                "restored_at": { "type": ["string", "null"], "format": "date-time", "description": "When one was last put back." },
+                "restore_error": { "type": ["string", "null"], "description": "Why the last one asked for was not." }
+            }),
+        ),
+    )
+    .schema(
         "MachineHost",
         object(
             &["name", "about", "paid", "offers", "trouble", "used", "machines"],
@@ -2409,6 +2436,19 @@ fn describe(method: &str, path: &str) -> Operation {
                 "A machine that runs has it, or something is being done to it",
                 schema("Problem"),
             )
+    };
+    let copies_off = |op: Operation| {
+        missing(org(op)).response_json(503, "Nothing is copied elsewhere", schema("Problem"))
+    };
+    let of_copy = |op: Operation| {
+        copies_off(op)
+            .path_param(
+                "copy",
+                "What it is of: its name or its identifier",
+                json!({ "type": "string" }),
+            )
+            .response_json(202, "What is known of its copies now", schema("Copy"))
+            .response_json(409, "Several things have this name", schema("Problem"))
     };
     let disk_asked = |op: Operation| {
         op.response_json(202, "The disk, as it is now", schema("Disk"))
@@ -5003,6 +5043,37 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("restoreDiskSnapshot")
                 .response(204, "Put back"),
         ),
+        ("GET", "/v1/organizations/:org/copies") => ok(
+            copies_off(op.summary("The copies of the disks and of the buckets")
+                .description(
+                    "On the destinations `[copies] to` names, those of what was removed too, for \
+                     as long as they are kept.",
+                )
+                .tag("copies")
+                .operation_id("listCopies")),
+            "What is known of them",
+            list_of("Copy"),
+        ),
+        ("POST", "/v1/organizations/:org/copies/:copy") => of_copy(
+            op.summary("Copies something now")
+                .description("Only what changed is sent. Done apart: `doing` says how far. Audited.")
+                .tag("copies")
+                .operation_id("makeCopy"),
+        ),
+        ("POST", "/v1/organizations/:org/copies/:copy/restore") => of_copy(invalid(
+            op.summary("Puts a copy back")
+                .description(
+                    "The disk of a machine, stopped for it then started again; a disk apart, its \
+                     machine stopped or without it: what they hold since is lost. In a bucket, what \
+                     is missing comes back, and what is there stays. Done apart. Audited.",
+                )
+                .tag("copies")
+                .operation_id("restoreCopy")
+                .body(body(&[], json!({
+                    "at": { "type": ["string", "null"], "format": "date-time", "description": "Which one; null: the newest." },
+                    "into": { "type": ["string", "null"], "description": "A disk apart it goes into, in place of what that one holds; null: back where it comes from." }
+                }))),
+        )),
         ("GET", "/v1/organizations/:org/buckets") => ok(
             objects_off(op.summary("The buckets of an organisation")
                 .description("Files kept by name, for the programs that speak S3 (`[objects]`).")

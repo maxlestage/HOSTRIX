@@ -94,6 +94,8 @@ pub struct HostrixConfig {
     pub compute: ComputeSettings,
     /// The buckets, for the programs that speak S3.
     pub objects: ObjectsSettings,
+    /// The copies of the disks and of the buckets, away from this server.
+    pub copies: CopiesSettings,
     /// Automatic scaling, as each environment's policy says, within these
     /// limits for the whole server.
     pub autoscaling: AutoscalingSettings,
@@ -1284,6 +1286,42 @@ impl ObjectsSettings {
     }
 }
 
+/// The copies of the disks and of the buckets, on destinations of the backups
+/// (`[backups]`): what is too large to go in each backup of the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CopiesSettings {
+    /// The names of the destinations they go to; none: nothing is copied.
+    pub to: Vec<String>,
+    /// Minutes between two copies of a bucket: what is lost of it, at most,
+    /// with the server.
+    pub buckets_every_minutes: u32,
+    /// Hours between two copies of a disk.
+    pub disks_every_hours: u32,
+    /// How many copies are kept of each: the newest.
+    pub keep: u32,
+    /// Besides them, the last one of each of this many days.
+    pub keep_daily: u32,
+    /// The last one of each of this many weeks.
+    pub keep_weekly: u32,
+    /// For how many days those of what was removed are kept.
+    pub keep_removed_days: u32,
+}
+
+impl Default for CopiesSettings {
+    fn default() -> Self {
+        Self {
+            to: Vec::new(),
+            buckets_every_minutes: 15,
+            disks_every_hours: 24,
+            keep: 3,
+            keep_daily: 7,
+            keep_weekly: 4,
+            keep_removed_days: 30,
+        }
+    }
+}
+
 /// A provider of servers: each of its machines is paid for, to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1937,6 +1975,20 @@ impl HostrixConfig {
                 "network.between_apps ({:?}) is open or restricted",
                 n.between_apps
             ));
+        }
+        let copies = &self.copies;
+        let named = self.backups.every_destination();
+        for to in &copies.to {
+            if !named.iter().any(|destination| destination.name == *to) {
+                out.push(format!(
+                    "copies.to: `{to}` is not a destination of the backups (folder, bucket, or the name of one of backups.destinations)"
+                ));
+            }
+        }
+        if copies.buckets_every_minutes == 0 || copies.disks_every_hours == 0 || copies.keep == 0 {
+            out.push(
+                "copies: buckets_every_minutes, disks_every_hours and keep are at least 1".into(),
+            );
         }
         let o = &self.objects;
         if o.enabled {
@@ -2663,6 +2715,23 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("4 problem(s)"), "{err}");
+    }
+
+    #[test]
+    fn the_copies_go_where_the_backups_do() {
+        let read = |more: &str| {
+            HostrixConfig::from_toml_str(&format!("[backups]\ndir = \"/mnt/b\"\n[copies]\n{more}"))
+        };
+        let config = read("to = [\"folder\"]").unwrap();
+        assert_eq!(config.copies.buckets_every_minutes, 15);
+        for (more, why) in [
+            ("to = [\"offsite\"]", "not a destination"),
+            ("keep = 0", "at least 1"),
+            ("disks_every_hours = 0", "at least 1"),
+        ] {
+            let error = read(more).unwrap_err().to_string();
+            assert!(error.contains(why), "{more}: {error}");
+        }
     }
 
     #[test]

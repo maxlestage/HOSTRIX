@@ -31,6 +31,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
 
+#[path = "copied.rs"]
+mod copied;
 #[path = "disks.rs"]
 pub(crate) mod disks;
 
@@ -836,6 +838,18 @@ impl Hypervisor for QemuHost {
             return Ok(());
         }
         on_disk(&of.folder, &["snapshot", "-d", name]).await
+    }
+
+    fn gives_copies(&self) -> bool {
+        true
+    }
+
+    async fn copy_out(&self, of: ResourceId, name: &str, to: &Path) -> HostrixResult<()> {
+        self.read_out(of, name, to).await
+    }
+
+    async fn copy_in(&self, of: ResourceId, from: &Path) -> HostrixResult<()> {
+        self.write_in(of, from).await
     }
 }
 

@@ -1662,7 +1662,7 @@ pub struct DataKey {
 }
 
 /// An object of a bucket: one version of what is at a key.
-#[derive(Model, Debug, Clone, PartialEq)]
+#[derive(Model, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[memoire(table = "stored_objects", unique(bucket, key, version))]
 pub struct StoredObject {
     /// The record.

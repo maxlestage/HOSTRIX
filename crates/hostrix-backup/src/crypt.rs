@@ -13,6 +13,7 @@ use std::path::Path;
 
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+use hmac::{Hmac, Mac as _};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use sha2::{Digest, Sha256};
 
@@ -88,6 +89,18 @@ impl BackupKey {
         &self.id
     }
 
+    /// The name of a piece, for whoever has this key: the same for the same
+    /// bytes, telling nothing of them to anyone else.
+    pub(crate) fn name_of(&self, bytes: &[u8]) -> HostrixResult<String> {
+        let bad = |_| HostrixError::other("bad key");
+        let mut own = <Hmac<Sha256>>::new_from_slice(&self.key).map_err(bad)?;
+        own.update(b"the names of the pieces");
+        let own = own.finalize().into_bytes();
+        let mut mac = <Hmac<Sha256>>::new_from_slice(&own).map_err(bad)?;
+        mac.update(bytes);
+        Ok(hex(&mac.finalize().into_bytes()[..20]))
+    }
+
     fn cipher(&self) -> HostrixResult<XChaCha20Poly1305> {
         XChaCha20Poly1305::new_from_slice(&self.key).map_err(|_| HostrixError::other("bad key"))
     }
@@ -122,10 +135,15 @@ fn fill(reader: &mut impl Read, buf: &mut [u8]) -> HostrixResult<usize> {
 
 /// Encrypts `from` into `to`, as the backup `name`.
 pub fn seal_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> HostrixResult<()> {
+    seal(key, name, std::fs::File::open(from)?, to)
+}
+
+/// Encrypts what `from` gives into the file `to`, as the backup `name`.
+pub(crate) fn seal(key: &BackupKey, name: &str, from: impl Read, to: &Path) -> HostrixResult<()> {
     let cipher = key.cipher()?;
     let mut base = [0u8; 16];
     getrandom::fill(&mut base).map_err(|e| HostrixError::other(format!("no randomness: {e}")))?;
-    let mut input = std::io::BufReader::new(std::fs::File::open(from)?);
+    let mut input = std::io::BufReader::new(from);
     let mut output = std::io::BufWriter::new(std::fs::File::create(to)?);
     output.write_all(MAGIC)?;
     output.write_all(key.id.as_bytes())?;
@@ -171,6 +189,22 @@ pub fn seal_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> Hostrix
 
 /// Decrypts the backup `name` in `from` into `to`.
 pub fn open_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> HostrixResult<()> {
+    let mut output = std::io::BufWriter::new(std::fs::File::create(to)?);
+    open(key, name, from, &mut output)?;
+    output
+        .into_inner()
+        .map_err(|e| e.into_error())?
+        .sync_all()?;
+    Ok(())
+}
+
+/// Decrypts the backup `name` in the file `from` into `output`.
+pub(crate) fn open(
+    key: &BackupKey,
+    name: &str,
+    from: &Path,
+    output: &mut impl Write,
+) -> HostrixResult<()> {
     let refused = |why: &str| HostrixError::Conflict(format!("the backup {name} {why}"));
     let cipher = key.cipher()?;
     let mut input = std::io::BufReader::new(std::fs::File::open(from)?);
@@ -190,7 +224,6 @@ pub fn open_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> Hostrix
     }
     let mut base = [0u8; 16];
     base.copy_from_slice(&header[20..36]);
-    let mut output = std::io::BufWriter::new(std::fs::File::create(to)?);
     let mut number = 0u64;
     let mut len = [0u8; 4];
     loop {
@@ -238,9 +271,5 @@ pub fn open_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> Hostrix
         }
         number += 1;
     }
-    output
-        .into_inner()
-        .map_err(|e| e.into_error())?
-        .sync_all()?;
     Ok(())
 }

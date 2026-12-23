@@ -132,7 +132,7 @@ enum Action {
         /// The name of the snapshot.
         snapshot: String,
     },
-    /// Removes a machine and its disk: nothing keeps a copy.
+    /// Removes a machine and its disk: only a copy elsewhere stays, for a while.
     Remove {
         /// Its name.
         name: String,

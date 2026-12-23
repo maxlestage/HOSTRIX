@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 
 pub mod backups;
 pub mod buckets;
+pub mod copies;
 pub mod disks;
 pub mod github;
 pub mod i18n;
@@ -314,6 +315,9 @@ pub(crate) enum Key {
     MachineSnapshots(String, bool),
     /// Of that machine.
     MachineUsage(String),
+    /// Of the disks and buckets of an organisation, elsewhere.
+    Copies(String),
+    CopyAsked,
     BucketOrganizations,
     /// Those of an organisation.
     Buckets(String),
@@ -502,6 +506,8 @@ pub struct Dashboard {
     pub machines: machines::Machines,
     /// The buckets.
     pub buckets: buckets::Buckets,
+    /// What is copied elsewhere.
+    pub copies: copies::Copies,
     /// The incidents, the newest first.
     pub incidents: Load<Vec<model::Incident>>,
     /// The channels of the alerts and their last deliveries.
@@ -575,6 +581,7 @@ impl Dashboard {
             region_form: regions::RegionForm::default(),
             machines: machines::Machines::default(),
             buckets: buckets::Buckets::default(),
+            copies: copies::Copies::default(),
             incidents: Load::NotAsked,
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
@@ -802,6 +809,7 @@ impl Dashboard {
         self.region_form = regions::RegionForm::default();
         self.machines = machines::Machines::default();
         self.buckets = buckets::Buckets::default();
+        self.copies = copies::Copies::default();
         self.incidents = Load::NotAsked;
         self.alerts = Load::NotAsked;
         self.runtimes = Load::NotAsked;
@@ -1149,6 +1157,7 @@ impl Dashboard {
             || self.region_form.sending
             || self.machines.waiting()
             || self.buckets.waiting()
+            || self.copies.sending
             || matches!(self.incidents, Load::Loading)
             || matches!(self.runtimes, Load::Loading)
             || matches!(self.database, Load::Loading)

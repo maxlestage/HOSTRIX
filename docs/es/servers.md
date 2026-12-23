@@ -322,8 +322,9 @@ Lo que conviene saber:
   `127.0.0.1` del servidor, pero sí sus redes privadas, como él: dé máquinas solo a personas de
   confianza. Para un sitio en una máquina, use un túnel SSH, o una aplicación
   de HOSTRIX.
-- **Sus discos no están en ninguna copia de seguridad de HOSTRIX**: guarde desde dentro lo que
-  contienen. Sí siguen al servidor a [otro VPS](install.md#cambiar-de-vps), sin sus
+- **Sus discos se copian en otro lugar** cada día, si `[copies]` dice dónde:
+  [Copias en otro lugar](storage.md#copias-en-otro-lugar). No están en la copia de seguridad del
+  servidor. Siguen al servidor a [otro VPS](install.md#cambiar-de-vps), sin sus
   instantáneas, si tiene la misma arquitectura; `hostrixd` dice las que deja. Sin su disco, una máquina se declara
   fallida; nunca se rehace, vacía, en silencio.
 - **La consola** muestra lo que la máquina dice al arrancar, y toma lo que escriba en ella.
@@ -370,7 +371,8 @@ sudo mkdir -p /data && sudo mount /data
 - **Crece en marcha**; amplíe después su sistema de archivos en la máquina
   (`sudo resize2fs /dev/disk/by-id/virtio-data`).
 - **Sus instantáneas** solo ocupan lo que cambia después. Para volver a una, detenga su máquina
-  o desconéctelo. Como él, se quedan en este servidor: no son una copia de seguridad.
+  o desconéctelo. Como él, se quedan en este servidor: no son una copia de seguridad;
+  sus [copias en otro lugar](storage.md#copias-en-otro-lugar) sí lo son.
 - **Una microVM** toma y suelta sus discos al reiniciarse.
 - Está en el mismo servidor que su máquina, toma su parte de lo que da `[compute]`, cuenta en
   lo que la organización puede tener, y sigue al servidor a

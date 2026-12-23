@@ -32,6 +32,12 @@ pub trait BackupTarget: Send + Sync + std::fmt::Debug {
     async fn get(&self, name: &str, to: &Path) -> HostrixResult<()>;
     /// The backups kept there, by name.
     async fn list(&self) -> HostrixResult<Vec<Stored>>;
+    /// Those whose name begins with `prefix`.
+    async fn list_of(&self, prefix: &str) -> HostrixResult<Vec<Stored>> {
+        let mut all = self.list().await?;
+        all.retain(|stored| stored.name.starts_with(prefix));
+        Ok(all)
+    }
     /// Deletes `name`.
     async fn delete(&self, name: &str) -> HostrixResult<()>;
 }
@@ -409,6 +415,10 @@ impl BackupTarget for S3Target {
     }
 
     async fn list(&self) -> HostrixResult<Vec<Stored>> {
+        self.list_of("").await
+    }
+
+    async fn list_of(&self, of: &str) -> HostrixResult<Vec<Stored>> {
         let mut found = Vec::new();
         let mut token: Option<String> = None;
         let prefix = if self.prefix.is_empty() {
@@ -419,7 +429,7 @@ impl BackupTarget for S3Target {
         loop {
             let mut query = vec![
                 ("list-type".to_owned(), "2".to_owned()),
-                ("prefix".to_owned(), prefix.clone()),
+                ("prefix".to_owned(), format!("{prefix}{of}")),
             ];
             if let Some(token) = &token {
                 query.push(("continuation-token".to_owned(), token.clone()));

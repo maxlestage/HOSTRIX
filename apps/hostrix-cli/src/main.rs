@@ -25,6 +25,7 @@
 mod buckets;
 mod clusters;
 mod config;
+mod copies;
 mod disks;
 mod machines;
 mod plugins;
@@ -378,6 +379,8 @@ enum Command {
     Machines(machines::Machines),
     /// Disks apart from the virtual machines: given to one, then to another.
     Disks(disks::Disks),
+    /// The disks and the buckets copied away from the server, and put back.
+    Copies(copies::Copies),
     /// Buckets: files kept by name, for the programs that speak S3.
     Buckets(buckets::Buckets),
     /// The servers this Control Plane goes on with when it is lost: which
@@ -1292,6 +1295,7 @@ async fn served(session: &Session, command: Command) -> Done {
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
         Command::Machines(asked) => machines::run(&hostrix, out, asked).await,
         Command::Disks(asked) => disks::run(&hostrix, out, asked).await,
+        Command::Copies(asked) => copies::run(&hostrix, out, asked).await,
         Command::Buckets(asked) => buckets::run(&hostrix, out, asked).await,
         Command::Quorum(asked) => quorum::run(&hostrix, out, asked).await,
         Command::Regions { drain, reintegrate } => {
