@@ -28,6 +28,44 @@ Dos partes en hostrixd, que solo se hablan por una interfaz: el **Control Plane*
 decide (API, base de datos, despliegues), el **Data Plane** hace funcionar las
 instancias (puertos, procesos, contenedores, salud).
 
+## Los seis planos
+
+| Plano | Lo que hace |
+| --- | --- |
+| Control global | Las organizaciones, los proyectos, las regiones, las cuotas: lo que vale en todas partes |
+| Control regional | Los despliegues, los nodos, las reparaciones de una región |
+| Seguridad | Las cuentas, los derechos, los secretos, el aislamiento |
+| Cómputo | Lo que construye y ejecuta las aplicaciones |
+| Datos | La base de datos, los volúmenes, las copias de seguridad |
+| Red y borde | El proxy, los dominios, los certificados, el cortafuegos |
+
+**Un solo servidor basta**: los seis funcionan juntos en él. Es por sí solo la
+región `local`, con la zona `local-a`, creadas en el primer arranque: no hay nada
+que ajustar, y las aplicaciones que ya están no tienen nada que cambiar.
+
+Una regla los sostiene, comprobada en cada cambio del código: nada de lo que sirve
+depende de lo que decide. Perder un control no detiene, pues, una aplicación
+desplegada.
+
+## Regiones, zonas y recursos
+
+Una **región** es un lugar, una **zona** una parte de él que falla por sí sola. Se
+crean con la [API](api.md) (`/v1/regions`), y `PUT /v1/nodes/:name/zone` dice dónde
+está un nodo; la colocación lo usa mediante las etiquetas `region` y `zone`.
+
+Todo lo que gestiona la nube sigue un mismo modelo: un identificador (UUID v7) que
+dice qué es (`reg_…`, `vol_…`), una organización, un estado, una versión, y quién lo
+creó y lo cambió.
+
+- **Repetir no tiene riesgo**: con una cabecera `Idempotency-Key`, una petición
+  enviada dos veces se hace una sola vez. La clave se guarda siete días.
+- **Un conflicto se ve**: con `version`, una petición se rechaza (409) si alguien
+  cambió el recurso mientras tanto.
+- **Una cuota se cumple**, incluso con varias peticiones a la vez:
+  `PUT /v1/organizations/:org/capacity` limita el procesador, la memoria, el disco
+  y el número de cada recurso de la nube. Los límites de aplicaciones, proyectos y
+  miembros siguen en `/quotas`.
+
 ## De un push a una release
 
 1. GitHub llama a `/webhooks/github`; se comprueba su firma y el despliegue

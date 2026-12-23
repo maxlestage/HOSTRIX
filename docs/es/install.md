@@ -130,6 +130,28 @@ Lo que muestra y lo que hace:
   incluso sin red, para decir que no se alcanza el servidor; nada de lo que
   responde la API se guarda en el dispositivo.
 
+## Conectar GitHub
+
+Desde un teléfono, una vez HOSTRIX publicado en su nombre: la página **GitHub**
+del panel, **Conectar GitHub**. GitHub le pide nombrar una App y aceptar, y lo
+trae de vuelta; **Elegir los repositorios** dice cuáles puede leer HOSTRIX. No hay
+nada que copiar ni que reiniciar.
+
+La misma página despliega: toque **Desplegar** junto a un repositorio, conserve o
+cambie el nombre y la rama, y siga el primer despliegue. Después, cada push en
+esa rama despliega.
+
+- La App pertenece a su cuenta, o a la organización que nombre, y solo se instala
+  allí. Lee el código, y puede escribir el estado de los despliegues y en las pull
+  requests.
+- Su clave queda en el servidor (`secrets/github-app.json`), solo para `hostrixd`;
+  va en las copias selladas y sigue una mudanza. Si el servidor cambia de nombre,
+  olvide la App y conecte GitHub de nuevo: llama al nombre anterior.
+- **Olvidar esta App** borra su clave aquí; elimínela también en GitHub, en
+  *Settings → Developer settings → GitHub Apps*.
+- Conectar y olvidar requieren un administrador (`manage_settings`); `[github]` en
+  `hostrix.toml` da una App en su lugar.
+
 ## Actualizaciones de versión
 
 - Volver a ejecutar el instalador actualiza los programas, el panel y las

@@ -24,7 +24,12 @@ const NONCE: usize = 24;
 pub const KEYS_SUFFIX: &str = ".keys";
 
 /// The files of `secrets/` a new server needs.
-pub const KEY_FILES: [&str; 3] = ["backup.key", "database.key", "master.key"];
+pub const KEY_FILES: [&str; 4] = [
+    "backup.key",
+    "database.key",
+    "github-app.json",
+    "master.key",
+];
 
 #[derive(Serialize, Deserialize)]
 struct Sealed {

@@ -186,6 +186,9 @@ impl CheckReporter {
     }
 
     async fn begin(&self, deployment: DeploymentId) -> HostrixResult<Option<Report>> {
+        if !self.github.is_connected() {
+            return Ok(None);
+        }
         let Some(target) = self.deployments.target(deployment).await? else {
             return Ok(None);
         };

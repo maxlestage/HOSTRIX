@@ -93,6 +93,7 @@ pub mod openapi;
 pub mod organizations;
 pub mod plugins;
 pub mod recovery;
+pub mod regions;
 pub mod repairs;
 pub mod reports;
 pub mod secrets;
@@ -339,6 +340,16 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "PUT",
         "/v1/organizations/:org/quotas",
+        Access::Needs(Permission::ManageOrganizations),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/capacity",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/capacity",
         Access::Needs(Permission::ManageOrganizations),
     ),
     route(
@@ -696,6 +707,41 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageSettings),
     ),
     route(
+        "PUT",
+        "/v1/nodes/:name/zone",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/regions",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/regions",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/regions/:region",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/regions/:region",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/regions/:region/zones",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/regions/:region/zones/:zone",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
         "GET",
         "/v1/updates",
         Access::Needs(Permission::ManageSettings),
@@ -845,6 +891,23 @@ pub const ROUTES: &[RouteSpec] = &[
          installed, removed or suspended (`github.installation.*`); a ping, a delivery \
          already received or one that concerns no application changes nothing",
     ),
+    route("GET", "/v1/github", Access::Needs(Permission::ManageApps)),
+    route(
+        "POST",
+        "/v1/github/connect",
+        Access::Needs(Permission::ManageSettings),
+    )
+    .unaudited("the form the browser sends to GitHub: nothing is connected yet"),
+    route(
+        "POST",
+        "/v1/github/finish",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/github",
+        Access::Needs(Permission::ManageSettings),
+    ),
     route(
         "GET",
         "/v1/github/repositories",
@@ -891,7 +954,9 @@ pub struct ApiState {
     pub recheck_every: std::time::Duration,
     /// The GitHub App, when it is configured.
     pub github: Option<hostrix_github::GitHubApp>,
-    /// The secret that signs the webhooks of the App.
+    /// The App made from the dashboard, unless the configuration has one.
+    pub github_link: Option<Arc<hostrix_github::Link>>,
+    /// The secret that signs the webhooks of the App of the configuration.
     pub webhook_secret: Option<Secret<String>>,
     /// The provider people may sign in with.
     pub sign_on: Option<Arc<hostrix_oidc::SignOn>>,
@@ -952,6 +1017,7 @@ impl ApiState {
             tickets: events::Tickets::default(),
             recheck_every: events::RECHECK_EVERY,
             github: None,
+            github_link: None,
             webhook_secret: None,
             sign_on: None,
             secrets: None,
@@ -1298,6 +1364,8 @@ pub fn app(state: ApiState) -> App {
         proof: state.proxy_proof.clone(),
     });
     let dashboard_dir = state.dashboard_dir.clone();
+    // The dashboard sends one form: that which makes the App, to GitHub.
+    let form_to = state.github_link.as_ref().map(|link| link.web().to_owned());
     app.state(state);
     app.middleware(
         ShieldBuilder::api()
@@ -1317,7 +1385,7 @@ pub fn app(state: ApiState) -> App {
     app.middleware(versions::V2);
     // The dashboard's files, before the routes (which never answer them).
     if let Some(dir) = dashboard_dir {
-        app.middleware(dashboard::DashboardFiles::new(dir));
+        app.middleware(dashboard::DashboardFiles::new(dir, form_to.as_deref()));
     }
     // No change goes without an entry of the audit log.
     app.middleware(AuditNet);
@@ -1351,6 +1419,7 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    regions::routes(&mut app);
     updates::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);

@@ -203,7 +203,10 @@ async fn caller_and_org(
 
 /// Who signs the request and the organisation of its path, if they hold
 /// `permission` on it.
-async fn on_org(req: &Request, permission: Permission) -> Result<(Caller, Organization), ApiError> {
+pub(crate) async fn on_org(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Caller, Organization), ApiError> {
     let (caller, organization) = caller_and_org(req, permission).await?;
     caller
         .access

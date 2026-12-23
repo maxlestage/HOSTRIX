@@ -381,7 +381,8 @@ trust_unverified_email = false
 # mirror on this server (url = "file:///srv/git").
 url = "https://github.com"
 api_url = "https://api.github.com"
-# The GitHub App HOSTRIX acts as (all three together).
+# The GitHub App HOSTRIX acts as: the page GitHub of the dashboard makes one
+# and connects it, nothing to write here. One of your own (all three together):
 # app_id = 123456
 # private_key_path = "/etc/hostrix/github-app.pem"
 # webhook_secret = "…"  (better: HOSTRIX_GITHUB__WEBHOOK_SECRET)

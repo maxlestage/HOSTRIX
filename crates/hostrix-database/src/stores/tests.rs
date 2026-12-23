@@ -1331,3 +1331,60 @@ async fn what_one_instance_took_is_kept_by_environment_and_hour() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn the_resources_follow_the_same_rules_as_their_simulator() {
+    let (_dir, _clock, stores) = stores().await;
+    hostrix_testkit::check_resource_store(&stores.resources()).await;
+}
+
+#[tokio::test]
+async fn one_server_alone_has_its_region_from_its_first_start() {
+    use hostrix_contracts::cloud::{Filter, LOCAL_REGION, ResourceStore};
+    let (_dir, clock, stores) = stores().await;
+    let resources = stores.resources();
+    let region = resources.ensure_local().await.unwrap();
+    assert_eq!(region.name, LOCAL_REGION);
+    // The keys forgotten: still made once.
+    assert_eq!(resources.forget_operations().await.unwrap(), 0);
+    clock.advance(std::time::Duration::from_secs(8 * 86_400));
+    assert_eq!(resources.forget_operations().await.unwrap(), 2);
+    resources.ensure_local().await.unwrap();
+    assert_eq!(resources.list(&Filter::default()).await.unwrap().len(), 2);
+}
+
+/// Ten at once on a quota of three: three, not four.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_quota_holds_when_many_ask_at_once() {
+    use hostrix_contracts::cloud::{Meter, NewResource, Operation, ResourceKind, ResourceStore};
+    let (_dir, _clock, stores) = stores().await;
+    let owner = OrganizationId::new();
+    let mut quota = NewResource::new(ResourceKind::ResourceQuota, "quota").of(owner);
+    quota.spec = serde_json::json!({ "networks": 3 });
+    let resources = stores.resources();
+    resources
+        .apply(&Operation::create("q", quota))
+        .await
+        .unwrap();
+    let asked: Vec<_> = (0..10)
+        .map(|i| {
+            let resources = resources.clone();
+            tokio::spawn(async move {
+                let new = NewResource::new(ResourceKind::Network, format!("n{i}")).of(owner);
+                resources
+                    .apply(&Operation::create(format!("n{i}"), new))
+                    .await
+            })
+        })
+        .collect();
+    let mut made = 0;
+    for one in asked {
+        match one.await.unwrap() {
+            Ok(_) => made += 1,
+            Err(e) => assert_eq!(e.kind(), ErrorKind::LimitExceeded, "{e}"),
+        }
+    }
+    assert_eq!(made, 3);
+    let (_, used) = resources.quota(owner).await.unwrap();
+    assert_eq!(used.get(Meter::Networks), 3);
+}

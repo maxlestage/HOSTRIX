@@ -13,6 +13,7 @@ hostrix-contracts = { workspace = true }
 hostrix-core = { workspace = true }
 async-trait = { workspace = true }
 tempfile = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }

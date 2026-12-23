@@ -7,7 +7,8 @@
 1. **Create** the application in the dashboard (or `POST /v1/apps` with
    `{"name": "shop"}`): a name of lower-case letters, digits and dashes.
 2. **Link** its GitHub repository and branch (`PUT /v1/apps/:id/repository`).
-   This needs the GitHub App of `[github]`, installed on the repository.
+   GitHub must be connected ([how](install.md#connecting-github)). The **GitHub**
+   page of the dashboard does both at once, and deploys.
 3. **Push**. GitHub calls `/v1/webhooks/github` (the delivery is checked with
    the webhook secret, and played only once); HOSTRIX fetches the commit and:
    - **detects** the stack (Rust, Node, Python, Go, PHP, Ruby, Java, .NET,

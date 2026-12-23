@@ -1,5 +1,12 @@
-//! The repositories of the GitHub App, and their connection to applications.
+//! The GitHub App, its repositories, and their connection to applications.
 //!
+//! - `GET /v1/github`: whether an App is connected, which, and what prevents
+//!   it when one cannot be.
+//! - `POST /v1/github/connect` `{organization?}`: begins to make the App, from
+//!   the browser: the form it sends to GitHub.
+//! - `POST /v1/github/finish` `{state, code}`: ends it, with what GitHub sent
+//!   the browser back with. Everything works at once, without a restart.
+//! - `DELETE /v1/github`: forgets the App made this way.
 //! - `GET /v1/github/repositories`: every repository the App reaches, with
 //!   the applications connected to each.
 //! - `PUT /v1/apps/:id/repository` `{repository, branch?}`: connects a
@@ -9,21 +16,160 @@
 //! Without a GitHub App, these routes answer `503`.
 
 use hostrix_contracts::prelude::*;
-use hostrix_github::GitHubApp;
+use hostrix_database::audit::{Actor, NewEntry};
+use hostrix_github::{Begun, GitHubApp, Link, LinkedApp};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, Json, Request};
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{AppView, audit, on_app};
 use crate::auth::{body, require, require_somewhere};
-use crate::{ApiError, state};
+use crate::{ApiError, record, state};
 
 fn github(req: &Request) -> Result<&'static GitHubApp, ApiError> {
-    state(req).github.as_ref().ok_or_else(|| {
-        ApiError(HostrixError::Unavailable(
-            "no GitHub App is configured on this HOSTRIX".into(),
+    state(req)
+        .github
+        .as_ref()
+        .filter(|github| github.is_connected())
+        .ok_or_else(|| {
+            ApiError(HostrixError::Unavailable(
+                "no GitHub App is connected to this HOSTRIX".into(),
+            ))
+        })
+}
+
+/// The connection made from the dashboard; none when the App is that of the
+/// configuration.
+fn link(req: &Request) -> Result<&'static Link, ApiError> {
+    state(req).github_link.as_deref().ok_or_else(|| {
+        ApiError(HostrixError::Conflict(
+            "the GitHub App of this HOSTRIX is that of its configuration ([github] in hostrix.toml): \
+             change it there"
+                .into(),
         ))
     })
+}
+
+#[derive(Debug, Serialize)]
+struct GithubView {
+    connected: bool,
+    /// Where the App comes from: `dashboard` or `configuration`.
+    from: Option<&'static str>,
+    app: Option<LinkedApp>,
+    /// Where one chooses the repositories it reaches.
+    install_url: Option<String>,
+    /// Why none can be connected from the dashboard.
+    obstacle: Option<String>,
+}
+
+impl GithubView {
+    fn of(app: LinkedApp, from: &'static str) -> Self {
+        Self {
+            connected: true,
+            from: Some(from),
+            install_url: (!app.html_url.is_empty()).then(|| app.install_url()),
+            app: Some(app),
+            obstacle: None,
+        }
+    }
+}
+
+async fn show(req: Request) -> Result<Json<GithubView>, ApiError> {
+    require_somewhere(&req, Permission::ManageApps).await?;
+    let state = state(&req);
+    if let Some(link) = &state.github_link {
+        return Ok(Json(match link.app() {
+            Some(app) => GithubView::of(app, "dashboard"),
+            None => GithubView {
+                connected: false,
+                from: None,
+                app: None,
+                install_url: None,
+                obstacle: link.obstacle().map(str::to_owned),
+            },
+        }));
+    }
+    let Some(github) = &state.github else {
+        return Ok(Json(GithubView {
+            connected: false,
+            from: None,
+            app: None,
+            install_url: None,
+            obstacle: Some("this HOSTRIX does not connect to GitHub".to_owned()),
+        }));
+    };
+    // GitHub knows its name; without an answer, it is connected all the same.
+    Ok(Json(match github.app().await {
+        Ok(app) => GithubView::of(
+            LinkedApp {
+                id: app.id,
+                slug: app.slug,
+                name: app.name,
+                html_url: app.html_url,
+                owner: app.owner.map(|o| o.login).unwrap_or_default(),
+            },
+            "configuration",
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "the GitHub App does not answer as expected");
+            GithubView {
+                connected: true,
+                from: Some("configuration"),
+                app: None,
+                install_url: None,
+                obstacle: None,
+            }
+        }
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BeginBody {
+    organization: Option<String>,
+}
+
+async fn begin(req: Request) -> Result<Json<Begun>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let input: BeginBody = body(&req).await?;
+    Ok(Json(
+        link(&req)?.begin(who.user.id, input.organization.as_deref())?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishBody {
+    state: String,
+    code: String,
+}
+
+/// Writes what happened to the App in the audit log.
+async fn noted(req: &Request, who: UserId, action: &str, app: &LinkedApp) {
+    record(
+        req,
+        NewEntry::new(Actor::User(who), action)
+            .target(app.slug.clone())
+            .details(serde_json::json!({ "app": app.id, "name": app.name, "owner": app.owner })),
+    )
+    .await;
+}
+
+async fn finish(req: Request) -> Result<Json<GithubView>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let input: FinishBody = body(&req).await?;
+    let app = link(&req)?
+        .finish(who.user.id, &input.state, &input.code)
+        .await?;
+    noted(&req, who.user.id, "github.connect", &app).await;
+    Ok(Json(GithubView::of(app, "dashboard")))
+}
+
+async fn forget(req: Request) -> Result<Json<LinkedApp>, ApiError> {
+    let who = require(&req, Permission::ManageSettings).await?;
+    let app = link(&req)?.forget().await?;
+    noted(&req, who.user.id, "github.disconnect", &app).await;
+    Ok(Json(app))
 }
 
 #[derive(Debug, Serialize)]
@@ -119,8 +265,16 @@ async fn disconnect(req: Request) -> Result<Json<AppView>, ApiError> {
     Ok(Json(AppView::from(&app)))
 }
 
-/// Adds the routes of the repositories.
+/// Adds the routes of the App and of its repositories.
 pub fn routes(app: &mut App) {
+    app.get("/v1/github", show)
+        .doc(crate::openapi::operation("GET", "/v1/github"));
+    app.post("/v1/github/connect", begin)
+        .doc(crate::openapi::operation("POST", "/v1/github/connect"));
+    app.post("/v1/github/finish", finish)
+        .doc(crate::openapi::operation("POST", "/v1/github/finish"));
+    app.delete("/v1/github", forget)
+        .doc(crate::openapi::operation("DELETE", "/v1/github"));
     app.get("/v1/github/repositories", repositories)
         .doc(crate::openapi::operation("GET", "/v1/github/repositories"));
     app.put("/v1/apps/:id/repository", connect)

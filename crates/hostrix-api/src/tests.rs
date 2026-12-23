@@ -2385,6 +2385,150 @@ mod repositories {
     }
 
     #[tokio::test]
+    async fn the_app_is_made_from_the_dashboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let clock = ManualClock::default();
+        let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+        let site = dir.path().join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join("index.html"), "<!doctype html>").unwrap();
+        let pem = hostrix_github::testing::pem();
+        let fake = FakeGitHub::new(move |req, _| match req.path.as_str() {
+            "/app-manifests/good/conversions" => answer(
+                201,
+                serde_json::json!({
+                    "id": 7, "slug": "hostrix-max", "name": "HOSTRIX max",
+                    "html_url": "https://github.com/apps/hostrix-max",
+                    "owner": { "login": "max" }, "pem": pem, "webhook_secret": "whsec-7"
+                }),
+            ),
+            _ => answer(404, serde_json::json!({ "message": "Not Found" })),
+        });
+        let github = hostrix_github::GitHubApp::waiting(fake, Arc::new(clock.clone()));
+        let link = hostrix_github::Link::open(
+            github.clone(),
+            &dir.path().join("secrets"),
+            "https://github.com",
+            Some("https://paas.example.com".into()),
+        )
+        .unwrap();
+        let mut state = ApiState::new(stores);
+        state.github = Some(github);
+        state.github_link = Some(Arc::new(link));
+        state.dashboard_dir = Some(site);
+        state
+            .auth
+            .bootstrap_owner("max@example.com", "Max", PASSWORD)
+            .await
+            .unwrap();
+        let client = TestClient::new(app(state));
+        let owner = format!("Bearer {}", sign_in(&client).await);
+        let post = |path: &str, body: Value| {
+            client
+                .post(path)
+                .header("authorization", &owner)
+                .json(&body)
+        };
+
+        // The page may send its form to GitHub, and nowhere else.
+        let page = client.get("/").await;
+        let policy = page.header("content-security-policy").unwrap();
+        assert!(
+            policy.contains("form-action https://github.com/"),
+            "{policy}"
+        );
+
+        let shown: Value = client
+            .get("/v1/github")
+            .header("authorization", &owner)
+            .await
+            .json();
+        assert_eq!(
+            (&shown["connected"], &shown["obstacle"]),
+            (&Value::Bool(false), &Value::Null)
+        );
+        let hook = |id: &'static str| {
+            let body = br#"{"zen":"Design for failure."}"#;
+            client
+                .post("/v1/webhooks/github")
+                .header("x-github-event", "ping")
+                .header("x-github-delivery", id)
+                .header(
+                    "x-hub-signature-256",
+                    &hostrix_webhooks::sign(b"whsec-7", body),
+                )
+                .header("content-type", "application/json")
+                .body(body.to_vec())
+        };
+        assert_eq!(hook("a").await.status(), 503);
+
+        assert_eq!(
+            client
+                .post("/v1/github/connect")
+                .json(&serde_json::json!({}))
+                .await
+                .status(),
+            401
+        );
+        let begun = post("/v1/github/connect", serde_json::json!({})).await;
+        assert_eq!(begun.status(), 200, "{}", begun.text());
+        let begun: Value = begun.json();
+        let state = begun["url"]
+            .as_str()
+            .unwrap()
+            .split("state=")
+            .nth(1)
+            .unwrap();
+        let finish = |state: &str, code: &str| {
+            post(
+                "/v1/github/finish",
+                serde_json::json!({ "state": state, "code": code }),
+            )
+        };
+        assert_eq!(finish("another", "good").await.status(), 400);
+        let made = finish(state, "good").await;
+        assert_eq!(made.status(), 200, "{}", made.text());
+        assert!(!made.text().contains("whsec-7") && !made.text().contains("PRIVATE"));
+        let made: Value = made.json();
+        assert_eq!(made["from"], "dashboard");
+        assert_eq!(
+            made["install_url"],
+            "https://github.com/apps/hostrix-max/installations/new"
+        );
+        // Its webhooks are taken at once.
+        assert_eq!(hook("b").await.status(), 200);
+        assert_eq!(
+            post("/v1/github/connect", serde_json::json!({}))
+                .await
+                .status(),
+            409
+        );
+
+        let forgotten = client
+            .delete("/v1/github")
+            .header("authorization", &owner)
+            .await;
+        assert_eq!(forgotten.status(), 200, "{}", forgotten.text());
+        assert_eq!(hook("c").await.status(), 503);
+        let log: Value = client
+            .get("/v1/audit?action=github.")
+            .header("authorization", &owner)
+            .await
+            .json();
+        let actions: Vec<&str> = log
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(actions, ["github.disconnect", "github.connect"]);
+    }
+
+    #[tokio::test]
     async fn without_a_github_app_the_routes_say_so() {
         let (_dir, client, owner) = client(false).await;
         let res = client
@@ -7002,6 +7146,7 @@ mod audited {
                 "/v1/apps/:id/placement",
                 "/v1/events/ticket",
                 "/v1/webhooks/github",
+                "/v1/github/connect",
             ]
         );
         assert_eq!(route_of("GET", "/v1/nothing"), None);
@@ -8956,5 +9101,123 @@ mod variables {
             let body = json!({ "set": { "A": "1" } });
             assert_eq!(s.change(role, PATH, body).await.0, 403, "{role:?}");
         }
+    }
+}
+
+mod regions {
+    use super::given_roles::world;
+    use super::*;
+
+    #[tokio::test]
+    async fn one_server_is_a_region_and_others_are_added() {
+        let w = world().await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let admin = w.of(Role::Admin);
+        let stores = &w.stores;
+        stores.resources().ensure_local().await.unwrap();
+        assert_eq!(w.get("/v1/regions", w.of(Role::Developer)).await.0, 403);
+        let (_, listed) = w.get("/v1/regions", admin).await;
+        documented::conforms(&doc, "GET", "/v1/regions", 200, &listed);
+        assert_eq!(listed[0]["name"], "local");
+        assert_eq!(listed[0]["zones"][0]["name"], "local-a");
+        assert_eq!(listed[0]["zones"][0]["server"], true);
+
+        // Sent twice with the same key: made once.
+        let paris = serde_json::json!({ "name": "paris", "title": "Paris", "country": "FR" });
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let answer = w
+                .client
+                .post("/v1/regions")
+                .header("authorization", admin)
+                .header("idempotency-key", "first-paris")
+                .json(&paris)
+                .await;
+            assert_eq!(answer.status(), 201);
+            let made: Value = answer.json();
+            documented::conforms(&doc, "POST", "/v1/regions", 201, &made);
+            ids.push(made["id"].clone());
+        }
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(w.status("POST", "/v1/regions", admin, paris).await, 409);
+        let bad = serde_json::json!({ "name": "rome", "country": "italy" });
+        assert_eq!(w.status("POST", "/v1/regions", admin, bad).await, 400);
+
+        // Two change it from the same version: the second is told.
+        let change = serde_json::json!({ "title": "Paname", "country": "FR", "version": 1 });
+        let path = "/v1/regions/paris";
+        let (status, changed) = w.call("PUT", path, admin, change.clone()).await;
+        assert_eq!((status, &changed["version"]), (200, &2.into()), "{changed}");
+        documented::conforms(&doc, "PUT", "/v1/regions/:region", 200, &changed);
+        let (status, stale) = w.call("PUT", path, admin, change).await;
+        assert_eq!(status, 409);
+        assert!(stale.to_string().contains("version 2, not 1"), "{stale}");
+
+        // A zone in it, and a node in the zone.
+        let zone = serde_json::json!({ "name": "a" });
+        let zones = "/v1/regions/paris/zones";
+        let (status, with) = w.call("POST", zones, admin, zone.clone()).await;
+        assert_eq!(status, 201, "{with}");
+        documented::conforms(&doc, "POST", "/v1/regions/:region/zones", 201, &with);
+        assert_eq!(w.status("POST", zones, admin, zone).await, 409);
+        stores.nodes().register("paris-1", None).await.unwrap();
+        let (_, listed) = w.get("/v1/regions", admin).await;
+        assert_eq!(listed[0]["zones"][0]["nodes"][0], "paris-1");
+        let home = serde_json::json!({ "region": "paris", "zone": "a" });
+        let (status, placed) = w.call("PUT", "/v1/nodes/paris-1/zone", admin, home).await;
+        assert_eq!(status, 200, "{placed}");
+        documented::conforms(&doc, "PUT", "/v1/nodes/:name/zone", 200, &placed);
+        assert_eq!(placed["zones"][0]["nodes"][0], "paris-1");
+        let labels = stores.nodes().settings("paris-1").await.unwrap().labels;
+        assert_eq!(labels, r#"{"region":"paris","zone":"a"}"#);
+        let nowhere = serde_json::json!({ "region": "local", "zone": "a" });
+        let missing = w.status("PUT", "/v1/nodes/paris-1/zone", admin, nowhere);
+        assert_eq!(missing.await, 404);
+
+        // Nothing goes away with something in it, nor does this server.
+        let none = Value::Null;
+        for full in ["/v1/regions/paris/zones/a", path, "/v1/regions/local"] {
+            assert_eq!(w.status("DELETE", full, admin, none.clone()).await, 409);
+        }
+        let local = "/v1/regions/local/zones/local-a";
+        assert_eq!(w.status("DELETE", local, admin, none.clone()).await, 409);
+        let home = serde_json::json!({ "region": "local", "zone": "local-a" });
+        let moved = w.status("PUT", "/v1/nodes/paris-1/zone", admin, home);
+        assert_eq!(moved.await, 200);
+        for empty in ["/v1/regions/paris/zones/a", path] {
+            assert_eq!(w.status("DELETE", empty, admin, none.clone()).await, 204);
+        }
+        assert_eq!(w.status("DELETE", path, admin, none).await, 404);
+    }
+
+    #[tokio::test]
+    async fn an_organisation_has_limits_on_the_cloud() {
+        let w = world().await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let admin = w.of(Role::Admin);
+        let new = serde_json::json!({ "name": "acme" });
+        let made = w.status("POST", "/v1/organizations", admin, new);
+        assert_eq!(made.await, 201);
+        let path = "/v1/organizations/acme/capacity";
+        let route = "/v1/organizations/:org/capacity";
+        let (_, none) = w.get(path, admin).await;
+        documented::conforms(&doc, "GET", route, 200, &none);
+        assert_eq!(none["version"], 0);
+        let limits = serde_json::json!({ "limits": { "volumes": 2, "memory_mib": 4096 } });
+        for version in 1..=2 {
+            let (status, set) = w.call("PUT", path, admin, limits.clone()).await;
+            assert_eq!((status, &set["version"]), (200, &version.into()), "{set}");
+            documented::conforms(&doc, "PUT", route, 200, &set);
+            assert_eq!(set["limits"]["volumes"], 2);
+        }
+        let old = serde_json::json!({ "limits": {}, "version": 1 });
+        assert_eq!(w.status("PUT", path, admin, old).await, 409);
+        let odd = serde_json::json!({ "limits": { "unicorns": 2 } });
+        assert_eq!(w.status("PUT", path, admin, odd).await, 400);
+        let developer = w.of(Role::Developer);
+        assert_eq!(w.status("PUT", path, developer, limits).await, 403);
+        // Its quota goes with it.
+        let gone = "/v1/organizations/acme?confirm=acme";
+        assert_eq!(w.status("DELETE", gone, admin, Value::Null).await, 204);
     }
 }

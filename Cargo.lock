@@ -3181,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3205,7 +3205,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-agent-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "hmac",
@@ -3225,7 +3225,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-alerts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3252,7 +3252,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3303,7 +3303,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-artifacts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "flate2",
@@ -3320,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chrono",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-backup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3372,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-build-isolation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "command-fds",
  "hostrix-build",
@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-buildpacks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "flate2",
@@ -3418,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -3462,7 +3462,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-container"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bollard",
@@ -3483,19 +3483,21 @@ dependencies = [
 
 [[package]]
 name = "hostrix-contracts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "hostrix-core",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
 name = "hostrix-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
@@ -3508,7 +3510,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-dashboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui",
@@ -3521,11 +3523,13 @@ dependencies = [
 
 [[package]]
 name = "hostrix-database"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "hostrix-contracts",
  "hostrix-core",
+ "hostrix-testkit",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
  "nuage",
  "serde",
@@ -3538,7 +3542,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-dependency"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3559,7 +3563,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-deploy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3601,7 +3605,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-detector"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -3613,7 +3617,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-domains"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
@@ -3627,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-events"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -3636,7 +3640,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-firewall"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3651,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-fuzz"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-agent-protocol",
@@ -3672,7 +3676,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-git"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "gix",
@@ -3690,11 +3694,12 @@ dependencies = [
 
 [[package]]
 name = "hostrix-github"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
+ "getrandom 0.4.4",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-events",
@@ -3703,13 +3708,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "hostrix-healing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3731,7 +3737,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-health"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
@@ -3745,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-logs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -3762,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-manifest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -3775,7 +3781,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-metrics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3797,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-mobile-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "hostrix-api",
@@ -3815,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-monitor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "hostrix-artifacts",
@@ -3840,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
@@ -3856,7 +3862,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-network"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
@@ -3870,7 +3876,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "clap",
@@ -3901,7 +3907,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-nodes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3929,7 +3935,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-oidc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3946,7 +3952,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-permissions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "hostrix-contracts",
@@ -3958,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-plugin-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3972,7 +3978,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-plugins"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3999,7 +4005,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-process"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -4009,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-compression",
  "async-trait",
@@ -4033,7 +4039,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-proxy-ha"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "hostrix-config",
@@ -4052,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-recovery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-artifacts",
  "hostrix-buildpacks",
@@ -4077,7 +4083,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-release"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -4093,7 +4099,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-repository"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4110,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-rollback"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -4124,7 +4130,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4136,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-scheduler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4149,7 +4155,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "hostrix-api",
@@ -4175,7 +4181,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-secrets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -4193,7 +4199,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-snapshot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4214,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-ssl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4234,7 +4240,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -4245,7 +4251,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-supervisor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-core",
@@ -4260,7 +4266,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-tasks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
@@ -4273,7 +4279,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-templates"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hostrix-contracts",
  "hostrix-detector",
@@ -4284,18 +4290,19 @@ dependencies = [
 
 [[package]]
 name = "hostrix-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hostrix-contracts",
  "hostrix-core",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
 
 [[package]]
 name = "hostrix-traces"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4310,7 +4317,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -4327,7 +4334,7 @@ dependencies = [
 
 [[package]]
 name = "hostrix-webhooks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hmac",
  "hostrix-contracts",
@@ -4339,7 +4346,7 @@ dependencies = [
 
 [[package]]
 name = "hostrixd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",

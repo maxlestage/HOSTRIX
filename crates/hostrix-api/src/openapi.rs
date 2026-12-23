@@ -1633,6 +1633,85 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Zone",
+        object(
+            &["id", "name", "title", "state", "version", "server", "nodes"],
+            json!({
+                "id": id("zon"),
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "state": schema("ResourceState"),
+                "version": { "type": "integer", "minimum": 1 },
+                "server": { "type": "boolean", "description": "Whether the server of the control plane is in it." },
+                "nodes": { "type": "array", "items": { "type": "string" } }
+            }),
+        ),
+    )
+    .schema(
+        "Region",
+        object(
+            &["id", "name", "title", "country", "state", "version", "zones"],
+            json!({
+                "id": id("reg"),
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "country": { "type": ["string", "null"], "description": "Two capital letters, as `FR`." },
+                "state": schema("ResourceState"),
+                "version": { "type": "integer", "minimum": 1, "description": "One more at each change." },
+                "zones": list_of("Zone")
+            }),
+        ),
+    )
+    .schema(
+        "ResourceState",
+        json!({ "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] }),
+    )
+    .schema(
+        "Meters",
+        json!({
+            "type": "object",
+            "description": "`cpu_millis`, `memory_mib`, `disk_mib`, `gpus`, `clusters`, `nodes`, `instances`, `volumes`, `databases`, `networks`, `snapshots`.",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+        }),
+    )
+    .schema(
+        "CloudCapacity",
+        object(
+            &["limits", "used", "version"],
+            json!({
+                "limits": schema("Meters"),
+                "used": schema("Meters"),
+                "version": { "type": "integer", "minimum": 0, "description": "Of the limits; 0 when none was ever set." }
+            }),
+        ),
+    )
+    .schema(
+        "Github",
+        object(
+            &["connected", "from", "app", "install_url", "obstacle"],
+            json!({
+                "connected": { "type": "boolean" },
+                "from": { "type": ["string", "null"], "enum": ["dashboard", "configuration", null], "description": "Made from the dashboard, or given in `hostrix.toml`." },
+                "app": { "anyOf": [schema("GithubApp"), { "type": "null" }], "description": "Null too when GitHub did not say." },
+                "install_url": { "type": ["string", "null"], "description": "Where one chooses the repositories it reaches." },
+                "obstacle": { "type": ["string", "null"], "description": "Why none can be connected from the dashboard." }
+            }),
+        ),
+    )
+    .schema(
+        "GithubApp",
+        object(
+            &["id", "slug", "name", "html_url", "owner"],
+            json!({
+                "id": { "type": "integer" },
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "html_url": { "type": "string" },
+                "owner": { "type": "string", "description": "The account it belongs to." }
+            }),
+        ),
+    )
+    .schema(
         "Repository",
         object(
             &["installation", "full_name", "default_branch", "private", "archived", "apps"],
@@ -1704,6 +1783,7 @@ pub fn spec() -> OpenApi {
             .tag("github", "Repositories of the GitHub App")
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
+            .tag("regions", "The regions and their availability zones")
             .tag("plugins", "The external plugins: approved, run apart, stopped")
             .security_scheme(
                 "bearer",
@@ -4011,13 +4091,173 @@ fn describe(method: &str, path: &str) -> Operation {
             .response_json(200, "A `ping`, or a delivery already received", schema("Received"))
             .response_json(400, "Not a delivery of GitHub", schema("Problem"))
             .response_json(401, "The signature does not match the webhook secret", schema("Problem"))
-            .response_json(503, "No GitHub App is configured", schema("Problem")),
+            .response_json(503, "No GitHub App is connected", schema("Problem")),
+        ("GET", "/v1/github") => ok(
+            op.summary("The GitHub App of this HOSTRIX")
+                .tag("github")
+                .operation_id("showGithub"),
+            "The App, or what prevents connecting one",
+            schema("Github"),
+        ),
+        ("GET", "/v1/regions") => ok(
+            op.summary("The regions, their zones and the nodes in them")
+                .description("One server alone is the region `local`, with the zone `local-a`.")
+                .tag("regions")
+                .operation_id("listRegions"),
+            "The regions, the oldest first",
+            list_of("Region"),
+        ),
+        ("POST", "/v1/regions") => invalid(created(
+            op.summary("Makes a region")
+                .description("With an `Idempotency-Key`, sent twice it is made once. Audited.")
+                .tag("regions")
+                .operation_id("createRegion")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string" },
+                    "title": { "type": "string" },
+                    "country": { "type": ["string", "null"] }
+                }))),
+            "The region",
+            "Region",
+        ))
+        .response_json(409, "The name is taken", schema("Problem")),
+        ("PUT", "/v1/regions/:region") => missing(invalid(ok(
+            op.summary("Changes what is said of a region")
+                .description("With `version`, refused when it changed in the meantime. Audited.")
+                .tag("regions")
+                .operation_id("updateRegion")
+                .path_param("region", "The region, like `local`", json!({ "type": "string" }))
+                .body(body(&[], json!({
+                    "title": { "type": "string" },
+                    "country": { "type": ["string", "null"] },
+                    "version": { "type": ["integer", "null"] }
+                }))),
+            "The region",
+            schema("Region"),
+        )))
+        .response_json(409, "It changed in the meantime", schema("Problem")),
+        ("DELETE", "/v1/regions/:region") => missing(
+            op.summary("Removes a region")
+                .tag("regions")
+                .operation_id("deleteRegion")
+                .path_param("region", "The region", json!({ "type": "string" }))
+                .response(204, "Removed")
+                .response_json(409, "It still has zones, or is the one of this server", schema("Problem")),
+        ),
+        ("POST", "/v1/regions/:region/zones") => missing(invalid(created(
+            op.summary("Makes an availability zone in a region")
+                .tag("regions")
+                .operation_id("createZone")
+                .path_param("region", "The region", json!({ "type": "string" }))
+                .body(body(&["name"], json!({
+                    "name": { "type": "string" },
+                    "title": { "type": "string" }
+                }))),
+            "The region, with the zone",
+            "Region",
+        )))
+        .response_json(409, "The name is taken in this region", schema("Problem")),
+        ("DELETE", "/v1/regions/:region/zones/:zone") => missing(
+            op.summary("Removes an availability zone")
+                .tag("regions")
+                .operation_id("deleteZone")
+                .path_param("region", "The region", json!({ "type": "string" }))
+                .path_param("zone", "The zone", json!({ "type": "string" }))
+                .response(204, "Removed")
+                .response_json(409, "Nodes are still in it, or this server is", schema("Problem")),
+        ),
+        ("PUT", "/v1/nodes/:name/zone") => missing(invalid(ok(
+            op.summary("Says in which zone a node is")
+                .description(
+                    "Written in its labels `region` and `zone`, which the constraints of \
+                     placement match. Audited.",
+                )
+                .tag("regions")
+                .operation_id("placeNode")
+                .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
+                .body(body(&["region", "zone"], json!({
+                    "region": { "type": "string" },
+                    "zone": { "type": "string" }
+                }))),
+            "The region",
+            schema("Region"),
+        ))),
+        ("GET", "/v1/organizations/:org/capacity") => missing(ok(
+            org(op.summary("What an organisation may have of the cloud, and what it has")
+                .tag("organizations")
+                .operation_id("readCapacity")),
+            "Its limits and what is used of them",
+            schema("CloudCapacity"),
+        )),
+        ("PUT", "/v1/organizations/:org/capacity") => missing(invalid(ok(
+            org(op.summary("Sets what an organisation may have of the cloud")
+                .description(
+                    "What is left out has no limit. A limit under what is used removes nothing: \
+                     nothing more is added. Audited.",
+                )
+                .tag("organizations")
+                .operation_id("setCapacity")
+                .body(body(&["limits"], json!({
+                    "limits": schema("Meters"),
+                    "version": { "type": ["integer", "null"] }
+                })))),
+            "Its limits and what is used of them",
+            schema("CloudCapacity"),
+        )))
+        .response_json(409, "They changed in the meantime", schema("Problem")),
+        ("POST", "/v1/github/connect") => invalid(ok(
+            op.summary("Begins to make the GitHub App, from a browser")
+                .description(
+                    "The browser posts `manifest` as a form field to `url`; GitHub asks to accept, \
+                     then sends it back to the dashboard with `code` and `state`. An hour at most.",
+                )
+                .tag("github")
+                .operation_id("beginGithub")
+                .body(body(&[], json!({
+                    "organization": { "type": ["string", "null"], "description": "The organisation the App belongs to; the account of who accepts otherwise." }
+                }))),
+            "Where to send what",
+            object(&["url", "manifest"], json!({
+                "url": { "type": "string" },
+                "manifest": { "type": "string", "description": "The App, in JSON." }
+            })),
+        ))
+        .response_json(409, "An App is connected already, or this HOSTRIX has no address in HTTPS", schema("Problem")),
+        ("POST", "/v1/github/finish") => invalid(ok(
+            op.summary("Ends the connection with what GitHub answered")
+                .description(
+                    "By who began it. The key of the App and the secret of its webhooks are kept \
+                     on the server, never shown; deployments on push work at once. Audited.",
+                )
+                .tag("github")
+                .operation_id("finishGithub")
+                .body(body(&["state", "code"], json!({
+                    "state": { "type": "string" },
+                    "code": { "type": "string" }
+                }))),
+            "The App connected",
+            schema("Github"),
+        ))
+        .response_json(409, "An App is connected already", schema("Problem"))
+        .response_json(503, "GitHub does not answer", schema("Problem")),
+        ("DELETE", "/v1/github") => missing(ok(
+            op.summary("Forgets the GitHub App made from the dashboard")
+                .description(
+                    "Its key is deleted here; on GitHub, its owner deletes it. The applications \
+                     keep running and stay connected to their repository. Audited.",
+                )
+                .tag("github")
+                .operation_id("forgetGithub"),
+            "The App forgotten",
+            schema("GithubApp"),
+        ))
+        .response_json(409, "The App is that of the configuration", schema("Problem")),
         ("GET", "/v1/github/repositories") => op
             .summary("The repositories the GitHub App reaches")
             .tag("github")
             .operation_id("listRepositories")
             .response_json(200, "The repositories, by name", list_of("Repository"))
-            .response_json(503, "No GitHub App is configured", schema("Problem")),
+            .response_json(503, "No GitHub App is connected", schema("Problem")),
         ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
             app_id(
                 op.summary("Connects a repository to an application")
@@ -4035,7 +4275,7 @@ fn describe(method: &str, path: &str) -> Operation {
             "The application",
             schema("App"),
         )))
-        .response_json(503, "No GitHub App is configured", schema("Problem")),
+        .response_json(503, "No GitHub App is connected", schema("Problem")),
         ("DELETE", "/v1/apps/:id/repository") => missing(ok(
             app_id(
                 op.summary("Disconnects the repository of an application")

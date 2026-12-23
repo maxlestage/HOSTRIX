@@ -17,6 +17,7 @@ struct Fake {
     language: Mutex<Option<String>>,
     page: Mutex<Option<(bool, Lang)>>,
     left: Mutex<Option<(String, String)>>,
+    posted: Mutex<Option<[String; 4]>>,
     arrival: Mutex<Option<Arrival>>,
 }
 
@@ -121,6 +122,10 @@ impl Platform for Fake {
 
     fn leave(&self, url: &str, ticket: &str) {
         *self.left.lock().unwrap() = Some((url.to_owned(), ticket.to_owned()));
+    }
+
+    fn post_away(&self, url: &str, name: &str, value: &str, ticket: &str) {
+        *self.posted.lock().unwrap() = Some([url, name, value, ticket].map(str::to_owned));
     }
 
     fn arrival(&self) -> Option<Arrival> {
@@ -1236,6 +1241,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("ui_more.rs"),
         include_str!("ui_pages.rs"),
         include_str!("variables.rs"),
+        include_str!("github.rs"),
         include_str!("web.rs"),
     ];
     let used: std::collections::BTreeSet<String> =
@@ -1684,6 +1690,137 @@ fn the_nodes_the_alerts_the_runtimes_and_the_database_have_their_pages() {
     assert_eq!(dashboard.database, Load::NotAsked);
     assert!(dashboard.selected.is_empty() && dashboard.search.is_empty());
     assert!(dashboard.is_favorite("shop"));
+}
+
+#[test]
+fn github_is_connected_then_a_repository_deployed_from_a_phone() {
+    let ctx = egui::Context::default();
+    let none = serde_json::json!({ "connected": false, "from": null, "app": null,
+        "install_url": null, "obstacle": null });
+    let made = serde_json::json!({ "connected": true, "from": "dashboard",
+        "app": { "id": 7, "slug": "hostrix-max", "name": "HOSTRIX max",
+            "html_url": "https://github.com/apps/hostrix-max", "owner": "max" },
+        "install_url": "https://github.com/apps/hostrix-max/installations/new",
+        "obstacle": null });
+    let repositories = serde_json::json!([
+        { "installation": 1, "full_name": "max/My_Shop", "default_branch": "trunk",
+          "private": true, "archived": false, "apps": [] },
+        { "installation": 1, "full_name": "max/old", "default_branch": "main",
+          "private": false, "archived": true, "apps": ["old"] }
+    ]);
+    let sent = |fake: &Fake, path: &str| {
+        let asked = fake.asked.lock().unwrap();
+        let call = asked.iter().rev().find(|c| c.path == path).unwrap();
+        serde_json::from_str::<serde_json::Value>(call.body.as_deref().unwrap()).unwrap()
+    };
+
+    // Not connected: the form goes to GitHub, the page is left.
+    let fake = server();
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    fake.ok("/v1/github", none.clone());
+    fake.ok(
+        "/v1/github/connect",
+        serde_json::json!({ "url": "https://github.com/organizations/acme/settings/apps/new?state=s",
+            "manifest": "{}" }),
+    );
+    let mut dashboard = Dashboard::new(fake.clone());
+    frame(&ctx, &mut dashboard);
+    dashboard.open(Screen::Github);
+    for lang in Lang::ALL {
+        dashboard.set_lang(lang);
+        frame_at(&ctx, &mut dashboard, 320.0);
+        let used = frame_at(&ctx, &mut dashboard, 320.0);
+        assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+    }
+    dashboard.set_lang(Lang::En);
+    dashboard.github_form.organization = " acme ".into();
+    dashboard.connect_github();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        sent(&fake, "/v1/github/connect"),
+        serde_json::json!({ "organization": "acme" })
+    );
+    let posted = fake.posted.lock().unwrap().clone().unwrap();
+    assert_eq!(posted[1..], ["manifest", "{}", "github"]);
+
+    // Back with the code: connected, and its page is shown first.
+    let fake = server();
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    *fake.arrival.lock().unwrap() = Some(Arrival {
+        ticket: github::TICKET.into(),
+        state: "s".into(),
+        code: Some("good".into()),
+    });
+    fake.ok("/v1/github/finish", made.clone());
+    fake.ok("/v1/github", made);
+    fake.ok("/v1/github/repositories", repositories.clone());
+    fake.ok("/v1/github/repositories", repositories);
+    let mut dashboard = Dashboard::new(fake.clone());
+    for _ in 0..4 {
+        frame_at(&ctx, &mut dashboard, 320.0);
+    }
+    assert_eq!(dashboard.screen, Screen::Github);
+    assert_eq!(
+        sent(&fake, "/v1/github/finish"),
+        serde_json::json!({ "state": "s", "code": "good" })
+    );
+    let Load::Loaded(list) = dashboard.repositories.clone() else {
+        panic!("{:?}", dashboard.repositories);
+    };
+    let used = frame_at(&ctx, &mut dashboard, 320.0);
+    assert!(used.max.x <= 320.5, "{used:?}");
+
+    // An application from the first: refused once, then made and deployed.
+    dashboard.new_app_from(&list[0]);
+    frame_at(&ctx, &mut dashboard, 320.0);
+    let used = frame_at(&ctx, &mut dashboard, 320.0);
+    assert!(used.max.x <= 320.5, "{used:?}");
+    let taken = serde_json::json!({ "detail": "this name is taken" }).to_string();
+    fake.answer(
+        "/v1/apps",
+        Err(Failure {
+            status: 409,
+            message: taken,
+        }),
+    );
+    dashboard.create_app();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(dashboard.said, Some((false, "this name is taken".into())));
+    let new = dashboard.github_form.new_app.as_mut().unwrap();
+    assert!(!new.sending);
+    new.name = "shop-2".into();
+    fake.ok("/v1/apps", serde_json::json!({}));
+    dashboard.create_app();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        sent(&fake, "/v1/apps"),
+        serde_json::json!({ "name": "shop-2", "repository": "max/My_Shop", "branch": "trunk" })
+    );
+    assert_eq!(dashboard.screen, Screen::App("shop-2".into()));
+    assert!(
+        fake.paths()
+            .contains(&"/v1/apps/shop-2/environments/production/deploy".to_owned())
+    );
+
+    // Forgotten only when asked twice.
+    dashboard.forget_github();
+    let forgets = |fake: &Fake| {
+        let asked = fake.asked.lock().unwrap();
+        asked.iter().filter(|c| c.method == "DELETE").count()
+    };
+    assert_eq!(forgets(&fake), 0);
+    dashboard.forget_github();
+    assert_eq!(forgets(&fake), 1);
+
+    // Without a session, nothing is sent.
+    let fake = server();
+    *fake.arrival.lock().unwrap() = Some(Arrival {
+        ticket: github::TICKET.into(),
+        state: "s".into(),
+        code: Some("good".into()),
+    });
+    let dashboard = Dashboard::new(fake.clone());
+    assert!(dashboard.notice.is_some() && fake.paths().is_empty());
 }
 
 #[test]

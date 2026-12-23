@@ -1,7 +1,7 @@
 # Release notes
 
 Each version of HOSTRIX has its section here. HOSTRIX is private (`LICENSE`):
-its versions are not published. To make one: raise `version` in `Cargo.toml`
+its versions are published only when asked. To make one: raise `version` in `Cargo.toml`
 (`[workspace.package]`) and add its section below, `## X.Y.Z — date`. The CI
 builds and tests its archives (`hostrix-linux-x86_64.tar.gz` and
 `hostrix-linux-aarch64.tar.gz`: `hostrixd`,
@@ -11,8 +11,12 @@ it publishes it as a GitHub release of this repository only when the
 repository variable `PUBLISH_RELEASES` is `true`
 (`tools/release_notes.ry`, `scripts/publish-release.sh`).
 
-## Unreleased
+## 0.2.0 — 2026-12-23
 
+- GitHub is connected from the dashboard, on a phone too: a few touches make the
+  GitHub App and choose its repositories, with no key to copy, no file to change
+  and no restart. The same page makes an application from a repository and
+  deploys it. `[github]` in `hostrix.toml` still gives an App instead.
 - The variables of an application are written in HOSTRIX: in the dashboard (its
   Variables tab, one by one or a whole `.env` pasted), with `hostrix env`, or by
   the API, for each environment, and applied at once if asked. What is a secret
@@ -465,6 +469,11 @@ repository variable `PUBLISH_RELEASES` is `true`
   at once, without its clean stop; the signals are now listened for first.
 - Fixed: on a new server, the first build in the sandbox failed (a folder of
   the caches not made yet).
+- The base of HOSTRIX Ultimate Cloud: regions and availability zones
+  (`/v1/regions`), one model for every resource of the cloud with a version,
+  requests sent twice done once (`Idempotency-Key`), conflicts said (409), and
+  quotas by organisation (`/v1/organizations/:org/capacity`). One server is the
+  region `local` by itself: nothing to set, nothing changes for what runs on it.
 
 ## 0.1.0 — 2026-12-21
 

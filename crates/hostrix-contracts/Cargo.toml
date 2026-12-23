@@ -12,15 +12,16 @@ description = "HOSTRIX contracts: what the domains exchange (the model, the even
 hostrix-core = { workspace = true }
 serde = { workspace = true }
 async-trait = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+serde_json = { workspace = true }
 memoire-orm = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
 
 [features]
 ## Stores the enums of the contracts in Memoire (nuage) columns.
-db = ["hostrix-core/db", "dep:memoire-orm", "dep:serde_json"]
+db = ["hostrix-core/db", "dep:memoire-orm"]
 
 [dev-dependencies]
-serde_json = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

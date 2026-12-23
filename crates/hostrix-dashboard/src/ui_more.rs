@@ -80,7 +80,13 @@ pub(crate) fn apps(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     let apps: Vec<crate::model::App> = d.apps_in_order().into_iter().cloned().collect();
     if apps.is_empty() {
-        ui.label(t("No application yet: create one with the API or the CLI."));
+        ui.label(t("No application yet."));
+    }
+    if ui.button(t("Deploy a repository")).clicked() {
+        d.open(Screen::Github);
+        return;
+    }
+    if apps.is_empty() {
         return;
     }
     several(d, ui, apps.len());

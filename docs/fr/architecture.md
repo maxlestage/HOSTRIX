@@ -28,6 +28,45 @@ Deux parties dans hostrixd, qui ne se parlent que par une interface : le
 **Control Plane** décide (API, base, déploiements), le **Data Plane** fait
 tourner les instances (ports, processus, conteneurs, santé).
 
+## Les six plans
+
+| Plan | Ce qu'il fait |
+| --- | --- |
+| Contrôle global | Les organisations, les projets, les régions, les quotas : ce qui est vrai partout |
+| Contrôle régional | Les déploiements, les nœuds, les réparations d'une région |
+| Sécurité | Les comptes, les droits, les secrets, l'isolation |
+| Calcul | Ce qui construit et fait tourner les applications |
+| Données | La base, les volumes, les sauvegardes |
+| Réseau et périphérie | Le proxy, les domaines, les certificats, le pare-feu |
+
+**Un seul serveur suffit** : les six y tournent ensemble. Il est à lui seul la
+région `local`, avec la zone `local-a`, créées au premier démarrage : il n'y a
+rien à régler, et les applications déjà là n'ont rien à changer.
+
+Une règle les tient, vérifiée à chaque changement du code : rien de ce qui sert
+ne dépend de ce qui décide. Perdre un contrôle n'arrête donc pas une application
+déployée.
+
+## Régions, zones et ressources
+
+Une **région** est un lieu, une **zone** une partie de ce lieu qui tombe en panne
+seule. Elles se créent par l'[API](api.md) (`/v1/regions`), et
+`PUT /v1/nodes/:name/zone` dit où est un nœud ; le placement s'en sert par les
+étiquettes `region` et `zone`.
+
+Tout ce que le cloud gère suit un même modèle : un identifiant (UUID v7) qui dit
+ce que c'est (`reg_…`, `vol_…`), une organisation, un état, une version, et qui l'a
+créé puis changé.
+
+- **Refaire sans risque** : avec un en-tête `Idempotency-Key`, une demande
+  envoyée deux fois n'est faite qu'une fois. La clé est gardée sept jours.
+- **Un conflit se voit** : avec `version`, une demande est refusée (409) si
+  quelqu'un a changé la ressource entre-temps.
+- **Un quota tient**, même quand plusieurs demandes arrivent à la fois :
+  `PUT /v1/organizations/:org/capacity` limite le processeur, la mémoire, le
+  disque et le nombre de chaque ressource du cloud. Les limites d'applications,
+  de projets et de membres restent dans `/quotas`.
+
 ## D'un push à une release
 
 1. GitHub appelle `/webhooks/github` ; sa signature est vérifiée, le déploiement

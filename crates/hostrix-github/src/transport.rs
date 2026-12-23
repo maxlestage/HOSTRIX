@@ -46,7 +46,8 @@ pub struct ApiRequest {
     pub method: Method,
     /// The path, from the root of the API (`/app/installations`).
     pub path: String,
-    /// The bearer: a JWT of the App or an installation token.
+    /// The bearer: a JWT of the App or an installation token; empty for a
+    /// request nobody signs.
     pub bearer: Secret<String>,
     /// The JSON body, if any.
     pub body: Option<Value>,
@@ -116,9 +117,11 @@ impl Transport for HttpTransport {
             let mut builder = self
                 .client
                 .request(method, format!("{}{}", self.base, request.path))
-                .bearer_auth(request.bearer.expose())
                 .header("accept", "application/vnd.github+json")
                 .header("x-github-api-version", REST_API_VERSION);
+            if !request.bearer.expose().is_empty() {
+                builder = builder.bearer_auth(request.bearer.expose());
+            }
             if let Some(body) = &request.body {
                 builder = builder.json(body);
             }

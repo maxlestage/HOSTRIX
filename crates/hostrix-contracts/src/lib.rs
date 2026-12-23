@@ -3,10 +3,12 @@
 //! What the domains of HOSTRIX exchange, apart from the fundamentals of
 //! `hostrix-core` (errors, identifiers, clock, secrets): the data passed between
 //! the layers ([`model`]), the events they publish ([`events`]) and the
-//! interfaces between them ([`ports`]), and the boundary between the Control
+//! interfaces between them ([`ports`]), the resources of the cloud and the
+//! operations on them ([`cloud`]), and the boundary between the Control
 //! Plane and the Data Plane ([`node`]). A crate imports both with
 //! `use hostrix_contracts::prelude::*;`.
 
+pub mod cloud;
 #[cfg(feature = "db")]
 mod db;
 pub mod events;

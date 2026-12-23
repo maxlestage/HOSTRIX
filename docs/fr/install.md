@@ -131,6 +131,29 @@ Ce qu'il montre et ce qu'il fait :
   sans réseau, pour dire que le serveur est injoignable ; rien de ce que
   répond l'API n'est gardé sur l'appareil.
 
+## Relier GitHub
+
+Depuis un téléphone, une fois HOSTRIX publié à son nom : page **GitHub** du
+tableau de bord, **Relier GitHub**. GitHub demande de nommer une App et
+d'accepter, puis vous ramène ; **Choisir les dépôts** dit ceux que HOSTRIX peut
+lire. Il n'y a rien à copier ni à redémarrer.
+
+La même page déploie : touchez **Déployer** à côté d'un dépôt, gardez ou changez
+le nom et la branche, et suivez le premier déploiement. Chaque push sur cette
+branche déploie ensuite.
+
+- L'App appartient à votre compte, ou à l'organisation que vous nommez, et ne
+  s'installe que là. Elle lit le code, et peut écrire l'état des déploiements et
+  sur les pull requests.
+- Sa clé reste sur le serveur (`secrets/github-app.json`), pour `hostrixd` seul ;
+  elle va dans les sauvegardes scellées et suit un déménagement. Si le serveur
+  change de nom, oubliez l'App et reliez GitHub à nouveau : elle appelle
+  l'ancien nom.
+- **Oublier cette App** efface sa clé ici ; supprimez-la aussi sur GitHub, dans
+  *Settings → Developer settings → GitHub Apps*.
+- Il faut un administrateur (`manage_settings`) pour relier ou oublier ;
+  `[github]` dans `hostrix.toml` donne une App à la place.
+
 ## Mises à niveau
 
 - Relancer l'installateur met à niveau les programmes, le tableau de bord et les

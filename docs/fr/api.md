@@ -190,6 +190,8 @@ existe ou non.
 | `PATCH /v1/organizations/:org` | manage_access |
 | `DELETE /v1/organizations/:org` | manage_organizations |
 | `PUT /v1/organizations/:org/quotas` | manage_organizations |
+| `GET /v1/organizations/:org/capacity` | view_apps |
+| `PUT /v1/organizations/:org/capacity` | manage_organizations |
 | `GET /v1/organizations/:org/members` | manage_access |
 | `PUT /v1/organizations/:org/members/:user` | manage_access |
 | `DELETE /v1/organizations/:org/members/:user` | manage_access |
@@ -278,6 +280,13 @@ existe ou non.
 | `POST /v1/nodes/:name/drain` | manage_settings |
 | `POST /v1/nodes/:name/reintegrate` | manage_settings |
 | `PUT /v1/nodes/:name/labels` | manage_settings |
+| `PUT /v1/nodes/:name/zone` | manage_settings |
+| `GET /v1/regions` | manage_settings |
+| `POST /v1/regions` | manage_settings |
+| `PUT /v1/regions/:region` | manage_settings |
+| `DELETE /v1/regions/:region` | manage_settings |
+| `POST /v1/regions/:region/zones` | manage_settings |
+| `DELETE /v1/regions/:region/zones/:zone` | manage_settings |
 | `GET /v1/updates` | manage_settings |
 | `POST /v1/updates` | manage_settings |
 | `GET /v1/plugins` | manage_settings |
@@ -304,4 +313,8 @@ existe ou non.
 | `POST /v1/events/ticket` | view_apps |
 | `GET /v1/events` | view_apps |
 | `POST /v1/webhooks/github` | public (signé par GitHub) |
+| `GET /v1/github` | manage_apps |
+| `POST /v1/github/connect` | manage_settings |
+| `POST /v1/github/finish` | manage_settings |
+| `DELETE /v1/github` | manage_settings |
 | `GET /v1/github/repositories` | manage_apps |

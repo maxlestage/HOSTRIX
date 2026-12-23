@@ -313,7 +313,11 @@ The provider people may sign in with, beside their password: how, in
 
 ## `[github]`
 
-The GitHub App HOSTRIX acts as; the three together.
+The GitHub App HOSTRIX acts as. The simplest is to give none here: the
+**GitHub** page of the dashboard makes it and connects it
+([how](install.md#connecting-github)). To give one of your own, `app_id`,
+`private_key_path` and `webhook_secret` together; it then comes before that of
+the dashboard.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

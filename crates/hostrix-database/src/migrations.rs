@@ -30,10 +30,10 @@ use crate::models::{
     ApiToken, App, AppBackup, AppLink, AppProject, AppUsage, AutoscalePolicy, BackupCheck,
     BackupPolicy, Build, BuildFingerprint, Deployment, Device, Domain, Environment,
     EnvironmentSettings, GrantRecord, IncidentRecord, InstancePeak, Invitation, NeedDecision,
-    NodeRecord, NodeSettings, Organization, Preview, Project, ProposalRecord, Quarantine,
-    RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord, ScaleBounds,
-    SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice,
-    User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
+    NodeRecord, NodeSettings, OperationRecord, Organization, Preview, Project, ProposalRecord,
+    Quarantine, RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord,
+    ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse, Session,
+    SessionDevice, StrategyChoice, User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -194,6 +194,9 @@ pub fn changes() -> Vec<Change> {
             .create_table::<RecoveryPoint>()
             .create_table::<RecoveryObjective>(),
         Change::expand(30, "user_identities").create_table::<UserIdentity>(),
+        Change::expand(31, "resources")
+            .create_table::<ResourceRecord>()
+            .create_table::<OperationRecord>(),
     ]
 }
 

@@ -316,7 +316,11 @@ dans [Se connecter avec un fournisseur](operations.md#se-connecter-avec-un-fourn
 
 ## `[github]`
 
-L'application GitHub au nom de laquelle HOSTRIX agit ; les trois ensemble.
+L'application GitHub au nom de laquelle HOSTRIX agit. Le plus simple est de n'en
+mettre aucune ici : la page **GitHub** du tableau de bord la crée et la relie
+([comment](install.md#relier-github)). Pour en donner une à vous, `app_id`,
+`private_key_path` et `webhook_secret` ensemble ; elle passe alors avant celle du
+tableau de bord.
 
 | Clé | Par défaut | Sens |
 | --- | --- | --- |

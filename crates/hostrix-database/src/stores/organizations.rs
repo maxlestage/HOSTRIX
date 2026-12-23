@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
+use hostrix_contracts::cloud::{Filter, ResourceKind, ResourceStore as _};
 use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 
@@ -159,6 +160,17 @@ impl OrganizationStore<'_> {
                 "this organisation still has {apps} application(s): move or delete them first"
             )));
         }
+        let theirs = Filter {
+            organization: Some(id),
+            ..Filter::default()
+        };
+        let resources = self.0.resources().list(&theirs).await?;
+        let mut left = resources.iter();
+        if left.any(|r| r.kind() != ResourceKind::ResourceQuota) {
+            return Err(HostrixError::Conflict(
+                "this organisation still has resources of the cloud: delete them first".into(),
+            ));
+        }
         let projects = self.projects(id).await?;
         self.0
             .database()
@@ -183,6 +195,10 @@ impl OrganizationStore<'_> {
                         .await?;
                     Invitation::delete_many()
                         .filter(Invitation::ORGANIZATION.eq(id))
+                        .execute(tx)
+                        .await?;
+                    ResourceRecord::delete_many()
+                        .filter(ResourceRecord::ORGANIZATION.eq(id))
                         .execute(tx)
                         .await?;
                     Organization::delete_by_key(tx, id).await?;

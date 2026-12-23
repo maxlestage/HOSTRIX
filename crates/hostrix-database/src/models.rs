@@ -1478,3 +1478,61 @@ pub fn names_in(list: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+
+/// A resource of the cloud (`hostrix_contracts::cloud`): one table for every
+/// kind made since the regions. The applications, their deployments and the
+/// organisations keep their own tables.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "resources")]
+pub struct ResourceRecord {
+    /// Its identifier, with its prefix.
+    #[memoire(primary_key)]
+    pub id: String,
+    /// What it is.
+    #[memoire(index)]
+    pub kind: String,
+    /// Its name.
+    pub name: String,
+    /// Its owner; none: the installation.
+    #[memoire(index)]
+    pub organization: Option<OrganizationId>,
+    /// What it is inside of.
+    #[memoire(index)]
+    pub parent: Option<String>,
+    /// Its kind, its owner, what it is inside of and its name: once each.
+    #[memoire(unique)]
+    pub place: String,
+    /// Where it is in its life.
+    pub state: String,
+    /// One more at each change.
+    pub version: i64,
+    /// What it takes, in JSON.
+    pub capacity: String,
+    /// What is particular to its kind, in JSON.
+    pub spec: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+    /// When it was last changed.
+    pub updated_at: DateTime<Utc>,
+    /// By whom.
+    pub updated_by: Option<UserId>,
+}
+
+/// An operation on a resource, done: the same key again is answered the
+/// same, and does nothing.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "resource_operations")]
+pub struct OperationRecord {
+    /// Its key.
+    #[memoire(primary_key)]
+    pub key: String,
+    /// What it did, in JSON: what is compared when the key comes again.
+    pub fingerprint: String,
+    /// What was answered, in JSON.
+    pub answer: String,
+    /// When.
+    #[memoire(index)]
+    pub at: DateTime<Utc>,
+}

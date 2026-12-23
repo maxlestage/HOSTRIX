@@ -1,7 +1,8 @@
 # HOSTRIX — feuille de route
 
 Les 20 phases du cahier des charges 1.0, puis les 12 phases du cahier des charges 2.0
-(phases 21 à 32) et la phase 33, découpées en tâches qu'une séance de travail termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
+(phases 21 à 32), la phase 33 et les phases 34 à 48
+(HOSTRIX Ultimate Cloud), découpées en tâches qu'une séance de travail termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
 
 **Comment s'en servir depuis un téléphone :** cocher, décocher, réordonner ou annoter
 une ligne directement sur github.com. La tâche suivante est toujours la première case
@@ -313,3 +314,251 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 33.7 La commande `hostrix` installée et mise à jour avec le serveur ; un déménagement emporte aussi `hostrix.env` et la clé de la GitHub App
 - [x] 33.8 Essai sur de vrais systèmes en machines virtuelles (images des hébergeurs, pare-feu actif, SELinux, AppArmor) : installer, déployer, redémarrer la machine, déménager
 - [x] 33.9 Journaux des applications isolées (`native_isolation = "systemd"`) écrits dans un dossier de l'agent, que hostrixd peut lire mais pas remplacer
+- [x] 33.10 GitHub relié depuis le tableau de bord : l'App créée en quelques touches, sans fichier à modifier ni redémarrage
+- [x] 33.11 Une application créée depuis le tableau de bord : choisir le dépôt, le nom, premier déploiement suivi en direct
+- [x] 33.12 Version 0.2.0 prête : son numéro, ses notes, ses archives x86_64 et ARM64 construites et essayées par la CI
+- [ ] 33.13 ⏸ Publication de la 0.2.0 : la clé de signature (secret `RELEASE_KEY`) et l'accord (variable `PUBLISH_RELEASES`) se règlent sur GitHub
+
+## Version 2.1 — Fondations Cloud
+
+HOSTRIX Ultimate Cloud (décembre 2026) : un cloud indépendant et modulaire, du simple VPS à
+plusieurs régions. Les phases 1 à 33 et leurs crates restent ; rien n'est réécrit, une crate ne
+s'ajoute que si aucune ne porte déjà sa responsabilité. HOSTRIX, PAQUETS, NUAGE et MEMOIRE restent
+des produits indépendants. La perte du contrôle global n'arrête jamais une application déployée.
+
+Chaque tâche est validée à trois niveaux : simulateurs déterministes (les contrats des vrais
+adaptateurs), machines virtuelles, puis serveurs réels. ⏸ : attend du matériel, un compte ou un tiers.
+
+### Phase 34 · Ultimate Cloud Architecture
+Objectif : préparer le passage du PaaS multi-serveurs à une plateforme cloud complète.
+
+- [x] 34.1 Architecture globale documentée (FR, EN, ES)
+- [x] 34.2 Les six plans définis : Global Control, Regional Control, Security, Compute, Data, Network & Edge
+- [x] 34.3 Modèle unifié des ressources cloud : UUID v7, organisation propriétaire, état, version, métadonnées d'audit
+- [x] 34.4 Régions et zones de disponibilité
+- [x] 34.5 Contrats inter-domaines versionnés, opérations idempotentes, conflits explicites
+- [x] 34.6 Capacités et quotas
+- [x] 34.7 Tests automatiques des dépendances architecturales : chaque crate a son plan
+- [x] 34.8 Compatibilité avec le mode mono-VPS existant
+
+### Phase 35 · Multi-Region Orchestrator
+Objectif : gérer plusieurs infrastructures géographiques.
+
+- [ ] 35.1 Gestion de plusieurs régions
+- [ ] 35.2 Enregistrement des clusters régionaux
+- [ ] 35.3 Inventaire des machines et des capacités
+- [ ] 35.4 Placement géographique des applications
+- [ ] 35.5 Contraintes de résidence des données
+- [ ] 35.6 Communication inter-régions sécurisée
+- [ ] 35.7 Détection de la perte d'une région
+- [ ] 35.8 Répartition des applications selon les politiques
+- [ ] 35.9 Mode déconnecté et resynchronisation
+
+### Phase 36 · Global Control Plane HA
+Objectif : la perte du serveur principal n'arrête ni les applications ni l'administration. Terminée
+seulement après démonstration de la cohérence des données et de la reprise après panne ; 36.10 d'abord.
+
+- [ ] 36.1 Control Plane redondant
+- [ ] 36.2 Élection d'un leader
+- [ ] 36.3 Coordination des contrôleurs
+- [ ] 36.4 Réplication de l'état administratif
+- [ ] 36.5 Gestion des conflits
+- [ ] 36.6 Bascule automatique
+- [ ] 36.7 Prévention du split-brain
+- [ ] 36.8 Reprise après la perte du serveur principal
+- [ ] 36.9 Tests de partition réseau
+- [ ] 36.10 Vérification des garanties de cohérence de NUAGE
+
+## Version 3.0 — IaaS et infrastructure cloud
+
+### Phase 37 · Compute Cloud
+Objectif : aller au-delà des applications hébergées, sans écrire d'hyperviseur.
+
+- [ ] 37.1 Service de création d'instances
+- [ ] 37.2 Catalogue d'images Linux
+- [ ] 37.3 Gestion du CPU, de la RAM et du disque
+- [ ] 37.4 Cycle de vie des instances
+- [ ] 37.5 Adaptateurs de VPS et d'hyperviseurs
+- [ ] 37.6 Backend KVM/QEMU
+- [ ] 37.7 Backend microVM facultatif
+- [ ] 37.8 Console distante sécurisée
+- [ ] 37.9 Snapshots de machines
+- [ ] 37.10 Migration des instances compatibles
+- [ ] 37.11 Quotas par organisation
+- [ ] 37.12 Mesure des ressources consommées
+
+### Phase 38 · Storage Cloud
+Objectif : un véritable stockage cloud.
+
+- [ ] 38.1 Object Storage
+- [ ] 38.2 API compatible S3
+- [ ] 38.3 Buckets et permissions
+- [ ] 38.4 Versionnage des objets
+- [ ] 38.5 Block Storage
+- [ ] 38.6 Volumes attachables
+- [ ] 38.7 Snapshots incrémentaux
+- [ ] 38.8 Réplication entre nœuds
+- [ ] 38.9 Chiffrement et gestion des clés
+- [ ] 38.10 Quotas et rétention
+- [ ] 38.11 Vérification de l'intégrité
+- [ ] 38.12 Restauration automatisée et vérifiée
+
+### Phase 39 · Database Cloud
+Objectif : des bases de données managées, par des adaptateurs Rust autour des moteurs existants.
+
+- [ ] 39.1 Catalogue de moteurs
+- [ ] 39.2 PostgreSQL
+- [ ] 39.3 MariaDB et MySQL
+- [ ] 39.4 Redis
+- [ ] 39.5 Isolation par organisation
+- [ ] 39.6 Réseau privé et authentification ; l'application reçoit son adresse comme secret
+- [ ] 39.7 Sauvegardes et restaurations, à un instant précis
+- [ ] 39.8 Réplication
+- [ ] 39.9 Haute disponibilité
+- [ ] 39.10 Mise à jour contrôlée
+- [ ] 39.11 Monitoring des bases
+- [ ] 39.12 Migration entre serveurs
+
+## Version 3.1 — Cloud Services
+
+### Phase 40 · Network Cloud
+Objectif : un réseau cloud programmable.
+
+- [ ] 40.1 VPC
+- [ ] 40.2 Sous-réseaux
+- [ ] 40.3 Gestion des adresses (IPAM)
+- [ ] 40.4 IP publiques et privées
+- [ ] 40.5 Security Groups
+- [ ] 40.6 Routage
+- [ ] 40.7 Load Balancer managé
+- [ ] 40.8 DNS managé
+- [ ] 40.9 VPN
+- [ ] 40.10 Réseau inter-régions
+- [ ] 40.11 Isolation entre organisations
+- [ ] 40.12 Tests de connectivité et de segmentation
+
+### Phase 41 · Serverless et workflows
+Objectif : exécuter du code sans gérer de serveur.
+
+- [ ] 41.1 Runtime de fonctions Rust
+- [ ] 41.2 Runtime WebAssembly
+- [ ] 41.3 Déclencheurs HTTP
+- [ ] 41.4 Déclencheurs événementiels
+- [ ] 41.5 Scale-to-zero
+- [ ] 41.6 Files de messages
+- [ ] 41.7 Exécution asynchrone
+- [ ] 41.8 Workflows déclaratifs
+- [ ] 41.9 Tentatives et délais
+- [ ] 41.10 Isolation des fonctions
+- [ ] 41.11 Limites de ressources
+- [ ] 41.12 Historique des exécutions
+
+### Phase 42 · Cloud Marketplace
+Objectif : un catalogue de services et de modèles.
+
+- [ ] 42.1 Catalogue des services
+- [ ] 42.2 Templates d'infrastructure
+- [ ] 42.3 Installation en un clic
+- [ ] 42.4 Applications communautaires
+- [ ] 42.5 Plugins signés
+- [ ] 42.6 Gestion des versions
+- [ ] 42.7 Mise à jour et retour arrière
+- [ ] 42.8 Vérification de sécurité
+- [ ] 42.9 Publication de plugins
+- [ ] 42.10 Désinstallation complète
+- [ ] 42.11 L'adresse d'un aperçu dans un commentaire de sa pull request
+
+## Version 3.2 — Global Network et Edge
+
+### Phase 43 · Edge Computing et CDN
+Objectif : les applications au plus près des utilisateurs.
+
+- [ ] 43.1 Edge Runtime
+- [ ] 43.2 Déploiement géographique
+- [ ] 43.3 Cache HTTP distribué
+- [ ] 43.4 CDN
+- [ ] 43.5 Routage selon la latence
+- [ ] 43.6 Purge des caches
+- [ ] 43.7 Distribution des certificats
+- [ ] 43.8 Protection contre les abus
+- [ ] 43.9 Synchronisation des configurations
+- [ ] 43.10 Mesure des performances par région
+
+### Phase 44 · Global Security et Identity
+Objectif : une sécurité transversale.
+
+- [ ] 44.1 IAM centralisé
+- [ ] 44.2 Identités de services
+- [ ] 44.3 Zero Trust
+- [ ] 44.4 Autorisations contextuelles
+- [ ] 44.5 Gestion centralisée des clés
+- [ ] 44.6 Rotation des certificats
+- [ ] 44.7 Analyse des vulnérabilités
+- [ ] 44.8 SBOM et provenance
+- [ ] 44.9 Audit centralisé
+- [ ] 44.10 Politiques de conformité
+- [ ] 44.11 Détection des comportements anormaux
+- [ ] 44.12 Gestion des incidents de sécurité
+
+## Version 4.0 — Cloud Business et écosystème
+
+### Phase 45 · Billing et Cost Management
+Objectif : mesurer et facturer, sans dépendre d'un fournisseur de paiement.
+
+- [ ] 45.1 Mesure de la consommation par ressource
+- [ ] 45.2 Heures de CPU et de RAM
+- [ ] 45.3 Facturation du stockage
+- [ ] 45.4 Facturation du trafic réseau
+- [ ] 45.5 Tarification configurable
+- [ ] 45.6 Plans et abonnements
+- [ ] 45.7 Historique des consommations
+- [ ] 45.8 Prévisions des dépenses
+- [ ] 45.9 Alertes de dépassement
+- [ ] 45.10 Export des factures
+- [ ] 45.11 Crédits et remises
+- [ ] 45.12 Rapprochement des consommations
+
+### Phase 46 · Advanced Intelligence
+Objectif : observer, diagnostiquer, proposer ; un humain valide ce qui est sensible. Prolonge `hostrix-healing`, sans le doubler.
+
+- [ ] 46.1 Prévisions des besoins en ressources
+- [ ] 46.2 Détection des surallocations
+- [ ] 46.3 Recommandations de placement
+- [ ] 46.4 Détection des coûts anormaux
+- [ ] 46.5 Analyse des incidents récurrents
+- [ ] 46.6 Propositions d'optimisation
+- [ ] 46.7 Estimation du coût avant déploiement
+- [ ] 46.8 Simulation de capacité
+- [ ] 46.9 Validation humaine : cause, confiance, risque, coût, retour arrière, délai de validité, conditions revérifiées avant d'agir
+- [ ] 46.10 Historique des recommandations et de leurs résultats
+
+### Phase 47 · Applications mobiles complètes
+Objectif : tout administrer depuis un téléphone ou une tablette.
+
+- [ ] 47.1 ⏸ Application iOS
+- [ ] 47.2 ⏸ Application iPadOS
+- [ ] 47.3 ⏸ Application Android
+- [ ] 47.4 ⏸ Application Android tablette
+- [ ] 47.5 Authentification sécurisée ; premier compte créé dans le navigateur avec un lien à usage unique
+- [ ] 47.6 ⏸ Notifications push
+- [ ] 47.7 Approbation des actions sensibles
+- [ ] 47.8 Déploiement depuis un mobile
+- [ ] 47.9 Gestion du cloud complet
+- [ ] 47.10 Gestion des incidents
+- [ ] 47.11 Dashboard multi-régions
+- [ ] 47.12 Mode hors ligne en lecture seule, synchronisation contrôlée
+
+### Phase 48 · Ultimate Cloud Production
+Objectif : prouver, puis publier.
+
+- [ ] 48.1 Tests de charge globaux
+- [ ] 48.2 Tests de panne multi-régions
+- [ ] 48.3 Tests de restauration totale
+- [ ] 48.4 ⏸ Audit de sécurité externe
+- [ ] 48.5 Vérification des permissions multi-tenant
+- [ ] 48.6 Tests de migrations de versions
+- [ ] 48.7 Tests de haute disponibilité
+- [ ] 48.8 Tests de facturation
+- [ ] 48.9 Documentation complète FR/EN/ES
+- [ ] 48.10 ⏸ Démonstration du cloud complet
+- [ ] 48.11 ⏸ Publication de HOSTRIX Ultimate Cloud
