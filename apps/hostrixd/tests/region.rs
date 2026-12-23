@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use common::{api, eventually, fake_github, hostrixd, run, start, stop};
+use common::{api, eventually, fake_github, hostrixd, repository, run, start, stop};
 use serde_json::{Value, json};
 
 const EMAIL: &str = "owner@example.com";
@@ -118,39 +118,12 @@ format = "json"
     file
 }
 
-/// The repository `acme/shop` under `mirror`: its commit.
-fn repository(dir: &Path, mirror: &Path) -> String {
-    let work = dir.join("work");
-    std::fs::create_dir_all(work.join("public")).unwrap();
-    std::fs::write(work.join("public/index.html"), "<h1>Shop</h1>\n").unwrap();
-    std::fs::write(
-        work.join("hostrix.toml"),
-        "[app]\nstack = \"static\"\nmode = \"native\"\n\n[build]\noutput = \"public\"\n\n[health]\npath = \"/\"\n",
-    )
-    .unwrap();
-    let git = |args: &[&str]| {
-        run(Command::new("git")
-            .args(["-c", "user.name=Shop", "-c", "user.email=shop@example.com"])
-            .args(args)
-            .current_dir(&work))
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "The shop"]);
-    let bare = mirror.join("acme/shop.git");
-    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
-    run(Command::new("git")
-        .args(["clone", "-q", "--bare"])
-        .args([&work, &bare]));
-    git(&["rev-parse", "HEAD"]).trim().to_owned()
-}
-
 #[test]
 fn a_region_joins_obeys_goes_on_alone_and_comes_back() {
     let temporary = tempfile::tempdir().unwrap();
     let dir = temporary.path();
     let mirror = dir.join("git");
-    let commit = repository(dir, &mirror);
+    let commit = repository(dir, &mirror, "");
     let key = dir.join("github-app.pem");
     run(Command::new("openssl")
         .args(["genrsa", "-out"])

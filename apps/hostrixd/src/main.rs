@@ -25,6 +25,7 @@ mod home;
 #[cfg(all(test, unix))]
 mod journey;
 mod plugins;
+mod quorum;
 mod repair;
 
 use clap::Parser;
@@ -112,6 +113,11 @@ struct Cli {
     /// one (moved aside, not deleted), then exits. hostrixd must be stopped.
     #[arg(long)]
     restore_snapshot: bool,
+    /// The other servers of the quorum being lost for good: this one goes on
+    /// alone from what it has, then exits. None of the others may start
+    /// again before it is emptied and added anew. hostrixd must be stopped.
+    #[arg(long)]
+    quorum_alone: bool,
     /// Creates the owner, the first account, then exits. The password is read
     /// from HOSTRIX_OWNER_PASSWORD, or else from the first line of the input.
     #[arg(long, value_name = "EMAIL")]
@@ -225,6 +231,9 @@ fn main() -> ExitCode {
             cli.restore_backup.as_deref(),
         );
     }
+    if cli.quorum_alone {
+        return quorum_alone_command(&config);
+    }
     if let Some(email) = &cli.create_owner {
         return create_owner(&config, email, &cli.name);
     }
@@ -255,6 +264,30 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "hostrixd stopped on an error");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--quorum-alone`: this server without the others.
+fn quorum_alone_command(config: &HostrixConfig) -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("hostrixd: cannot start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(quorum::go_on_alone(config)) {
+        Ok(objects) => {
+            tracing::warn!(
+                objects,
+                "this server goes on alone: start hostrixd. Empty each of the others before it starts again, then add it"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "this server does not go on alone");
             ExitCode::FAILURE
         }
     }
@@ -310,8 +343,15 @@ fn doctor_command(config: &HostrixConfig, file: Option<&Path>, json: bool) -> Ex
 }
 
 fn init_logs(config: &HostrixConfig) {
-    let filter = tracing_subscriber::EnvFilter::try_new(&config.log.level)
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    // The election says each step of its own: only when it is asked to.
+    let level = &config.log.level;
+    let level = if level.contains("openraft") {
+        level.clone()
+    } else {
+        format!("{level},openraft=error")
+    };
+    let filter = tracing_subscriber::EnvFilter::try_new(level)
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,openraft=error"));
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     match config.log.format {
         LogFormat::Json => builder.json().init(),
@@ -1927,13 +1967,39 @@ async fn run(
     let capabilities =
         hostrix_database::capabilities::check(&paths.data_dir.join(".database-check")).await?;
     tracing::info!(%capabilities, "database engine checked");
-    let database = Arc::new(Database::open(database_options(&config))?);
+    // On several servers, this one waits here until it leads.
+    let chosen = match quorum::wait(&config, &inherited).await? {
+        None => None,
+        Some(Some(chosen)) => Some(chosen),
+        Some(None) => return Ok(()),
+    };
+    // Waiting, it listened for the signals: one that comes while it starts to
+    // lead is not lost.
+    let early = chosen.is_some().then(Shutdown::listen).transpose()?;
+    let mut options = database_options(&config);
+    if let Some(chosen) = &chosen {
+        options = chosen.options(options)?;
+        tracing::info!(
+            from_the_others = chosen.rebuilt(),
+            "the state of the quorum"
+        );
+    }
+    let opening = tokio::task::spawn_blocking(move || Database::open(options));
+    let database = Arc::new(
+        opening
+            .await
+            .map_err(|e| HostrixError::other(format!("opening the database stopped: {e}")))??,
+    );
     // A damaged database is not written to: hostrixd stops, saying what to do.
     if let Err(reason) = database.check_integrity()? {
         let _ = database.close();
         return Err(HostrixError::Conflict(damaged_database(&config, &reason)));
     }
     let migrated = hostrix_database::migrations::migrate(&database).await?;
+    let leader = match chosen {
+        Some(chosen) => Some(chosen.lead(&config, Arc::clone(&database)).await?),
+        None => None,
+    };
     // The region and the zone of this server: nothing to say for them.
     Stores::new(Arc::clone(&database), Arc::new(SystemClock))
         .resources()
@@ -2019,6 +2085,7 @@ async fn run(
     let scheduling = tokio::spawn(Arc::clone(&scheduler).run(stopped.clone()));
 
     let mut api_state = ApiState::new(stores.clone());
+    api_state.quorum = leader.as_ref().map(quorum::Leader::leading);
     api_state.runtimes = Some(runtimes(&config)?);
     api_state.engine = Some(capabilities);
     api_state.audit_copy = Some(audit_archive.clone());
@@ -2176,8 +2243,19 @@ async fn run(
         }
     }
     if let Some(listen) = config.cluster.listen {
-        api_state.nodes =
-            Some(start_cluster(&config, listen, &stores, &clock, &events, stopped.clone()).await?);
+        let fence = leader.as_ref().map_or(0, |leader| leader.leading().fence());
+        api_state.nodes = Some(
+            start_cluster(
+                &config,
+                listen,
+                fence,
+                &stores,
+                &clock,
+                &events,
+                stopped.clone(),
+            )
+            .await?,
+        );
     }
     if let Some(enrollment) = &config.region.enrollment {
         api_state.uplink = Some(start_uplink(
@@ -2643,7 +2721,10 @@ async fn run(
     ));
     // Listening for the signals before saying so: a stop asked as soon as
     // hostrixd is ready is a clean one.
-    let shutdown = Shutdown::listen()?;
+    let shutdown = match early {
+        Some(early) => early,
+        None => Shutdown::listen()?,
+    };
     tracing::info!(
         version = hostrix_core::version(),
         data_dir = %paths.data_dir.display(),
@@ -2713,6 +2794,9 @@ async fn run(
             Err(e) => tracing::error!(error = %e, "the last backup failed"),
         }
     }
+    if let Some(leader) = leader {
+        leader.retire().await?;
+    }
     database.close()?;
     if restoring {
         // An error for systemd, which starts hostrixd again.
@@ -2775,6 +2859,7 @@ impl Shutdown {
 async fn start_cluster(
     config: &HostrixConfig,
     listen: std::net::SocketAddr,
+    fence: u64,
     stores: &Stores,
     clock: &SharedClock,
     events: &Arc<EventBus>,
@@ -2787,7 +2872,8 @@ async fn start_cluster(
         Arc::clone(events) as Arc<dyn hostrix_contracts::events::EventSink>,
         std::time::Duration::from_secs(u64::from(config.cluster.heartbeat_timeout_secs)),
     )?
-    .with_release_keys(hostrix_update::Keys::parse(&config.updates.public_keys)?);
+    .with_release_keys(hostrix_update::Keys::parse(&config.updates.public_keys)?)
+    .with_fence(fence);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!(%listen, "the nodes of the cluster connect here (mutual TLS)");
     let accepting = registry.clone();

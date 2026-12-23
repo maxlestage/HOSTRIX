@@ -9442,3 +9442,28 @@ mod regions {
         assert_eq!(w.status("DELETE", gone, admin, Value::Null).await, 204);
     }
 }
+
+mod quorum {
+    use super::given_roles::world;
+    use super::*;
+
+    #[tokio::test]
+    async fn a_server_alone_leads_and_adds_no_other() {
+        let w = world().await;
+        let (admin, guest) = (w.of(Role::Admin), w.of(Role::Guest));
+        assert_eq!(w.get("/health/leader", admin).await.0, 200);
+        let (status, seen) = w.get("/v1/quorum", admin).await;
+        assert_eq!((status, &seen["quorum"]), (200, &Value::Null));
+        assert_eq!(w.get("/v1/quorum", guest).await.0, 403);
+        let new = serde_json::json!({ "name": "cloud-2", "address": "cloud-2:7444" });
+        for (method, path, body) in [
+            ("POST", "/v1/quorum/servers", new),
+            ("DELETE", "/v1/quorum/servers/cloud-2", Value::Null),
+            ("POST", "/v1/quorum/servers/cloud-2/lead", Value::Null),
+        ] {
+            let (status, said) = w.call(method, path, admin, body.clone()).await;
+            assert_eq!(status, 503, "{path}: {said}");
+            assert_eq!(w.status(method, path, guest, body).await, 403, "{path}");
+        }
+    }
+}

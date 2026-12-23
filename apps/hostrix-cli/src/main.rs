@@ -25,6 +25,7 @@
 mod clusters;
 mod config;
 mod plugins;
+mod quorum;
 
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
@@ -370,6 +371,9 @@ enum Command {
     /// The servers of the other regions, each a HOSTRIX of its own: what they
     /// run, what happened there, and what is asked of them.
     Clusters(clusters::Clusters),
+    /// The servers this Control Plane goes on with when it is lost: which
+    /// one leads, and how far the others follow.
+    Quorum(quorum::Quorum),
     /// The version of HOSTRIX that runs, and how its last update went.
     ///
     /// It is installed on the server, by root: hostrix-agent --update.
@@ -1277,6 +1281,7 @@ async fn served(session: &Session, command: Command) -> Done {
             )
         }),
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
+        Command::Quorum(asked) => quorum::run(&hostrix, out, asked).await,
         Command::Regions { drain, reintegrate } => {
             for (region, drain) in [(drain, true), (reintegrate, false)] {
                 if let Some(region) = region {

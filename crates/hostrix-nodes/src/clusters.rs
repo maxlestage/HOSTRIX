@@ -464,6 +464,7 @@ impl Registry {
         let welcome = RegionMessage::Welcome {
             version,
             upto: u64::try_from(cluster.events_upto).unwrap_or(0),
+            fence: self.fence,
         };
         out.say(&welcome).await?;
         if ends - Utc::now() < self.renew_before {

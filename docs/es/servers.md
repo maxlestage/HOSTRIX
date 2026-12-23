@@ -1,16 +1,18 @@
 # Varios servidores
 
-Dos maneras, para dos necesidades:
+Tres maneras, para tres necesidades:
 
 | | Lo que da |
 | --- | --- |
 | **Servidores en paralelo** | Cada uno con su HOSTRIX, sus aplicaciones, sus copias; una línea de comandos y un teléfono para todos |
 | **Un clúster** | Un HOSTRIX que ejecuta aplicaciones también en otras máquinas, las vigila y las actualiza |
+| **[El Control Plane en varios servidores](#el-control-plane-en-varios-servidores)** | El mismo HOSTRIX en tres máquinas: si se pierde una, otra sigue |
 
 > **Lo que un clúster no es.** El proxy, la base de datos y las compilaciones se
 > quedan en la máquina de `hostrixd`: perder un nodo mueve sus instancias, perder
-> esa máquina para los sitios. Para estar preparado, [copias enviadas a otra
-> parte](operations.md#copias-de-seguridad) y un servidor donde restaurarlas.
+> esa máquina para los sitios, salvo que [otras estén listas para tomar el
+> relevo](#el-control-plane-en-varios-servidores). En todo caso, tenga [copias
+> enviadas a otra parte](operations.md#copias-de-seguridad).
 
 ## Servidores en paralelo
 
@@ -184,3 +186,78 @@ aplicaciones (`HOSTRIX_SERVICE_…`) son las del servidor. Dele una dirección q
 alcance. HOSTRIX instala solo Node.js, Go, Rythme y Facile en un nodo; Python,
 Ruby, PHP, Java y .NET deben instalarse ahí, como en el servidor. Sus instancias
 funcionan con el usuario del nodo, sin un servicio systemd para cada una.
+
+## El Control Plane en varios servidores
+
+Para que perder la máquina de `hostrixd` no pare ni la administración ni las
+aplicaciones de los nodos: tres servidores (o cinco) tienen el mismo estado, **uno solo
+dirige**, los demás esperan. Si se pierde, otro dirige en unos diez segundos.
+
+| Servidores | Pérdidas soportadas |
+| --- | --- |
+| 1 o 2 | Ninguna: con dos, el que queda no distingue una pérdida de un corte, y espera |
+| 3 | 1 |
+| 5 | 2 |
+
+1. Dé a los tres el **mismo `hostrix.toml`** y el mismo `hostrix.env`, y abra el puerto
+   7444 entre ellos. En el primero, que puede tener ya sus datos, añada y reinicie
+   hostrixd:
+
+   ```toml
+   [quorum]
+   listen = "0.0.0.0:7444"
+   name = "cloud-1"
+   address = "cloud-1.example.com:7444"
+   ```
+
+2. Pídale el ticket de cada uno de los demás. Contiene una clave privada y se da **una
+   sola vez**:
+
+   ```bash
+   hostrix quorum --add cloud-2 --address cloud-2.example.com:7444 --save cloud-2.json
+   ```
+
+3. En ese servidor, sin ningún dato, ponga el ticket (`install -m 0640 -g hostrix
+   cloud-2.json /etc/hostrix/quorum.json`), borre las demás copias, escriba su `name` y su
+   `address`, luego `ticket = "/etc/hostrix/quorum.json"`, y arranque hostrixd.
+4. `hostrix quorum`, o la página **Regiones**, dice quién dirige, quién sigue y cuántos
+   servidores más pueden perderse.
+
+**A dónde enviar el tráfico.** Solo el que dirige responde en 80 y 443; los demás cierran
+cada conexión al momento. Ponga delante un balanceador TCP que compruebe
+`https://<dirección de HOSTRIX>/health/leader` (200 en el que dirige), o cambie el DNS.
+Los nodos y las regiones lo encuentran solos: deles las tres direcciones, separadas por
+comas (`HOSTRIX_NODE_CONTROL`, `[region] control`).
+
+**Lo que se conserva.** Un cambio pedido por la API, el panel o la línea de comandos solo
+se confirma cuando lo tiene una mayoría: sobrevive. Lo que HOSTRIX hace por sí mismo (el
+final de un despliegue, los eventos, las medidas) sale cada segundo: el último puede
+perderse. La base de datos, los secretos y las claves, los certificados y los plugins
+están en cada servidor, y las compilaciones se copian allí unos segundos después; los
+registros, las imágenes de contenedores y los volúmenes se quedan donde se hicieron.
+
+> **Ejecute las aplicaciones en los nodos o en las regiones**, no en estos servidores:
+> las de un servidor perdido se pierden con él. Las de los nodos siguen mientras nadie
+> dirige; el servidor que toma el relevo las arranca otra vez, sin compilarlas, y les
+> envía los visitantes. Si le falta una compilación, la rehace desde su commit.
+
+**Antes de parar el que dirige** (actualización, reinicio): `hostrix quorum --lead
+cloud-2`. Parado por systemd, pasa el relevo por sí mismo. Actualice primero los que
+esperan.
+
+**Para quitar un servidor**: `hostrix quorum --remove cloud-3`. Para que vuelva, vacíe su
+`/var/lib/hostrix` y añádalo de nuevo con un ticket nuevo.
+
+**¿Los demás se han perdido para siempre?** El que queda espera, a propósito. Asegúrese de
+que los demás están apagados y no volverán, y luego:
+
+```bash
+systemctl stop hostrixd
+runuser -u hostrix -- hostrixd --quorum-alone
+systemctl start hostrixd
+```
+
+Sigue con lo que tiene, y sus órdenes pasan por delante de las de los servidores de antes.
+Vacíe los demás antes de añadirlos de nuevo. Si se han perdido todos, restaure [una
+copia](operations.md#copias-de-seguridad); las de la base de datos tienen una carpeta por
+cada vez que un servidor dirigió (`leader-…`, la última es la buena).

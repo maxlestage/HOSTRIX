@@ -43,6 +43,7 @@ use hostrix_core::clock::{SharedClock, SystemClock};
 use hostrix_core::id::InstanceId;
 use hostrix_nodes::Enrollment;
 use hostrix_nodes::agent::{CapacityProbe, Ended, NodeAgent};
+use hostrix_nodes::controls::Controls;
 use hostrix_nodes::journal::Journal;
 use hostrix_nodes::outpost::{Dialer, Outpost};
 use hostrix_nodes::software::Software;
@@ -53,7 +54,8 @@ struct Cli {
     /// What `POST /v1/nodes` answered for this node (JSON).
     #[arg(long, env = "HOSTRIX_NODE_ENROLLMENT")]
     enrollment: PathBuf,
-    /// Where the Control Plane listens for its nodes (`host:port`).
+    /// Where the Control Plane listens for its nodes (`host:port`); several,
+    /// separated by commas, when it is on several servers.
     #[arg(long, env = "HOSTRIX_NODE_CONTROL")]
     control: String,
     /// Where the node keeps the logs and the volumes of its instances.
@@ -193,13 +195,19 @@ fn ports(text: &str) -> HostrixResult<std::ops::RangeInclusive<u16>> {
     Ok(start..=end)
 }
 
+/// Past this, a server that does not answer is left for the next one.
+const CONNECT_WITHIN: Duration = Duration::from_secs(10);
+
 /// Connects once and talks until the connection ends.
 async fn session(
     agent: &NodeAgent,
     connector: &tokio_rustls::TlsConnector,
-    control: &str,
+    control: &Controls,
 ) -> HostrixResult<Ended> {
-    let socket = tokio::net::TcpStream::connect(control).await?;
+    let connecting = tokio::net::TcpStream::connect(control.current());
+    let socket = tokio::time::timeout(CONNECT_WITHIN, connecting)
+        .await
+        .map_err(|_| HostrixError::Timeout(format!("{control} does not answer")))??;
     let stream = connector
         .connect(tls::control_server_name(), socket)
         .await
@@ -237,6 +245,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         .on_trial()
         .then(|| tokio::time::Instant::now() + Duration::from_secs(cli.trial_secs));
     let key = enrollment.protocol_key()?;
+    let control = Controls::parse(&cli.control)?;
     let connector = tokio_rustls::TlsConnector::from(tls::client_config(
         &enrollment.ca_pem,
         &enrollment.identity(),
@@ -251,7 +260,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         hostrix_artifacts::ArtifactStore::new(cli.data_dir.join("artifacts"), Arc::clone(&clock)),
         &runtimes,
         &logs,
-        Dialer::new(&cli.control, &enrollment)?,
+        Dialer::new(control.clone(), &enrollment)?,
     )
     .with_runtimes(Arc::new(hostrix_dependency::Installer::published(
         &runtimes,
@@ -302,7 +311,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         Err(error) => tracing::warn!(%error, "the journal was not read"),
     }
     tracing::info!(node = %agent.name, version = version(), control = %cli.control, "hostrix-node starts");
-    let talking = talk(&agent, &connector, &cli.control);
+    let talking = talk(&agent, &connector, &control);
     tokio::pin!(talking);
     if let Some(ends) = trial_ends {
         // The program of an update: kept once welcomed, or not at all.
@@ -336,7 +345,11 @@ async fn run(cli: Cli) -> HostrixResult<End> {
 
 /// Talks with the Control Plane until it refuses the node, or gives it
 /// another program: its instances are then stopped, for it to start them.
-async fn talk(agent: &NodeAgent, connector: &tokio_rustls::TlsConnector, control: &str) -> End {
+async fn talk(
+    agent: &NodeAgent,
+    connector: &tokio_rustls::TlsConnector,
+    control: &Controls,
+) -> End {
     let mut wait = Duration::from_secs(1);
     loop {
         match session(agent, connector, control).await {
@@ -362,7 +375,13 @@ async fn talk(agent: &NodeAgent, connector: &tokio_rustls::TlsConnector, control
                 tracing::warn!("the Control Plane closed the connection");
                 wait = Duration::from_secs(1);
             }
-            Err(error) => tracing::warn!(%error, "no connection to the Control Plane"),
+            Err(error) => {
+                tracing::warn!(%error, %control, "no connection to the Control Plane");
+                // Only one of the servers listens: the next one, at once.
+                if !control.advance() {
+                    continue;
+                }
+            }
         }
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(RECONNECT_MAX);

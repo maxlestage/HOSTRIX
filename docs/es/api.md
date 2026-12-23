@@ -144,6 +144,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | Ruta | Pide |
 | --- | --- |
 | `GET /health` | público |
+| `GET /health/leader` | público |
 | `GET /v1/info` | público |
 | `GET /v1/openapi.json` | público |
 | `POST /v1/auth/sign-in` | público |
@@ -293,6 +294,10 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/clusters/:cluster/orders` | manage_settings |
 | `DELETE /v1/clusters/:cluster/orders/:order` | manage_settings |
 | `GET /v1/uplink` | manage_settings |
+| `GET /v1/quorum` | manage_settings |
+| `POST /v1/quorum/servers` | manage_settings |
+| `DELETE /v1/quorum/servers/:server` | manage_settings |
+| `POST /v1/quorum/servers/:server/lead` | manage_settings |
 | `GET /v1/updates` | manage_settings |
 | `POST /v1/updates` | manage_settings |
 | `GET /v1/plugins` | manage_settings |

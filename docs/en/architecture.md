@@ -72,10 +72,29 @@ this at every change of the code:
 - **A backup is a moment of the database**: it may be behind, never inconsistent.
 - **One `hostrixd` at a time** opens the database; a second one is refused.
 
-One limit: NUAGE does not copy its data from one server to another, and does not tell
-two copies of the same database apart. A server restored elsewhere **while the old one
+One limit: by itself, NUAGE does not tell two copies of the same database apart. A
+server restored elsewhere **while the old one
 still runs** would lose, without a word, what one of the two confirmed. Always stop the
 old server before restoring its backup on another.
+
+## The Control Plane on several servers
+
+NUAGE writes on one server only. On several ([how
+to](servers.md#the-control-plane-on-several-servers)), the servers elect the one that
+opens the database (Raft, over mutual TLS); its log and its keys go to all of them, and a
+change is confirmed once a majority has it.
+
+- **Never two that lead**: one that no longer hears a majority stops at once, at least a
+  second before another can be elected. All its tasks stop with it.
+- **Each one has a number**, greater than those before. The nodes and the regions
+  remember it on their disk, and do not obey a server with a lower one, even back from a
+  long pause.
+- **The one elected starts from what the majority has**, never from its own copy: what a
+  former one had not confirmed does not come back.
+- **The builds** go beside, copied by the servers that wait and checked against their
+  SHA-256: large files do not hold back what is confirmed.
+- Tests cut, delay, lose and restart servers at random and check these rules; three real
+  `hostrixd` and a node do the whole path at every change of the code.
 
 ## The regions that live on their own
 

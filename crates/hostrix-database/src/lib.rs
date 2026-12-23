@@ -36,6 +36,7 @@ pub mod capabilities;
 pub mod migrations;
 pub mod models;
 pub mod stores;
+use nuage::engine::backup::{BackupStore, MirrorStore};
 use nuage::{BackupOptions, DirectoryStore, Embedded, Encryption, Engine, EngineOptions};
 
 /// How to open the database.
@@ -53,6 +54,20 @@ pub struct DatabaseOptions {
     pub sync: bool,
     /// Where the database is backed up, if it is.
     pub backup: Option<BackupSettings>,
+    /// The other servers that keep it, if there are.
+    pub replication: Option<Replication>,
+}
+
+/// Where the database is kept besides this server: by a majority of others.
+/// It is a place of its backups that comes before the one of
+/// [`BackupSettings`], and the only one an empty database starts from.
+#[derive(Clone)]
+pub struct Replication(pub Arc<dyn BackupStore>);
+
+impl std::fmt::Debug for Replication {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Replication({})", self.0.describe())
+    }
 }
 
 /// How the database is backed up: snapshots of its pages and the log since,
@@ -132,6 +147,7 @@ impl DatabaseOptions {
             cache_mb: 64,
             sync: true,
             backup: None,
+            replication: None,
         }
     }
 
@@ -171,11 +187,31 @@ impl Database {
             .map_err(|e| HostrixError::Config(format!("the database key: {e}")))?;
         std::fs::create_dir_all(&options.dir)
             .with_context(|| format!("creating {}", options.dir.display()))?;
-        let backup = options.backup.as_ref().map(|b| BackupOptions {
-            snapshot_every: b.snapshot_every,
-            keep_snapshots: b.keep_snapshots.max(1),
-            restore_when_empty: true,
-            ..BackupOptions::new(Arc::new(DirectoryStore::new(&b.dir)))
+        // An empty database starts from what the other servers keep, never
+        // from a backup, that may hold what no majority had.
+        if options.replication.is_some() && options.backup.is_some() && is_empty(&options.dir) {
+            let mut first = options.clone();
+            first.backup = None;
+            Self::open(first)?.close()?;
+        }
+        let place: Option<Arc<dyn BackupStore>> = match (&options.replication, &options.backup) {
+            (Some(others), Some(b)) => Some(Arc::new(MirrorStore::new(
+                Arc::clone(&others.0),
+                Arc::new(DirectoryStore::new(&b.dir)),
+            ))),
+            (Some(others), None) => Some(Arc::clone(&others.0)),
+            (None, Some(b)) => Some(Arc::new(DirectoryStore::new(&b.dir))),
+            (None, None) => None,
+        };
+        let backup = place.map(|place| {
+            let settings = options.backup.clone();
+            let settings = settings.unwrap_or_else(|| BackupSettings::new(""));
+            BackupOptions {
+                snapshot_every: settings.snapshot_every,
+                keep_snapshots: settings.keep_snapshots.max(1),
+                restore_when_empty: true,
+                ..BackupOptions::new(place)
+            }
         });
         let engine_options = EngineOptions {
             cache_bytes: usize::try_from(options.cache_mb)
@@ -277,6 +313,31 @@ impl Database {
             .map_err(|e| db_error(e).context("backing up the database"))
     }
 
+    /// Sends everything committed to the other servers
+    /// ([`DatabaseOptions::replication`]), and to them alone. When it
+    /// returns, they hold every commit made before the call.
+    pub async fn replicate(&self) -> HostrixResult<()> {
+        let engine = Arc::clone(self.db.engine());
+        let send = move || {
+            let status = engine.backup_status();
+            let sent = status.destinations.first().is_some_and(|others| {
+                others.last_snapshot_at.is_some()
+                    && others.error.is_none()
+                    && others.shipped_lsn >= engine.stats().lsn
+            });
+            if sent {
+                return Ok(());
+            }
+            // Only the parts of the log that are ended are sent.
+            engine.checkpoint()?;
+            engine.backup_to(0, false)
+        };
+        tokio::task::spawn_blocking(send)
+            .await
+            .map_err(|e| HostrixError::other(format!("the copy stopped: {e}")))?
+            .map_err(|e| HostrixError::Unavailable(format!("the other servers: {e}")))
+    }
+
     /// Writes a complete copy of the database to `dir` (a snapshot of it,
     /// restorable by itself with [`Database::restore`]), besides the
     /// backup. Answers the position of the copy in the log.
@@ -372,6 +433,11 @@ impl Database {
         names.sort();
         Ok(names)
     }
+}
+
+/// Whether nothing is in the folder `dir`, or it is not there.
+fn is_empty(dir: &Path) -> bool {
+    std::fs::read_dir(dir).map_or(true, |mut entries| entries.next().is_none())
 }
 
 /// How many times a transaction in conflict is tried again, after a pause

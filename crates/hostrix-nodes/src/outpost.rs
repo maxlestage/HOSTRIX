@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::controls::Controls;
 use base64::Engine as _;
 use hostrix_agent_protocol::{ARTIFACTS, LOGS_PART, Outcome, RUNTIMES, tls};
 use hostrix_artifacts::{ArtifactStore, StoredArtifact};
@@ -42,7 +43,7 @@ const BUNDLE_MARGIN: u64 = 64 * 1024 * 1024;
 /// How a node opens a stream to its Control Plane.
 #[derive(Clone)]
 pub struct Dialer {
-    control: String,
+    control: Controls,
     connector: tokio_rustls::TlsConnector,
 }
 
@@ -55,10 +56,10 @@ impl std::fmt::Debug for Dialer {
 }
 
 impl Dialer {
-    /// Streams to `control` (`host:port`), proved by `enrollment`.
-    pub fn new(control: &str, enrollment: &crate::Enrollment) -> HostrixResult<Self> {
+    /// Streams to the server `control` says, proved by `enrollment`.
+    pub fn new(control: Controls, enrollment: &crate::Enrollment) -> HostrixResult<Self> {
         Ok(Dialer {
-            control: control.to_owned(),
+            control,
             connector: tls::stream_config(&enrollment.ca_pem, &enrollment.identity())?.into(),
         })
     }
@@ -69,7 +70,7 @@ impl Dialer {
         ticket: &str,
     ) -> HostrixResult<tokio_rustls::client::TlsStream<TcpStream>> {
         let dialing = async {
-            let socket = TcpStream::connect(&self.control).await?;
+            let socket = TcpStream::connect(self.control.current()).await?;
             let _ = socket.set_nodelay(true);
             let mut stream = self
                 .connector

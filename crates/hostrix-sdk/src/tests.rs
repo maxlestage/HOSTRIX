@@ -985,6 +985,8 @@ fn every_model_reads_what_the_reference_promises() {
             "ClusterOrder",
         ),
         ("get", "/v1/uplink", "200", "Uplink"),
+        ("get", "/v1/quorum", "200", "Quorum"),
+        ("post", "/v1/quorum/servers", "201", "QuorumTicket"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
         ("post", "/v1/regions/{region}/drain", "200", "Region"),
         ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),

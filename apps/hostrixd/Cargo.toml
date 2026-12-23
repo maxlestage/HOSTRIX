@@ -52,6 +52,7 @@ hostrix-ssl = { workspace = true }
 hostrix-storage = { workspace = true }
 hostrix-proxy = { workspace = true }
 hostrix-proxy-ha = { workspace = true }
+hostrix-quorum = { workspace = true }
 hostrix-recovery = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-snapshot = { workspace = true }

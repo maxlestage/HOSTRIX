@@ -115,6 +115,18 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Clusters) -> Done {
 }
 
 async fn register(hostrix: &Client, name: &str, region: &str, file: &Path) -> Done {
+    given_once(file, hostrix.register_cluster(name, region)).await?;
+    write(&format!(
+        "{name} is registered in {region}.\n{} holds its private key: put it on that server, give its path to `enrollment` in [region], then delete this copy.\n",
+        file.display()
+    ))
+}
+
+/// Writes in `file`, for this user only, what the server gives once.
+pub(crate) async fn given_once<T: serde::Serialize>(
+    file: &Path,
+    asked: impl Future<Output = hostrix_sdk::Result<T>>,
+) -> Done {
     let failed = |e: std::io::Error| Failure::usage(format!("{}: {e}", file.display()));
     // Made first: the key is given once, and a file is never written over.
     let mut to = std::fs::OpenOptions::new()
@@ -123,7 +135,7 @@ async fn register(hostrix: &Client, name: &str, region: &str, file: &Path) -> Do
         .mode(0o600)
         .open(file)
         .map_err(failed)?;
-    let given = match hostrix.register_cluster(name, region).await {
+    let given = match asked.await {
         Ok(given) => given,
         Err(error) => {
             let _ = std::fs::remove_file(file);
@@ -133,11 +145,7 @@ async fn register(hostrix: &Client, name: &str, region: &str, file: &Path) -> Do
     let text = serde_json::to_string_pretty(&given).map_err(|e| Failure::usage(e.to_string()))?;
     writeln!(to, "{text}")
         .and_then(|()| to.sync_all())
-        .map_err(failed)?;
-    write(&format!(
-        "{name} is registered in {region}.\n{} holds its private key: put it on that server, give its path to `enrollment` in [region], then delete this copy.\n",
-        file.display()
-    ))
+        .map_err(failed)
 }
 
 /// Text said by another server, without what a terminal would obey.

@@ -314,10 +314,20 @@ heartbeat_timeout_secs = 30
 # when this server was registered there (hostrix clusters paris --register
 # france --save region.json), and where it is. Cut off, this server goes on.
 # enrollment = "/etc/hostrix/region.json"
-# control = "cloud.example.com:7443"
+# control = "cloud.example.com:7443"   # several, separated by commas
 # Whether it may deploy, start again and scale the applications of this
 # server; without, it only sees them.
 orders = true
+
+[quorum]
+# The Control Plane on several servers (three, or five): one leads, another
+# goes on from the same state when it is lost. The first one needs no ticket;
+# it gives one to each of the others (hostrix quorum --add cloud-2 --address
+# cloud-2.example.com:7444 --save cloud-2.json).
+# listen = "0.0.0.0:7444"
+# name = "cloud-1"
+# address = "cloud-1.example.com:7444"
+# ticket = "/etc/hostrix/quorum.json"
 
 [autoscaling]
 # Follow the autoscaling policies of the environments (PUT

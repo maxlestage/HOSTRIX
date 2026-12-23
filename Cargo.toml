@@ -59,6 +59,7 @@ hostrix-plugins = { path = "crates/hostrix-plugins" }
 hostrix-process = { path = "crates/hostrix-process" }
 hostrix-proxy = { path = "crates/hostrix-proxy" }
 hostrix-proxy-ha = { path = "crates/hostrix-proxy-ha" }
+hostrix-quorum = { path = "crates/hostrix-quorum" }
 hostrix-recovery = { path = "crates/hostrix-recovery" }
 hostrix-release = { path = "crates/hostrix-release" }
 hostrix-repository = { path = "crates/hostrix-repository" }
@@ -143,6 +144,10 @@ chrono = { version = "0.4.46", default-features = false, features = ["std", "clo
 # through Memoire, pinned to the commit of Memoire that this Nuage uses.
 nuage = { git = "https://github.com/maxlestage/Nuage", rev = "2d6ec35b506f77bc50c12eed745e0932a1a4f726", default-features = false, features = ["chrono", "uuid", "json"] }
 memoire-orm = { git = "https://github.com/maxlestage/Memoire", rev = "d084b91", default-features = false, features = ["memory", "nuage-wire", "chrono", "uuid", "json"] }
+
+# Consensus: the election of the leader among the global Control Planes, and
+# the log they share (Raft).
+openraft = { version = "0.10.2", default-features = false, features = ["serde", "tokio-rt"] }
 
 # Schedules
 croner = "5.1.1"

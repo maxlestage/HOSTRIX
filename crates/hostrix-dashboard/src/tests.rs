@@ -37,6 +37,7 @@ impl Fake {
             ("/v1/regions", "Region"),
             ("/v1/clusters", "Cluster"),
             ("/v1/uplink", "Uplink"),
+            ("/v1/quorum", "Quorum"),
             ("/v1/incidents?limit=50", "Incident"),
             ("/v1/runtimes", "RuntimeInfo"),
             ("/v1/database", "DatabaseInfo"),
@@ -1666,12 +1667,34 @@ fn the_servers_of_the_regions_and_the_link_are_shown() {
     fake.ok("/v1/regions", region.clone());
     fake.ok("/v1/clusters", clusters);
     fake.ok("/v1/uplink", link);
+    let server = |id: u64, reached: bool| {
+        serde_json::json!({
+            "id": id, "name": format!("cloud-{id}"), "address": format!("cloud-{id}:7444"),
+            "votes": true, "behind": 0, "reached": reached,
+        })
+    };
+    let quorum = serde_json::json!({"quorum": {
+        "id": 1, "role": "leader", "term": 3, "leader": 1, "applied": 12, "fence": 9, "spare": 0,
+        "members": [server(1, true), server(2, true), server(3, false)],
+    }});
+    fake.ok("/v1/quorum", quorum);
     dashboard.open(Screen::Regions);
     frame(&ctx, &mut dashboard);
     assert_eq!(dashboard.clusters[0].apps, 3);
     assert_eq!(dashboard.link.as_ref().unwrap().waiting, 12);
+    assert_eq!(dashboard.quorum.as_ref().unwrap().members.len(), 3);
     assert_eq!(dashboard.said, None);
     frame(&ctx, &mut dashboard);
+    // The lead is given to another one, once confirmed.
+    dashboard.region_form.leading = Some("cloud-2".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer("/v1/quorum/servers/cloud-2/lead", Ok(String::new()));
+    dashboard.give_the_lead();
+    dashboard.receive();
+    let calls = fake.asked.lock().unwrap();
+    let given = calls.iter().rfind(|c| c.path.ends_with("/lead")).unwrap();
+    assert_eq!(given.method, "POST");
+    drop(calls);
 
     // A server without `[cluster]`: nothing said, nothing wrong.
     let none = Failure {

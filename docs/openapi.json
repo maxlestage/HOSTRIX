@@ -3761,6 +3761,139 @@
           }
         ]
       },
+      "Quorum": {
+        "properties": {
+          "quorum": {
+            "description": "Null: this server is alone.",
+            "properties": {
+              "applied": {
+                "description": "The last entry it holds.",
+                "type": "integer"
+              },
+              "fence": {
+                "description": "The number the orders of this leader carry, greater than the one of every leader before.",
+                "type": "integer"
+              },
+              "id": {
+                "description": "The number of the server that answers.",
+                "type": "integer"
+              },
+              "leader": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "members": {
+                "items": {
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "behind": {
+                      "description": "How many entries it lacks; null: it never answered.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "reached": {
+                      "description": "Whether it answers; null: not known.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "votes": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "address",
+                    "votes",
+                    "behind",
+                    "reached"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "role": {
+                "enum": [
+                  "leader",
+                  "standby",
+                  "candidate",
+                  "learner"
+                ],
+                "type": "string"
+              },
+              "spare": {
+                "description": "How many more servers may be lost without stopping.",
+                "type": "integer"
+              },
+              "term": {
+                "description": "The number of the last election.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "term",
+              "leader",
+              "applied",
+              "members",
+              "fence",
+              "spare"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "quorum"
+        ],
+        "type": "object"
+      },
+      "QuorumTicket": {
+        "properties": {
+          "authority": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "identity": {
+            "description": "Its certificate and its private key, given once.",
+            "type": "object"
+          },
+          "me": {
+            "description": "Its name and its address.",
+            "type": "object"
+          },
+          "revoked": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "me",
+          "identity",
+          "authority",
+          "revoked"
+        ],
+        "type": "object"
+      },
       "Quotas": {
         "properties": {
           "max_apps": {
@@ -6109,6 +6242,46 @@
         "summary": "Whether HOSTRIX answers",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/health/leader": {
+      "get": {
+        "description": "For what shares the traffic between the servers of a quorum: `200` on the one that leads (or that is alone), `503` on the others.",
+        "operationId": "healthLeader",
+        "responses": {
+          "200": {
+            "description": "This server leads"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": null,
+            "description": "Another one does"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "security": [],
+        "summary": "Whether this server leads",
+        "tags": [
+          "quorum"
         ]
       }
     },
@@ -22457,6 +22630,408 @@
         ]
       }
     },
+    "/v1/quorum": {
+      "get": {
+        "description": "Which one leads, and how far each of the others follows (`[quorum]`).",
+        "operationId": "showQuorum",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quorum"
+                }
+              }
+            },
+            "description": "The quorum, or null"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The servers this Control Plane goes on with",
+        "tags": [
+          "quorum"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/quorum/servers": {
+      "post": {
+        "description": "Answers, once, what it needs to join: put it on that server and give its path to `[quorum] ticket`. It receives everything as soon as it starts; it votes when that helps (an odd number of votes). Nothing keeps a copy. Audited.",
+        "operationId": "addQuorumServer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "Where the others reach it, like `cloud-2.example.com:7444`.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Like `cloud-2`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "address"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuorumTicket"
+                }
+              }
+            },
+            "description": "What the server needs, once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A server has this name or this address"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server is alone"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Adds a server to the quorum",
+        "tags": [
+          "quorum"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/quorum/servers/{server}": {
+      "delete": {
+        "description": "What it proves itself with is refused from now on. Not the one that leads: give the lead first. Audited.",
+        "operationId": "removeQuorumServer",
+        "parameters": [
+          {
+            "description": "The server, like `cloud-2`",
+            "in": "path",
+            "name": "server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is away"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It leads"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server is alone"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Sends a server away",
+        "tags": [
+          "quorum"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/quorum/servers/{server}/lead": {
+      "post": {
+        "description": "Before the one that leads is stopped or updated. This one starts again and waits; the API is away for some seconds. Audited.",
+        "operationId": "giveQuorumLead",
+        "parameters": [
+          {
+            "description": "The server, like `cloud-2`",
+            "in": "path",
+            "name": "server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "It is asked to lead"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It leads already, or does not have everything"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server is alone"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives the lead to a server",
+        "tags": [
+          "quorum"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/recovery": {
       "get": {
         "description": "The server (for who sees the whole installation) and each application the caller may see, each with its objectives (RPO, the hours of data that may be lost; RTO, the minutes a restore may take) and what is measured: the age of the newest backup holding its data, now and at worst over the last `days`; how long its last restore took, a control restore included.",
@@ -25628,6 +26203,10 @@
     {
       "description": "The nodes of the cluster",
       "name": "nodes"
+    },
+    {
+      "description": "The servers the Control Plane goes on with",
+      "name": "quorum"
     },
     {
       "description": "The regions and their availability zones",

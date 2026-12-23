@@ -583,6 +583,23 @@ async fn an_order_given_to_a_connection_that_was_cut_is_given_again() {
     linked.cut().await;
 }
 
+#[tokio::test]
+async fn a_region_finds_the_one_that_leads_among_several() {
+    let mut global = global(|_| {}).await;
+    let region = region().await;
+    let registry = &global.world.registry;
+    let given = registry.register_cluster("paris", "france", None).await;
+    // Nobody listens at the first ones.
+    global.address = format!("127.0.0.1:1, 127.0.0.1:2, {}", global.address);
+    let linked = link(region.uplink(&global, &given.unwrap(), true));
+    until("connected", async || {
+        linked.uplink.status().state == LinkState::Connected
+    })
+    .await;
+    assert!(global.address.ends_with(&linked.uplink.status().control));
+    linked.cut().await;
+}
+
 /// One side of a link, by hand.
 struct Hand {
     stream: DuplexStream,
@@ -622,7 +639,12 @@ impl Hand {
         };
         assert!(matches!(hand.hear().await, RegionMessage::Hello { .. }));
         let version = VERSIONS[0];
-        hand.say(&RegionMessage::Welcome { version, upto: 0 }).await;
+        hand.say(&RegionMessage::Welcome {
+            version,
+            upto: 0,
+            fence: 0,
+        })
+        .await;
         let order = order.clone();
         hand.say(&RegionMessage::Order { order }).await;
         loop {
@@ -705,6 +727,7 @@ async fn an_event_of_a_newer_region_is_kept_and_holds_nothing_back() {
     let welcome = RegionMessage::Welcome {
         version: 1,
         upto: 0,
+        fence: 0,
     };
     assert_eq!(hand.hear().await, welcome);
     let event = |seq, event| RegionEvent { seq, event };

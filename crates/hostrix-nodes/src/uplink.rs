@@ -44,6 +44,7 @@ use tokio::sync::{Notify, mpsc};
 use crate::CONTROL;
 use crate::agent::{CapacityProbe, Ended};
 use crate::clusters::ClusterEnrollment;
+use crate::controls::Controls;
 use crate::journal::{self, Journal};
 
 /// The events said to the global Control Plane: what becomes of the
@@ -148,7 +149,7 @@ struct Renewed {
 pub struct Uplink {
     enrollment: ClusterEnrollment,
     key: [u8; 32],
-    control: String,
+    control: Controls,
     dir: PathBuf,
     journal: Journal,
     orders: Option<Mutex<BTreeMap<String, Begun>>>,
@@ -172,7 +173,8 @@ impl std::fmt::Debug for Uplink {
 /// What is chosen about a link.
 #[derive(Debug, Clone)]
 pub struct UplinkOptions {
-    /// Where the global Control Plane is (`cloud.example.com:7443`).
+    /// Where the global Control Plane is (`cloud.example.com:7443`); several,
+    /// separated by commas, when it is on several servers.
     pub control: String,
     /// Whether this server takes orders.
     pub orders: bool,
@@ -196,7 +198,7 @@ impl Uplink {
         Ok(Uplink {
             key: enrollment.protocol_key()?,
             enrollment,
-            control: options.control,
+            control: Controls::parse(&options.control)?,
             dir: dir.to_owned(),
             journal,
             orders: options.orders.then(|| Mutex::new(begun)),
@@ -219,7 +221,7 @@ impl Uplink {
         Status {
             cluster: self.enrollment.cluster.clone(),
             region: self.enrollment.region.clone(),
-            control: self.control.clone(),
+            control: self.control.current().to_owned(),
             state,
             since,
             why,
@@ -287,6 +289,12 @@ impl Uplink {
             let mut wait = Duration::from_secs(1);
             loop {
                 let ended = self.connect().await;
+                // Only one of the servers listens: the next one, at once.
+                let was_there = self.status().state == LinkState::Connected;
+                let every = self.control.advance();
+                if !every && !was_there && ended.is_err() {
+                    continue;
+                }
                 // It worked for a while: tried again soon.
                 let was = self.status().state;
                 if was == LinkState::Connected {
@@ -325,7 +333,7 @@ impl Uplink {
         let config = tls::client_config(&self.enrollment.ca_pem, &self.identity()?)?;
         let connector = tokio_rustls::TlsConnector::from(config);
         let connecting = async {
-            let socket = tokio::net::TcpStream::connect(&self.control).await?;
+            let socket = tokio::net::TcpStream::connect(self.control.current()).await?;
             socket.set_nodelay(true)?;
             let stream = connector.connect(tls::control_server_name(), socket).await;
             stream.map_err(|e| HostrixError::Unavailable(format!("the handshake failed: {e}")))
@@ -362,7 +370,12 @@ impl Uplink {
             return Ok(Ended::Closed);
         };
         let upto = match region::open(&mut receiver, &answer, self.now_ms())? {
-            RegionMessage::Welcome { version, upto } => {
+            RegionMessage::Welcome {
+                version,
+                upto,
+                fence,
+            } => {
+                self.journal.obey(fence)?;
                 out.sender.speak(version);
                 upto
             }

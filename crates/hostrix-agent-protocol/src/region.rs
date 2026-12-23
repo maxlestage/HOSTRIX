@@ -200,6 +200,11 @@ pub enum RegionMessage {
         version: u16,
         /// The highest number of its events already known.
         upto: u64,
+        /// The number of the server that leads the Control Plane, greater than
+        /// the one of every leader before; 0: it is on one server, or older
+        /// than this.
+        #[serde(default, skip_serializing_if = "crate::is_zero")]
+        fence: u64,
     },
     /// It is refused.
     Refused {

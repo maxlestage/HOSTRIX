@@ -74,10 +74,29 @@ Unas pruebas lo comprueban en cada cambio del código:
   incoherente.
 - **Un solo `hostrixd` a la vez** abre la base; un segundo se rechaza.
 
-Un límite: NUAGE no copia sus datos de un servidor a otro y no distingue dos copias de
-la misma base. Un servidor restaurado en otro sitio **mientras el antiguo sigue en
+Un límite: por sí solo, NUAGE no distingue dos copias de la misma base. Un servidor restaurado en otro sitio **mientras el antiguo sigue en
 marcha** haría perder, sin decirlo, lo que uno de los dos confirmó. Pare siempre el
 servidor antiguo antes de restaurar su copia en otro.
+
+## El Control Plane en varios servidores
+
+NUAGE escribe en un solo servidor. En varios ([cómo
+hacerlo](servers.md#el-control-plane-en-varios-servidores)), los servidores eligen el que
+abre la base de datos (Raft, con TLS mutuo); su registro y sus claves van a todos, y un
+cambio solo se confirma cuando lo tiene una mayoría.
+
+- **Nunca dos que dirigen**: el que ya no oye a una mayoría se para al momento, al menos
+  un segundo antes de que otro pueda ser elegido. Todas sus tareas se paran con él.
+- **Cada uno tiene un número**, mayor que los de antes. Los nodos y las regiones lo
+  recuerdan en su disco, y no obedecen a un servidor con uno menor, aunque vuelva de una
+  larga pausa.
+- **El elegido parte de lo que tiene la mayoría**, nunca de su propia copia: lo que el
+  anterior no había confirmado no vuelve.
+- **Las compilaciones** van aparte, copiadas por los servidores que esperan y
+  comprobadas con su SHA-256: los archivos grandes no retrasan lo que se confirma.
+- Unas pruebas cortan, retrasan, pierden y reinician servidores al azar y comprueban
+  estas reglas; tres `hostrixd` reales y un nodo hacen todo el recorrido en cada cambio
+  del código.
 
 ## Las regiones que viven solas
 

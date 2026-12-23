@@ -20,6 +20,7 @@ hostrix-backup = { workspace = true }
 hostrix-oidc = { workspace = true }
 hostrix-permissions = { workspace = true }
 hostrix-plugins = { workspace = true }
+hostrix-quorum = { workspace = true }
 hostrix-release = { workspace = true }
 hostrix-rollback = { workspace = true }
 hostrix-domains = { workspace = true }

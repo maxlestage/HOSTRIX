@@ -361,15 +361,15 @@ seulement après démonstration de la cohérence des données et de la reprise a
 d'une même base. L'élection (36.2) et la mise à l'écart de l'ancien leader (36.7) passent donc avant la
 réplication (36.4).
 
-- [ ] 36.1 Control Plane redondant
-- [ ] 36.2 Élection d'un leader
-- [ ] 36.3 Coordination des contrôleurs
-- [ ] 36.4 Réplication de l'état administratif
-- [ ] 36.5 Gestion des conflits
-- [ ] 36.6 Bascule automatique
-- [ ] 36.7 Prévention du split-brain
-- [ ] 36.8 Reprise après la perte du serveur principal
-- [ ] 36.9 Tests de partition réseau
+- [x] 36.1 Control Plane redondant
+- [x] 36.2 Élection d'un leader
+- [x] 36.3 Coordination des contrôleurs
+- [x] 36.4 Réplication de l'état administratif
+- [x] 36.5 Gestion des conflits
+- [x] 36.6 Bascule automatique
+- [x] 36.7 Prévention du split-brain
+- [x] 36.8 Reprise après la perte du serveur principal
+- [x] 36.9 Tests de partition réseau
 - [x] 36.10 Vérification des garanties de cohérence de NUAGE
 
 ## Version 3.0 — IaaS et infrastructure cloud

@@ -290,6 +290,7 @@ pub(crate) enum Key {
     RegionChanged,
     Clusters,
     Uplink,
+    Quorum,
     Incidents,
     Alerts,
     AlertsTested,
@@ -459,6 +460,8 @@ pub struct Dashboard {
     pub clusters: Vec<regions::Cluster>,
     /// The link of this server with a global one.
     pub link: Option<regions::Link>,
+    /// The servers this Control Plane goes on with.
+    pub quorum: Option<regions::Quorum>,
     /// What is typed on their page.
     pub region_form: regions::RegionForm,
     /// The incidents, the newest first.
@@ -530,6 +533,7 @@ impl Dashboard {
             regions: Load::NotAsked,
             clusters: Vec::new(),
             link: None,
+            quorum: None,
             region_form: regions::RegionForm::default(),
             incidents: Load::NotAsked,
             alerts: Load::NotAsked,

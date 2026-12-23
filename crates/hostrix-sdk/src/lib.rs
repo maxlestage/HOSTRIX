@@ -48,9 +48,9 @@ use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Cluster, ClusterDetail, ClusterEnrollment,
     ClusterOrder, ClusterWork, CreatedToken, Deploying, Deployment, Domain, DomainChecked,
     Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info, LogLine, LogQuery, Me,
-    NewApp, Node, Plugin, PluginRevocation, Plugins, Recovery, RecoveryOverview, Region, Release,
-    Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
-    Variables, VariablesChange, VariablesChanged,
+    NewApp, Node, Plugin, PluginRevocation, Plugins, QuorumState, QuorumTicket, Recovery,
+    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale, SignedIn,
+    Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1018,6 +1018,34 @@ impl Client {
     /// How this server is joined to a global one.
     pub async fn uplink(&self) -> Result<Uplink> {
         self.get(&["v1", "uplink"], &[]).await
+    }
+
+    /// The servers this Control Plane goes on with.
+    pub async fn quorum(&self) -> Result<QuorumState> {
+        self.get(&["v1", "quorum"], &[]).await
+    }
+
+    /// Adds a server to the quorum. What it needs to join is answered once:
+    /// save it on that server as the file of `[quorum] ticket`.
+    pub async fn add_quorum_server(&self, name: &str, address: &str) -> Result<QuorumTicket> {
+        let body = serde_json::json!({ "name": name, "address": address });
+        self.call(Method::POST, &["v1", "quorum", "servers"], &[], Some(&body))
+            .await
+    }
+
+    /// Sends a server of the quorum away: it is refused from now on.
+    pub async fn remove_quorum_server(&self, name: &str) -> Result<()> {
+        let path = ["v1", "quorum", "servers", name];
+        self.send(Method::DELETE, &path, &[], NOTHING)
+            .await
+            .map(drop)
+    }
+
+    /// Gives the lead to a server of the quorum: the API is away for some
+    /// seconds, then answers there.
+    pub async fn give_quorum_lead(&self, name: &str) -> Result<()> {
+        let path = ["v1", "quorum", "servers", name, "lead"];
+        self.send(Method::POST, &path, &[], NOTHING).await.map(drop)
     }
 
     /// Registers a node. What it needs to connect is answered once: save

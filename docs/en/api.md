@@ -139,6 +139,7 @@ exists or not.
 | Route | Needs |
 | --- | --- |
 | `GET /health` | public |
+| `GET /health/leader` | public |
 | `GET /v1/info` | public |
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
@@ -288,6 +289,10 @@ exists or not.
 | `POST /v1/clusters/:cluster/orders` | manage_settings |
 | `DELETE /v1/clusters/:cluster/orders/:order` | manage_settings |
 | `GET /v1/uplink` | manage_settings |
+| `GET /v1/quorum` | manage_settings |
+| `POST /v1/quorum/servers` | manage_settings |
+| `DELETE /v1/quorum/servers/:server` | manage_settings |
+| `POST /v1/quorum/servers/:server/lead` | manage_settings |
 | `GET /v1/updates` | manage_settings |
 | `POST /v1/updates` | manage_settings |
 | `GET /v1/plugins` | manage_settings |
