@@ -445,9 +445,9 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Borrar la búsqueda",
     ),
     (
-        "No application yet: create one with the API or the CLI.",
-        "Aucune application pour l'instant : créez-en une avec l'API ou la CLI.",
-        "Ninguna aplicación todavía: cree una con la API o la CLI.",
+        "No application yet.",
+        "Aucune application pour l'instant.",
+        "Ninguna aplicación todavía.",
     ),
     (
         "No longer a favorite",
@@ -714,6 +714,78 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Application", "Application", "Aplicación"),
     ("Node", "Nœud", "Nodo"),
     ("Page", "Page", "Página"),
+    (
+        "Sign in, then connect GitHub again.",
+        "Connectez-vous, puis reliez GitHub à nouveau.",
+        "Inicie sesión y vuelva a conectar GitHub.",
+    ),
+    (
+        "GitHub is connected. Now choose the repositories HOSTRIX may read.",
+        "GitHub est relié. Choisissez maintenant les dépôts que HOSTRIX peut lire.",
+        "GitHub está conectado. Ahora elija los repositorios que HOSTRIX puede leer.",
+    ),
+    (
+        "Forgotten here. On GitHub, delete the App in its settings.",
+        "Oubliée ici. Sur GitHub, supprimez l'App dans ses réglages.",
+        "Olvidada aquí. En GitHub, elimine la App en sus ajustes.",
+    ),
+    ("Connected", "Relié", "Conectado"),
+    (
+        "Choose the repositories",
+        "Choisir les dépôts",
+        "Elegir los repositorios",
+    ),
+    (
+        "Forget it: pushes will no longer deploy",
+        "L'oublier : les push ne déploieront plus",
+        "Olvidarla: los push ya no desplegarán",
+    ),
+    ("Forget this App", "Oublier cette App", "Olvidar esta App"),
+    (
+        "Connect GitHub, and each push deploys. GitHub asks you to name an App and to accept; nothing to copy.",
+        "Reliez GitHub, et chaque push déploie. GitHub vous demande de nommer une App et d'accepter ; rien à copier.",
+        "Conecte GitHub y cada push despliega. GitHub le pide nombrar una App y aceptar; nada que copiar.",
+    ),
+    (
+        "Organisation on GitHub (empty: your own account)",
+        "Organisation sur GitHub (vide : votre propre compte)",
+        "Organización en GitHub (vacío: su propia cuenta)",
+    ),
+    ("Connect GitHub", "Relier GitHub", "Conectar GitHub"),
+    (
+        "Deploy a repository",
+        "Déployer un dépôt",
+        "Desplegar un repositorio",
+    ),
+    (
+        "No repository yet: choose them on GitHub.",
+        "Aucun dépôt pour l'instant : choisissez-les sur GitHub.",
+        "Ningún repositorio todavía: elíjalos en GitHub.",
+    ),
+    (
+        "Search the repositories",
+        "Chercher dans les dépôts",
+        "Buscar en los repositorios",
+    ),
+    ("private", "privé", "privado"),
+    (
+        "{} more: search to find them.",
+        "{} de plus : cherchez pour les trouver.",
+        "{} más: busque para encontrarlos.",
+    ),
+    ("Deploy {}", "Déployer {}", "Desplegar {}"),
+    (
+        "Name of the application",
+        "Nom de l'application",
+        "Nombre de la aplicación",
+    ),
+    ("Branch", "Branche", "Rama"),
+    (
+        "Create and deploy",
+        "Créer et déployer",
+        "Crear y desplegar",
+    ),
+    ("Back", "Retour", "Volver"),
 ];
 
 /// The words the server sends that are shown as they are: states, roles,

@@ -26,6 +26,15 @@ pub fn app_key() -> AppKey {
     AppKey::from_key(private_key().clone())
 }
 
+/// The same key, as GitHub gives it.
+pub fn pem() -> String {
+    use rsa::pkcs1::EncodeRsaPrivateKey as _;
+    private_key()
+        .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
+        .expect("a PEM")
+        .to_string()
+}
+
 type Handler = dyn Fn(&ApiRequest, usize) -> HostrixResult<ApiResponse> + Send + Sync;
 
 /// A GitHub that answers with a function (the request and its number).

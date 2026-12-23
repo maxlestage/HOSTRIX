@@ -130,6 +130,28 @@ What it shows and does:
   the network, to say the server cannot be reached; nothing the API answers
   is kept on the device.
 
+## Connecting GitHub
+
+From a phone, once HOSTRIX is published at its name: the **GitHub** page of the
+dashboard, **Connect GitHub**. GitHub asks you to name an App and to accept, then
+brings you back; **Choose the repositories** says which ones HOSTRIX may read.
+There is nothing to copy and nothing to restart.
+
+The same page deploys: touch **Deploy** beside a repository, keep or change the
+name and the branch, and follow the first deployment. Each push to this branch
+deploys from then on.
+
+- The App belongs to your account, or to the organisation you name, and installs
+  only there. It reads the code, and may write the state of the deployments and
+  on pull requests.
+- Its key stays on the server (`secrets/github-app.json`), for `hostrixd` alone;
+  it goes in the sealed backups and follows a move. When the server changes its
+  name, forget the App and connect GitHub again: it calls the old name.
+- **Forget this App** deletes its key here; delete it on GitHub too, in
+  *Settings → Developer settings → GitHub Apps*.
+- Connecting and forgetting take an administrator (`manage_settings`); `[github]`
+  in `hostrix.toml` gives an App instead.
+
 ## Upgrades
 
 - Running the installer again upgrades the programs, the dashboard and the

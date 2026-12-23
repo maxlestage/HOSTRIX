@@ -179,15 +179,49 @@ impl Platform for Browser {
         }
     }
 
+    fn post_away(&self, url: &str, name: &str, value: &str, ticket: &str) {
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        let send = || -> Result<(), JsValue> {
+            let form: web_sys::HtmlFormElement = document.create_element("form")?.dyn_into()?;
+            form.set_attribute("method", "post")?;
+            form.set_attribute("action", url)?;
+            form.set_attribute("hidden", "")?;
+            let field = document.create_element("input")?;
+            field.set_attribute("type", "hidden")?;
+            field.set_attribute("name", name)?;
+            field.set_attribute("value", value)?;
+            form.append_child(&field)?;
+            if let Some(root) = document.document_element() {
+                root.append_child(&form)?;
+            }
+            if let Some(storage) = storage() {
+                storage.set_item(TICKET_KEY, ticket)?;
+            }
+            form.submit()
+        };
+        let _ = send();
+    }
+
     fn arrival(&self) -> Option<Arrival> {
         let window = web_sys::window()?;
         let location = window.location();
         let query = web_sys::UrlSearchParams::new_with_str(&location.search().ok()?).ok()?;
-        let state = query.get("state")?;
+        // Back from the choice of repositories: GitHub says no more.
+        let chosen = query.get("setup_action").is_some();
+        let state = query.get("state").or(chosen.then(String::new))?;
         // Neither the address nor the history keep the answer.
         let path = location.pathname().ok()?;
         let history = window.history().ok()?;
         let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
+        if chosen {
+            return Some(Arrival {
+                ticket: crate::github::TICKET.to_owned(),
+                state,
+                code: None,
+            });
+        }
         let storage = storage()?;
         let ticket = storage.get_item(TICKET_KEY).ok()??;
         let _ = storage.remove_item(TICKET_KEY);

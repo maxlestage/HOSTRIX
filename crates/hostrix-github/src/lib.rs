@@ -27,6 +27,7 @@
 
 pub mod checks;
 pub mod jwt;
+mod link;
 pub mod repos;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -34,7 +35,7 @@ pub mod transport;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,7 @@ use serde_json::Value;
 
 pub use checks::{CheckReporter, DeploymentTarget, Deployments};
 pub use jwt::{AppKey, Claims};
+pub use link::{Begun, LINK_FILE, Link, LinkedApp};
 pub use repos::{Reachable, Repository, clone_url};
 pub use transport::{
     ApiRequest, ApiResponse, GITHUB_API, HttpTransport, Method, REST_API_VERSION, Transport,
@@ -62,6 +64,20 @@ pub struct AppInfo {
     pub slug: String,
     /// Its name.
     pub name: String,
+    /// Its page on GitHub.
+    #[serde(default)]
+    pub html_url: String,
+    /// The account it belongs to.
+    #[serde(default)]
+    pub owner: Option<Owner>,
+}
+
+/// Who an App belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owner {
+    /// The account.
+    #[serde(default)]
+    pub login: String,
 }
 
 /// The account an App is installed on.
@@ -122,11 +138,18 @@ struct Cache {
     fetching: HashMap<u64, Arc<tokio::sync::Mutex<()>>>,
 }
 
-/// The GitHub App HOSTRIX acts as. Cheap to clone: clones share the tokens.
+/// Which App it is, and the key it signs with.
 #[derive(Debug, Clone)]
-pub struct GitHubApp {
+struct Identity {
     app_id: String,
     key: AppKey,
+}
+
+/// The GitHub App HOSTRIX acts as. Cheap to clone: clones share the tokens,
+/// and the App itself, which may be connected later ([`GitHubApp::waiting`]).
+#[derive(Debug, Clone)]
+pub struct GitHubApp {
+    identity: Arc<RwLock<Option<Identity>>>,
     transport: Arc<dyn Transport>,
     clock: SharedClock,
     cache: Arc<Mutex<Cache>>,
@@ -141,13 +164,50 @@ impl GitHubApp {
         transport: Arc<dyn Transport>,
         clock: SharedClock,
     ) -> Self {
+        let app = Self::waiting(transport, clock);
+        app.connect(app_id, key);
+        app
+    }
+
+    /// No App yet: everything answers that none is connected, until
+    /// [`connect`](Self::connect).
+    pub fn waiting(transport: Arc<dyn Transport>, clock: SharedClock) -> Self {
         Self {
-            app_id: app_id.to_string(),
-            key,
+            identity: Arc::default(),
             transport,
             clock,
             cache: Arc::default(),
         }
+    }
+
+    /// Acts as the App `app_id` from now on, in every clone.
+    pub fn connect(&self, app_id: impl fmt::Display, key: AppKey) {
+        self.act_as(Some(Identity {
+            app_id: app_id.to_string(),
+            key,
+        }));
+    }
+
+    /// Acts as no App from now on, in every clone.
+    pub fn disconnect(&self) {
+        self.act_as(None);
+    }
+
+    fn act_as(&self, identity: Option<Identity>) {
+        *self
+            .identity
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = identity;
+        // The tokens are those of the App before.
+        *self.cache() = Cache::default();
+    }
+
+    /// Whether there is an App to act as.
+    pub fn is_connected(&self) -> bool {
+        self.identity
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 
     /// The App on github.com, over HTTPS.
@@ -165,8 +225,18 @@ impl GitHubApp {
     }
 
     /// A JWT of the App, valid for nine minutes.
-    pub fn jwt(&self) -> Secret<String> {
-        Secret::new(self.key.jwt(&self.app_id, self.clock.now()))
+    pub fn jwt(&self) -> HostrixResult<Secret<String>> {
+        let identity = self
+            .identity
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(Identity { app_id, key }) = identity else {
+            return Err(HostrixError::Unavailable(
+                "no GitHub App is connected to this HOSTRIX".into(),
+            ));
+        };
+        Ok(Secret::new(key.jwt(&app_id, self.clock.now())))
     }
 
     pub(crate) async fn as_app(
@@ -179,7 +249,7 @@ impl GitHubApp {
             .send(ApiRequest {
                 method,
                 path,
-                bearer: self.jwt(),
+                bearer: self.jwt()?,
                 body,
             })
             .await

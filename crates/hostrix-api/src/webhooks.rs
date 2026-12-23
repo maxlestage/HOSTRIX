@@ -13,7 +13,7 @@
 //!
 //! Answers: `202` accepted, `200` for a `ping` or a delivery already
 //! received, `401` for a wrong signature, `503` when no GitHub App is
-//! configured.
+//! connected.
 
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -182,9 +182,13 @@ async fn act(state: &ApiState, event: GitHubEvent) -> HostrixResult<usize> {
 
 async fn github(mut req: Request) -> Result<Response, ApiError> {
     let state = state(&req);
-    let Some(secret) = &state.webhook_secret else {
+    let secret = state
+        .webhook_secret
+        .clone()
+        .or_else(|| state.github_link.as_ref()?.webhook_secret());
+    let Some(secret) = secret else {
         return Err(ApiError(HostrixError::Unavailable(
-            "no GitHub App is configured on this HOSTRIX".into(),
+            "no GitHub App is connected to this HOSTRIX".into(),
         )));
     };
     req.set_body_limit(MAX_BODY_BYTES);

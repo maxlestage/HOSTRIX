@@ -665,3 +665,147 @@ async fn private_repositories_are_fetched_with_an_installation_token() {
         "https://github.com/acme/private.git"
     );
 }
+
+/// A GitHub that makes the App 7 for the code `good`, once.
+fn making(clock: &ManualClock) -> Arc<FakeGitHub> {
+    let issued = issuing(clock.clone());
+    let used = std::sync::atomic::AtomicBool::new(false);
+    let pem = private_key()
+        .to_pkcs1_pem(LineEnding::LF)
+        .unwrap()
+        .to_string();
+    FakeGitHub::new(move |req, n| match req.path.as_str() {
+        "/app-manifests/good/conversions"
+            if !used.swap(true, std::sync::atomic::Ordering::SeqCst) =>
+        {
+            assert!(req.bearer.expose().is_empty(), "nobody signs it");
+            answer(
+                201,
+                json!({
+                    "id": 7, "slug": "hostrix-max", "name": "HOSTRIX max",
+                    "html_url": "https://github.com/apps/hostrix-max",
+                    "owner": { "login": "max" }, "client_id": "Iv1", "client_secret": "s",
+                    "pem": pem, "webhook_secret": "whsec-7"
+                }),
+            )
+        }
+        p if p.ends_with("/conversions") => answer(404, json!({ "message": "Not Found" })),
+        "/repos/max/shop/installation" => answer(200, json!({ "id": 1 })),
+        _ => issued.answer_to(req, n),
+    })
+}
+
+fn state_of(begun: &Begun) -> String {
+    begun.url.split("state=").nth(1).unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_app_is_made_from_the_dashboard_and_works_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = dir.path().join("secrets");
+    let clock = ManualClock::default();
+    let app = GitHubApp::waiting(making(&clock), Arc::new(clock.clone()));
+    let open = |app: &GitHubApp| {
+        let home = Some("https://paas.example.com/".to_owned());
+        Link::open(app.clone(), &keys, "https://github.com", home).unwrap()
+    };
+    let link = open(&app);
+    let (max, eve) = (UserId::new(), UserId::new());
+
+    // Before: no App, and a repository is fetched without a token.
+    assert!(!app.is_connected() && link.app().is_none());
+    assert_eq!(
+        app.installations().await.unwrap_err().kind(),
+        ErrorKind::Unavailable
+    );
+    assert!(app.clone_token("max/shop").await.unwrap().is_none());
+
+    let begun = link.begin(max, None).unwrap();
+    assert!(
+        begun
+            .url
+            .starts_with("https://github.com/settings/apps/new?state=")
+    );
+    let asked: Value = serde_json::from_str(&begun.manifest).unwrap();
+    assert_eq!(
+        asked["hook_attributes"]["url"],
+        "https://paas.example.com/v1/webhooks/github"
+    );
+    assert_eq!(asked["name"], "HOSTRIX paas.example.com");
+    assert_eq!(asked["public"], false);
+    assert_eq!(asked["default_permissions"]["contents"], "read");
+    let theirs = link.begin(max, Some("acme")).unwrap();
+    assert!(
+        theirs
+            .url
+            .starts_with("https://github.com/organizations/acme/settings/apps/new?")
+    );
+    assert!(link.begin(max, Some("acme/../x")).is_err());
+
+    // Not to someone else, not with an odd code, not an hour later.
+    let state = state_of(&begun);
+    assert!(link.finish(eve, &state, "good").await.is_err());
+    assert!(link.finish(max, "invented", "good").await.is_err());
+    assert!(link.finish(max, &state, "../app").await.is_err());
+    let late = state_of(&link.begin(max, None).unwrap());
+    clock.advance(Duration::from_secs(3601));
+    assert!(link.finish(max, &late, "good").await.is_err());
+    assert!(!app.is_connected());
+
+    let state = state_of(&link.begin(max, None).unwrap());
+    let refused = link.finish(max, &state, "bad").await.unwrap_err();
+    assert!(refused.to_string().contains("begin again"), "{refused}");
+    let made = link.finish(max, &state, "good").await.unwrap();
+    assert_eq!((made.id, made.owner.as_str()), (7, "max"));
+    assert_eq!(
+        made.install_url(),
+        "https://github.com/apps/hostrix-max/installations/new"
+    );
+    // At once, in the clones too.
+    assert!(app.clone_token("max/shop").await.unwrap().is_some());
+    assert_eq!(link.webhook_secret().unwrap().expose(), "whsec-7");
+    assert_eq!(
+        link.begin(max, None).unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    assert!(!format!("{link:?}").contains("whsec-7"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(keys.join(LINK_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // After a restart, it is still there; forgotten, no longer.
+    let again = GitHubApp::waiting(making(&clock), Arc::new(clock.clone()));
+    let link = open(&again);
+    assert_eq!(link.app(), Some(made));
+    assert!(again.clone_token("max/shop").await.unwrap().is_some());
+    link.forget().await.unwrap();
+    assert!(!again.is_connected() && again.kept_tokens() == 0);
+    assert!(!keys.join(LINK_FILE).exists());
+    assert!(link.forget().await.is_err());
+}
+
+#[test]
+fn an_app_needs_an_address_github_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = ManualClock::default();
+    let app = GitHubApp::waiting(issuing(clock.clone()), Arc::new(clock));
+    for (web, home) in [
+        ("https://github.com", None),
+        ("https://github.com", Some("http://192.0.2.1:9000")),
+        ("file:///srv/git", Some("https://paas.example.com")),
+    ] {
+        let link = Link::open(app.clone(), dir.path(), web, home.map(str::to_owned)).unwrap();
+        assert!(link.obstacle().is_some(), "{web} {home:?}");
+        assert!(link.begin(UserId::new(), None).is_err());
+    }
+    // A file that is not one says so, without repeating it.
+    std::fs::write(dir.path().join(LINK_FILE), "{\"private_key\": \"SECRET\"}").unwrap();
+    let wrong = Link::open(app, dir.path(), "https://github.com", None).unwrap_err();
+    assert!(!wrong.to_string().contains("SECRET"), "{wrong}");
+}

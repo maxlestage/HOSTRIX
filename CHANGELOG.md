@@ -1,7 +1,7 @@
 # Release notes
 
 Each version of HOSTRIX has its section here. HOSTRIX is private (`LICENSE`):
-its versions are not published. To make one: raise `version` in `Cargo.toml`
+its versions are published only when asked. To make one: raise `version` in `Cargo.toml`
 (`[workspace.package]`) and add its section below, `## X.Y.Z — date`. The CI
 builds and tests its archives (`hostrix-linux-x86_64.tar.gz` and
 `hostrix-linux-aarch64.tar.gz`: `hostrixd`,
@@ -11,8 +11,12 @@ it publishes it as a GitHub release of this repository only when the
 repository variable `PUBLISH_RELEASES` is `true`
 (`tools/release_notes.ry`, `scripts/publish-release.sh`).
 
-## Unreleased
+## 0.2.0 — 2026-12-23
 
+- GitHub is connected from the dashboard, on a phone too: a few touches make the
+  GitHub App and choose its repositories, with no key to copy, no file to change
+  and no restart. The same page makes an application from a repository and
+  deploys it. `[github]` in `hostrix.toml` still gives an App instead.
 - The variables of an application are written in HOSTRIX: in the dashboard (its
   Variables tab, one by one or a whole `.env` pasted), with `hostrix env`, or by
   the API, for each environment, and applied at once if asked. What is a secret

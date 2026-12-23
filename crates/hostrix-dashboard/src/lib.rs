@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 
 pub mod backups;
+pub mod github;
 pub mod i18n;
 pub mod model;
 mod more;
@@ -155,6 +156,9 @@ pub trait Platform: Send + Sync {
     /// Leaves for `url`, where one signs in with a provider; the tab keeps
     /// `ticket` for the way back.
     fn leave(&self, _url: &str, _ticket: &str) {}
+    /// Leaves for `url`, sending it `value` as the field `name` of a form;
+    /// the tab keeps `ticket` for the way back.
+    fn post_away(&self, _url: &str, _name: &str, _value: &str, _ticket: &str) {}
     /// What the provider sent back with the browser, once: the address and
     /// the tab forget it.
     fn arrival(&self) -> Option<Arrival> {
@@ -231,6 +235,8 @@ pub enum Screen {
     Runtimes,
     /// The embedded database (NUAGE).
     Database,
+    /// The GitHub App and its repositories.
+    Github,
 }
 
 /// The tabs of an application.
@@ -282,6 +288,13 @@ pub(crate) enum Key {
     AlertsTested,
     Runtimes,
     Database,
+    Github,
+    Repositories,
+    GithubBegun,
+    GithubFinished,
+    GithubForgotten,
+    AppCreated(String),
+    FirstDeployment(String),
     /// One application of an action on several: the action, the name.
     Grouped(&'static str, String),
 }
@@ -441,6 +454,14 @@ pub struct Dashboard {
     pub runtimes: Load<Vec<model::RuntimeInfo>>,
     /// The embedded database.
     pub database: Load<model::DatabaseInfo>,
+    /// The GitHub App.
+    pub github: Load<github::Github>,
+    /// The repositories it reaches.
+    pub repositories: Load<Vec<github::Repository>>,
+    /// What is typed on the page of GitHub.
+    pub github_form: github::GithubForm,
+    /// The screen to show first, back from elsewhere.
+    landing: Option<Screen>,
 }
 
 impl std::fmt::Debug for Dashboard {
@@ -495,6 +516,10 @@ impl Dashboard {
             alerts: Load::NotAsked,
             runtimes: Load::NotAsked,
             database: Load::NotAsked,
+            github: Load::NotAsked,
+            repositories: Load::NotAsked,
+            github_form: github::GithubForm::default(),
+            landing: None,
             platform,
             inbox: Arc::default(),
             me: if token.is_some() {
@@ -629,6 +654,10 @@ impl Dashboard {
         let Some(arrival) = self.platform.arrival() else {
             return;
         };
+        if arrival.ticket == github::TICKET {
+            self.back_from_github(&arrival.state, arrival.code.as_deref());
+            return;
+        }
         if self.token.is_some() {
             return;
         }
@@ -708,6 +737,9 @@ impl Dashboard {
         self.alerts = Load::NotAsked;
         self.runtimes = Load::NotAsked;
         self.database = Load::NotAsked;
+        self.github = Load::NotAsked;
+        self.repositories = Load::NotAsked;
+        self.github_form = github::GithubForm::default();
     }
 
     /// Shows `screen`, asking what it needs.
@@ -754,6 +786,12 @@ impl Dashboard {
             Screen::Database => {
                 self.database = Load::Loading;
                 self.ask(Key::Database, "GET", "/v1/database".into(), None);
+            }
+            Screen::Github => {
+                self.said = None;
+                self.github_form.new_app = None;
+                self.github_form.forgetting = false;
+                self.ask_github();
             }
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
@@ -950,6 +988,9 @@ impl Dashboard {
                 // A session kept by the tab: who is it, is it still valid?
                 self.send("GET", "/v1/me".into(), None, Message::Me);
                 self.open(Screen::Overview);
+                if let Some(screen) = self.landing.take() {
+                    self.open(screen);
+                }
                 self.open_live();
             }
             if let LiveState::Closed(at) = self.live_state
@@ -1025,6 +1066,10 @@ impl Dashboard {
             || matches!(self.incidents, Load::Loading)
             || matches!(self.runtimes, Load::Loading)
             || matches!(self.database, Load::Loading)
+            || matches!(self.github, Load::Loading)
+            || matches!(self.repositories, Load::Loading)
+            || self.github_form.sending
+            || self.github_form.new_app.as_ref().is_some_and(|n| n.sending)
             || !matches!(self.live_state, LiveState::On | LiveState::Off)
             || self.live.values().any(|d| d.done.is_none())
     }

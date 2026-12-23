@@ -2385,6 +2385,150 @@ mod repositories {
     }
 
     #[tokio::test]
+    async fn the_app_is_made_from_the_dashboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+        o.sync = false;
+        let db = Database::open(o).unwrap();
+        migrations::migrate(&db).await.unwrap();
+        let clock = ManualClock::default();
+        let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+        let site = dir.path().join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join("index.html"), "<!doctype html>").unwrap();
+        let pem = hostrix_github::testing::pem();
+        let fake = FakeGitHub::new(move |req, _| match req.path.as_str() {
+            "/app-manifests/good/conversions" => answer(
+                201,
+                serde_json::json!({
+                    "id": 7, "slug": "hostrix-max", "name": "HOSTRIX max",
+                    "html_url": "https://github.com/apps/hostrix-max",
+                    "owner": { "login": "max" }, "pem": pem, "webhook_secret": "whsec-7"
+                }),
+            ),
+            _ => answer(404, serde_json::json!({ "message": "Not Found" })),
+        });
+        let github = hostrix_github::GitHubApp::waiting(fake, Arc::new(clock.clone()));
+        let link = hostrix_github::Link::open(
+            github.clone(),
+            &dir.path().join("secrets"),
+            "https://github.com",
+            Some("https://paas.example.com".into()),
+        )
+        .unwrap();
+        let mut state = ApiState::new(stores);
+        state.github = Some(github);
+        state.github_link = Some(Arc::new(link));
+        state.dashboard_dir = Some(site);
+        state
+            .auth
+            .bootstrap_owner("max@example.com", "Max", PASSWORD)
+            .await
+            .unwrap();
+        let client = TestClient::new(app(state));
+        let owner = format!("Bearer {}", sign_in(&client).await);
+        let post = |path: &str, body: Value| {
+            client
+                .post(path)
+                .header("authorization", &owner)
+                .json(&body)
+        };
+
+        // The page may send its form to GitHub, and nowhere else.
+        let page = client.get("/").await;
+        let policy = page.header("content-security-policy").unwrap();
+        assert!(
+            policy.contains("form-action https://github.com/"),
+            "{policy}"
+        );
+
+        let shown: Value = client
+            .get("/v1/github")
+            .header("authorization", &owner)
+            .await
+            .json();
+        assert_eq!(
+            (&shown["connected"], &shown["obstacle"]),
+            (&Value::Bool(false), &Value::Null)
+        );
+        let hook = |id: &'static str| {
+            let body = br#"{"zen":"Design for failure."}"#;
+            client
+                .post("/v1/webhooks/github")
+                .header("x-github-event", "ping")
+                .header("x-github-delivery", id)
+                .header(
+                    "x-hub-signature-256",
+                    &hostrix_webhooks::sign(b"whsec-7", body),
+                )
+                .header("content-type", "application/json")
+                .body(body.to_vec())
+        };
+        assert_eq!(hook("a").await.status(), 503);
+
+        assert_eq!(
+            client
+                .post("/v1/github/connect")
+                .json(&serde_json::json!({}))
+                .await
+                .status(),
+            401
+        );
+        let begun = post("/v1/github/connect", serde_json::json!({})).await;
+        assert_eq!(begun.status(), 200, "{}", begun.text());
+        let begun: Value = begun.json();
+        let state = begun["url"]
+            .as_str()
+            .unwrap()
+            .split("state=")
+            .nth(1)
+            .unwrap();
+        let finish = |state: &str, code: &str| {
+            post(
+                "/v1/github/finish",
+                serde_json::json!({ "state": state, "code": code }),
+            )
+        };
+        assert_eq!(finish("another", "good").await.status(), 400);
+        let made = finish(state, "good").await;
+        assert_eq!(made.status(), 200, "{}", made.text());
+        assert!(!made.text().contains("whsec-7") && !made.text().contains("PRIVATE"));
+        let made: Value = made.json();
+        assert_eq!(made["from"], "dashboard");
+        assert_eq!(
+            made["install_url"],
+            "https://github.com/apps/hostrix-max/installations/new"
+        );
+        // Its webhooks are taken at once.
+        assert_eq!(hook("b").await.status(), 200);
+        assert_eq!(
+            post("/v1/github/connect", serde_json::json!({}))
+                .await
+                .status(),
+            409
+        );
+
+        let forgotten = client
+            .delete("/v1/github")
+            .header("authorization", &owner)
+            .await;
+        assert_eq!(forgotten.status(), 200, "{}", forgotten.text());
+        assert_eq!(hook("c").await.status(), 503);
+        let log: Value = client
+            .get("/v1/audit?action=github.")
+            .header("authorization", &owner)
+            .await
+            .json();
+        let actions: Vec<&str> = log
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(actions, ["github.disconnect", "github.connect"]);
+    }
+
+    #[tokio::test]
     async fn without_a_github_app_the_routes_say_so() {
         let (_dir, client, owner) = client(false).await;
         let res = client
@@ -7002,6 +7146,7 @@ mod audited {
                 "/v1/apps/:id/placement",
                 "/v1/events/ticket",
                 "/v1/webhooks/github",
+                "/v1/github/connect",
             ]
         );
         assert_eq!(route_of("GET", "/v1/nothing"), None);

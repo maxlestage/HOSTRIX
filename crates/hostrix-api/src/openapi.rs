@@ -1633,6 +1633,32 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Github",
+        object(
+            &["connected", "from", "app", "install_url", "obstacle"],
+            json!({
+                "connected": { "type": "boolean" },
+                "from": { "type": ["string", "null"], "enum": ["dashboard", "configuration", null], "description": "Made from the dashboard, or given in `hostrix.toml`." },
+                "app": { "anyOf": [schema("GithubApp"), { "type": "null" }], "description": "Null too when GitHub did not say." },
+                "install_url": { "type": ["string", "null"], "description": "Where one chooses the repositories it reaches." },
+                "obstacle": { "type": ["string", "null"], "description": "Why none can be connected from the dashboard." }
+            }),
+        ),
+    )
+    .schema(
+        "GithubApp",
+        object(
+            &["id", "slug", "name", "html_url", "owner"],
+            json!({
+                "id": { "type": "integer" },
+                "slug": { "type": "string" },
+                "name": { "type": "string" },
+                "html_url": { "type": "string" },
+                "owner": { "type": "string", "description": "The account it belongs to." }
+            }),
+        ),
+    )
+    .schema(
         "Repository",
         object(
             &["installation", "full_name", "default_branch", "private", "archived", "apps"],
@@ -4011,13 +4037,67 @@ fn describe(method: &str, path: &str) -> Operation {
             .response_json(200, "A `ping`, or a delivery already received", schema("Received"))
             .response_json(400, "Not a delivery of GitHub", schema("Problem"))
             .response_json(401, "The signature does not match the webhook secret", schema("Problem"))
-            .response_json(503, "No GitHub App is configured", schema("Problem")),
+            .response_json(503, "No GitHub App is connected", schema("Problem")),
+        ("GET", "/v1/github") => ok(
+            op.summary("The GitHub App of this HOSTRIX")
+                .tag("github")
+                .operation_id("showGithub"),
+            "The App, or what prevents connecting one",
+            schema("Github"),
+        ),
+        ("POST", "/v1/github/connect") => invalid(ok(
+            op.summary("Begins to make the GitHub App, from a browser")
+                .description(
+                    "The browser posts `manifest` as a form field to `url`; GitHub asks to accept, \
+                     then sends it back to the dashboard with `code` and `state`. An hour at most.",
+                )
+                .tag("github")
+                .operation_id("beginGithub")
+                .body(body(&[], json!({
+                    "organization": { "type": ["string", "null"], "description": "The organisation the App belongs to; the account of who accepts otherwise." }
+                }))),
+            "Where to send what",
+            object(&["url", "manifest"], json!({
+                "url": { "type": "string" },
+                "manifest": { "type": "string", "description": "The App, in JSON." }
+            })),
+        ))
+        .response_json(409, "An App is connected already, or this HOSTRIX has no address in HTTPS", schema("Problem")),
+        ("POST", "/v1/github/finish") => invalid(ok(
+            op.summary("Ends the connection with what GitHub answered")
+                .description(
+                    "By who began it. The key of the App and the secret of its webhooks are kept \
+                     on the server, never shown; deployments on push work at once. Audited.",
+                )
+                .tag("github")
+                .operation_id("finishGithub")
+                .body(body(&["state", "code"], json!({
+                    "state": { "type": "string" },
+                    "code": { "type": "string" }
+                }))),
+            "The App connected",
+            schema("Github"),
+        ))
+        .response_json(409, "An App is connected already", schema("Problem"))
+        .response_json(503, "GitHub does not answer", schema("Problem")),
+        ("DELETE", "/v1/github") => missing(ok(
+            op.summary("Forgets the GitHub App made from the dashboard")
+                .description(
+                    "Its key is deleted here; on GitHub, its owner deletes it. The applications \
+                     keep running and stay connected to their repository. Audited.",
+                )
+                .tag("github")
+                .operation_id("forgetGithub"),
+            "The App forgotten",
+            schema("GithubApp"),
+        ))
+        .response_json(409, "The App is that of the configuration", schema("Problem")),
         ("GET", "/v1/github/repositories") => op
             .summary("The repositories the GitHub App reaches")
             .tag("github")
             .operation_id("listRepositories")
             .response_json(200, "The repositories, by name", list_of("Repository"))
-            .response_json(503, "No GitHub App is configured", schema("Problem")),
+            .response_json(503, "No GitHub App is connected", schema("Problem")),
         ("PUT", "/v1/apps/:id/repository") => missing(invalid(ok(
             app_id(
                 op.summary("Connects a repository to an application")
@@ -4035,7 +4115,7 @@ fn describe(method: &str, path: &str) -> Operation {
             "The application",
             schema("App"),
         )))
-        .response_json(503, "No GitHub App is configured", schema("Problem")),
+        .response_json(503, "No GitHub App is connected", schema("Problem")),
         ("DELETE", "/v1/apps/:id/repository") => missing(ok(
             app_id(
                 op.summary("Disconnects the repository of an application")

@@ -317,7 +317,10 @@ El proveedor con el que se puede iniciar sesión, además de la contraseña: có
 
 ## `[github]`
 
-La aplicación de GitHub en cuyo nombre actúa HOSTRIX; las tres juntas.
+La aplicación de GitHub en cuyo nombre actúa HOSTRIX. Lo más sencillo es no poner
+ninguna aquí: la página **GitHub** del panel la crea y la conecta
+([cómo](install.md#conectar-github)). Para dar una propia, `app_id`,
+`private_key_path` y `webhook_secret` juntas; entonces va antes que la del panel.
 
 | Clave | Por defecto | Significado |
 | --- | --- | --- |

@@ -36,7 +36,7 @@ use hostrix_database::audit::{Actor, AuditHead, NewEntry};
 use hostrix_database::stores::Stores;
 use hostrix_database::{BackupSettings, Database, DatabaseOptions};
 use hostrix_events::EventBus;
-use hostrix_github::{AppKey, CheckReporter, DeploymentTarget, Deployments, GitHubApp};
+use hostrix_github::{AppKey, CheckReporter, DeploymentTarget, Deployments, GitHubApp, Link};
 use hostrix_plugins::{CERTIFICATES, CHANNELS, DESTINATIONS};
 use hostrix_repository::{CachePolicy, RepositoryCache};
 use hostrix_scheduler::Scheduler;
@@ -1834,15 +1834,30 @@ fn github_key(config: &HostrixConfig) -> HostrixResult<Option<(u64, AppKey)>> {
     }
 }
 
-/// The GitHub App, when it is configured. GitHub is asked in the background
-/// whether the App and its key are right: HOSTRIX starts without it.
-fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Option<GitHubApp>> {
-    let Some((id, key)) = github_key(config)? else {
-        tracing::info!("no GitHub App configured: deployments on push are off");
-        return Ok(None);
-    };
+/// The GitHub App: that of the configuration, or that made from the
+/// dashboard, now or later. GitHub is asked in the background whether the App
+/// and its key are right: HOSTRIX starts without it.
+fn github_app(
+    config: &HostrixConfig,
+    clock: SharedClock,
+) -> HostrixResult<(GitHubApp, Option<Link>)> {
     let transport = hostrix_github::HttpTransport::new(config.github.api_url.as_str())?;
-    let app = GitHubApp::new(id, key, Arc::new(transport), clock);
+    let app = GitHubApp::waiting(Arc::new(transport), clock);
+    let link = if let Some((id, key)) = github_key(config)? {
+        app.connect(id, key);
+        None
+    } else {
+        Some(Link::open(
+            app.clone(),
+            &config.paths.secrets(),
+            &config.github.url,
+            config.api.public_url.clone(),
+        )?)
+    };
+    if !app.is_connected() {
+        tracing::info!("no GitHub App connected: deployments on push are off");
+        return Ok((app, link));
+    }
     let check = app.clone();
     tokio::spawn(async move {
         match check.app().await {
@@ -1850,7 +1865,7 @@ fn github_app(config: &HostrixConfig, clock: SharedClock) -> HostrixResult<Optio
             Err(e) => tracing::warn!(error = %e, "the GitHub App does not answer as expected"),
         }
     });
-    Ok(Some(app))
+    Ok((app, link))
 }
 
 async fn run(
@@ -1935,12 +1950,10 @@ async fn run(
                 .details(serde_json::json!({ "version": hostrix_core::version() })),
         )
         .await?;
-    let github = github_app(&config, Arc::clone(&clock))?;
+    let (github, github_link) = github_app(&config, Arc::clone(&clock))?;
     // The cache of repositories, fetching private ones with the App's tokens.
-    let mut repositories = RepositoryCache::new(config.paths.repositories(), Arc::clone(&clock));
-    if let Some(github) = &github {
-        repositories = repositories.with_credentials(Arc::new(github.clone()));
-    }
+    let repositories = RepositoryCache::new(config.paths.repositories(), Arc::clone(&clock))
+        .with_credentials(Arc::new(github.clone()));
     let events = EventBus::new(1024, 10_000);
     for problem in unsound {
         events.publish(Event::new(
@@ -1992,18 +2005,16 @@ async fn run(
         );
     }
     api_state.events = Arc::clone(&events);
-    if let Some(github) = &github {
-        let source = Arc::new(DbDeployments {
-            stores: stores.clone(),
-            public_url: config.api.public_url.clone(),
-        });
-        let reporter = Arc::new(CheckReporter::new(
-            github.clone(),
-            source,
-            Arc::clone(&clock),
-        ));
-        tokio::spawn(reporter.follow(&events));
-    }
+    let source = Arc::new(DbDeployments {
+        stores: stores.clone(),
+        public_url: config.api.public_url.clone(),
+    });
+    let reporter = Arc::new(CheckReporter::new(
+        github.clone(),
+        source,
+        Arc::clone(&clock),
+    ));
+    tokio::spawn(reporter.follow(&events));
     // The secrets, sealed by a master key kept beside the data, in its own
     // file, out of the database and its backups.
     // What the instances are given is hidden in the lines they write.
@@ -2548,7 +2559,8 @@ async fn run(
         rollout,
         &config.paths.data_dir.join(hostrix_update::AGENT_TOKEN),
     )?);
-    api_state.github = github;
+    api_state.github = Some(github);
+    api_state.github_link = github_link.map(Arc::new);
     if config.github.is_configured() {
         api_state.webhook_secret = config.github.webhook_secret.clone();
     }

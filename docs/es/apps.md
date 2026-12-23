@@ -7,8 +7,9 @@
 1. **Cree** la aplicación en el panel (o `POST /v1/apps` con
    `{"name": "tienda"}`): un nombre de minúsculas, cifras y guiones.
 2. **Vincule** su repositorio de GitHub y su rama
-   (`PUT /v1/apps/:id/repository`). Hace falta la aplicación de GitHub de
-   `[github]`, instalada en el repositorio.
+   (`PUT /v1/apps/:id/repository`). GitHub debe estar conectado
+   ([cómo](install.md#conectar-github)). La página **GitHub** del panel hace
+   ambas cosas a la vez, y despliega.
 3. **Haga push**. GitHub llama a `/v1/webhooks/github` (la entrega se comprueba
    con el secreto del webhook, y se procesa una sola vez); HOSTRIX obtiene el
    commit y:
