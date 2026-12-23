@@ -190,6 +190,11 @@ install_packages() {
     fi
   done
   [ -d /etc/ssl/certs ] || packages+=(ca-certificates)
+  # The users systemd makes, one for each application (native_isolation), have
+  # a name for the programs that ask: a package of its own on Debian and Ubuntu.
+  if [ "$with" = apt-get ] && [ -d /run/systemd/system ] && ! grep -q '^passwd:.*systemd' /etc/nsswitch.conf; then
+    packages+=(libnss-systemd)
+  fi
   if [ ${#packages[@]} -gt 0 ]; then
     [ -n "$with" ] ||
       die "this system has none of apt, dnf, yum, zypper and pacman: install ${missing[*]}, then run this again"

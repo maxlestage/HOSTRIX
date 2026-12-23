@@ -87,6 +87,7 @@ struct Answer {
 #[derive(Debug, Clone)]
 pub struct AgentUnits {
     socket: PathBuf,
+    logs: Option<PathBuf>,
 }
 
 impl AgentUnits {
@@ -94,7 +95,15 @@ impl AgentUnits {
     pub fn new(socket: impl Into<PathBuf>) -> Self {
         AgentUnits {
             socket: socket.into(),
+            logs: None,
         }
+    }
+
+    /// Makes the file of each instance in `logs` before its service: systemd
+    /// would make it for root alone, and nobody could collect what it says.
+    pub fn with_logs(mut self, logs: impl Into<PathBuf>) -> Self {
+        self.logs = Some(logs.into());
+        self
     }
 
     async fn ask(&self, request: &Request) -> HostrixResult<Answer> {
@@ -125,6 +134,13 @@ impl AgentUnits {
 #[async_trait]
 impl UnitHost for AgentUnits {
     async fn start(&self, spec: &InstanceSpec) -> HostrixResult<()> {
+        if let Some(logs) = &self.logs {
+            std::fs::create_dir_all(logs)?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs.join(format!("{}.log", spec.instance)))?;
+        }
         self.ask(&Request::Start {
             spec: Box::new(spec.clone()),
         })

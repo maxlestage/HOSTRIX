@@ -35,6 +35,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The folder of the keys is for hostrixd alone from the first start; at most
   sixteen repositories are fetched at once (half the memory at the peak of a
   hundred deployments); a repository that cannot be read says why.
+- With `native_isolation = "systemd"`, the logs of the applications are read
+  (systemd made their files for root alone), and the user of each has a name for
+  the programs that ask (`libnss-systemd`, on Debian and Ubuntu).
 - `hostrix`, the command line, is installed on the server and updated with it.
 - The shield of the API no longer takes, once in some twenty thousand, the
   random key of a WebSocket for an attack.

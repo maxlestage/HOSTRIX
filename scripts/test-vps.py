@@ -520,6 +520,8 @@ def main():
                 with contextlib.suppress(Exception):
                     print(f"== {machine.name}\n" + machine.sh(
                         "journalctl -u hostrixd -u hostrix-agent -n 60 --no-pager; "
+                        "journalctl -u 'hostrix-ins_*' -n 30 --no-pager || true; "
+                        "tail -n 15 /var/lib/hostrix/logs/instances/*.log || true; "
                         "journalctl -k -n 400 --no-pager | grep -i denied | tail -20 || true", timeout=60),
                         file=sys.stderr)
         if passed or not given.keep:

@@ -460,13 +460,16 @@ mod systemd {
             Some(segmenter.clone()),
             Some(me),
         ));
-        let agent = AgentUnits::new(&socket);
+        let logs = root.path().join("logs");
+        let agent = AgentUnits::new(&socket).with_logs(&logs);
         let spec = limited(&world, "./server");
         let name = unit_name(spec.instance);
 
         agent.start(&spec).await.unwrap();
         let written = std::fs::read_to_string(root.path().join("units").join(&name)).unwrap();
         assert!(written.contains("DynamicUser=yes"), "{written}");
+        // What it says goes to a file made here, not by root: readable.
+        assert!(logs.join(format!("{}.log", spec.instance)).is_file());
         assert!(
             agent
                 .show(spec.instance)

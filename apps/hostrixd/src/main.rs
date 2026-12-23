@@ -735,9 +735,10 @@ fn deployer(
     // Each application a service of its own, made by hostrix-agent.
     let mut native = (config.deployments.native_isolation == "systemd").then(|| {
         Arc::new(hostrix_native::systemd::SystemdRuntime::new(
-            Arc::new(hostrix_native::broker::AgentUnits::new(
-                hostrix_native::broker::SOCKET,
-            )),
+            Arc::new(
+                hostrix_native::broker::AgentUnits::new(hostrix_native::broker::SOCKET)
+                    .with_logs(&logs),
+            ),
             Arc::clone(&clock),
         )) as Arc<dyn hostrix_contracts::ports::Runtime>
     });
