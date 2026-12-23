@@ -70,6 +70,10 @@ struct Cli {
     /// and exits.
     #[arg(long)]
     confirm_firewall: bool,
+    /// Sets the ports of the applications aside in the kernel, for no
+    /// connection to take one, and exits (what its service does first).
+    #[arg(long)]
+    set_ports_aside: bool,
     /// Says whether a newer release is out, and exits.
     #[arg(long)]
     check_update: bool,
@@ -376,14 +380,6 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
     // What the rules in place were written from.
     let mut in_use: Option<HostrixConfig> = None;
     loop {
-        match ports::set_aside(&config, Path::new(ports::RESERVED)) {
-            Ok(true) => tracing::info!("the ports of the applications set aside in the kernel"),
-            Ok(false) => {}
-            Err(error) => tracing::warn!(
-                %error,
-                "the ports of the applications could not be set aside in the kernel: a connection may take one"
-            ),
-        }
         let watching = firewall_of(&mut config, in_use.as_ref(), &state_dir)
             .await?
             .map(|firewall| {
@@ -397,7 +393,7 @@ async fn run(path: Option<PathBuf>, state_dir: PathBuf) -> HostrixResult<()> {
             });
         in_use = Some(config.clone());
         let kept_apart = segments::wanted(&config);
-        let services = if config.deployments.native_isolation == "systemd" || kept_apart {
+        let services = if config.apps_need_agent() {
             Some(
                 units::start(
                     &config,
@@ -479,6 +475,13 @@ fn main() -> ExitCode {
         if cli.print_firewall {
             let config = load(path.as_deref())?;
             print!("{}", firewall(&config, &cli.state_dir)?.ruleset());
+            return Ok(());
+        }
+        if cli.set_ports_aside {
+            let config = load(path.as_deref())?;
+            if ports::set_aside(&config, Path::new(ports::RESERVED))? {
+                println!("the ports of the applications set aside in the kernel");
+            }
             return Ok(());
         }
         if cli.confirm_firewall {

@@ -1137,6 +1137,13 @@ fn agents(
             Verdict::Ok,
             format!("answers on {}", socket.display()),
         );
+    } else if !config.apps_need_agent() {
+        notes.say(
+            AREA,
+            "hostrix-agent",
+            Verdict::Ok,
+            "not needed by the applications, as they are set".to_owned(),
+        );
     } else {
         notes.say(
             AREA,
@@ -1672,7 +1679,10 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
 
     #[test]
     fn what_is_wrong_is_said_with_what_to_do_about_it() {
-        let config = config(CONFIG);
+        // Its applications run as users of their own: they need the agent.
+        let config = config(&format!(
+            "{CONFIG}[deployments]\nnative_isolation = \"systemd\"\n"
+        ));
         let mut host = in_order();
         // hostrixd is stopped and another program took its port.
         host.says("systemctl is-active hostrixd.service", false, "failed");

@@ -32,6 +32,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   connection of the server can take the port of an application starting again.
 - The certificates of the local authority say whose key signed them and that they
   are for a server: strict clients (iPhones, recent versions of Python) take them.
+- The folder of the keys is for hostrixd alone from the first start; at most
+  sixteen repositories are fetched at once (half the memory at the peak of a
+  hundred deployments); a repository that cannot be read says why.
 - `hostrix`, the command line, is installed on the server and updated with it.
 - The shield of the API no longer takes, once in some twenty thousand, the
   random key of a WebSocket for an attack.

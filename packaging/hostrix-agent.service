@@ -20,7 +20,11 @@ Wants=network-pre.target
 
 [Service]
 Type=simple
+# The ports of the applications, that no connection may take: written in the
+# kernel, that the service itself cannot change (+: out of its sandbox).
+ExecStartPre=+-/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml --set-ports-aside
 ExecStart=/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml
+ExecReload=+-/usr/local/bin/hostrix-agent --config /etc/hostrix/hostrix.toml --set-ports-aside
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
@@ -42,8 +46,6 @@ ReadWritePaths=/usr/local/bin /usr/share/hostrix /etc/systemd/system
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true
-# But for the ports of the applications, that no connection may take.
-ReadWritePaths=-/proc/sys/net/ipv4/ip_local_reserved_ports
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RestrictSUIDSGID=true

@@ -235,16 +235,17 @@ class Machine:
             self.process.wait(30)
 
 
-# A firewall as people have one: on, only SSH let in.
+# A firewall as people have one: on, only SSH let in. And git, to read the
+# repository of the trial on the server itself (over HTTPS, HOSTRIX needs none).
 FIREWALL = """
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update -qq
-  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends ufw python3 >/dev/null
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends ufw python3 git >/dev/null
   ufw allow 22/tcp >/dev/null && ufw --force enable >/dev/null
   ufw status | grep -q "Status: active"
 else
-  dnf install -y -q firewalld python3 >/dev/null
+  dnf install -y -q firewalld python3 git-core >/dev/null
   systemctl enable --now firewalld >/dev/null 2>&1
   firewall-cmd --state
 fi
@@ -261,12 +262,12 @@ sed -i -e 's|^certificates = .*|certificates = "local"|' \
 install -m 0640 -g hostrix /root/github-app.pem /etc/hostrix/github-app.pem
 echo 'HOSTRIX_GITHUB__WEBHOOK_SECRET={webhooks}' > /etc/hostrix/hostrix.env
 chown root:hostrix /etc/hostrix/hostrix.env && chmod 0640 /etc/hostrix/hostrix.env
-systemctl restart hostrixd
 """
 
 # The API of GitHub, that says yes to everything: on the server itself, the only
 # place where HOSTRIX reaches it without HTTPS.
 GITHUB = r"""
+git config --system --add safe.directory '*'
 cat > /usr/local/lib/github.py <<'END'
 import http.server, json
 
@@ -303,7 +304,9 @@ for unit in hostrixd hostrixd.socket hostrix-agent; do
   systemctl is-active --quiet $unit || { systemctl status $unit --no-pager -l; journalctl -u $unit -n 40 --no-pager; exit 1; }
   systemctl is-enabled --quiet $unit
 done
-runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml --doctor || true
+runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml --doctor > /tmp/doctor || true
+cat /tmp/doctor
+if grep -q "^  problem" /tmp/doctor; then exit 1; fi
 if command -v getenforce >/dev/null; then echo "SELinux: $(getenforce)"; fi
 grep -q 40000-41999 /proc/sys/net/ipv4/ip_local_reserved_ports
 hostrix --version
@@ -445,11 +448,15 @@ def main():
         with concurrent.futures.ThreadPoolExecutor() as pool:
             old, new = pool.map(ready, ("old", "new"), (given.first, given.second))
 
-        said = old.sh(f"HOSTRIX_ARCHIVE=/root/dist/{archive.name} HOSTRIX_DOMAIN={HOME} "
-                      f"HOSTRIX_EMAIL={EMAIL} HOSTRIX_PASSWORD='{PASSWORD}' bash /root/dist/install.sh 2>&1")
-        assert f"https://{HOME}" in said and "80 and 443 let in" in said, said
+        # Not started before its certificates are its own: Let's Encrypt knows
+        # nothing of these names.
+        install = (f"HOSTRIX_ARCHIVE=/root/dist/{archive.name} HOSTRIX_DOMAIN={HOME} "
+                   f"HOSTRIX_EMAIL={EMAIL} HOSTRIX_PASSWORD='{PASSWORD}' bash /root/dist/install.sh 2>&1")
+        old.sh(f"export HOSTRIX_START=0; {install}")
         old.copy(app_key, "/root/github-app.pem")
         old.sh(CONFIG.format(base=BASE, webhooks=WEBHOOKS))
+        said = old.sh(f"HOSTRIX_ARCHIVE=/root/dist/{archive.name} bash /root/dist/install.sh 2>&1")
+        assert f"https://{HOME}" in said and "80 and 443 let in" in said, said
         ca = authority(old)
         published(old, ca)
         say("installed: the dashboard at its name, in HTTPS, through the firewall")

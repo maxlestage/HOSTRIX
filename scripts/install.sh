@@ -502,6 +502,8 @@ start_service() {
   for _ in $(seq 1 30); do
     if curl -fsS "http://$listen/health" >/dev/null 2>&1; then
       say "hostrixd is running (http://$listen)"
+      systemctl is-active --quiet hostrix-agent ||
+        die "hostrix-agent does not start: journalctl -u hostrix-agent"
       return 0
     fi
     sleep 1

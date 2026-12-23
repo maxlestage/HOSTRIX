@@ -1866,6 +1866,12 @@ async fn run(
     ] {
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     }
+    // The keys are for hostrixd alone, whatever the umask it was started with.
+    std::fs::set_permissions(
+        paths.secrets(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .with_context(|| format!("closing {} to the others", paths.secrets().display()))?;
 
     // What HOSTRIX relies on in nuage and memoire, checked on a database of its
     // own before the real one is opened: an engine that lacks it is refused.

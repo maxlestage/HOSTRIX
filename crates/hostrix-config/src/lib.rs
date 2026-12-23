@@ -1415,6 +1415,13 @@ impl HostrixConfig {
         Ok(config)
     }
 
+    /// Whether the applications need hostrix-agent: each run as a user of its
+    /// own by systemd, or kept apart from each other.
+    pub fn apps_need_agent(&self) -> bool {
+        self.deployments.native_isolation == "systemd"
+            || (self.firewall.enabled && self.network.between_apps == "restricted")
+    }
+
     /// The name HOSTRIX publishes its own dashboard and API at, through its
     /// proxy: that of `api.public_url`, in `https://`, once there are
     /// certificates (`proxy.acme_email`, or the local authority). None when
