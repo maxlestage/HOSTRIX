@@ -33,7 +33,7 @@ use crate::models::{
     NodeRecord, NodeSettings, Organization, Preview, Project, ProposalRecord, Quarantine,
     RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord, ScaleBounds,
     SecretEvent, SecretGiven, SecretRecord, SecretUse, Session, SessionDevice, StrategyChoice,
-    User, VolumeHome, VolumeRestore, WebhookDelivery,
+    User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -193,6 +193,7 @@ pub fn changes() -> Vec<Change> {
         Change::expand(29, "recovery")
             .create_table::<RecoveryPoint>()
             .create_table::<RecoveryObjective>(),
+        Change::expand(30, "user_identities").create_table::<UserIdentity>(),
     ]
 }
 

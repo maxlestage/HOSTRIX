@@ -3276,6 +3276,7 @@ dependencies = [
  "hostrix-monitor",
  "hostrix-network",
  "hostrix-nodes",
+ "hostrix-oidc",
  "hostrix-permissions",
  "hostrix-plugin-protocol",
  "hostrix-plugins",
@@ -3437,6 +3438,7 @@ dependencies = [
  "hostrix-plugins",
  "hostrix-runtime",
  "hostrix-sdk",
+ "hostrix-secrets",
  "hostrix-snapshot",
  "hostrix-storage",
  "hostrix-update",
@@ -3926,6 +3928,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-oidc"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hostrix-contracts",
+ "hostrix-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hostrix-permissions"
 version = "0.1.0"
 dependencies = [
@@ -4353,6 +4372,7 @@ dependencies = [
  "hostrix-native",
  "hostrix-network",
  "hostrix-nodes",
+ "hostrix-oidc",
  "hostrix-plugin-protocol",
  "hostrix-plugins",
  "hostrix-process",

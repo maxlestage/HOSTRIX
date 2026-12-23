@@ -131,6 +131,11 @@ impl Stores {
         DeviceStore(self)
     }
 
+    /// Who the users are at the provider they sign in with.
+    pub fn identities(&self) -> IdentityStore<'_> {
+        IdentityStore(self)
+    }
+
     /// The sessions.
     pub fn sessions(&self) -> SessionStore<'_> {
         SessionStore(self)
@@ -2421,6 +2426,64 @@ impl DeviceStore<'_> {
     }
 }
 
+// ----- identities ---------------------------------------------------------------
+
+/// Who the users are at the provider they sign in with.
+#[derive(Debug, Clone, Copy)]
+pub struct IdentityStore<'a>(&'a Stores);
+
+impl IdentityStore<'_> {
+    /// The one linked to `subject` at `issuer`.
+    pub async fn find(&self, issuer: &str, subject: &str) -> HostrixResult<Option<UserIdentity>> {
+        UserIdentity::query()
+            .filter(UserIdentity::SUBJECT.eq(subject.to_owned()))
+            .filter(UserIdentity::ISSUER.eq(issuer.to_owned()))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// That of `user`.
+    pub async fn of_user(&self, user: UserId) -> HostrixResult<Option<UserIdentity>> {
+        UserIdentity::query()
+            .filter(UserIdentity::USER.eq(user))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// `user` is `subject` at `issuer`. Refused while they are someone else
+    /// there; who they were at another provider is replaced.
+    pub async fn link(&self, user: UserId, issuer: &str, subject: &str) -> HostrixResult<()> {
+        if let Some(had) = self.of_user(user).await? {
+            if had.issuer == issuer {
+                return Err(HostrixError::Conflict(
+                    "this account is linked to someone else at the provider".to_owned(),
+                ));
+            }
+            self.unlink(user).await?;
+        }
+        let mut link = UserIdentity {
+            id: 0,
+            user,
+            issuer: issuer.to_owned(),
+            subject: subject.to_owned(),
+            created_at: self.0.now(),
+        };
+        link.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Forgets who `user` is at the provider; whether there was someone.
+    pub async fn unlink(&self, user: UserId) -> HostrixResult<bool> {
+        let gone = UserIdentity::delete_many()
+            .filter(UserIdentity::USER.eq(user))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(gone > 0)
+    }
+}
+
 // ----- API tokens ---------------------------------------------------------------
 
 /// The API tokens. The tokens themselves are made and checked by `hostrix-auth`.
@@ -2906,6 +2969,23 @@ impl SecretRecordStore<'_> {
             .map_err(db_error)?;
         found.sort_by_key(|e| std::cmp::Reverse(e.id));
         Ok(found)
+    }
+
+    /// The names of the secrets of `app` whose value, or use, is no longer
+    /// the one there was `at` that time.
+    pub async fn changed_since(&self, app: AppId, at: DateTime<Utc>) -> HostrixResult<Vec<String>> {
+        let found = SecretEvent::query()
+            .filter(SecretEvent::APP.eq(app))
+            .filter(SecretEvent::AT.gt(at))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        // Revoked: said by the secret itself, and nothing to deploy.
+        Ok(found
+            .into_iter()
+            .filter(|event| event.action != "revoke")
+            .map(|event| event.name)
+            .collect())
     }
 
     /// When each secret of `app` is given, for those it was decided for.

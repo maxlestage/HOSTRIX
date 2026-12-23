@@ -32,8 +32,8 @@ from its commit and answers again in HTTPS.
 - `crates/hostrix-firewall/src/tests.rs` (`the_kernel_takes_the_rules`): the
   firewall applied by the real kernel, in a network namespace of its own
   (`NFT_REQUIRED` in the CI).
-- `scripts/test-install.sh`: the installer, the agent and the firewall in
-  Debian 13 and Ubuntu 26.04 containers.
+- `scripts/test-install.sh`: the installer, the agent, the firewall and the move
+  to another server, in containers of twelve Linux systems.
 
 ## Fuzzing
 

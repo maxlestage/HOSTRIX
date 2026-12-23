@@ -32,6 +32,9 @@ serveur n'a besoin que des sauvegardes et de la phrase (**gardez-la loin du
 serveur**). Sans elle, copiez d'abord le dossier `data_dir/secrets/` de l'ancien
 serveur dans le nouveau ; sinon, hostrixd dit ce qui manque.
 
+Pour changer de serveur, `--move-out` et `HOSTRIX_MOVE_IN` font tout cela en deux
+commandes : [Changer de VPS](install.md#changer-de-vps).
+
 Pour restaurer tout le serveur, depuis un dossier de base vide (un nouveau
 serveur) :
 
@@ -508,6 +511,39 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   refusés (seccomp), le réseau coupé si `[builds] network = "none"`.
 - hostrixd tourne sans aucun privilège ; la base et les secrets sont chiffrés ;
   l'API ne répond que sur `127.0.0.1` par défaut.
+
+### Se connecter avec un fournisseur
+
+On peut se connecter avec le compte qu'on a ailleurs (Google, GitLab, Keycloak,
+Microsoft Entra… : tout fournisseur OpenID Connect ; GitHub n'en est pas un).
+
+1. Chez le fournisseur, déclarez une application web dont l'adresse de redirection
+   est `api.public_url` suivie de `/` : `https://hostrix.example.com/`.
+2. Dans `hostrix.toml` :
+
+   ```toml
+   [oidc]
+   issuer = "https://accounts.google.com"
+   name = "Google"
+   client_id = "…"
+   ```
+
+   et son secret dans `/etc/hostrix/hostrix.env` :
+   `HOSTRIX_OIDC__CLIENT_SECRET=…`. Redémarrez hostrixd.
+3. Le tableau de bord affiche « Se connecter avec Google ».
+
+- **Le compte doit exister**, avec l'adresse que la personne a chez le
+  fournisseur : personne n'en obtient un en se connectant. La première connexion
+  le lie à cette personne ; ensuite c'est elle, quelle que soit son adresse.
+- L'adresse doit être de celles que le fournisseur dit avoir vérifiées. Microsoft
+  Entra ne le dit pas : `trust_unverified_email = true`, avec l'émetteur de votre
+  propre locataire seulement.
+- La double authentification, quand le compte l'a, reste demandée. Le mot de passe
+  marche toujours, et reste demandé pour changer ce qui protège le compte.
+- Un compte lié à la mauvaise personne, ou donné à quelqu'un d'autre :
+  `DELETE /v1/users/:id/identity` (un admin) le délie et termine ses sessions.
+- Qui quitte le fournisseur garde ici son mot de passe et ses sessions ouvertes :
+  désactivez aussi son compte.
 
 ## Plugins
 

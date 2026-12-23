@@ -436,7 +436,7 @@ async fn what_is_missing_is_said_with_what_to_do() {
     };
     let bwrap = Some(PathBuf::from("/usr/bin/bwrap"));
     let said = why(Bwrap::new(None, cgroups.clone())).await;
-    assert!(said.contains("apt install bubblewrap"), "{said}");
+    assert!(said.contains("install the package bubblewrap"), "{said}");
     let said = why(Bwrap::new(bwrap.clone(), None)).await;
     assert!(said.contains("not started by systemd"), "{said}");
     // Not a folder where a cgroup may be made: as with ProtectControlGroups.

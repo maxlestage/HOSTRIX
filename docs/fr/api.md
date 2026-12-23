@@ -31,6 +31,12 @@ code de secours. Envoyez ensuite `Authorization: Bearer <jeton>`. Pour des
 scripts, créez plutôt un jeton d'API : `POST /v1/tokens` avec
 `{"name":"ci","valid_for_days":90}`.
 
+Avec un fournisseur (`sign_in_with` de `GET /v1/info` le nomme), depuis un
+navigateur : `POST /v1/auth/oidc/start` donne `{url, ticket}` ; le fournisseur
+renvoie le navigateur au tableau de bord avec `state` et `code` ;
+`POST /v1/auth/oidc/finish` prend `{ticket, state, authorization_code}` et répond
+la même chose.
+
 ## Versions
 
 L'API est servie deux fois, côte à côte : `/v1/…`, et `/api/v2/…`, qui répond
@@ -144,6 +150,8 @@ existe ou non.
 | `GET /v1/info` | public |
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
+| `POST /v1/auth/oidc/start` | public |
+| `POST /v1/auth/oidc/finish` | public |
 | `POST /v1/auth/sign-out` | connecté |
 | `GET /v1/me` | connecté |
 | `POST /v1/me/totp/setup` | connecté |
@@ -163,6 +171,7 @@ existe ou non.
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
 | `POST /v1/users/:id/totp/reset` | manage_users |
+| `DELETE /v1/users/:id/identity` | manage_users |
 | `GET /v1/users/:id/access` | view_users |
 | `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
@@ -215,6 +224,8 @@ existe ou non.
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `GET /v1/apps/:id/environments/:env/variables` | view_apps |
+| `PATCH /v1/apps/:id/environments/:env/variables` | manage_apps |
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `GET /v1/apps/:id/secrets/:name` | manage_secrets |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |

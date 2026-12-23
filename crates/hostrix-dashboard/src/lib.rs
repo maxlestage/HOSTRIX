@@ -32,6 +32,7 @@ mod pages;
 mod ui;
 mod ui_more;
 mod ui_pages;
+pub mod variables;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
@@ -151,8 +152,27 @@ pub trait Platform: Send + Sync {
     fn language(&self) -> Option<String> {
         None
     }
+    /// Leaves for `url`, where one signs in with a provider; the tab keeps
+    /// `ticket` for the way back.
+    fn leave(&self, _url: &str, _ticket: &str) {}
+    /// What the provider sent back with the browser, once: the address and
+    /// the tab forget it.
+    fn arrival(&self) -> Option<Arrival> {
+        None
+    }
     /// The page around the drawing follows: light or dark, in `lang`.
     fn page(&self, _light: bool, _lang: Lang) {}
+}
+
+/// The way back from the provider one signs in with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrival {
+    /// The ticket the tab kept.
+    pub ticket: String,
+    /// The `state` of the address.
+    pub state: String,
+    /// The `code` of the address; none when nobody signed in there.
+    pub code: Option<String>,
 }
 
 /// Something loaded from the API.
@@ -225,6 +245,8 @@ pub enum AppTab {
     Metrics,
     /// Its domains and certificates.
     Domains,
+    /// Its variables.
+    Variables,
     /// Its secrets.
     Secrets,
     /// Its backups.
@@ -244,6 +266,9 @@ pub(crate) enum Key {
     DomainChanged(String),
     Secrets(String),
     SecretChanged(String),
+    /// Those of an application, in an environment.
+    Variables(String, String),
+    VariablesChanged(String, String),
     Backups(String),
     Recovery(String),
     /// A backup asked for, or (`true`) a control restore.
@@ -283,6 +308,8 @@ pub struct SignInForm {
     pub password: String,
     /// The code of two-factor authentication.
     pub code: String,
+    /// The sign-in with the provider that waits for the code.
+    pub ticket: Option<String>,
     /// Whether the account asked for the code.
     pub needs_code: bool,
     /// Sent, waiting for the answer.
@@ -313,6 +340,7 @@ enum Message {
     Data(Key, Answer),
     Info(Answer),
     SignedIn(Answer),
+    Provider(Answer),
     Me(Answer),
     Status(Answer),
     Apps(Answer),
@@ -376,6 +404,12 @@ pub struct Dashboard {
     pub new_domain: String,
     /// A secret being set: its name, its value (gone once sent).
     pub secret_form: (String, String),
+    /// Its variables, in the environment shown.
+    pub variables: Load<variables::Variables>,
+    /// The environment they are of.
+    pub variables_env: String,
+    /// A variable being written.
+    pub variable_form: variables::VariableForm,
     /// Its secrets.
     pub secrets: Load<Vec<model::SecretInfo>>,
     /// The users.
@@ -448,7 +482,7 @@ impl Dashboard {
     pub fn new(platform: Arc<dyn Platform>) -> Self {
         let token = platform.recall();
         let (lang, light, favorites) = more::preferences(platform.as_ref());
-        Dashboard {
+        let mut dashboard = Dashboard {
             lang,
             light,
             painted: None,
@@ -493,6 +527,9 @@ impl Dashboard {
             domains: Load::NotAsked,
             new_domain: String::new(),
             secret_form: (String::new(), String::new()),
+            variables: Load::NotAsked,
+            variables_env: "production".to_owned(),
+            variable_form: variables::VariableForm::default(),
             secrets: Load::NotAsked,
             users: Load::NotAsked,
             user_form: UserForm {
@@ -500,7 +537,9 @@ impl Dashboard {
                 ..UserForm::default()
             },
             said: None,
-        }
+        };
+        dashboard.arrive();
+        dashboard
     }
 
     /// Whether a session is open.
@@ -560,6 +599,70 @@ impl Dashboard {
         );
     }
 
+    /// Asks where to sign in with the provider, then goes there.
+    pub fn sign_in_with_provider(&mut self) {
+        self.form.sending = true;
+        self.form.error = None;
+        self.send(
+            "POST",
+            "/v1/auth/oidc/start".into(),
+            Some("{}".into()),
+            Message::Provider,
+        );
+    }
+
+    fn leave_with(&mut self, answer: &Answer) {
+        match parse::<model::Started>(answer) {
+            // Still sending: the page is about to be left.
+            Load::Loaded(started) => self.platform.leave(&started.url, &started.ticket),
+            Load::Failed(why) => {
+                self.form.sending = false;
+                self.form.error = Some(why);
+            }
+            _ => self.form.sending = false,
+        }
+    }
+
+    /// Back from the provider, if one is: the sign-in is finished.
+    fn arrive(&mut self) {
+        // Read in any case: the address must not keep it.
+        let Some(arrival) = self.platform.arrival() else {
+            return;
+        };
+        if self.token.is_some() {
+            return;
+        }
+        let Some(code) = arrival.code else {
+            self.form.error = Some(i18n::t("The provider signed nobody in.").to_owned());
+            return;
+        };
+        self.form.ticket = Some(arrival.ticket);
+        self.finish(serde_json::json!({
+            "state": arrival.state,
+            "authorization_code": code,
+        }));
+    }
+
+    /// Sends the code the account asked for, after the provider.
+    pub fn finish_with_code(&mut self) {
+        self.finish(serde_json::json!({ "code": self.form.code.trim() }));
+    }
+
+    fn finish(&mut self, mut body: serde_json::Value) {
+        body["ticket"] = self.form.ticket.clone().into();
+        if let Some(device) = self.platform.device() {
+            body["device"] = device.into();
+        }
+        self.form.sending = true;
+        self.form.error = None;
+        self.send(
+            "POST",
+            "/v1/auth/oidc/finish".into(),
+            Some(body.to_string()),
+            Message::SignedIn,
+        );
+    }
+
     /// Closes the session, here and on the server.
     pub fn sign_out(&mut self) {
         if self.token.is_some() {
@@ -591,6 +694,8 @@ impl Dashboard {
         self.recovery = Load::NotAsked;
         self.host_metrics = Load::NotAsked;
         self.domains = Load::NotAsked;
+        self.variables = Load::NotAsked;
+        self.variable_form = variables::VariableForm::default();
         self.secrets = Load::NotAsked;
         self.secret_form = (String::new(), String::new());
         self.users = Load::NotAsked;
@@ -652,6 +757,8 @@ impl Dashboard {
             }
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
+                "production".clone_into(&mut self.variables_env);
+                self.variable_form = variables::VariableForm::default();
                 self.following = false;
                 self.said = None;
                 self.app = Load::Loading;
@@ -710,6 +817,7 @@ impl Dashboard {
             }
             Message::Info(answer) => self.info = parse(&answer),
             Message::SignedIn(answer) => self.signed_in_with(answer),
+            Message::Provider(answer) => self.leave_with(&answer),
             Message::Me(answer) => {
                 if !self.expired(&answer) {
                     self.me = match parse::<model::Me>(&answer) {
@@ -782,7 +890,11 @@ impl Dashboard {
                 let message = problem(&failure);
                 if message.to_lowercase().contains("code") {
                     self.form.needs_code = true;
+                } else if self.form.ticket.take().is_some() {
+                    // Over: the next one begins anew.
+                    self.form.needs_code = false;
                 }
+                self.form.code.clear();
                 self.form.password.clear();
                 self.form.error = Some(message);
             }

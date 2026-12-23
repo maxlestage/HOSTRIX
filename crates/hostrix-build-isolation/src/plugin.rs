@@ -90,19 +90,6 @@ calls! {
     SYS_alarm, SYS_time, SYS_getpgrp, SYS_arch_prctl,
 }
 
-/// The flags of `clone` that make a namespace.
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
-const NAMESPACES: libc::c_int = libc::CLONE_NEWNS
-    | libc::CLONE_NEWCGROUP
-    | libc::CLONE_NEWUTS
-    | libc::CLONE_NEWIPC
-    | libc::CLONE_NEWUSER
-    | libc::CLONE_NEWPID
-    | libc::CLONE_NEWNET;
-
 /// The seccomp filter of plugins, as bubblewrap reads it. HOSTRIX is built
 /// for Linux on x86_64 and ARM64; elsewhere there is none, and no plugin runs.
 pub fn plugin_filter() -> HostrixResult<Option<Vec<u8>>> {
@@ -111,6 +98,7 @@ pub fn plugin_filter() -> HostrixResult<Option<Vec<u8>>> {
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     {
+        use crate::jail::NAMESPACES;
         use seccompiler::{
             SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
             SeccompRule,

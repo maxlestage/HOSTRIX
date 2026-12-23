@@ -1166,6 +1166,21 @@ mod live {
         }
     }
 
+    /// The key of a socket is random: one in some twenty thousand looks like
+    /// an attribute of an attack (`/on…=`) to the shield.
+    #[tokio::test]
+    async fn no_key_of_a_socket_looks_like_an_attack() {
+        let (_dir, addr, owner, _bus, _clock) = serve(None, Duration::from_secs(60)).await;
+        let url = format!("ws://{addr}/v1/events");
+        let key = ("sec-websocket-key", "AAAA/onABCDEFGHIJKLMNw==");
+        assert_eq!(open(url.clone(), &[key]).await.err(), Some(401));
+        assert!(open(url, &[("authorization", &owner), key]).await.is_ok());
+        // What an attack looks like is still refused elsewhere.
+        let attack = [("authorization", owner.as_str()), ("x-any", "' onerror='")];
+        let url = format!("ws://{addr}/v1/events");
+        assert_eq!(open(url, &attack).await.err(), Some(403));
+    }
+
     #[tokio::test]
     async fn the_socket_checks_who_opens_it() {
         let (_dir, addr, owner, _bus, _clock) =
@@ -6941,6 +6956,7 @@ mod audited {
         assert_eq!(
             quiet,
             [
+                "/v1/auth/oidc/start",
                 "/v1/me/totp/setup",
                 "/v1/invitations/look",
                 "/v1/apps/:id/placement",
@@ -8490,5 +8506,415 @@ mod plugins {
             "bubblewrap is missing: apt install bubblewrap"
         );
         assert!(w.sandbox.launched().is_empty());
+    }
+}
+
+mod oidc {
+    use hostrix_database::audit::AuditQuery;
+    use hostrix_oidc::testing::Provider;
+    use hostrix_oidc::{Settings, SignOn};
+    use serde_json::json;
+
+    use super::*;
+
+    async fn setup() -> (tempfile::TempDir, Provider, Stores, TestClient, String) {
+        let (dir, mut state, roles) = state_with_every_role().await;
+        let provider = Provider::start().await;
+        let settings = Settings {
+            issuer: provider.issuer.clone(),
+            name: "Acme".into(),
+            client_id: "hostrix".into(),
+            client_secret: None,
+            redirect_uri: "https://hostrix.example.com/".into(),
+            trust_email: false,
+        };
+        state.sign_on = Some(Arc::new(
+            SignOn::new(settings, Arc::new(SystemClock)).unwrap(),
+        ));
+        let owner = roles.iter().find(|(r, _)| *r == Role::Owner).unwrap();
+        let (stores, auth) = (state.stores.clone(), owner.1.clone());
+        (dir, provider, stores, TestClient::new(app(state)), auth)
+    }
+
+    async fn post(client: &TestClient, path: &str, body: Value) -> (u16, Value) {
+        let res = client.post(path).json(&body).await;
+        (res.status().into(), res.json())
+    }
+
+    /// Goes to the provider and back: what to finish with.
+    async fn back(client: &TestClient, provider: &Provider) -> Value {
+        let (status, started) = post(client, "/v1/auth/oidc/start", json!({})).await;
+        assert_eq!(status, 200, "{started}");
+        let (state, code) = provider.sign_in(started["url"].as_str().unwrap());
+        json!({ "ticket": started["ticket"], "state": state, "authorization_code": code })
+    }
+
+    async fn finish(client: &TestClient, provider: &Provider) -> (u16, Value) {
+        let body = back(client, provider).await;
+        post(client, "/v1/auth/oidc/finish", body).await
+    }
+
+    fn says(provider: &Provider, claims: Value) {
+        provider.said.lock().unwrap().claims = claims;
+    }
+
+    #[tokio::test]
+    async fn people_sign_in_with_the_provider() {
+        let (_dir, provider, stores, client, owner) = setup().await;
+        let info: Value = client.get("/v1/info").await.json();
+        assert_eq!(info["sign_in_with"], "Acme");
+        let user = stores.users().by_email("owner@example.com").await.unwrap();
+
+        // Nobody gets an account by signing in there.
+        let (status, refused) = finish(&client, &provider).await;
+        assert_eq!((status, &refused["code"]), (401, &json!("unauthenticated")));
+        assert!(refused["detail"].as_str().unwrap().contains("ask an admin"));
+        // Nor that of an address the provider does not vouch for.
+        says(
+            &provider,
+            json!({ "email": "owner@example.com", "email_verified": false }),
+        );
+        assert_eq!(finish(&client, &provider).await.0, 401);
+
+        says(&provider, json!({ "email": "Owner@Example.com" }));
+        let body = back(&client, &provider).await;
+        let (status, signed) = post(&client, "/v1/auth/oidc/finish", body.clone()).await;
+        assert_eq!(status, 201, "{signed}");
+        assert_eq!(signed["user"]["email"], "owner@example.com");
+        assert!(signed["device_token"].is_string());
+        let session = format!("Bearer {}", signed["token"].as_str().unwrap());
+        let me = client.get("/v1/me").header("authorization", &session).await;
+        assert_eq!(me.json::<Value>()["user"]["id"], user.id.to_string());
+        // The same answer opens nothing more.
+        assert_eq!(post(&client, "/v1/auth/oidc/finish", body).await.0, 401);
+
+        // Linked: the person counts, no longer the address.
+        says(&provider, json!({ "email": "new-name@example.com" }));
+        let (_, same) = finish(&client, &provider).await;
+        assert_eq!(same["user"]["email"], "owner@example.com");
+        let another = json!({ "sub": "person-2", "email": "owner@example.com" });
+        says(&provider, another);
+        let (status, refused) = finish(&client, &provider).await;
+        assert_eq!(status, 401);
+        assert!(refused["detail"].as_str().unwrap().contains("unlink"));
+
+        // Until an admin says it is.
+        let path = format!("/v1/users/{}/identity", user.id);
+        let unlink = async |auth: &str| {
+            let res = client.delete(&path).header("authorization", auth).await;
+            res.status()
+        };
+        assert_eq!(unlink(&owner).await, 204);
+        let gone = client.get("/v1/me").header("authorization", &session).await;
+        assert_eq!(gone.status(), 401, "the sessions ended");
+        let (_, linked) = finish(&client, &provider).await;
+        assert_eq!(linked["user"]["email"], "owner@example.com");
+
+        let log = stores.audit().list(&AuditQuery::default()).await.unwrap();
+        let seen = |action: &str| log.iter().filter(|e| e.action == action).count();
+        assert_eq!(seen("user.identity_link"), 2);
+        assert_eq!(seen("user.identity_unlink"), 1);
+        assert_eq!(seen("user.sign_in_failed"), 3);
+        let last = log.iter().find(|e| e.action == "user.sign_in").unwrap();
+        assert!(last.details.contains(&provider.issuer), "{}", last.details);
+    }
+
+    #[tokio::test]
+    async fn the_second_factor_and_the_lock_still_count() {
+        let (_dir, provider, stores, client, _) = setup().await;
+        says(&provider, json!({ "email": "dev@example.com" }));
+        let mut user = stores.users().by_email("dev@example.com").await.unwrap();
+        let key = b"12345678901234567890";
+        user.totp_secret = Some(hostrix_auth::totp::base32_encode(key));
+        let mut user = stores.users().update(user).await.unwrap();
+
+        let body = back(&client, &provider).await;
+        let (status, asked) = post(&client, "/v1/auth/oidc/finish", body.clone()).await;
+        assert_eq!((status, &asked["code"]), (401, &json!("totp_required")));
+        assert!(
+            stores
+                .identities()
+                .of_user(user.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "not linked before the second factor"
+        );
+        // The ticket alone, with the code: the answer was used.
+        let with = |code: &str| json!({ "ticket": body["ticket"], "code": code });
+        let (status, wrong) = post(&client, "/v1/auth/oidc/finish", with("000000")).await;
+        assert_eq!((status, &wrong["code"]), (401, &json!("unauthenticated")));
+        let step = hostrix_auth::totp::step_of(stores.now().timestamp());
+        let code = format!("{:06}", hostrix_auth::totp::code_at(key, step));
+        let (status, signed) = post(&client, "/v1/auth/oidc/finish", with(&code)).await;
+        assert_eq!(status, 201, "{signed}");
+
+        user.totp_secret = None;
+        user.disabled = true;
+        stores.users().update(user).await.unwrap();
+        let (status, refused) = finish(&client, &provider).await;
+        assert_eq!(status, 401);
+        assert!(refused["detail"].as_str().unwrap().contains("disabled"));
+    }
+
+    #[tokio::test]
+    async fn without_a_provider_the_routes_say_so() {
+        let (_dir, client) = client_with_owner().await;
+        let info: Value = client.get("/v1/info").await.json();
+        assert_eq!(info["sign_in_with"], Value::Null);
+        for path in ["/v1/auth/oidc/start", "/v1/auth/oidc/finish"] {
+            let (status, said) = post(&client, path, json!({})).await;
+            assert_eq!(status, 503);
+            assert!(said["detail"].as_str().unwrap().contains("[oidc]"));
+        }
+    }
+}
+
+mod variables {
+    use hostrix_contracts::events::EventKind;
+    use hostrix_database::stores::NewApp;
+    use hostrix_events::Filter;
+    use serde_json::json;
+
+    use super::*;
+
+    const PATH: &str = "/v1/apps/shop/environments/production/variables";
+    const STAGING: &str = "/v1/apps/shop/environments/staging/variables";
+
+    struct Setup {
+        _dir: tempfile::TempDir,
+        stores: Stores,
+        events: Arc<EventBus>,
+        client: TestClient,
+        tokens: Vec<(Role, String)>,
+    }
+
+    impl Setup {
+        async fn new() -> Self {
+            let (dir, mut state, tokens) = state_with_every_role().await;
+            let keys = hostrix_secrets::Keyring::open(&dir.path().join("vault")).unwrap();
+            state.secrets = Some(hostrix_secrets::Vault::new(state.stores.clone(), keys));
+            let (stores, events) = (state.stores.clone(), Arc::clone(&state.events));
+            let mut new = NewApp::new("shop");
+            new.repository = Some("max/shop".into());
+            let shop = stores.apps().create(new).await.unwrap();
+            let staging = stores.environments().create(shop.id, "staging").await;
+            staging.unwrap();
+            Setup {
+                _dir: dir,
+                stores,
+                events,
+                client: TestClient::new(app(state)),
+                tokens,
+            }
+        }
+
+        fn token(&self, role: Role) -> &str {
+            &self.tokens.iter().find(|(r, _)| *r == role).unwrap().1
+        }
+
+        async fn get(&self, path: &str) -> Value {
+            let token = self.token(Role::Viewer);
+            let res = self.client.get(path).header("authorization", token).await;
+            assert_eq!(res.status(), 200, "{}", res.text());
+            res.json()
+        }
+
+        async fn change(&self, role: Role, path: &str, body: Value) -> (u16, Value) {
+            let request = self.client.patch(path);
+            let res = request
+                .header("authorization", self.token(role))
+                .json(&body)
+                .await;
+            (res.status().into(), res.json())
+        }
+
+        async fn done(&self, path: &str, body: Value) -> Value {
+            let (status, answer) = self.change(Role::Developer, path, body).await;
+            assert_eq!(status, 200, "{answer}");
+            answer
+        }
+    }
+
+    /// `NAME=value`, `NAME*` for a secret, `NAME^` for an inherited one.
+    fn said(view: &Value) -> Vec<String> {
+        let list = view["variables"].as_array().unwrap();
+        list.iter()
+            .map(|v| {
+                let name = v["name"].as_str().unwrap();
+                assert_eq!(v["secret"].as_bool().unwrap(), v["value"].is_null());
+                match v["value"].as_str() {
+                    Some(value) => format!("{name}={value}"),
+                    None if v["inherited"] == true => format!("{name}^"),
+                    None => format!("{name}*"),
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn they_are_written_in_hostrix() {
+        let s = Setup::new().await;
+        let empty = s.get(PATH).await;
+        assert_eq!(
+            empty,
+            json!({ "environment": "production", "variables": [], "pending": false })
+        );
+
+        // One by one: the names and the values say which are secret.
+        let body = json!({ "set": {
+            "LOG_LEVEL": "info", "API_TOKEN": "tok-12345", "KEYBOARD": "azerty",
+            "FEED": "https://max:hunter2@example.com/feed",
+        }, "plain": ["KEYBOARD"] });
+        let answer = s.done(PATH, body).await;
+        let expected = ["API_TOKEN*", "FEED*", "KEYBOARD=azerty", "LOG_LEVEL=info"];
+        assert_eq!(said(&answer), expected);
+        assert_eq!(answer["applied"], false);
+
+        // A whole file: PORT is HOSTRIX's, an empty secret is not one.
+        let file = "# shop\nPORT=3000\nLOG_LEVEL=debug\nSTRIPE_KEY=\nAPI_TOKEN=\"tok-12345\"\nREGION='eu'\n";
+        let answer = s.done(PATH, json!({ "dotenv": file })).await;
+        assert_eq!(answer["ignored"], json!(["PORT", "STRIPE_KEY"]));
+        assert_eq!(answer["set"], json!(["API_TOKEN", "LOG_LEVEL", "REGION"]));
+        let now = s.get(PATH).await;
+        let expected = [
+            "API_TOKEN*",
+            "FEED*",
+            "KEYBOARD=azerty",
+            "LOG_LEVEL=debug",
+            "REGION=eu",
+        ];
+        assert_eq!(said(&now), expected);
+        let secrets = s.get("/v1/apps/shop/secrets").await;
+        assert_eq!(secrets[0]["version"], 1, "the same value is no new version");
+
+        // They are what the deployments read.
+        let shop = s.stores.apps().by_name("shop").await.unwrap();
+        let production = s.stores.environments().named(shop.id, "production").await;
+        let production = production.unwrap();
+        let settings = s.stores.environments().settings(production.id).await;
+        let env: Value = serde_json::from_str(&settings.unwrap().env).unwrap();
+        assert_eq!(
+            env,
+            json!({ "KEYBOARD": "azerty", "LOG_LEVEL": "debug", "REGION": "eu" })
+        );
+
+        // A plain one becomes a secret, once; what goes away does.
+        let body = json!({ "set": { "REGION": "us" }, "secret": ["REGION"], "unset": ["FEED", "KEYBOARD"] });
+        let answer = s.done(PATH, body).await;
+        assert_eq!(said(&answer), ["API_TOKEN*", "LOG_LEVEL=debug", "REGION*"]);
+        let answer = s.done(PATH, json!({ "set": { "REGION": "fr" } })).await;
+        assert_eq!(said(&answer)[2], "REGION*", "it stays a secret");
+
+        let log = s.stores.audit().list(&Default::default()).await.unwrap();
+        let noted = |action: &str| log.iter().filter(|e| e.action == action).count();
+        assert_eq!(noted("environment.variables"), 4);
+        assert_eq!(noted("secret.set"), 4);
+        assert_eq!(noted("secret.delete"), 1);
+        for value in ["tok-12345", "hunter2", "azerty", "debug"] {
+            assert!(log.iter().all(|e| !e.details.contains(value)), "{value}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_environment_has_its_own_over_those_of_the_application() {
+        let s = Setup::new().await;
+        let body = json!({ "set": { "API_TOKEN": "tok-prod", "LOG_LEVEL": "info" } });
+        s.done(PATH, body).await;
+        assert_eq!(said(&s.get(STAGING).await), ["API_TOKEN^"]);
+        let (status, _) = s
+            .change(Role::Developer, STAGING, json!({ "unset": ["API_TOKEN"] }))
+            .await;
+        assert_eq!(status, 409, "not from here");
+
+        let body = json!({ "set": { "API_TOKEN": "tok-staging", "LOG_LEVEL": "debug" } });
+        let answer = s.done(STAGING, body).await;
+        assert_eq!(said(&answer), ["API_TOKEN*", "LOG_LEVEL=debug"]);
+        assert_eq!(said(&s.get(PATH).await), ["API_TOKEN*", "LOG_LEVEL=info"]);
+        let answer = s.done(STAGING, json!({ "unset": ["API_TOKEN"] })).await;
+        assert_eq!(said(&answer), ["API_TOKEN^", "LOG_LEVEL=debug"]);
+    }
+
+    #[tokio::test]
+    async fn what_runs_is_deployed_again_when_asked() {
+        let s = Setup::new().await;
+        let shop = s.stores.apps().by_name("shop").await.unwrap();
+        let production = s.stores.environments().named(shop.id, "production").await;
+        let production = production.unwrap();
+        let build = s.stores.builds().create(shop.id, &"a".repeat(40)).await;
+        let build = build.unwrap().id;
+        s.stores.builds().start(build).await.unwrap();
+        let artifact = hostrix_contracts::model::Artifact {
+            build,
+            location: "hostrix/shop:1".into(),
+            sha256: "0".repeat(64),
+            mode: hostrix_contracts::model::ExecutionMode::Container,
+            start_command: None,
+        };
+        s.stores
+            .builds()
+            .finish(build, Ok(&artifact))
+            .await
+            .unwrap();
+        let releases = s.stores.releases();
+        let release = releases.create(production.id, build, &json!({})).await;
+        let environments = s.stores.environments();
+        let release = release.unwrap().id;
+        environments
+            .set_current_release(production.id, release)
+            .await
+            .unwrap();
+        assert_eq!(s.get(PATH).await["pending"], false);
+
+        let answer = s
+            .done(PATH, json!({ "set": { "A": "1" }, "apply": true }))
+            .await;
+        assert_eq!(answer["applied"], true);
+        let asked = s.events.history(&Filter::all().kind("deploy_requested"));
+        let EventKind::DeployRequested { commit, .. } = &asked[0].kind else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(commit.as_deref(), Some("a".repeat(40).as_str()));
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_is_refused_whole() {
+        let s = Setup::new().await;
+        let refused = [
+            (400, json!({})),
+            (400, json!({ "set": { "PORT": "1" } })),
+            (400, json!({ "set": { "HOSTRIX_X": "1" } })),
+            (400, json!({ "set": { "A": "1", "1B": "2" } })),
+            (400, json!({ "set": { "A": "1", "B@staging": "2" } })),
+            (400, json!({ "set": { "A": "1", "API_TOKEN": "" } })),
+            (400, json!({ "set": { "A": "1" }, "unset": ["A"] })),
+            (400, json!({ "set": { "A": "1" }, "secret": ["B"] })),
+            (
+                400,
+                json!({ "set": { "A": "1" }, "secret": ["A"], "plain": ["A"] }),
+            ),
+            (400, json!({ "set": { "A": "1", "B": "\0" } })),
+            (
+                400,
+                json!({ "set": { "U": "https://a:hunter2@b.c" }, "plain": ["U"] }),
+            ),
+            (400, json!({ "dotenv": "A=1\nhunter2" })),
+            (404, json!({ "set": { "A": "1" }, "unset": ["B"] })),
+        ];
+        for (expected, body) in refused {
+            let (status, answer) = s.change(Role::Developer, PATH, body.clone()).await;
+            assert_eq!(status, expected, "{body}: {answer}");
+            assert!(!answer.to_string().contains("hunter2"), "{answer}");
+        }
+        assert_eq!(said(&s.get(PATH).await), Vec::<String>::new());
+        s.done(PATH, json!({ "set": { "API_TOKEN": "x" } })).await;
+        let body = json!({ "set": { "API_TOKEN": "x" }, "plain": ["API_TOKEN"] });
+        assert_eq!(s.change(Role::Developer, PATH, body).await.0, 409);
+
+        // Reading is for whoever sees the application; writing is not.
+        for role in [Role::Viewer, Role::Operator, Role::Security, Role::Guest] {
+            let body = json!({ "set": { "A": "1" } });
+            assert_eq!(s.change(role, PATH, body).await.0, 403, "{role:?}");
+        }
     }
 }

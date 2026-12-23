@@ -982,3 +982,66 @@ async fn the_example_plugin_works() {
         assert!(tried.err.contains(said), "{said}: {}", tried.err);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn variables_are_written_from_a_terminal() {
+    let served = served_with(|dir, mut state| async move {
+        let keys = hostrix_secrets::Keyring::open(&dir.join("vault")).unwrap();
+        state.secrets = Some(hostrix_secrets::Vault::new(state.stores.clone(), keys));
+        state
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    let mut login = hostrix(&file);
+    login
+        .args(["login", &served.address, "--email", "owner@example.com"])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    assert_eq!(ran(login, None).await.code, 0);
+    let run = async |args: &[&str], input: Option<&str>| {
+        let mut command = hostrix(&file);
+        command.args(args);
+        ran(command, input).await
+    };
+    assert_eq!(run(&["create", "shop"], None).await.code, 0);
+    let empty = run(&["env", "shop"], None).await;
+    assert!(empty.out.contains("No variable"), "{}", empty.out);
+
+    // On the line, on the input, then a whole file.
+    let set = run(&["env", "shop", "set", "LOG_LEVEL=debug", "Q=a=b c"], None).await;
+    assert_eq!(set.code, 0, "{}", set.err);
+    assert!(set.out.starts_with("set: LOG_LEVEL, Q\n"), "{}", set.out);
+    let typed = run(&["env", "shop", "set", "API_TOKEN"], Some("tok-1234\n")).await;
+    assert_eq!(typed.code, 0, "{}", typed.err);
+    let dotenv = dir.path().join(".env");
+    std::fs::write(&dotenv, "PORT=1\nREGION=eu\nPEM=\"two\nlines\"\n").unwrap();
+    let dotenv = dotenv.to_str().unwrap().to_owned();
+    let imported = run(&["env", "shop", "import", &dotenv], None).await;
+    assert_eq!(imported.code, 0, "{}", imported.err);
+    assert!(imported.out.contains("left aside") && imported.out.contains("PORT"));
+    let listed = run(&["env", "shop"], None).await.out;
+    let rows: Vec<Vec<&str>> = listed
+        .lines()
+        .skip(1)
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(rows[0], ["API_TOKEN", "(secret)"]);
+    assert_eq!(rows[1], ["LOG_LEVEL", "debug"]);
+    assert_eq!(rows[2], ["PEM", "two\\nlines"]);
+    assert_eq!(rows[3], ["Q", "a=b", "c"]);
+    assert_eq!(rows[4], ["REGION", "eu"]);
+
+    let json = run(&["env", "shop", "unset", "Q", "PEM", "--json"], None).await;
+    let json: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(json["unset"], serde_json::json!(["PEM", "Q"]));
+    assert_eq!(json["variables"].as_array().unwrap().len(), 3);
+
+    // Said with their exit codes.
+    let none = run(&["env", "shop", "set", "A=1", "B"], None).await;
+    assert_eq!(none.code, 2, "{}", none.err);
+    assert_eq!(run(&["env", "shop", "unset", "NOPE"], None).await.code, 4);
+    let elsewhere = run(&["env", "shop", "--env", "nope"], None).await;
+    assert_eq!(elsewhere.code, 4, "{}", elsewhere.err);
+    let apply = run(&["env", "shop", "apply"], None).await;
+    assert!(apply.err.contains("no repository"), "{}", apply.err);
+}

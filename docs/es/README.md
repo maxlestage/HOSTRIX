@@ -23,7 +23,7 @@ y las actualizaciones.
 
 ## En cinco minutos
 
-1. Un servidor con Debian 13 o Ubuntu 26.04 LTS (x86_64 o ARM64), y acceso SSH como root.
+1. Un VPS de cualquier proveedor, con un Linux corriente (x86_64 o ARM64; [cuáles](install.md#el-servidor)), y acceso SSH como root.
 2. Instale, con Docker y el cortafuegos:
 
    ```sh

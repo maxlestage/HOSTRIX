@@ -29,6 +29,11 @@ With two-factor authentication, add `"code"`: the TOTP code, or a recovery
 code. Then send `Authorization: Bearer <token>`. For scripts, make an API
 token instead: `POST /v1/tokens` with `{"name":"ci","valid_for_days":90}`.
 
+With a provider (`sign_in_with` of `GET /v1/info` names it), from a browser:
+`POST /v1/auth/oidc/start` gives `{url, ticket}`; the provider sends the browser
+back to the dashboard with `state` and `code`; `POST /v1/auth/oidc/finish` takes
+`{ticket, state, authorization_code}` and answers the same.
+
 ## Versions
 
 The API is served twice, side by side: `/v1/…`, and `/api/v2/…`, which
@@ -137,6 +142,8 @@ exists or not.
 | `GET /v1/info` | public |
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
+| `POST /v1/auth/oidc/start` | public |
+| `POST /v1/auth/oidc/finish` | public |
 | `POST /v1/auth/sign-out` | signed in |
 | `GET /v1/me` | signed in |
 | `POST /v1/me/totp/setup` | signed in |
@@ -156,6 +163,7 @@ exists or not.
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
 | `POST /v1/users/:id/totp/reset` | manage_users |
+| `DELETE /v1/users/:id/identity` | manage_users |
 | `GET /v1/users/:id/access` | view_users |
 | `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
@@ -208,6 +216,8 @@ exists or not.
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `GET /v1/apps/:id/environments/:env/variables` | view_apps |
+| `PATCH /v1/apps/:id/environments/:env/variables` | manage_apps |
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `GET /v1/apps/:id/secrets/:name` | manage_secrets |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |

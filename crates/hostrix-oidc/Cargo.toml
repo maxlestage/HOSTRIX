@@ -1,0 +1,29 @@
+[package]
+name = "hostrix-oidc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "HOSTRIX sign-in with an OpenID Connect provider: authorization code, PKCE, ID tokens"
+
+[dependencies]
+hostrix-contracts = { workspace = true }
+hostrix-core = { workspace = true }
+aws-lc-rs = { workspace = true }
+base64 = { workspace = true }
+getrandom = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[features]
+# A provider on this machine, for the tests of the other crates.
+testing = []
+
+[lints]
+workspace = true

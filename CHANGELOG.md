@@ -13,6 +13,18 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## Unreleased
 
+- The variables of an application are written in HOSTRIX: in the dashboard (its
+  Variables tab, one by one or a whole `.env` pasted), with `hostrix env`, or by
+  the API, for each environment, and applied at once if asked. What is a secret
+  is recognised and kept encrypted.
+- HOSTRIX installs on a VPS of any provider: Debian, Ubuntu, AlmaLinux, Rocky
+  Linux, RHEL, Fedora, Amazon Linux, openSUSE, Arch Linux… Its programs start
+  from glibc 2.28 on, the installer uses the packages of the system, and
+  `HOSTRIX_ANY_OS` is no longer needed.
+- `hostrixd --move-out` and `HOSTRIX_MOVE_IN` move a whole server to another VPS,
+  in one folder sealed under a passphrase.
+- The shield of the API no longer takes, once in some twenty thousand, the
+  random key of a WebSocket for an attack.
 - Plugins: a channel of alerts can be a program written by others. Its package
   is signed by a publisher named in the configuration, what it may do is read
   then approved by an administrator, and it runs in a sandbox with no network:
@@ -30,6 +42,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   checked, the instances are spread, watched and measured there, the proxy
   reaches them through the connections the nodes open. They move when their node
   is lost, at the same address. Containers stay on the server.
+- Signing in with a provider (OpenID Connect: Google, GitLab, Keycloak,
+  Microsoft Entra…), beside the password: `[oidc]`. The account must exist; its
+  second factor is still asked. The dashboard shows the button.
 - The HTTP health check reads the whole answer: an application that writes it in
   several parts no longer finds its connection cut, nor says so in its logs.
 - A stop of hostrixd longer than the timeout of the heartbeats no longer holds

@@ -4,7 +4,13 @@
 
 ## Le serveur
 
-- Debian 13 ou Ubuntu 26.04 LTS, x86_64 ou ARM64, fraîchement installé.
+- N'importe quel VPS, de n'importe quel hébergeur, ou une machine à vous :
+  x86_64 ou ARM64, avec systemd et la bibliothèque C de GNU 2.28 ou plus.
+  L'installateur est essayé par la CI sur Debian 12 et 13, Ubuntu 22.04, 24.04 et
+  26.04, AlmaLinux 8, 9 et 10, Fedora, Amazon Linux 2023, openSUSE Leap et Arch
+  Linux ; ceux qui en sont faits (Rocky Linux, RHEL, CentOS Stream, Linux Mint…)
+  s'installent de la même façon. Pas Alpine, qui a une autre bibliothèque C :
+  choisissez une autre image.
 - 2 Go de mémoire au moins (4 Go pour construire en conteneurs), 20 Go de disque.
 - Ports 22, 80 et 443 joignables ; un domaine dont les enregistrements pointent
   vers le serveur si les applications doivent avoir des certificats.
@@ -17,8 +23,9 @@ En root :
 curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | bash
 ```
 
-Il vérifie le système, installe `ca-certificates`, `curl`, `tar` et
-`nftables`, crée l'utilisateur système `hostrix` (sans connexion), télécharge la
+Il vérifie le système, installe ce qui manque (`curl`, `tar`, `nftables`,
+`bubblewrap`…) avec les paquets du système, ouvre le web dans son pare-feu
+(firewalld, ufw) s'il en a un, crée l'utilisateur système `hostrix` (sans connexion), télécharge la
 dernière version et la vérifie avec ses `SHA256SUMS`, l'installe, écrit la
 configuration s'il n'y en a pas, la vérifie, et démarre les services.
 
@@ -34,7 +41,8 @@ Réglages, donnés en variables avant `bash` :
 | `HOSTRIX_ARCHIVE=/chemin.tar.gz` | Installe cette archive (faite par `scripts/package.sh`) au lieu de télécharger |
 | `HOSTRIX_URL=https://…` | Où se trouvent l'archive et ses `SHA256SUMS` |
 | `HOSTRIX_START=0` | Installe sans démarrer les services |
-| `HOSTRIX_ANY_OS=1` | Essaie un autre système, à vos risques |
+| `HOSTRIX_MOVE_IN=/dossier` | Ramène ici le serveur mis dans ce dossier par `hostrixd --move-out` ([déménager](#changer-de-vps)) |
+| `HOSTRIX_MOVE_PASSPHRASE=…` | Sa phrase, quand personne ne peut la taper |
 
 ## Ce qui est installé
 
@@ -88,7 +96,7 @@ réglez `api.public_url` et `api.trust_proxy = true`.
 Ce qu'il montre et ce qu'il fait :
 
 - **Des pages** : la vue d'ensemble, les applications (déploiements, journaux,
-  supervision, domaines, secrets), les nœuds d'un cluster (vider, réintégrer),
+  supervision, domaines, variables, secrets), les nœuds d'un cluster (vider, réintégrer),
   les alertes (incidents, ce qui est parti vers chaque canal, un test), le
   serveur, les runtimes installés, NUAGE (la base embarquée, son chiffrement,
   sa sauvegarde), les utilisateurs.
@@ -128,6 +136,36 @@ ils sont : aucun réglage n'a été retiré. Une seule fois, à la main :
 
 D'une version suivante à l'autre, la précédente démarre toujours sur la base :
 une mise à jour qui échoue revient en arrière toute seule.
+
+## Changer de VPS
+
+HOSTRIX n'appartient à aucun hébergeur : le serveur entier (applications,
+variables, secrets, volumes, comptes, configuration) déménage dans un seul
+dossier, scellé sous une phrase de votre choix (12 caractères ou plus).
+
+Sur l'ancien serveur :
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- /usr/local/bin/hostrixd --move-out /var/lib/hostrix/move   # attend la phrase : tapez-la, puis Entrée
+scp -r /var/lib/hostrix/move root@NOUVEAU-SERVEUR:/root/hostrix-move
+```
+
+Sur le nouveau, quel que soit son Linux :
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \
+  | HOSTRIX_MOVE_IN=/root/hostrix-move bash
+```
+
+Faites ensuite pointer le DNS de vos domaines vers lui. Chaque application y est
+reconstruite depuis son commit (son dépôt doit être joignable), et les
+certificats sont émis de nouveau. Mettez les nouvelles adresses dans
+`domains.server_addresses` s'il était réglé. Ajoutez `HOSTRIX_DOCKER=1` pour des
+applications en conteneurs. Si `[database] encryption_key` était réglé, le
+nouveau serveur a d'abord besoin du même. Gardez l'ancien serveur jusqu'à ce que
+le nouveau réponde : rien n'y est supprimé. Le dossier contient tout :
+supprimez-le des deux côtés une fois fini.
 
 ## Désinstallation
 

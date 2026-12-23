@@ -4,7 +4,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | sudo bash
 #
-# On Debian 13 or Ubuntu 26.04 LTS (x86_64 or ARM64). It installs what HOSTRIX needs (bubblewrap: the sandbox of builds),
+# On any VPS, of any provider, whose Linux has systemd and glibc 2.28 or
+# more (x86_64 or ARM64): Debian, Ubuntu, AlmaLinux, Rocky Linux, RHEL,
+# CentOS Stream, Fedora, Amazon Linux, openSUSE, Arch Linux… and those made
+# from them. It installs what HOSTRIX needs (bubblewrap: the sandbox of builds),
 # makes the user `hostrix`, installs hostrixd, hostrix-agent and the
 # dashboard, the configuration (/etc/hostrix/hostrix.toml, never
 # overwritten) and the services hostrixd (its ports held by systemd:
@@ -23,9 +26,12 @@
 #                                   configuration (SSH, 80 and 443 only)
 #   HOSTRIX_ARCHIVE=/path.tar.gz    installs this archive (made by
 #                                   scripts/package.sh) instead of downloading
+#   HOSTRIX_MOVE_IN=/dir            brings here the server that
+#                                   hostrixd --move-out put in this folder
+#                                   (its passphrase is asked, or read from
+#                                   HOSTRIX_MOVE_PASSPHRASE)
 #   HOSTRIX_URL=https://…           where the archive and its SHA256SUMS are
 #   HOSTRIX_START=0                 installs without starting the service
-#   HOSTRIX_ANY_OS=1                tries on another system, at your own risk
 #   HOSTRIX_ROOT=/dir               installs under /dir only: no package, no
 #                                   user, no service (tests)
 set -euo pipefail
@@ -42,9 +48,13 @@ PASSWORD="${HOSTRIX_PASSWORD:-}"
 WITH_DOCKER="${HOSTRIX_DOCKER:-0}"
 WITH_FIREWALL="${HOSTRIX_FIREWALL:-0}"
 START="${HOSTRIX_START:-1}"
-ANY_OS="${HOSTRIX_ANY_OS:-0}"
+# Whether this run made the configuration.
+NEW_CONFIG=0
+MOVE_IN="${HOSTRIX_MOVE_IN:-}"
+MOVE_PASSPHRASE="${HOSTRIX_MOVE_PASSPHRASE:-}"
 unset HOSTRIX_ROOT HOSTRIX_URL HOSTRIX_ARCHIVE HOSTRIX_EMAIL HOSTRIX_NAME \
-  HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_FIREWALL HOSTRIX_START HOSTRIX_ANY_OS
+  HOSTRIX_PASSWORD HOSTRIX_DOCKER HOSTRIX_FIREWALL HOSTRIX_START \
+  HOSTRIX_MOVE_IN HOSTRIX_MOVE_PASSPHRASE HOSTRIX_ANY_OS
 ARCHIVE=hostrix-linux-$(uname -m)
 BIN="$ROOT/usr/local/bin"
 SHARE="$ROOT/usr/share/hostrix"
@@ -54,6 +64,11 @@ UNIT="$ROOT/etc/systemd/system/hostrixd.service"
 AGENT_UNIT="$ROOT/etc/systemd/system/hostrix-agent.service"
 SOCKET_UNIT="$ROOT/etc/systemd/system/hostrixd.socket"
 CONFIG=/etc/hostrix/hostrix.toml
+# The oldest C library the programs of a release start on
+# (scripts/build-portable.py).
+GLIBC=2.28
+# The system: its name, those it is made from.
+ID="" LIKE=""
 
 say()  { printf '\033[1;32m[hostrix]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[hostrix]\033[0m %s\n' "$*" >&2; }
@@ -70,49 +85,187 @@ check_system() {
     x86_64 | aarch64) ;;
     *) die "HOSTRIX is built for x86_64 and ARM64 only, not $(uname -m)" ;;
   esac
-  local id="" version="" pretty=""
+  local pretty=""
   if [ -r /etc/os-release ]; then
     # Read apart: the file sets NAME, VERSION… which must not leak here.
     # shellcheck disable=SC1091
-    id=$(. /etc/os-release && echo "${ID:-}")
+    ID=$(. /etc/os-release && echo "${ID:-}")
     # shellcheck disable=SC1091
-    version=$(. /etc/os-release && echo "${VERSION_ID:-}")
+    LIKE=$(. /etc/os-release && echo "${ID_LIKE:-}")
     # shellcheck disable=SC1091
     pretty=$(. /etc/os-release && echo "${PRETTY_NAME:-}")
   fi
-  case "$id:$version" in
-    debian:13 | ubuntu:26.04) say "system: ${pretty:-$id $version}" ;;
-    *)
-      if [ "$ANY_OS" = 1 ]; then
-        warn "system $id $version not supported: going on (HOSTRIX_ANY_OS=1)"
-      else
-        die "HOSTRIX installs on Debian 13 or Ubuntu 26.04 LTS, not ${pretty:-$id $version} (HOSTRIX_ANY_OS=1 to try anyway)"
-      fi
+  real || return 0
+  say "system: ${pretty:-$(uname -sr)}"
+  # What HOSTRIX cannot do without, whatever the name of the system.
+  local glibc
+  glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{ print $2 }') || true
+  [ -n "$glibc" ] ||
+    die "HOSTRIX needs the GNU C library, which this system does not have (Alpine and musl): choose another image of your provider, like Debian or Ubuntu"
+  [ "$(printf '%s\n' "$GLIBC" "$glibc" | sort -V | head -n 1)" = "$GLIBC" ] ||
+    die "this system is too old: glibc $glibc, HOSTRIX needs $GLIBC or more (Debian 10, Ubuntu 20.04, RHEL 8 and after)"
+  command -v systemctl >/dev/null 2>&1 || [ "$START" = 0 ] ||
+    die "HOSTRIX needs systemd, which this system does not have"
+  [ "$START" = 0 ] || check_ports
+}
+
+# The ports of the web must be free, or HOSTRIX's already (an upgrade).
+check_ports() {
+  command -v ss >/dev/null 2>&1 || return 0
+  if [ -d /run/systemd/system ] && systemctl is-active --quiet hostrixd.socket; then
+    return 0
+  fi
+  local port who
+  for port in 80 443; do
+    who=$(ss -Hltnp "sport = :$port" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | sort -u | paste -sd, -)
+    case "$who" in
+      "" | hostrixd) ;;
+      *) die "port $port is taken by $who: stop it first (systemctl disable --now $who), then run this again" ;;
+    esac
+  done
+}
+
+# How this system installs packages: apt, dnf, yum, zypper or pacman.
+manager() {
+  local found
+  for found in apt-get dnf yum zypper pacman; do
+    if command -v "$found" >/dev/null 2>&1; then
+      echo "$found"
+      return 0
+    fi
+  done
+}
+
+install_with() {
+  local with="$1"
+  shift
+  case "$with" in
+    apt-get)
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+      ;;
+    dnf | yum) "$with" install -y -q "$@" >/dev/null ;;
+    zypper) zypper --non-interactive --quiet install --no-recommends "$@" >/dev/null ;;
+    # Its lists are not refreshed here: alone, that would mix versions with
+    # what is there, and the whole system is not ours to upgrade.
+    pacman)
+      pacman -S --needed --noconfirm "$@" >/dev/null ||
+        die "update this system first (pacman -Syu), then run this again"
       ;;
   esac
 }
 
 install_packages() {
   real || return 0
-  say "packages"
-  export DEBIAN_FRONTEND=noninteractive
-  local packages=(ca-certificates curl tar nftables bubblewrap)
+  local with packages=() missing=() pair program
+  with=$(manager)
+  # Only what is missing: some systems have a smaller `curl` of their own,
+  # which its package would not replace.
+  for pair in curl:curl tar:tar gzip:gzip awk:gawk nft:nftables bwrap:bubblewrap runuser:util-linux useradd:; do
+    program="${pair%%:*}"
+    command -v "$program" >/dev/null 2>&1 && continue
+    missing+=("$program")
+    if [ "$program" = useradd ]; then
+      case "$with" in
+        apt-get) packages+=(passwd) ;;
+        dnf | yum) packages+=(shadow-utils) ;;
+        *) packages+=(shadow) ;;
+      esac
+    else
+      packages+=("${pair#*:}")
+    fi
+  done
+  [ -d /etc/ssl/certs ] || packages+=(ca-certificates)
+  if [ ${#packages[@]} -gt 0 ]; then
+    [ -n "$with" ] ||
+      die "this system has none of apt, dnf, yum, zypper and pacman: install ${missing[*]}, then run this again"
+    say "packages: ${packages[*]}"
+    install_with "$with" "${packages[@]}" ||
+      die "$with could not install: ${packages[*]}"
+  fi
   if [ "$WITH_DOCKER" = 1 ]; then
-    packages+=(docker.io)
+    install_docker "$with"
   fi
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends "${packages[@]}" >/dev/null
-  if [ "$WITH_DOCKER" = 1 ] && [ -d /run/systemd/system ]; then
-    systemctl enable --now docker >/dev/null
+}
+
+install_docker() {
+  local with="$1"
+  if ! command -v docker >/dev/null 2>&1; then
+    say "Docker"
+    case "$with:$ID:$LIKE" in
+      apt-get:*) install_with "$with" docker.io ;;
+      zypper:* | pacman:* | dnf:amzn:*) install_with "$with" docker ;;
+      dnf:fedora:*) install_with "$with" moby-engine ;;
+      dnf:rhel:* | dnf:*rhel* | dnf:*centos* | yum:*)
+        # They have podman only: Docker comes from its own packages.
+        local from=centos
+        [ "$ID" != rhel ] || from=rhel
+        curl -fsSL -o /etc/yum.repos.d/docker-ce.repo \
+          "https://download.docker.com/linux/$from/docker-ce.repo"
+        install_with "$with" docker-ce docker-ce-cli containerd.io
+        ;;
+      *) die "install Docker by hand on this system (https://docs.docker.com/engine/install/), then run this again" ;;
+    esac || die "Docker could not be installed: https://docs.docker.com/engine/install/"
   fi
+  if [ -d /run/systemd/system ]; then
+    systemctl enable --now docker >/dev/null 2>&1 || warn "Docker does not start: journalctl -u docker"
+  fi
+}
+
+# The firewall this system came with lets the web in: HOSTRIX receives it.
+open_ports() {
+  real && [ "$START" != 0 ] || return 0
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --quiet --permanent --add-service=http --add-service=https
+    firewall-cmd --quiet --reload
+    say "firewalld: 80 and 443 let in"
+  fi
+  if command -v ufw >/dev/null 2>&1 && [[ $(LC_ALL=C ufw status 2>/dev/null) == "Status: active"* ]]; then
+    ufw allow 80/tcp >/dev/null
+    ufw allow 443/tcp >/dev/null
+    say "ufw: 80 and 443 let in"
+  fi
+}
+
+# What guards the system (AppArmor, SELinux) lets HOSTRIX do its work.
+let_it_work() {
+  real || return 0
+  # Ubuntu refuses the namespaces of a sandbox to programs without a
+  # profile: hostrixd gets one, that allows them to it and to what it starts.
+  local restricted=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  if [ "$(cat "$restricted" 2>/dev/null)" = 1 ] && command -v apparmor_parser >/dev/null 2>&1; then
+    install -m 0644 "$1/hostrixd.apparmor" /etc/apparmor.d/hostrixd
+    if apparmor_parser -r /etc/apparmor.d/hostrixd 2>/dev/null; then
+      say "AppArmor: the sandbox of builds allowed to hostrixd"
+    else
+      warn "AppArmor did not take the profile /etc/apparmor.d/hostrixd: builds may be refused their sandbox"
+    fi
+  fi
+  if command -v restorecon >/dev/null 2>&1; then
+    restorecon -RF "$BIN/hostrixd" "$BIN/hostrix-agent" "$SHARE" "$ETC" "$DATA" \
+      "$UNIT" "$AGENT_UNIT" "$SOCKET_UNIT" 2>/dev/null || true
+  fi
+}
+
+# Whether builds get their sandbox, tried as hostrixd does.
+check_sandbox() {
+  real || return 0
+  local said
+  said=$(as_hostrix --doctor 2>/dev/null | grep -A 2 "bubblewrap cannot make a sandbox") || return 0
+  warn "$said"
 }
 
 make_user() {
   real || return 0
   if ! id hostrix >/dev/null 2>&1; then
     say "user hostrix"
+    local shell=/bin/false found
+    for found in /usr/bin/nologin /sbin/nologin /usr/sbin/nologin; do
+      [ ! -x "$found" ] || shell="$found"
+    done
     useradd --system --home-dir /var/lib/hostrix --no-create-home \
-      --shell /usr/sbin/nologin --user-group hostrix
+      --shell "$shell" --user-group hostrix
   fi
   # Applications in containers: the user reaches the Docker socket.
   if getent group docker >/dev/null 2>&1; then
@@ -174,6 +327,7 @@ install_files() {
     say "configuration kept: /etc/hostrix/hostrix.toml"
   else
     install -m 0640 "$from/hostrix.example.toml" "$ETC/hostrix.toml"
+    NEW_CONFIG=1
     say "configuration made: /etc/hostrix/hostrix.toml"
     if [ "$WITH_FIREWALL" = 1 ]; then
       firewall_on
@@ -216,6 +370,47 @@ check_config() {
   "$BIN/hostrix-agent" --config "$ETC/hostrix.toml" --state-dir "$ROOT/var/lib/hostrix-agent" \
     --print-firewall >/dev/null || die "the firewall does not hold: hostrix-agent --print-firewall"
   say "configuration checked"
+}
+
+# Brings here the server put in a folder by hostrixd --move-out, its
+# configuration too when this one was just made.
+move_in() {
+  [ -n "$MOVE_IN" ] || return 0
+  [ -d "$MOVE_IN" ] || die "$MOVE_IN is not a folder (HOSTRIX_MOVE_IN)"
+  [ ! -e "$DATA/db" ] || die "a server is here already ($DATA/db): nothing is brought over it"
+  local passphrase="$MOVE_PASSPHRASE"
+  if [ -z "$passphrase" ]; then
+    [ -r /dev/tty ] || die "HOSTRIX_MOVE_IN needs HOSTRIX_MOVE_PASSPHRASE when nobody can type it"
+    read -r -s -p "Passphrase of the move: " passphrase </dev/tty
+    echo
+  fi
+  say "bringing the server of $MOVE_IN here"
+  local copy="$DATA/move-in"
+  rm -rf "$copy"
+  mkdir -m 0700 "$copy"
+  cp -R "$MOVE_IN/." "$copy/"
+  if real; then
+    chown -R hostrix:hostrix "$copy"
+  fi
+  local said
+  if ! said=$(printf '%s\n' "$passphrase" | as_hostrix --move-in "$copy" 2>&1); then
+    rm -rf "$copy"
+    die "the server could not be brought here: $said"
+  fi
+  rm -rf "$copy"
+  local restored="$DATA/restored-hostrix.toml"
+  if [ "$NEW_CONFIG" = 1 ] && [ -f "$restored" ]; then
+    mv "$ETC/hostrix.toml" "$ETC/hostrix.toml.new-server"
+    install -m 0640 "$restored" "$ETC/hostrix.toml"
+    if real; then
+      chown root:hostrix "$ETC/hostrix.toml"
+    fi
+    if grep -Eq '^ *server_addresses *= *\[ *"' "$ETC/hostrix.toml"; then
+      warn "server_addresses, in /etc/hostrix/hostrix.toml, still says the addresses of the old server: put those of this one"
+    fi
+    check_config
+  fi
+  say "server brought here: point the DNS of your domains to this server"
 }
 
 make_owner() {
@@ -287,12 +482,16 @@ main() {
   tar -C "$work" -xzf "$work/$ARCHIVE.tar.gz"
   [ -x "$work/$ARCHIVE/hostrixd" ] || die "the archive holds no hostrixd"
   install_files "$work/$ARCHIVE"
+  let_it_work "$work/$ARCHIVE"
   check_config
+  check_sandbox
   # Before the service starts: the database is free.
   if real && [ -d /run/systemd/system ] && systemctl is-active --quiet hostrixd; then
     [ -z "$EMAIL" ] || systemctl stop hostrixd
   fi
+  move_in
   make_owner
+  open_ports
   start_service
   cat <<EOF
 
@@ -304,9 +503,9 @@ HOSTRIX is installed.
   dashboard      from your computer: ssh -L 7070:127.0.0.1:7070 <server>
                  then http://localhost:7070
 EOF
-  if [ -z "$EMAIL" ]; then
+  if [ -z "$EMAIL" ] && [ -z "$MOVE_IN" ]; then
     cat <<EOF
-  first account  sudo runuser -u hostrix -- hostrixd --config $CONFIG --create-owner you@example.com
+  first account  sudo runuser -u hostrix -- /usr/local/bin/hostrixd --config $CONFIG --create-owner you@example.com
                  (the service stopped meanwhile: systemctl stop hostrixd)
 EOF
   fi

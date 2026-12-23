@@ -31,6 +31,9 @@ nuevo solo necesita las copias y la frase (**guárdela lejos del servidor**). Si
 ella, copie primero la carpeta `data_dir/secrets/` del servidor antiguo en el
 nuevo; si falta algo, hostrixd lo dice.
 
+Para cambiar de servidor, `--move-out` y `HOSTRIX_MOVE_IN` hacen todo esto en dos
+comandos: [Cambiar de VPS](install.md#cambiar-de-vps).
+
 Para restaurar todo el servidor, desde una carpeta de base vacía (un servidor
 nuevo):
 
@@ -495,6 +498,39 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   `[builds] network = "none"`.
 - hostrixd corre sin ningún privilegio; la base y los secretos están cifrados;
   la API solo responde en `127.0.0.1` por defecto.
+
+### Iniciar sesión con un proveedor
+
+Se puede iniciar sesión con la cuenta que se tiene en otra parte (Google, GitLab,
+Keycloak, Microsoft Entra…: cualquier proveedor OpenID Connect; GitHub no lo es).
+
+1. En el proveedor, declare una aplicación web cuya dirección de redirección sea
+   `api.public_url` seguida de `/`: `https://hostrix.example.com/`.
+2. En `hostrix.toml`:
+
+   ```toml
+   [oidc]
+   issuer = "https://accounts.google.com"
+   name = "Google"
+   client_id = "…"
+   ```
+
+   y su secreto en `/etc/hostrix/hostrix.env`:
+   `HOSTRIX_OIDC__CLIENT_SECRET=…`. Reinicie hostrixd.
+3. El panel muestra «Iniciar sesión con Google».
+
+- **La cuenta debe existir**, con la dirección que la persona tiene en el
+  proveedor: nadie obtiene una al iniciar sesión. La primera vez queda enlazada a
+  esa persona; después es ella, sea cual sea su dirección.
+- La dirección debe ser de las que el proveedor dice haber verificado. Microsoft
+  Entra no lo dice: `trust_unverified_email = true`, solo con el emisor de su
+  propio inquilino.
+- La autenticación en dos pasos, si la cuenta la tiene, se sigue pidiendo. La
+  contraseña sigue sirviendo, y se pide para cambiar lo que protege la cuenta.
+- Una cuenta enlazada a la persona equivocada, o dada a otra:
+  `DELETE /v1/users/:id/identity` (un admin) la desenlaza y termina sus sesiones.
+- Quien deja el proveedor conserva aquí su contraseña y sus sesiones abiertas:
+  desactive también su cuenta.
 
 ## Plugins
 

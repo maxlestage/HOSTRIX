@@ -119,7 +119,7 @@ impl Bwrap {
         let bwrap = self
             .bwrap
             .clone()
-            .ok_or_else(|| missing("bubblewrap is missing: apt install bubblewrap"))?;
+            .ok_or_else(|| missing("bubblewrap is missing: install the package bubblewrap"))?;
         let root = self.cgroups.clone().ok_or_else(|| {
             missing(
                 "there is no cgroup to limit a plugin in: hostrixd was not started by systemd, \

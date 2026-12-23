@@ -22,7 +22,7 @@ running as root, `hostrix-agent`, for the firewall and the updates.
 
 ## In five minutes
 
-1. A server with Debian 13 or Ubuntu 26.04 LTS (x86_64 or ARM64), and SSH access as root.
+1. A VPS of any provider, under a common Linux (x86_64 or ARM64; [which ones](install.md#the-server)), and SSH access as root.
 2. Install, with Docker and the firewall:
 
    ```sh

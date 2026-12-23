@@ -31,6 +31,11 @@ de recuperación. Después envíe `Authorization: Bearer <token>`. Para scripts,
 cree mejor un token de API: `POST /v1/tokens` con
 `{"name":"ci","valid_for_days":90}`.
 
+Con un proveedor (`sign_in_with` de `GET /v1/info` lo nombra), desde un navegador:
+`POST /v1/auth/oidc/start` da `{url, ticket}`; el proveedor devuelve el navegador al
+panel con `state` y `code`; `POST /v1/auth/oidc/finish` toma
+`{ticket, state, authorization_code}` y responde lo mismo.
+
 ## Versiones
 
 La API se sirve dos veces, una junto a otra: `/v1/…`, y `/api/v2/…`, que
@@ -142,6 +147,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/info` | público |
 | `GET /v1/openapi.json` | público |
 | `POST /v1/auth/sign-in` | público |
+| `POST /v1/auth/oidc/start` | público |
+| `POST /v1/auth/oidc/finish` | público |
 | `POST /v1/auth/sign-out` | con sesión |
 | `GET /v1/me` | con sesión |
 | `POST /v1/me/totp/setup` | con sesión |
@@ -161,6 +168,7 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |
 | `POST /v1/users/:id/totp/reset` | manage_users |
+| `DELETE /v1/users/:id/identity` | manage_users |
 | `GET /v1/users/:id/access` | view_users |
 | `POST /v1/users/:id/lock` | lock_users |
 | `GET /v1/audit` | view_audit |
@@ -213,6 +221,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `GET /v1/apps/:id/environments/:env/variables` | view_apps |
+| `PATCH /v1/apps/:id/environments/:env/variables` | manage_apps |
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `GET /v1/apps/:id/secrets/:name` | manage_secrets |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |

@@ -30,6 +30,9 @@ backups and the passphrase (**keep it away from the server**). Without it, copy
 the folder `data_dir/secrets/` of the old server into the new one first;
 hostrixd says what is missing otherwise.
 
+To move to another server, `--move-out` and `HOSTRIX_MOVE_IN` do all of this in
+two commands: [Moving to another VPS](install.md#moving-to-another-vps).
+
 To restore the whole server, from an empty database directory (a new server):
 
 ```sh
@@ -484,6 +487,39 @@ curl -X PUT …/v1/apps/blog/project -d '{"organization": "acme", "project": "we
   network cut if `[builds] network = "none"`.
 - hostrixd runs without any privilege; the database and the secrets are
   encrypted; the API answers only on `127.0.0.1` by default.
+
+### Signing in with a provider
+
+People can sign in with the account they have elsewhere (Google, GitLab,
+Keycloak, Microsoft Entra…: any OpenID Connect provider; GitHub is not one).
+
+1. At the provider, declare a web application whose redirect address is
+   `api.public_url` followed by `/`: `https://hostrix.example.com/`.
+2. In `hostrix.toml`:
+
+   ```toml
+   [oidc]
+   issuer = "https://accounts.google.com"
+   name = "Google"
+   client_id = "…"
+   ```
+
+   and its secret in `/etc/hostrix/hostrix.env`:
+   `HOSTRIX_OIDC__CLIENT_SECRET=…`. Restart hostrixd.
+3. The dashboard shows "Sign in with Google".
+
+- **The account must exist**, with the address the person has at the provider:
+  nobody gets one by signing in. The first sign-in links it to that person;
+  from then on it is them, whatever their address becomes.
+- The address must be one the provider says it verified. Microsoft Entra does
+  not say it: `trust_unverified_email = true`, with the issuer of your own
+  tenant only.
+- Two-factor authentication, when the account has it, is still asked. The
+  password still works, and is still asked to change what protects the account.
+- An account linked to the wrong person, or given to someone else:
+  `DELETE /v1/users/:id/identity` (an admin) unlinks it and ends its sessions.
+- Who leaves the provider keeps their password and their open sessions here:
+  disable their account too.
 
 ## Plugins
 

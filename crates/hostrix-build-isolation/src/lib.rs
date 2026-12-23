@@ -690,7 +690,7 @@ impl Confiner for Jailer {
     fn confine(&self, build: BuildId, dir: &Path) -> HostrixResult<std::sync::Arc<dyn Isolation>> {
         let mut notes = match &self.jail {
             Some(jail) => jail.notes(),
-            None => vec!["sandbox: none (install bubblewrap: apt install bubblewrap)".to_owned()],
+            None => vec!["sandbox: none (install the package bubblewrap)".to_owned()],
         };
         let cgroup = match &self.cgroups {
             Some(root) if Cgroup::available(root) => {

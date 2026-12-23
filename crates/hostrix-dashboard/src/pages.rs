@@ -61,6 +61,7 @@ impl Dashboard {
                     None,
                 );
             }
+            AppTab::Variables => self.ask_variables(&name),
             AppTab::Secrets => {
                 self.secrets = Load::Loading;
                 self.ask(
@@ -252,6 +253,13 @@ impl Dashboard {
                     self.open_tab(AppTab::Domains);
                     self.said = said;
                 }
+            }
+            Key::Variables(name, env) if here(&name, self) && env == self.variables_env => {
+                self.variables = parse(&answer);
+            }
+            Key::VariablesChanged(name, env) => {
+                let here = here(&name, self) && env == self.variables_env;
+                self.variables_changed(here, &answer);
             }
             Key::Secrets(name) if here(&name, self) => self.secrets = parse(&answer),
             Key::SecretChanged(name) => {

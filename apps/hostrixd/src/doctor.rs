@@ -975,6 +975,10 @@ fn backup_folder(
     }
 }
 
+/// The smallest sandbox: whether the kernel lets bubblewrap make one without
+/// privilege.
+const SANDBOX: [&str; 5] = ["--unshare-user", "--ro-bind", "/", "/", "true"];
+
 /// Whether the kernel refuses the namespaces of a sandbox to who has no
 /// profile, as Ubuntu does.
 const RESTRICTED: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
@@ -1003,33 +1007,39 @@ fn plugins(notes: &mut Notes, subject: &Subject<'_>, host: &dyn Host) {
                 "sandbox",
                 Verdict::Problem,
                 "bwrap does not answer: no plugin runs".into(),
-                "bwrap --version says why; apt install --reinstall bubblewrap",
+                "bwrap --version says why; install the package bubblewrap again",
             ),
             None => notes.advise(
                 AREA,
                 "sandbox",
                 Verdict::Problem,
                 "bubblewrap is not installed: no plugin runs".into(),
-                "apt install bubblewrap, then restart hostrixd",
+                "install the package bubblewrap, then restart hostrixd",
             ),
         }
     }
-    // The sandbox of the builds is made of the same namespaces.
+    // The sandbox of the builds is made of the same namespaces: tried.
     if (on || config.builds.sandbox)
-        && host
-            .run("cat", &[RESTRICTED])
-            .is_some_and(|(read, said)| read && said == "1")
+        && let Some((false, said)) = host.run("bwrap", &SANDBOX)
     {
+        let restricted = host
+            .run("cat", &[RESTRICTED])
+            .is_some_and(|(read, said)| read && said == "1");
         notes.advise(
             AREA,
             "namespaces",
-            Verdict::Warning,
-            "AppArmor may refuse bubblewrap the namespaces it needs, for the plugins and for \
-             the builds (kernel.apparmor_restrict_unprivileged_userns is 1)"
-                .into(),
-            "give /usr/bin/bwrap a profile that allows `userns` in /etc/apparmor.d, or set \
-             kernel.apparmor_restrict_unprivileged_userns = 0 in /etc/sysctl.d; GET /v1/plugins \
-             says whether the sandbox works",
+            Verdict::Problem,
+            format!("bubblewrap cannot make a sandbox here: no build runs, and no plugin ({said})"),
+            if restricted {
+                "AppArmor refuses it (kernel.apparmor_restrict_unprivileged_userns is 1): run \
+                 scripts/install.sh again, it gives hostrixd a profile that allows `userns` \
+                 (/etc/apparmor.d/hostrixd)"
+            } else {
+                "the kernel refuses user namespaces without privilege: see `sysctl \
+                 user.max_user_namespaces kernel.unprivileged_userns_clone`; inside a container \
+                 (LXC, OpenVZ) its host decides. Otherwise [builds] sandbox = false, for \
+                 projects you trust only"
+            },
         );
     }
     if let Err(why) = &subject.plugins {
@@ -2048,6 +2058,8 @@ plugin = "pager"
             assert!(finding.advice.is_some());
         }
         host.says("bwrap --version", true, "bubblewrap 0.9.0");
+        let sandbox = format!("bwrap {}", SANDBOX.join(" "));
+        host.says(&sandbox, false, "setting up uid map: Permission denied");
         host.says(&format!("cat {RESTRICTED}"), true, "1");
         let restricted = with(true, Ok(&["pager"]), &host);
         assert_eq!(
@@ -2059,9 +2071,16 @@ plugin = "pager"
             Verdict::Ok
         );
         let namespaces = found(&restricted, "plugins", "namespaces");
-        assert_eq!(namespaces.verdict, Verdict::Warning);
-        assert!(namespaces.advice.as_ref().unwrap().contains("userns"));
-        host.says(&format!("cat {RESTRICTED}"), true, "0");
+        assert_eq!(namespaces.verdict, Verdict::Problem);
+        assert!(namespaces.message.contains("uid map"));
+        assert!(namespaces.advice.as_ref().unwrap().contains("AppArmor"));
+        host.says(&format!("cat {RESTRICTED}"), false, "");
+        let refused = with(true, Ok(&["pager"]), &host);
+        let namespaces = found(&refused, "plugins", "namespaces");
+        assert!(namespaces.advice.as_ref().unwrap().contains("LXC"));
+        // Restricted, but with a profile: what counts is that it works.
+        host.says(&sandbox, true, "");
+        host.says(&format!("cat {RESTRICTED}"), true, "1");
         let allowed = with(true, Ok(&["pager"]), &host);
         assert!(!allowed.findings.iter().any(|f| f.what == "namespaces"));
 

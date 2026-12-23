@@ -14,6 +14,18 @@ pub struct Info {
     pub version: String,
     /// Seconds since `hostrixd` started.
     pub uptime_secs: i64,
+    /// The provider one may sign in with, by its name.
+    #[serde(default)]
+    pub sign_in_with: Option<String>,
+}
+
+/// Where to sign in with the provider.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Started {
+    /// The address to go to.
+    pub url: String,
+    /// What this browser keeps for the way back.
+    pub ticket: String,
 }
 
 /// Who is signed in.
@@ -98,6 +110,16 @@ pub struct AppDetail {
     pub app: App,
     /// Its domains.
     pub domains: Vec<Domain>,
+    /// Its environments.
+    #[serde(default)]
+    pub environments: Vec<Environment>,
+}
+
+/// An environment of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Environment {
+    /// Its name.
+    pub name: String,
 }
 
 /// A deployment, as listed.

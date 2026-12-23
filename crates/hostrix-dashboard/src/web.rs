@@ -7,10 +7,12 @@ use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
 use crate::i18n::t;
-use crate::{Answer, Call, Dashboard, Done, Failure, Live, OnLive, Platform};
+use crate::{Answer, Arrival, Call, Dashboard, Done, Failure, Live, OnLive, Platform};
 
 /// Where the session's token is kept for the tab (gone when it closes).
 const TOKEN_KEY: &str = "hostrix-session";
+/// Where the ticket of a sign-in with the provider waits for its way back.
+const TICKET_KEY: &str = "hostrix-ticket";
 const DEVICE_KEY: &str = "hostrix-device";
 
 /// The browser.
@@ -168,6 +170,32 @@ impl Platform for Browser {
 
     fn language(&self) -> Option<String> {
         web_sys::window()?.navigator().language()
+    }
+
+    fn leave(&self, url: &str, ticket: &str) {
+        if let (Some(window), Some(storage)) = (web_sys::window(), storage()) {
+            let _ = storage.set_item(TICKET_KEY, ticket);
+            let _ = window.location().assign(url);
+        }
+    }
+
+    fn arrival(&self) -> Option<Arrival> {
+        let window = web_sys::window()?;
+        let location = window.location();
+        let query = web_sys::UrlSearchParams::new_with_str(&location.search().ok()?).ok()?;
+        let state = query.get("state")?;
+        // Neither the address nor the history keep the answer.
+        let path = location.pathname().ok()?;
+        let history = window.history().ok()?;
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
+        let storage = storage()?;
+        let ticket = storage.get_item(TICKET_KEY).ok()??;
+        let _ = storage.remove_item(TICKET_KEY);
+        Some(Arrival {
+            ticket,
+            state,
+            code: query.get("code"),
+        })
     }
 
     fn page(&self, light: bool, lang: crate::Lang) {

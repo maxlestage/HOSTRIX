@@ -18,6 +18,9 @@
 //! - **Devices**: the browser keeps a token (`hxd_…`) that signs nobody in,
 //!   but says that a sign-in comes from a device already known. Sessions and
 //!   devices are listed, and ended one by one or all together.
+//! - **A provider** (OpenID Connect) may say who someone is instead of a
+//!   password; the account must exist, and its second factor is still asked
+//!   ([`identities`]).
 //! - **What protects the account** (its password, its second factor, its
 //!   recovery codes) changes only with the password, and a code when
 //!   two-factor authentication is on, however open the session: the tries
@@ -63,6 +66,7 @@ use hostrix_database::stores::Stores;
 use sha2::{Digest, Sha256};
 
 pub mod device;
+pub mod identities;
 pub mod invitations;
 pub mod throttle;
 pub mod totp;
@@ -490,20 +494,8 @@ impl Auth {
     }
 
     /// Checks an e-mail address and a password, and opens a session.
-    pub async fn sign_in(&self, mut attempt: SignIn) -> HostrixResult<NewSession> {
-        attempt.user_agent = attempt
-            .user_agent
-            .map(|agent| agent.chars().take(MAX_USER_AGENT).collect());
-        if let Some(lock) = self.locked(&attempt.email, attempt.ip.as_deref()) {
-            let whom = match lock {
-                Locked::Account(_) => "this account",
-                Locked::Address(_) => "this address",
-            };
-            return Err(HostrixError::LimitExceeded(format!(
-                "too many failed sign-ins for {whom}: try again in {} s",
-                lock.retry_after().as_secs()
-            )));
-        }
+    pub async fn sign_in(&self, attempt: SignIn) -> HostrixResult<NewSession> {
+        self.check_lock(&attempt)?;
         let user = match self.stores.users().by_email(&attempt.email).await {
             Ok(user) => Some(user),
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => None,
@@ -531,22 +523,57 @@ impl Auth {
                 return Err(unauthenticated(WRONG_CREDENTIALS));
             }
         };
-        if let Some(secret) = &user.totp_secret {
-            let Some(code) = &attempt.code else {
-                return Err(unauthenticated(TOTP_REQUIRED));
-            };
-            if !self.second_factor(&user, secret, code.expose()).await? {
-                let mut entry = NewEntry::new(Actor::User(user.id), "user.sign_in_failed")
-                    .target(user.email.clone())
-                    .details(serde_json::json!({ "reason": "second factor" }));
-                if let Some(ip) = &attempt.ip {
-                    entry = entry.ip(ip.clone());
-                }
-                self.audit(entry).await;
-                self.sign_in_failed(&attempt).await;
-                return Err(unauthenticated(WRONG_CODE));
-            }
+        self.check_code(&user, &attempt).await?;
+        self.open(&user, attempt, "password").await
+    }
+
+    /// Refuses `attempt` while its account or its address is locked.
+    fn check_lock(&self, attempt: &SignIn) -> HostrixResult<()> {
+        let Some(lock) = self.locked(&attempt.email, attempt.ip.as_deref()) else {
+            return Ok(());
+        };
+        let whom = match lock {
+            Locked::Account(_) => "this account",
+            Locked::Address(_) => "this address",
+        };
+        Err(HostrixError::LimitExceeded(format!(
+            "too many failed sign-ins for {whom}: try again in {} s",
+            lock.retry_after().as_secs()
+        )))
+    }
+
+    /// Checks the code of `attempt`, when `user` has a second factor.
+    async fn check_code(&self, user: &User, attempt: &SignIn) -> HostrixResult<()> {
+        let Some(secret) = &user.totp_secret else {
+            return Ok(());
+        };
+        let Some(code) = &attempt.code else {
+            return Err(unauthenticated(TOTP_REQUIRED));
+        };
+        if self.second_factor(user, secret, code.expose()).await? {
+            return Ok(());
         }
+        let mut entry = NewEntry::new(Actor::User(user.id), "user.sign_in_failed")
+            .target(user.email.clone())
+            .details(serde_json::json!({ "reason": "second factor" }));
+        if let Some(ip) = &attempt.ip {
+            entry = entry.ip(ip.clone());
+        }
+        self.audit(entry).await;
+        self.sign_in_failed(attempt).await;
+        Err(unauthenticated(WRONG_CODE))
+    }
+
+    /// Opens a session for `user`, who proved who they are `with` that.
+    async fn open(
+        &self,
+        user: &User,
+        mut attempt: SignIn,
+        with: &str,
+    ) -> HostrixResult<NewSession> {
+        attempt.user_agent = attempt
+            .user_agent
+            .map(|agent| agent.chars().take(MAX_USER_AGENT).collect());
         self.throttle.succeeded(&attempt.email);
         let token = new_token(SESSION_PREFIX)?;
         let now = self.now();
@@ -563,11 +590,13 @@ impl Auth {
             revoked_at: None,
         };
         self.stores.sessions().create(&session).await?;
-        let (device, given, new_device) = self.device_of(&user, &attempt).await?;
+        let (device, given, new_device) = self.device_of(user, &attempt).await?;
         self.stores.devices().link(session.id, device.id).await?;
         let mut entry = NewEntry::new(Actor::User(user.id), "user.sign_in")
             .target(session.id.to_string())
-            .details(serde_json::json!({ "device": device.name, "new_device": new_device }));
+            .details(serde_json::json!({
+                "with": with, "device": device.name, "new_device": new_device,
+            }));
         if let Some(ip) = attempt.ip {
             entry = entry.ip(ip);
         }

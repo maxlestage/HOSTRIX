@@ -83,7 +83,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Info",
         object(
-            &["name", "version", "api", "started_at", "uptime_secs", "public_url"],
+            &["name", "version", "api", "started_at", "uptime_secs", "public_url", "sign_in_with"],
             json!({
                 "name": { "const": "HOSTRIX" },
                 "version": { "type": "string" },
@@ -93,7 +93,8 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 })),
                 "started_at": date(),
                 "uptime_secs": { "type": "integer" },
-                "public_url": nullable("string")
+                "public_url": nullable("string"),
+                "sign_in_with": { "type": ["string", "null"], "description": "The provider people may sign in with, by its name (`POST /v1/auth/oidc/start`)." }
             }),
         ),
     )
@@ -1459,6 +1460,38 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Variables",
+        object(
+            &["environment", "variables", "pending"],
+            json!({
+                "environment": { "type": "string" },
+                "variables": { "type": "array", "items": object(
+                    &["name", "value", "secret", "inherited", "revoked"],
+                    json!({
+                        "name": { "type": "string" },
+                        "value": { "type": ["string", "null"], "description": "Null for a secret: it never comes back." },
+                        "secret": { "type": "boolean" },
+                        "inherited": { "type": "boolean", "description": "A secret of the application, which this environment has not its own of." },
+                        "revoked": { "type": "boolean", "description": "It is given to nothing until it is set again." }
+                    }),
+                ) },
+                "pending": { "type": "boolean", "description": "Something changed since the release that runs was made: `apply` to use it." }
+            }),
+        ),
+    )
+    .schema(
+        "VariablesChanged",
+        json!({ "allOf": [schema("Variables"), object(
+            &["set", "unset", "ignored", "applied"],
+            json!({
+                "set": { "type": "array", "items": { "type": "string" } },
+                "unset": { "type": "array", "items": { "type": "string" } },
+                "ignored": { "type": "array", "items": { "type": "string" }, "description": "Of `dotenv`, left aside: set by HOSTRIX itself (`PORT`), or a secret without a value." },
+                "applied": { "type": "boolean", "description": "A deployment was asked for." }
+            }),
+        )] }),
+    )
+    .schema(
         "SecretStages",
         json!({
             "type": "array",
@@ -1861,6 +1894,40 @@ fn describe(method: &str, path: &str) -> Operation {
             "SignedIn",
         ))
         .response_json(401, "Wrong credentials, or a code is needed", schema("Problem")),
+        ("POST", "/v1/auth/oidc/start") => ok(
+            op.summary("Begins a sign-in with the provider")
+                .description(
+                    "Keep the ticket and send the browser to the address. The provider sends \
+                     it back to the dashboard, with `state` and `code` in the address.",
+                )
+                .tag("auth")
+                .operation_id("startOidc"),
+            "Where to sign in",
+            object(&["url", "ticket"], json!({
+                "url": { "type": "string" },
+                "ticket": { "type": "string", "description": "For this browser alone, for ten minutes." }
+            })),
+        ),
+        ("POST", "/v1/auth/oidc/finish") => invalid(created(
+            op.summary("Opens a session for whoever the provider recognised")
+                .description(
+                    "The account must exist. With two-factor authentication and no `code`, the \
+                     answer is a `401` whose `code` is `totp_required`: send the ticket again \
+                     with it.",
+                )
+                .tag("auth")
+                .operation_id("finishOidc")
+                .body(body(&["ticket"], json!({
+                    "ticket": { "type": "string" },
+                    "state": { "type": "string", "description": "The one the provider sent back." },
+                    "authorization_code": { "type": "string", "description": "The `code` the provider sent back." },
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." },
+                    "device": { "type": "string", "description": "The `device_token` this device was given, if it kept one." }
+                }))),
+            "The session",
+            "SignedIn",
+        ))
+        .response_json(401, "Nobody was signed in, or a code is needed", schema("Problem")),
         ("POST", "/v1/auth/sign-out") => op
             .summary("Ends the session that signs the request")
             .tag("auth")
@@ -2025,6 +2092,17 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response(204, "Off"),
         ))
         .response_json(409, "It is off already", schema("Problem")),
+        ("DELETE", "/v1/users/:id/identity") => missing(
+            op.summary("Forgets who a user is at the provider people sign in with")
+                .description(
+                    "For an account linked to the wrong person: their sessions end, and the next \
+                     to sign in there with the address of the account is linked to it.",
+                )
+                .tag("users")
+                .operation_id("unlinkIdentity")
+                .path_param("id", "The user", id("usr"))
+                .response(204, "Forgotten"),
+        ),
         ("GET", "/v1/users/:id/access") => missing(ok(
             op.summary("What a user may do")
                 .description(
@@ -3263,6 +3341,47 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(202, "Asked for", schema("Scale")),
             )),
         )),
+        ("GET", "/v1/apps/:id/environments/:env/variables") => missing(ok(
+            env_name(app_id(
+                op.summary("The variables of an environment")
+                    .description(
+                        "What is written in HOSTRIX for it: the plain variables with their value, \
+                         the secrets without it. Those of `hostrix.toml` are in the repository; \
+                         these replace them.",
+                    )
+                    .tag("apps")
+                    .operation_id("getVariables"),
+            )),
+            "The variables, by name",
+            schema("Variables"),
+        )),
+        ("PATCH", "/v1/apps/:id/environments/:env/variables") => missing(invalid(ok(
+            env_name(app_id(
+                op.summary("Writes variables of an environment")
+                    .description(
+                        "Those named change, the others stay. Whether one is a secret: what \
+                         `secret` or `plain` says, or what it is already, or what its name or its \
+                         value looks like. A secret set in production is given to every environment \
+                         without its own. They are used from the next deployment, or at once with \
+                         `apply` (the commit that runs, deployed again). Secrets take \
+                         `manage_secrets` too. Audited, without the values.",
+                    )
+                    .tag("apps")
+                    .operation_id("changeVariables")
+                    .body(body(&[], json!({
+                        "set": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "dotenv": { "type": "string", "description": "The text of a `.env` file." },
+                        "secret": { "type": "array", "items": { "type": "string" }, "description": "Those set that are secrets." },
+                        "plain": { "type": "array", "items": { "type": "string" }, "description": "Those set that are not, whatever their name." },
+                        "unset": { "type": "array", "items": { "type": "string" } },
+                        "apply": { "type": "boolean" }
+                    }))),
+            )),
+            "What changed, and the variables now",
+            schema("VariablesChanged"),
+        )))
+        .response_json(409, "Not from here: what is said is kept elsewhere", schema("Problem"))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
         ("PUT", "/v1/apps/:id/environments/:env/bounds") => missing(invalid(
             env_name(app_id(
                 op.summary("Sets the bounds of an environment")

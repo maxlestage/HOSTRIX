@@ -1,0 +1,12 @@
+# The AppArmor profile of hostrixd, installed by scripts/install.sh into
+# /etc/apparmor.d/hostrixd where the system refuses user namespaces to
+# programs without a profile (Ubuntu 24.04 and after). It allows them to
+# hostrixd, and to bubblewrap started by it: the sandbox of builds and of
+# plugins is made of them. Tried for real by scripts/test-unit.sh.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hostrixd /usr/local/bin/hostrixd flags=(unconfined) {
+  userns,
+  include if exists <local/hostrixd>
+}

@@ -49,7 +49,7 @@ use models::{
     Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
     LogLine, LogQuery, Me, NewApp, Node, Plugin, PluginRevocation, Plugins, Recovery,
     RecoveryOverview, Release, Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token,
-    Updates,
+    Updates, Variables, VariablesChange, VariablesChanged,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -759,6 +759,32 @@ impl Client {
             &["v1", "apps", app, "environments", environment, "scale"],
             &[],
             Some(scale),
+        )
+        .await
+    }
+
+    /// The variables of an environment written in HOSTRIX: the secrets
+    /// without their value.
+    pub async fn variables(&self, app: &str, environment: &str) -> Result<Variables> {
+        self.get(
+            &["v1", "apps", app, "environments", environment, "variables"],
+            &[],
+        )
+        .await
+    }
+
+    /// Changes some of them.
+    pub async fn change_variables(
+        &self,
+        app: &str,
+        environment: &str,
+        change: &VariablesChange,
+    ) -> Result<VariablesChanged> {
+        self.call(
+            Method::PATCH,
+            &["v1", "apps", app, "environments", environment, "variables"],
+            &[],
+            Some(change),
         )
         .await
     }

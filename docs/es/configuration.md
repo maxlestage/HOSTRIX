@@ -302,6 +302,19 @@ se escriba lo que se escriba aquí.**
 | `snapshot_every_minutes`, `keep_snapshots` | `60`, `7` | Frecuencia, cuántas |
 | `restore_required` | `false` | Negarse a arrancar con una base vacía cuando la copia no contiene nada |
 
+## `[oidc]`
+
+El proveedor con el que se puede iniciar sesión, además de la contraseña: cómo, en
+[Iniciar sesión con un proveedor](operations.md#iniciar-sesión-con-un-proveedor).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `issuer` | ninguno | Su emisor (`https://accounts.google.com`). Ninguno: solo contraseñas. Pide `api.public_url` |
+| `name` | `SSO` | Su nombre en el botón del panel |
+| `client_id` | vacío | El identificador que dio a HOSTRIX |
+| `client_secret` | ninguno | Su secreto; mejor en `hostrix.env`, como `HOSTRIX_OIDC__CLIENT_SECRET` |
+| `trust_unverified_email` | `false` | Si una dirección cuenta cuando el proveedor no dice haberla verificado: solo para uno que no conoce más que a los suyos |
+
 ## `[github]`
 
 La aplicación de GitHub en cuyo nombre actúa HOSTRIX; las tres juntas.

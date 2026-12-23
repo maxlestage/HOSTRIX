@@ -9,8 +9,8 @@
 #   apps/hostrixd/tests/crates.rs), then the release binaries (hostrixd,
 #   hostrix-agent, hostrix-node, hostrix), the dashboard (Egui compiled to
 #   WebAssembly, scripts/build-dashboard.sh), and the archive of
-#   scripts/package.sh, installed by scripts/install.sh in Debian 13 and
-#   Ubuntu 26.04 containers (scripts/test-install.sh);
+#   scripts/package.sh, installed by scripts/install.sh in containers of
+#   twelve Linux systems (scripts/test-install.sh);
 # - dependencies: `cargo audit` and `cargo deny check` (RustSec advisories,
 #   licenses, sources; deny.toml, .cargo/audit.toml);
 # - secrets: no key, token or password in the files (ripsecrets; a known false
@@ -127,7 +127,8 @@ jobs:
           HOME_SITE_REQUIRED: "1"
       - name: What the service of hostrixd allows (the sandbox and the limits of builds, under systemd)
         run: ./scripts/test-unit.sh
-      - run: cargo build --release --locked -p hostrixd -p hostrix-agent -p hostrix-node -p hostrix-cli
+      - name: Binaries (glibc 2.28, so that they start on older systems too)
+        run: python3 scripts/build-portable.py
       - name: Dashboard (Egui, WebAssembly)
         run: |
           cargo clippy --locked -p hostrix-dashboard --target wasm32-unknown-unknown -- -D warnings
@@ -137,8 +138,9 @@ jobs:
       - name: The files of a release (signed when the secret RELEASE_KEY holds the key)
         env:
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+          HOSTRIX_BINARIES: target/portable/bin
         run: ./scripts/package.sh
-      - name: Installer (shellcheck, Debian 13, Ubuntu 26.04)
+      - name: Installer (shellcheck, twelve Linux systems)
         run: |
           shellcheck scripts/*.sh
           ./scripts/test-install.sh

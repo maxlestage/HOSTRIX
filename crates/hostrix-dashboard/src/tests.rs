@@ -16,6 +16,8 @@ struct Fake {
     preferences: Mutex<HashMap<String, String>>,
     language: Mutex<Option<String>>,
     page: Mutex<Option<(bool, Lang)>>,
+    left: Mutex<Option<(String, String)>>,
+    arrival: Mutex<Option<Arrival>>,
 }
 
 impl Fake {
@@ -115,6 +117,14 @@ impl Platform for Fake {
 
     fn language(&self) -> Option<String> {
         self.language.lock().unwrap().clone()
+    }
+
+    fn leave(&self, url: &str, ticket: &str) {
+        *self.left.lock().unwrap() = Some((url.to_owned(), ticket.to_owned()));
+    }
+
+    fn arrival(&self) -> Option<Arrival> {
+        self.arrival.lock().unwrap().take()
     }
 
     fn page(&self, light: bool, lang: Lang) {
@@ -321,6 +331,101 @@ fn a_wrong_password_and_the_code_of_two_factor_authentication() {
 }
 
 #[test]
+fn a_sign_in_with_the_provider_and_its_way_back() {
+    let ctx = egui::Context::default();
+    let last = |fake: &Fake| {
+        let asked = fake.asked.lock().unwrap();
+        let mut sent = asked.iter().rev();
+        let call = sent.find(|c| c.path == "/v1/auth/oidc/finish").unwrap();
+        serde_json::from_str::<serde_json::Value>(call.body.as_deref().unwrap()).unwrap()
+    };
+    let refuse = |fake: &Fake, detail: &str| {
+        let message = serde_json::json!({ "detail": detail }).to_string();
+        let failure = Failure {
+            status: 401,
+            message,
+        };
+        fake.answer("/v1/auth/oidc/finish", Err(failure));
+    };
+    let back = |code: Option<&str>| {
+        let fake = server();
+        *fake.arrival.lock().unwrap() = Some(Arrival {
+            ticket: "ticket-1".into(),
+            state: "state-1".into(),
+            code: code.map(str::to_owned),
+        });
+        fake
+    };
+
+    // Going there: the page is left, with the ticket kept.
+    let fake = server();
+    fake.ok(
+        "/v1/auth/oidc/start",
+        serde_json::json!({ "url": "https://sso.example.com/?x", "ticket": "ticket-1" }),
+    );
+    let mut dashboard = Dashboard::new(fake.clone());
+    dashboard.sign_in_with_provider();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        fake.left.lock().unwrap().clone().unwrap(),
+        ("https://sso.example.com/?x".into(), "ticket-1".into())
+    );
+    assert!(dashboard.form.sending);
+
+    // Back: the account asks for a code, then the session opens.
+    let fake = back(Some("code-1"));
+    fake.device.lock().unwrap().replace("hxd_mine".into());
+    refuse(&fake, "a code from the authenticator app is required");
+    signed(&fake);
+    let mut dashboard = Dashboard::new(fake.clone());
+    assert_eq!(
+        last(&fake),
+        serde_json::json!({ "ticket": "ticket-1", "state": "state-1",
+            "authorization_code": "code-1", "device": "hxd_mine" })
+    );
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.form.needs_code && !dashboard.signed_in());
+    fake.ok(
+        "/v1/auth/oidc/finish",
+        serde_json::json!({ "token": "hxs_secret",
+            "session": {"id": "ses_1", "expires_at": "2026-12-21T00:00:00Z"},
+            "user": {"id": "usr_1", "email": "max@example.com", "name": "Max",
+                "role": "owner", "created_at": "2026-01-01T00:00:00Z"} }),
+    );
+    dashboard.form.code = " 123456 ".into();
+    dashboard.finish_with_code();
+    assert_eq!(
+        last(&fake),
+        serde_json::json!({ "ticket": "ticket-1", "code": "123456", "device": "hxd_mine" })
+    );
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.signed_in());
+    assert_eq!(dashboard.form.ticket, None);
+
+    // Refused: what it says, and the password again.
+    let fake = back(Some("code-1"));
+    refuse(&fake, "ask an admin for an account");
+    let mut dashboard = Dashboard::new(fake.clone());
+    frame(&ctx, &mut dashboard);
+    let form = &dashboard.form;
+    assert_eq!(form.error.as_deref(), Some("ask an admin for an account"));
+    assert!(form.ticket.is_none() && !form.needs_code && !form.sending);
+
+    // Nobody signed in there: nothing is asked of the server.
+    let fake = back(None);
+    let dashboard = Dashboard::new(fake.clone());
+    assert!(dashboard.form.error.is_some());
+    assert!(fake.paths().is_empty());
+
+    // Signed in already: taken out of the address, and not used.
+    let fake = back(Some("code-1"));
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    let _dashboard = Dashboard::new(fake.clone());
+    assert!(fake.arrival.lock().unwrap().is_none());
+    assert!(!fake.paths().contains(&"/v1/auth/oidc/finish".to_owned()));
+}
+
+#[test]
 fn applications_and_their_deployments_followed_live() {
     let fake = server();
     signed(&fake);
@@ -489,7 +594,7 @@ fn on_shop(fake: &Arc<Fake>) -> (Dashboard, egui::Context) {
         "/v1/apps/shop",
         serde_json::json!({
             "id": "app_1", "name": "shop", "repository": null, "branch": "main", "mode": null,
-            "environments": [], "domains": []
+            "environments": [{ "name": "production" }, { "name": "staging" }], "domains": []
         }),
     );
     fake.ok("/v1/apps/shop/deployments?limit=10", serde_json::json!([]));
@@ -810,6 +915,114 @@ fn domains_are_added_with_what_to_do() {
 }
 
 #[test]
+fn variables_are_written_here() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let production = "/v1/apps/shop/environments/production/variables";
+    let staging = "/v1/apps/shop/environments/staging/variables";
+    let view = |environment: &str, pending: bool| {
+        serde_json::json!({ "environment": environment, "pending": pending, "variables": [
+            { "name": "API_TOKEN", "value": null, "secret": true, "inherited": environment != "production", "revoked": false },
+            { "name": "A_VARIABLE_WITH_QUITE_A_LONG_NAME_INDEED", "value": "https://example.com/".repeat(20), "secret": false, "inherited": false, "revoked": false },
+            { "name": "OLD_KEY", "value": null, "secret": true, "inherited": false, "revoked": true }
+        ]})
+    };
+    let changed = |environment: &str, applied: bool, ignored: &[&str]| {
+        let mut answer = view(environment, !applied);
+        for (name, value) in [
+            ("set", serde_json::json!(["A"])),
+            ("unset", serde_json::json!([])),
+            ("ignored", serde_json::json!(ignored)),
+            ("applied", applied.into()),
+        ] {
+            answer[name] = value;
+        }
+        answer
+    };
+    let sent = |fake: &Fake, path: &str| {
+        let call = last_call(fake, path);
+        assert_eq!(call.method, "PATCH");
+        serde_json::from_str::<serde_json::Value>(call.body.as_deref().unwrap()).unwrap()
+    };
+    fake.ok(production, view("production", false));
+    d.open_tab(AppTab::Variables);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.variables, Load::Loaded(v) if v.variables.len() == 3));
+
+    // One, said to be secret.
+    fake.ok(production, changed("production", false, &[]));
+    d.variable_form.name = " FEED ".into();
+    d.variable_form.value = "x=1".into();
+    d.variable_form.secret = true;
+    d.save_variables(false);
+    assert!(d.variable_form.sending);
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, production),
+        serde_json::json!({ "set": { "FEED": "x=1" }, "secret": ["FEED"], "apply": false })
+    );
+    assert!(d.variable_form.name.is_empty() && !d.variable_form.sending);
+    assert_eq!(
+        d.said,
+        Some((true, "Saved: used from the next deployment.".into()))
+    );
+    assert!(matches!(&d.variables, Load::Loaded(v) if v.pending));
+
+    // A file, applied at once; refused first: what was pasted stays.
+    d.variable_form.pasting = true;
+    d.variable_form.dotenv = "PORT=1\nA=2".into();
+    let refused = Failure {
+        status: 400,
+        message: r#"{"detail": "line 1 of the .env: no"}"#.into(),
+    };
+    fake.answer(production, Err(refused));
+    d.save_variables(true);
+    frame(&ctx, &mut d);
+    assert_eq!(d.said, Some((false, "line 1 of the .env: no".into())));
+    assert_eq!(d.variable_form.dotenv, "PORT=1\nA=2");
+    fake.ok(production, changed("production", true, &["PORT"]));
+    d.save_variables(true);
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, production),
+        serde_json::json!({ "dotenv": "PORT=1\nA=2", "apply": true })
+    );
+    let (fine, said) = d.said.clone().unwrap();
+    assert!(fine && said.contains("Being deployed") && said.contains("PORT"));
+    assert!(d.variable_form.dotenv.is_empty());
+
+    // Another environment, which has its own.
+    fake.ok(staging, view("staging", true));
+    d.show_variables_of("staging");
+    frame(&ctx, &mut d);
+    fake.ok(staging, changed("staging", false, &[]));
+    d.unset_variable("OLD_KEY");
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, staging),
+        serde_json::json!({ "unset": ["OLD_KEY"] })
+    );
+    fake.ok(staging, changed("staging", true, &[]));
+    d.apply_variables();
+    assert_eq!(sent(&fake, staging), serde_json::json!({ "apply": true }));
+    frame(&ctx, &mut d);
+
+    // On a phone, in every language, whatever the form shows.
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        for pasting in [false, true] {
+            d.variable_form.pasting = pasting;
+            frame_at(&ctx, &mut d, 320.0);
+            let used = frame_at(&ctx, &mut d, 320.0);
+            assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+        }
+    }
+    d.set_lang(Lang::En);
+    d.sign_out();
+    assert_eq!(d.variables, Load::NotAsked);
+}
+
+#[test]
 fn secrets_are_set_and_their_value_is_not_kept() {
     let fake = server();
     let (mut d, ctx) = on_shop(&fake);
@@ -1022,6 +1235,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("ui.rs"),
         include_str!("ui_more.rs"),
         include_str!("ui_pages.rs"),
+        include_str!("variables.rs"),
         include_str!("web.rs"),
     ];
     let used: std::collections::BTreeSet<String> =

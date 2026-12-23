@@ -168,27 +168,70 @@ pub(crate) fn encode(filter: seccompiler::SeccompFilter) -> HostrixResult<Vec<u8
     Ok(bytes)
 }
 
+/// The flags of `clone` that make a namespace.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) const NAMESPACES: libc::c_int = libc::CLONE_NEWNS
+    | libc::CLONE_NEWCGROUP
+    | libc::CLONE_NEWUTS
+    | libc::CLONE_NEWIPC
+    | libc::CLONE_NEWUSER
+    | libc::CLONE_NEWPID
+    | libc::CLONE_NEWNET;
+
 /// The seccomp filter of builds, as bubblewrap reads it. HOSTRIX is built for
 /// Linux on x86_64 and ARM64; elsewhere there is none.
-pub fn seccomp_filter() -> HostrixResult<Option<Vec<u8>>> {
+///
+/// `closes_userns`: bubblewrap itself keeps the build from making a user
+/// namespace of its own (`--disable-userns`). Otherwise the filter does:
+/// `clone` with the flag of a namespace is refused, and `clone3`, whose
+/// flags no filter can read, is said not to exist (the C libraries then use
+/// `clone`).
+pub fn seccomp_filter(closes_userns: bool) -> HostrixResult<Option<Vec<u8>>> {
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
     {
-        use seccompiler::{SeccompAction, SeccompFilter};
-        let rules = DENIED
+        use seccompiler::{
+            SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+            SeccompRule,
+        };
+        let failed =
+            |e: seccompiler::BackendError| HostrixError::other(format!("the seccomp filter: {e}"));
+        let mut rules: std::collections::BTreeMap<i64, Vec<SeccompRule>> = DENIED
             .iter()
             .filter_map(|name| number(name))
             .map(|n| (n, Vec::new()))
             .collect();
+        let mut refusal = libc::EPERM;
+        if !closes_userns {
+            // One rule for each flag: any of them is enough to refuse.
+            let mut flags = Vec::new();
+            for bit in (0..32).map(|n| 1_u64 << n) {
+                if NAMESPACES as u64 & bit != 0 {
+                    let set = SeccompCmpOp::MaskedEq(bit);
+                    let set = SeccompCondition::new(0, SeccompCmpArgLen::Qword, set, bit);
+                    flags.push(
+                        set.and_then(|set| SeccompRule::new(vec![set]))
+                            .map_err(failed)?,
+                    );
+                }
+            }
+            rules.insert(libc::SYS_clone, flags);
+            rules.insert(libc::SYS_clone3, Vec::new());
+            // The only error after which `clone` is tried instead of `clone3`.
+            refusal = libc::ENOSYS;
+        }
         let filter = SeccompFilter::new(
             rules,
             SeccompAction::Allow,
-            SeccompAction::Errno(libc::EPERM as u32),
+            SeccompAction::Errno(refusal as u32),
             TARGET,
         )
-        .map_err(|e| HostrixError::other(format!("the seccomp filter: {e}")))?;
+        .map_err(failed)?;
         encode(filter).map(Some)
     }
     #[cfg(not(all(
@@ -215,19 +258,43 @@ pub struct Jail {
     hidden: Vec<PathBuf>,
     readable: Vec<PathBuf>,
     writable: Vec<PathBuf>,
+    closes_userns: bool,
     filter: Option<Arc<Vec<u8>>>,
+}
+
+/// Whether this bubblewrap has `--disable-userns` (0.8, 2023): those of
+/// Ubuntu 22.04 and of Red Hat 8 and 9 do not. One that does not run is
+/// taken as recent: it starts nothing anyway.
+fn closes_userns(bwrap: &Path) -> bool {
+    std::process::Command::new(bwrap)
+        .arg("--help")
+        .output()
+        .map_or(true, |said| {
+            [said.stdout, said.stderr]
+                .iter()
+                .any(|text| String::from_utf8_lossy(text).contains("--disable-userns"))
+        })
 }
 
 impl Jail {
     /// A jail through the bubblewrap at `bwrap`.
     pub fn new(bwrap: impl Into<PathBuf>, network: Network) -> HostrixResult<Self> {
+        let bwrap = bwrap.into();
+        let closes_userns = closes_userns(&bwrap);
+        Self::of(bwrap, network, closes_userns)
+    }
+
+    /// The same, `closes_userns` saying whether this bubblewrap has
+    /// `--disable-userns`.
+    pub(crate) fn of(bwrap: PathBuf, network: Network, closes_userns: bool) -> HostrixResult<Self> {
         Ok(Jail {
-            bwrap: bwrap.into(),
+            bwrap,
             network,
             hidden: Vec::new(),
             readable: Vec::new(),
             writable: Vec::new(),
-            filter: seccomp_filter()?.map(Arc::new),
+            closes_userns,
+            filter: seccomp_filter(closes_userns)?.map(Arc::new),
         })
     }
 
@@ -290,7 +357,6 @@ impl Jail {
             "--unshare-ipc",
             "--unshare-uts",
             "--unshare-cgroup-try",
-            "--disable-userns",
             "--die-with-parent",
             "--new-session",
             "--cap-drop",
@@ -317,6 +383,9 @@ impl Jail {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
+        if self.closes_userns {
+            args.push("--disable-userns".to_owned());
+        }
         match self.network {
             Network::None => args.push("--unshare-net".to_owned()),
             // Where `/etc/resolv.conf` leads: the files only, not the
