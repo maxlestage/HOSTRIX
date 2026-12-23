@@ -1633,6 +1633,59 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Zone",
+        object(
+            &["id", "name", "title", "state", "version", "server", "nodes"],
+            json!({
+                "id": id("zon"),
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "state": schema("ResourceState"),
+                "version": { "type": "integer", "minimum": 1 },
+                "server": { "type": "boolean", "description": "Whether the server of the control plane is in it." },
+                "nodes": { "type": "array", "items": { "type": "string" } }
+            }),
+        ),
+    )
+    .schema(
+        "Region",
+        object(
+            &["id", "name", "title", "country", "state", "version", "zones"],
+            json!({
+                "id": id("reg"),
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "country": { "type": ["string", "null"], "description": "Two capital letters, as `FR`." },
+                "state": schema("ResourceState"),
+                "version": { "type": "integer", "minimum": 1, "description": "One more at each change." },
+                "zones": list_of("Zone")
+            }),
+        ),
+    )
+    .schema(
+        "ResourceState",
+        json!({ "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] }),
+    )
+    .schema(
+        "Meters",
+        json!({
+            "type": "object",
+            "description": "`cpu_millis`, `memory_mib`, `disk_mib`, `gpus`, `clusters`, `nodes`, `instances`, `volumes`, `databases`, `networks`, `snapshots`.",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+        }),
+    )
+    .schema(
+        "CloudCapacity",
+        object(
+            &["limits", "used", "version"],
+            json!({
+                "limits": schema("Meters"),
+                "used": schema("Meters"),
+                "version": { "type": "integer", "minimum": 0, "description": "Of the limits; 0 when none was ever set." }
+            }),
+        ),
+    )
+    .schema(
         "Github",
         object(
             &["connected", "from", "app", "install_url", "obstacle"],
@@ -1730,6 +1783,7 @@ pub fn spec() -> OpenApi {
             .tag("github", "Repositories of the GitHub App")
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
+            .tag("regions", "The regions and their availability zones")
             .tag("plugins", "The external plugins: approved, run apart, stopped")
             .security_scheme(
                 "bearer",
@@ -4045,6 +4099,112 @@ fn describe(method: &str, path: &str) -> Operation {
             "The App, or what prevents connecting one",
             schema("Github"),
         ),
+        ("GET", "/v1/regions") => ok(
+            op.summary("The regions, their zones and the nodes in them")
+                .description("One server alone is the region `local`, with the zone `local-a`.")
+                .tag("regions")
+                .operation_id("listRegions"),
+            "The regions, the oldest first",
+            list_of("Region"),
+        ),
+        ("POST", "/v1/regions") => invalid(created(
+            op.summary("Makes a region")
+                .description("With an `Idempotency-Key`, sent twice it is made once. Audited.")
+                .tag("regions")
+                .operation_id("createRegion")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string" },
+                    "title": { "type": "string" },
+                    "country": { "type": ["string", "null"] }
+                }))),
+            "The region",
+            "Region",
+        ))
+        .response_json(409, "The name is taken", schema("Problem")),
+        ("PUT", "/v1/regions/:region") => missing(invalid(ok(
+            op.summary("Changes what is said of a region")
+                .description("With `version`, refused when it changed in the meantime. Audited.")
+                .tag("regions")
+                .operation_id("updateRegion")
+                .path_param("region", "The region, like `local`", json!({ "type": "string" }))
+                .body(body(&[], json!({
+                    "title": { "type": "string" },
+                    "country": { "type": ["string", "null"] },
+                    "version": { "type": ["integer", "null"] }
+                }))),
+            "The region",
+            schema("Region"),
+        )))
+        .response_json(409, "It changed in the meantime", schema("Problem")),
+        ("DELETE", "/v1/regions/:region") => missing(
+            op.summary("Removes a region")
+                .tag("regions")
+                .operation_id("deleteRegion")
+                .path_param("region", "The region", json!({ "type": "string" }))
+                .response(204, "Removed")
+                .response_json(409, "It still has zones, or is the one of this server", schema("Problem")),
+        ),
+        ("POST", "/v1/regions/:region/zones") => missing(invalid(created(
+            op.summary("Makes an availability zone in a region")
+                .tag("regions")
+                .operation_id("createZone")
+                .path_param("region", "The region", json!({ "type": "string" }))
+                .body(body(&["name"], json!({
+                    "name": { "type": "string" },
+                    "title": { "type": "string" }
+                }))),
+            "The region, with the zone",
+            "Region",
+        )))
+        .response_json(409, "The name is taken in this region", schema("Problem")),
+        ("DELETE", "/v1/regions/:region/zones/:zone") => missing(
+            op.summary("Removes an availability zone")
+                .tag("regions")
+                .operation_id("deleteZone")
+                .path_param("region", "The region", json!({ "type": "string" }))
+                .path_param("zone", "The zone", json!({ "type": "string" }))
+                .response(204, "Removed")
+                .response_json(409, "Nodes are still in it, or this server is", schema("Problem")),
+        ),
+        ("PUT", "/v1/nodes/:name/zone") => missing(invalid(ok(
+            op.summary("Says in which zone a node is")
+                .description(
+                    "Written in its labels `region` and `zone`, which the constraints of \
+                     placement match. Audited.",
+                )
+                .tag("regions")
+                .operation_id("placeNode")
+                .path_param("name", "The node, like `paris-1`", json!({ "type": "string" }))
+                .body(body(&["region", "zone"], json!({
+                    "region": { "type": "string" },
+                    "zone": { "type": "string" }
+                }))),
+            "The region",
+            schema("Region"),
+        ))),
+        ("GET", "/v1/organizations/:org/capacity") => missing(ok(
+            org(op.summary("What an organisation may have of the cloud, and what it has")
+                .tag("organizations")
+                .operation_id("readCapacity")),
+            "Its limits and what is used of them",
+            schema("CloudCapacity"),
+        )),
+        ("PUT", "/v1/organizations/:org/capacity") => missing(invalid(ok(
+            org(op.summary("Sets what an organisation may have of the cloud")
+                .description(
+                    "What is left out has no limit. A limit under what is used removes nothing: \
+                     nothing more is added. Audited.",
+                )
+                .tag("organizations")
+                .operation_id("setCapacity")
+                .body(body(&["limits"], json!({
+                    "limits": schema("Meters"),
+                    "version": { "type": ["integer", "null"] }
+                })))),
+            "Its limits and what is used of them",
+            schema("CloudCapacity"),
+        )))
+        .response_json(409, "They changed in the meantime", schema("Problem")),
         ("POST", "/v1/github/connect") => invalid(ok(
             op.summary("Begins to make the GitHub App, from a browser")
                 .description(

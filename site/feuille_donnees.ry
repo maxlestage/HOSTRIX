@@ -287,14 +287,14 @@ versions = [
   ]]
   ["2.1" "Fondations Cloud" [
     ["34" "Ultimate Cloud Architecture" [
-      ["34.1" false false "Architecture globale documentée (FR, EN, ES)"]
-      ["34.2" false false "Les six plans définis : Global Control, Regional Control, Security, Compute, Data, Network & Edge"]
-      ["34.3" false false "Modèle unifié des ressources cloud : UUID v7, organisation propriétaire, état, version, métadonnées d'audit"]
-      ["34.4" false false "Régions et zones de disponibilité"]
-      ["34.5" false false "Contrats inter-domaines versionnés, opérations idempotentes, conflits explicites"]
-      ["34.6" false false "Capacités et quotas"]
-      ["34.7" false false "Tests automatiques des dépendances architecturales : chaque crate a son plan"]
-      ["34.8" false false "Compatibilité avec le mode mono-VPS existant"]
+      ["34.1" true false "Architecture globale documentée (FR, EN, ES)"]
+      ["34.2" true false "Les six plans définis : Global Control, Regional Control, Security, Compute, Data, Network & Edge"]
+      ["34.3" true false "Modèle unifié des ressources cloud : UUID v7, organisation propriétaire, état, version, métadonnées d'audit"]
+      ["34.4" true false "Régions et zones de disponibilité"]
+      ["34.5" true false "Contrats inter-domaines versionnés, opérations idempotentes, conflits explicites"]
+      ["34.6" true false "Capacités et quotas"]
+      ["34.7" true false "Tests automatiques des dépendances architecturales : chaque crate a son plan"]
+      ["34.8" true false "Compatibilité avec le mode mono-VPS existant"]
     ]]
     ["35" "Multi-Region Orchestrator" [
       ["35.1" false false "Gestion de plusieurs régions"]

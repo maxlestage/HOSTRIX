@@ -39,6 +39,35 @@ follows it: `hostrix-plugins` holds the registry of what is built in, so it
 sits in the first layer that may name an alert channel, a backup destination
 and an issuer of certificates together.
 
+## Planes
+
+The layers say in what order the crates are built; the planes say what each
+one is for once it runs. HOSTRIX has six. On one server they run together, in
+`hostrixd`; on several they part.
+
+| Plane | Crates |
+| --- | --- |
+| Global Control | `hostrix-alerts`, `hostrix-api`, `hostrix-dashboard`, `hostrix-mobile-core`, `hostrix-plugins`, `hostrix-sdk` |
+| Regional Control | `hostrix-deploy`, `hostrix-github`, `hostrix-healing`, `hostrix-monitor`, `hostrix-nodes`, `hostrix-recovery`, `hostrix-release`, `hostrix-repository`, `hostrix-rollback`, `hostrix-templates`, `hostrix-webhooks` |
+| Security | `hostrix-auth`, `hostrix-build-isolation`, `hostrix-oidc`, `hostrix-permissions`, `hostrix-secrets` |
+| Compute | `hostrix-build`, `hostrix-buildpacks`, `hostrix-container`, `hostrix-dependency`, `hostrix-detector`, `hostrix-git`, `hostrix-health`, `hostrix-logs`, `hostrix-manifest`, `hostrix-metrics`, `hostrix-native`, `hostrix-process`, `hostrix-runtime`, `hostrix-supervisor`, `hostrix-traces` |
+| Data | `hostrix-artifacts`, `hostrix-backup`, `hostrix-database`, `hostrix-snapshot`, `hostrix-storage` |
+| Network & Edge | `hostrix-domains`, `hostrix-firewall`, `hostrix-network`, `hostrix-proxy`, `hostrix-proxy-ha`, `hostrix-ssl` |
+| Shared | `hostrix-agent-protocol`, `hostrix-config`, `hostrix-contracts`, `hostrix-core`, `hostrix-events`, `hostrix-fuzz`, `hostrix-plugin-protocol`, `hostrix-scheduler`, `hostrix-tasks`, `hostrix-testkit`, `hostrix-update` |
+
+One rule holds them, `hostrix_contracts::cloud::Plane::may_use`: **nothing that
+serves needs what decides**. Security, Compute, Data and Network & Edge use
+neither control plane, and Regional Control does not use the Global one. That is
+what lets an application go on when a control plane is lost. What is shared uses
+no plane at all. The programs (`apps/`) assemble the planes, and `hostrix-fuzz`
+tries them all: the rule is not for them. `apps/hostrixd/tests/crates.rs` checks
+it on every run.
+
+A crate is added only when none has the responsibility already: the regions, the
+resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
+`hostrix-database` (where they are kept), `hostrix-testkit` (their simulator) and
+`hostrix-api`.
+
 ## Every crate
 
 <!-- generated: crates -->

@@ -469,6 +469,11 @@ repository variable `PUBLISH_RELEASES` is `true`
   at once, without its clean stop; the signals are now listened for first.
 - Fixed: on a new server, the first build in the sandbox failed (a folder of
   the caches not made yet).
+- The base of HOSTRIX Ultimate Cloud: regions and availability zones
+  (`/v1/regions`), one model for every resource of the cloud with a version,
+  requests sent twice done once (`Idempotency-Key`), conflicts said (409), and
+  quotas by organisation (`/v1/organizations/:org/capacity`). One server is the
+  region `local` by itself: nothing to set, nothing changes for what runs on it.
 
 ## 0.1.0 — 2026-12-21
 

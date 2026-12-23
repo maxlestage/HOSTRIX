@@ -3486,11 +3486,13 @@ name = "hostrix-contracts"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "hostrix-core",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -3523,9 +3525,11 @@ dependencies = [
 name = "hostrix-database"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "hostrix-contracts",
  "hostrix-core",
+ "hostrix-testkit",
  "memoire-orm 0.2.9 (git+https://github.com/maxlestage/Memoire?rev=d084b91)",
  "nuage",
  "serde",
@@ -4291,6 +4295,7 @@ dependencies = [
  "async-trait",
  "hostrix-contracts",
  "hostrix-core",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

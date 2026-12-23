@@ -27,6 +27,44 @@ Two parts in hostrixd, which speak only through an interface: the **Control
 Plane** decides (API, database, deployments), the **Data Plane** runs the
 instances (ports, processes, containers, health).
 
+## The six planes
+
+| Plane | What it does |
+| --- | --- |
+| Global Control | The organisations, the projects, the regions, the quotas: what is true everywhere |
+| Regional Control | The deployments, the nodes, the repairs of one region |
+| Security | The accounts, the rights, the secrets, the isolation |
+| Compute | What builds and runs the applications |
+| Data | The database, the volumes, the backups |
+| Network & Edge | The proxy, the domains, the certificates, the firewall |
+
+**One server is enough**: the six run together on it. It is by itself the region
+`local`, with the zone `local-a`, made at the first start: there is nothing to
+set, and the applications already there have nothing to change.
+
+One rule holds them, checked at every change of the code: nothing that serves
+depends on what decides. Losing a control plane therefore does not stop a deployed
+application.
+
+## Regions, zones and resources
+
+A **region** is a place, a **zone** a part of it that fails on its own. They are
+made by the [API](api.md) (`/v1/regions`), and `PUT /v1/nodes/:name/zone` says where
+a node is; placement uses it through the labels `region` and `zone`.
+
+Everything the cloud manages follows one model: an identifier (UUID v7) that says
+what it is (`reg_…`, `vol_…`), an organisation, a state, a version, and who made and
+changed it.
+
+- **Trying again is safe**: with an `Idempotency-Key` header, a request sent
+  twice is done once. The key is kept seven days.
+- **A conflict shows**: with `version`, a request is refused (409) when someone
+  changed the resource in the meantime.
+- **A quota holds**, even when several requests come at once:
+  `PUT /v1/organizations/:org/capacity` limits the processor, the memory, the disk
+  and the number of each resource of the cloud. The limits of applications,
+  projects and members stay in `/quotas`.
+
 ## From a push to a release
 
 1. GitHub calls `/webhooks/github`; its signature is checked, the deployment is

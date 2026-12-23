@@ -9,6 +9,8 @@
 //! - [`MemoryProxy`], [`ScriptedHealth`]: a proxy that only remembers its routes,
 //!   health checks that answer what they are told;
 //! - [`RecordedLogs`], [`RecordedEvents`]: sinks that keep what they receive;
+//! - [`MemoryResources`]: the resources of the cloud in memory, with the rules
+//!   of the database, and [`check_resource_store`], which both pass;
 //! - [`ManualClock`]: the clock that moves only when told to.
 //!
 //! ```
@@ -20,10 +22,12 @@
 
 mod fakes;
 mod project;
+mod resources;
 
 pub use fakes::{FakeRuntime, MemoryProxy, RecordedEvents, RecordedLogs, ScriptedHealth};
 pub use hostrix_core::clock::ManualClock;
 pub use project::Project;
+pub use resources::{MemoryResources, check_resource_store};
 
 #[cfg(test)]
 mod tests;

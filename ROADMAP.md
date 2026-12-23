@@ -332,14 +332,14 @@ adaptateurs), machines virtuelles, puis serveurs réels. ⏸ : attend du matéri
 ### Phase 34 · Ultimate Cloud Architecture
 Objectif : préparer le passage du PaaS multi-serveurs à une plateforme cloud complète.
 
-- [ ] 34.1 Architecture globale documentée (FR, EN, ES)
-- [ ] 34.2 Les six plans définis : Global Control, Regional Control, Security, Compute, Data, Network & Edge
-- [ ] 34.3 Modèle unifié des ressources cloud : UUID v7, organisation propriétaire, état, version, métadonnées d'audit
-- [ ] 34.4 Régions et zones de disponibilité
-- [ ] 34.5 Contrats inter-domaines versionnés, opérations idempotentes, conflits explicites
-- [ ] 34.6 Capacités et quotas
-- [ ] 34.7 Tests automatiques des dépendances architecturales : chaque crate a son plan
-- [ ] 34.8 Compatibilité avec le mode mono-VPS existant
+- [x] 34.1 Architecture globale documentée (FR, EN, ES)
+- [x] 34.2 Les six plans définis : Global Control, Regional Control, Security, Compute, Data, Network & Edge
+- [x] 34.3 Modèle unifié des ressources cloud : UUID v7, organisation propriétaire, état, version, métadonnées d'audit
+- [x] 34.4 Régions et zones de disponibilité
+- [x] 34.5 Contrats inter-domaines versionnés, opérations idempotentes, conflits explicites
+- [x] 34.6 Capacités et quotas
+- [x] 34.7 Tests automatiques des dépendances architecturales : chaque crate a son plan
+- [x] 34.8 Compatibilité avec le mode mono-VPS existant
 
 ### Phase 35 · Multi-Region Orchestrator
 Objectif : gérer plusieurs infrastructures géographiques.

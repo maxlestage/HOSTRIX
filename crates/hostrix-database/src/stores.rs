@@ -3082,10 +3082,12 @@ impl SecretRecordStore<'_> {
 mod backups;
 mod links;
 mod organizations;
+mod resources;
 mod usage;
 pub use backups::{AppBackupStore, Held, note_point};
 pub use links::AppLinkStore;
 pub use organizations::{NewInvitation, OrganizationStore, Usage};
+pub use resources::Resources;
 pub use usage::{AppUsageStore, InstancePeakStore};
 
 #[cfg(test)]

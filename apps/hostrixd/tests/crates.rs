@@ -7,12 +7,16 @@
 //!   `UPDATE_CRATES_DOC=1 cargo test -p hostrixd --test crates`;
 //! - no crate uses a layer below its own (normal, build and platform
 //!   dependencies; the tests may reach any layer);
-//! - no dependency of any kind, tests included, forms a cycle.
+//! - no dependency of any kind, tests included, forms a cycle;
+//! - every crate sits in exactly one plane, and nothing that serves the
+//!   applications uses what decides ([`Plane::may_use`]).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use hostrix_contracts::cloud::Plane;
 
 const BEGIN: &str = "<!-- generated: crates -->";
 const END: &str = "<!-- end -->";
@@ -315,4 +319,65 @@ fn every_crate_sits_in_exactly_one_layer() {
             .count();
         assert_eq!(rows, 1, "{} in {rows} layers", m.name);
     }
+}
+
+/// The plane of each crate, by the rows of `## Planes`; none: shared.
+fn planes() -> Vec<(String, Option<Plane>)> {
+    let text = std::fs::read_to_string(root().join("docs/architecture/crates.md")).unwrap();
+    let section = text
+        .split("## Planes")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("a section ## Planes");
+    let mut planes = Vec::new();
+    for row in section
+        .lines()
+        .filter(|l| l.starts_with("| ") && l.contains('`'))
+    {
+        let title = row.split('|').nth(1).unwrap().trim();
+        let plane = Plane::ALL.into_iter().find(|p| p.title() == title);
+        assert!(plane.is_some() || title == "Shared", "no plane `{title}`");
+        for name in row.split('`').skip(1).step_by(2) {
+            planes.push((name.to_owned(), plane));
+        }
+    }
+    planes
+}
+
+/// Whether a crate of `from` may use one of `to`.
+fn plane_allows(from: Option<Plane>, to: Option<Plane>) -> bool {
+    match (from, to) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(from), Some(to)) => from.may_use(to),
+    }
+}
+
+#[test]
+fn every_crate_is_in_one_plane_and_none_that_serves_uses_what_decides() {
+    let (members, crates) = members();
+    let listed = planes();
+    let planes: BTreeMap<String, Option<Plane>> = listed.iter().cloned().collect();
+    assert_eq!(planes.len(), listed.len(), "a crate is in two planes");
+    assert_eq!(planes.len(), crates, "a crate is in no plane, or is gone");
+    for m in &members {
+        // The programs assemble the planes; what tries them all is a test.
+        let Some(&plane) = planes.get(&m.name) else {
+            continue;
+        };
+        if m.name == "hostrix-fuzz" {
+            continue;
+        }
+        for dep in &m.uses {
+            assert!(
+                plane_allows(plane, planes[dep]),
+                "{} ({plane:?}) uses {dep} ({:?})",
+                m.name,
+                planes[dep]
+            );
+        }
+    }
+    let (serves, decides) = (Some(Plane::Compute), Some(Plane::RegionalControl));
+    assert!(!plane_allows(serves, decides) && plane_allows(decides, serves));
+    assert!(!plane_allows(None, serves) && plane_allows(serves, None));
 }

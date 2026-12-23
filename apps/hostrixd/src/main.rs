@@ -616,6 +616,7 @@ impl hostrix_scheduler::Job for Cleanup {
             .organizations()
             .purge_invitations(now - chrono::Duration::days(INVITATIONS_KEPT_DAYS))
             .await?;
+        let operations = self.stores.resources().forget_operations().await?;
         let repositories = self.repositories.cleanup(self.policy).await?;
         tracing::info!(
             deliveries,
@@ -623,6 +624,7 @@ impl hostrix_scheduler::Job for Cleanup {
             devices,
             incidents,
             invitations,
+            operations,
             repositories = repositories.removed.len(),
             "cleanup done"
         );
@@ -1905,6 +1907,11 @@ async fn run(
         return Err(HostrixError::Conflict(damaged_database(&config, &reason)));
     }
     let migrated = hostrix_database::migrations::migrate(&database).await?;
+    // The region and the zone of this server: nothing to say for them.
+    Stores::new(Arc::clone(&database), Arc::new(SystemClock))
+        .resources()
+        .ensure_local()
+        .await?;
     // What else is not sound is said, and alerted once the events run.
     let mut unsound: Vec<String> = Vec::new();
     let unreadable = storage_of(&config).unreadable();

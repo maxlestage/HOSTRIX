@@ -93,6 +93,7 @@ pub mod openapi;
 pub mod organizations;
 pub mod plugins;
 pub mod recovery;
+pub mod regions;
 pub mod repairs;
 pub mod reports;
 pub mod secrets;
@@ -339,6 +340,16 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "PUT",
         "/v1/organizations/:org/quotas",
+        Access::Needs(Permission::ManageOrganizations),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/capacity",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/capacity",
         Access::Needs(Permission::ManageOrganizations),
     ),
     route(
@@ -693,6 +704,41 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "PUT",
         "/v1/nodes/:name/labels",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/nodes/:name/zone",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/regions",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/regions",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "PUT",
+        "/v1/regions/:region",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/regions/:region",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/regions/:region/zones",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/regions/:region/zones/:zone",
         Access::Needs(Permission::ManageSettings),
     ),
     route(
@@ -1373,6 +1419,7 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    regions::routes(&mut app);
     updates::routes(&mut app);
     plugins::routes(&mut app);
     network::routes(&mut app);
