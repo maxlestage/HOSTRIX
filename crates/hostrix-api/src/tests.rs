@@ -1166,6 +1166,21 @@ mod live {
         }
     }
 
+    /// The key of a socket is random: one in some twenty thousand looks like
+    /// an attribute of an attack (`/on…=`) to the shield.
+    #[tokio::test]
+    async fn no_key_of_a_socket_looks_like_an_attack() {
+        let (_dir, addr, owner, _bus, _clock) = serve(None, Duration::from_secs(60)).await;
+        let url = format!("ws://{addr}/v1/events");
+        let key = ("sec-websocket-key", "AAAA/onABCDEFGHIJKLMNw==");
+        assert_eq!(open(url.clone(), &[key]).await.err(), Some(401));
+        assert!(open(url, &[("authorization", &owner), key]).await.is_ok());
+        // What an attack looks like is still refused elsewhere.
+        let attack = [("authorization", owner.as_str()), ("x-any", "' onerror='")];
+        let url = format!("ws://{addr}/v1/events");
+        assert_eq!(open(url, &attack).await.err(), Some(403));
+    }
+
     #[tokio::test]
     async fn the_socket_checks_who_opens_it() {
         let (_dir, addr, owner, _bus, _clock) =
@@ -8651,6 +8666,255 @@ mod oidc {
             let (status, said) = post(&client, path, json!({})).await;
             assert_eq!(status, 503);
             assert!(said["detail"].as_str().unwrap().contains("[oidc]"));
+        }
+    }
+}
+
+mod variables {
+    use hostrix_contracts::events::EventKind;
+    use hostrix_database::stores::NewApp;
+    use hostrix_events::Filter;
+    use serde_json::json;
+
+    use super::*;
+
+    const PATH: &str = "/v1/apps/shop/environments/production/variables";
+    const STAGING: &str = "/v1/apps/shop/environments/staging/variables";
+
+    struct Setup {
+        _dir: tempfile::TempDir,
+        stores: Stores,
+        events: Arc<EventBus>,
+        client: TestClient,
+        tokens: Vec<(Role, String)>,
+    }
+
+    impl Setup {
+        async fn new() -> Self {
+            let (dir, mut state, tokens) = state_with_every_role().await;
+            let keys = hostrix_secrets::Keyring::open(&dir.path().join("vault")).unwrap();
+            state.secrets = Some(hostrix_secrets::Vault::new(state.stores.clone(), keys));
+            let (stores, events) = (state.stores.clone(), Arc::clone(&state.events));
+            let mut new = NewApp::new("shop");
+            new.repository = Some("max/shop".into());
+            let shop = stores.apps().create(new).await.unwrap();
+            let staging = stores.environments().create(shop.id, "staging").await;
+            staging.unwrap();
+            Setup {
+                _dir: dir,
+                stores,
+                events,
+                client: TestClient::new(app(state)),
+                tokens,
+            }
+        }
+
+        fn token(&self, role: Role) -> &str {
+            &self.tokens.iter().find(|(r, _)| *r == role).unwrap().1
+        }
+
+        async fn get(&self, path: &str) -> Value {
+            let token = self.token(Role::Viewer);
+            let res = self.client.get(path).header("authorization", token).await;
+            assert_eq!(res.status(), 200, "{}", res.text());
+            res.json()
+        }
+
+        async fn change(&self, role: Role, path: &str, body: Value) -> (u16, Value) {
+            let request = self.client.patch(path);
+            let res = request
+                .header("authorization", self.token(role))
+                .json(&body)
+                .await;
+            (res.status().into(), res.json())
+        }
+
+        async fn done(&self, path: &str, body: Value) -> Value {
+            let (status, answer) = self.change(Role::Developer, path, body).await;
+            assert_eq!(status, 200, "{answer}");
+            answer
+        }
+    }
+
+    /// `NAME=value`, `NAME*` for a secret, `NAME^` for an inherited one.
+    fn said(view: &Value) -> Vec<String> {
+        let list = view["variables"].as_array().unwrap();
+        list.iter()
+            .map(|v| {
+                let name = v["name"].as_str().unwrap();
+                assert_eq!(v["secret"].as_bool().unwrap(), v["value"].is_null());
+                match v["value"].as_str() {
+                    Some(value) => format!("{name}={value}"),
+                    None if v["inherited"] == true => format!("{name}^"),
+                    None => format!("{name}*"),
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn they_are_written_in_hostrix() {
+        let s = Setup::new().await;
+        let empty = s.get(PATH).await;
+        assert_eq!(
+            empty,
+            json!({ "environment": "production", "variables": [], "pending": false })
+        );
+
+        // One by one: the names and the values say which are secret.
+        let body = json!({ "set": {
+            "LOG_LEVEL": "info", "API_TOKEN": "tok-12345", "KEYBOARD": "azerty",
+            "FEED": "https://max:hunter2@example.com/feed",
+        }, "plain": ["KEYBOARD"] });
+        let answer = s.done(PATH, body).await;
+        let expected = ["API_TOKEN*", "FEED*", "KEYBOARD=azerty", "LOG_LEVEL=info"];
+        assert_eq!(said(&answer), expected);
+        assert_eq!(answer["applied"], false);
+
+        // A whole file: PORT is HOSTRIX's, an empty secret is not one.
+        let file = "# shop\nPORT=3000\nLOG_LEVEL=debug\nSTRIPE_KEY=\nAPI_TOKEN=\"tok-12345\"\nREGION='eu'\n";
+        let answer = s.done(PATH, json!({ "dotenv": file })).await;
+        assert_eq!(answer["ignored"], json!(["PORT", "STRIPE_KEY"]));
+        assert_eq!(answer["set"], json!(["API_TOKEN", "LOG_LEVEL", "REGION"]));
+        let now = s.get(PATH).await;
+        let expected = [
+            "API_TOKEN*",
+            "FEED*",
+            "KEYBOARD=azerty",
+            "LOG_LEVEL=debug",
+            "REGION=eu",
+        ];
+        assert_eq!(said(&now), expected);
+        let secrets = s.get("/v1/apps/shop/secrets").await;
+        assert_eq!(secrets[0]["version"], 1, "the same value is no new version");
+
+        // They are what the deployments read.
+        let shop = s.stores.apps().by_name("shop").await.unwrap();
+        let production = s.stores.environments().named(shop.id, "production").await;
+        let production = production.unwrap();
+        let settings = s.stores.environments().settings(production.id).await;
+        let env: Value = serde_json::from_str(&settings.unwrap().env).unwrap();
+        assert_eq!(
+            env,
+            json!({ "KEYBOARD": "azerty", "LOG_LEVEL": "debug", "REGION": "eu" })
+        );
+
+        // A plain one becomes a secret, once; what goes away does.
+        let body = json!({ "set": { "REGION": "us" }, "secret": ["REGION"], "unset": ["FEED", "KEYBOARD"] });
+        let answer = s.done(PATH, body).await;
+        assert_eq!(said(&answer), ["API_TOKEN*", "LOG_LEVEL=debug", "REGION*"]);
+        let answer = s.done(PATH, json!({ "set": { "REGION": "fr" } })).await;
+        assert_eq!(said(&answer)[2], "REGION*", "it stays a secret");
+
+        let log = s.stores.audit().list(&Default::default()).await.unwrap();
+        let noted = |action: &str| log.iter().filter(|e| e.action == action).count();
+        assert_eq!(noted("environment.variables"), 4);
+        assert_eq!(noted("secret.set"), 4);
+        assert_eq!(noted("secret.delete"), 1);
+        for value in ["tok-12345", "hunter2", "azerty", "debug"] {
+            assert!(log.iter().all(|e| !e.details.contains(value)), "{value}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_environment_has_its_own_over_those_of_the_application() {
+        let s = Setup::new().await;
+        let body = json!({ "set": { "API_TOKEN": "tok-prod", "LOG_LEVEL": "info" } });
+        s.done(PATH, body).await;
+        assert_eq!(said(&s.get(STAGING).await), ["API_TOKEN^"]);
+        let (status, _) = s
+            .change(Role::Developer, STAGING, json!({ "unset": ["API_TOKEN"] }))
+            .await;
+        assert_eq!(status, 409, "not from here");
+
+        let body = json!({ "set": { "API_TOKEN": "tok-staging", "LOG_LEVEL": "debug" } });
+        let answer = s.done(STAGING, body).await;
+        assert_eq!(said(&answer), ["API_TOKEN*", "LOG_LEVEL=debug"]);
+        assert_eq!(said(&s.get(PATH).await), ["API_TOKEN*", "LOG_LEVEL=info"]);
+        let answer = s.done(STAGING, json!({ "unset": ["API_TOKEN"] })).await;
+        assert_eq!(said(&answer), ["API_TOKEN^", "LOG_LEVEL=debug"]);
+    }
+
+    #[tokio::test]
+    async fn what_runs_is_deployed_again_when_asked() {
+        let s = Setup::new().await;
+        let shop = s.stores.apps().by_name("shop").await.unwrap();
+        let production = s.stores.environments().named(shop.id, "production").await;
+        let production = production.unwrap();
+        let build = s.stores.builds().create(shop.id, &"a".repeat(40)).await;
+        let build = build.unwrap().id;
+        s.stores.builds().start(build).await.unwrap();
+        let artifact = hostrix_contracts::model::Artifact {
+            build,
+            location: "hostrix/shop:1".into(),
+            sha256: "0".repeat(64),
+            mode: hostrix_contracts::model::ExecutionMode::Container,
+            start_command: None,
+        };
+        s.stores
+            .builds()
+            .finish(build, Ok(&artifact))
+            .await
+            .unwrap();
+        let releases = s.stores.releases();
+        let release = releases.create(production.id, build, &json!({})).await;
+        let environments = s.stores.environments();
+        let release = release.unwrap().id;
+        environments
+            .set_current_release(production.id, release)
+            .await
+            .unwrap();
+        assert_eq!(s.get(PATH).await["pending"], false);
+
+        let answer = s
+            .done(PATH, json!({ "set": { "A": "1" }, "apply": true }))
+            .await;
+        assert_eq!(answer["applied"], true);
+        let asked = s.events.history(&Filter::all().kind("deploy_requested"));
+        let EventKind::DeployRequested { commit, .. } = &asked[0].kind else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(commit.as_deref(), Some("a".repeat(40).as_str()));
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_is_refused_whole() {
+        let s = Setup::new().await;
+        let refused = [
+            (400, json!({})),
+            (400, json!({ "set": { "PORT": "1" } })),
+            (400, json!({ "set": { "HOSTRIX_X": "1" } })),
+            (400, json!({ "set": { "A": "1", "1B": "2" } })),
+            (400, json!({ "set": { "A": "1", "B@staging": "2" } })),
+            (400, json!({ "set": { "A": "1", "API_TOKEN": "" } })),
+            (400, json!({ "set": { "A": "1" }, "unset": ["A"] })),
+            (400, json!({ "set": { "A": "1" }, "secret": ["B"] })),
+            (
+                400,
+                json!({ "set": { "A": "1" }, "secret": ["A"], "plain": ["A"] }),
+            ),
+            (400, json!({ "set": { "A": "1", "B": "\0" } })),
+            (
+                400,
+                json!({ "set": { "U": "https://a:hunter2@b.c" }, "plain": ["U"] }),
+            ),
+            (400, json!({ "dotenv": "A=1\nhunter2" })),
+            (404, json!({ "set": { "A": "1" }, "unset": ["B"] })),
+        ];
+        for (expected, body) in refused {
+            let (status, answer) = s.change(Role::Developer, PATH, body.clone()).await;
+            assert_eq!(status, expected, "{body}: {answer}");
+            assert!(!answer.to_string().contains("hunter2"), "{answer}");
+        }
+        assert_eq!(said(&s.get(PATH).await), Vec::<String>::new());
+        s.done(PATH, json!({ "set": { "API_TOKEN": "x" } })).await;
+        let body = json!({ "set": { "API_TOKEN": "x" }, "plain": ["API_TOKEN"] });
+        assert_eq!(s.change(Role::Developer, PATH, body).await.0, 409);
+
+        // Reading is for whoever sees the application; writing is not.
+        for role in [Role::Viewer, Role::Operator, Role::Security, Role::Guest] {
+            let body = json!({ "set": { "A": "1" } });
+            assert_eq!(s.change(role, PATH, body).await.0, 403, "{role:?}");
         }
     }
 }

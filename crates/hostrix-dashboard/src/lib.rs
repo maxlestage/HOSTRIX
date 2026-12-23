@@ -32,6 +32,7 @@ mod pages;
 mod ui;
 mod ui_more;
 mod ui_pages;
+pub mod variables;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
@@ -244,6 +245,8 @@ pub enum AppTab {
     Metrics,
     /// Its domains and certificates.
     Domains,
+    /// Its variables.
+    Variables,
     /// Its secrets.
     Secrets,
     /// Its backups.
@@ -263,6 +266,9 @@ pub(crate) enum Key {
     DomainChanged(String),
     Secrets(String),
     SecretChanged(String),
+    /// Those of an application, in an environment.
+    Variables(String, String),
+    VariablesChanged(String, String),
     Backups(String),
     Recovery(String),
     /// A backup asked for, or (`true`) a control restore.
@@ -398,6 +404,12 @@ pub struct Dashboard {
     pub new_domain: String,
     /// A secret being set: its name, its value (gone once sent).
     pub secret_form: (String, String),
+    /// Its variables, in the environment shown.
+    pub variables: Load<variables::Variables>,
+    /// The environment they are of.
+    pub variables_env: String,
+    /// A variable being written.
+    pub variable_form: variables::VariableForm,
     /// Its secrets.
     pub secrets: Load<Vec<model::SecretInfo>>,
     /// The users.
@@ -515,6 +527,9 @@ impl Dashboard {
             domains: Load::NotAsked,
             new_domain: String::new(),
             secret_form: (String::new(), String::new()),
+            variables: Load::NotAsked,
+            variables_env: "production".to_owned(),
+            variable_form: variables::VariableForm::default(),
             secrets: Load::NotAsked,
             users: Load::NotAsked,
             user_form: UserForm {
@@ -679,6 +694,8 @@ impl Dashboard {
         self.recovery = Load::NotAsked;
         self.host_metrics = Load::NotAsked;
         self.domains = Load::NotAsked;
+        self.variables = Load::NotAsked;
+        self.variable_form = variables::VariableForm::default();
         self.secrets = Load::NotAsked;
         self.secret_form = (String::new(), String::new());
         self.users = Load::NotAsked;
@@ -740,6 +757,8 @@ impl Dashboard {
             }
             Screen::App(name) => {
                 self.app_tab = AppTab::Overview;
+                "production".clone_into(&mut self.variables_env);
+                self.variable_form = variables::VariableForm::default();
                 self.following = false;
                 self.said = None;
                 self.app = Load::Loading;

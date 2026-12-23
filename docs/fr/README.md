@@ -23,7 +23,7 @@ pare-feu et les mises à jour.
 
 ## En cinq minutes
 
-1. Un serveur sous Debian 13 ou Ubuntu 26.04 LTS (x86_64 ou ARM64), et un accès SSH en root.
+1. Un VPS de n'importe quel hébergeur, sous un Linux courant (x86_64 ou ARM64 ; [lesquels](install.md#le-serveur)), et un accès SSH en root.
 2. Installez, avec Docker et le pare-feu :
 
    ```sh

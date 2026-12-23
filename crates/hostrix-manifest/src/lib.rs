@@ -59,9 +59,11 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::{Deserialize, Serialize};
 
 pub mod credentials;
+pub mod dotenv;
 pub mod plan;
 pub mod proposal;
 
+pub use hostrix_detector::needs::looks_secret;
 pub use plan::{Origin, Plan, plan_for};
 
 /// The name of the file, at the root of the repository.

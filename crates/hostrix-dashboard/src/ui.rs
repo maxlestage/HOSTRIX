@@ -348,6 +348,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
             (AppTab::Logs, n("Logs")),
             (AppTab::Metrics, n("Monitoring")),
             (AppTab::Domains, n("Domains & SSL")),
+            (AppTab::Variables, n("Variables")),
             (AppTab::Secrets, n("Secrets")),
             (AppTab::Backups, n("Backups")),
         ] {
@@ -363,6 +364,7 @@ fn app(d: &mut Dashboard, ui: &mut egui::Ui, name: &str) {
         AppTab::Logs => return crate::ui_pages::logs(d, ui),
         AppTab::Metrics => return crate::ui_pages::app_metrics(d, ui),
         AppTab::Domains => return crate::ui_pages::domains(d, ui),
+        AppTab::Variables => return crate::variables::page(d, ui),
         AppTab::Secrets => return crate::ui_pages::secrets(d, ui),
         AppTab::Backups => return crate::backups::page(d, ui),
     }

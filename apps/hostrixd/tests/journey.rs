@@ -304,4 +304,53 @@ fn from_a_push_to_https_then_from_a_backup_to_a_new_server() {
     );
     assert!(page.contains(PAGE), "{page}");
     stop(server);
+
+    // Moved to a third one, by a folder alone.
+    let folder = dir.path().join("move");
+    let moved = |file: &Path, args: [&str; 2], passphrase: &str| {
+        hostrixd(file)
+            .args(args)
+            .env("HOSTRIX_MOVE_PASSPHRASE", passphrase)
+            .output()
+            .unwrap()
+    };
+    let at = folder.to_str().unwrap();
+    let short = moved(&second, ["--move-out", at], "short");
+    assert_eq!(short.status.code(), Some(2));
+    let out = moved(&second, ["--move-out", at], PASSPHRASE);
+    let said = String::from_utf8_lossy(&out.stdout);
+    let refused = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}{refused}");
+    assert!(said.contains("proved to restore") && said.contains("copy this folder"));
+
+    let third_data = dir.path().join("server-3");
+    let third = config(dir.path(), &third_data, &mirror, &github, &key);
+    let wrong = moved(&third, ["--move-in", at], "another passphrase");
+    assert!(!wrong.status.success());
+    let empty = moved(
+        &third,
+        ["--move-in", dir.path().to_str().unwrap()],
+        PASSPHRASE,
+    );
+    assert_eq!(empty.status.code(), Some(2));
+    let back = moved(&third, ["--move-in", at], PASSPHRASE);
+    assert!(
+        back.status.success(),
+        "{}",
+        String::from_utf8_lossy(&back.stdout)
+    );
+    // Never over a server that is there.
+    assert!(
+        !moved(&third, ["--move-in", at], PASSPHRASE)
+            .status
+            .success()
+    );
+    let old = std::fs::read_to_string(third_data.join("restored-hostrix.toml")).unwrap();
+    assert!(old.contains("server-2"), "{old}");
+    let (server, _) = start(&third);
+    let page = eventually("the page once moved", Duration::from_secs(180), || {
+        shop(Some(&third_data.join("ssl/local-authority.pem")))
+    });
+    assert!(page.contains(PAGE), "{page}");
+    stop(server);
 }

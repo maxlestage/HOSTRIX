@@ -52,7 +52,7 @@ use hostrix_contracts::prelude::*;
 use hostrix_database::stores::Stores;
 use hostrix_events::EventBus;
 use paquets::securite::prelude::{BodyLimit, Quota, RateLimit};
-use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder};
+use paquets::securite::{ClientIp, ClientIpSource, ShieldBuilder, waf::Waf};
 use paquets::vitesse::problem::Problem;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response, Server};
 use serde::Serialize;
@@ -99,6 +99,7 @@ pub mod templates;
 pub mod traces;
 pub mod updates;
 pub mod users;
+pub mod variables;
 pub mod versions;
 pub mod volumes;
 pub mod webhooks;
@@ -626,6 +627,16 @@ pub const ROUTES: &[RouteSpec] = &[
         "DELETE",
         "/v1/apps/:id/environments/:env",
         Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/environments/:env/variables",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PATCH",
+        "/v1/apps/:id/environments/:env/variables",
+        Access::Needs(Permission::ManageApps),
     ),
     route(
         "POST",
@@ -1256,6 +1267,8 @@ pub fn app(state: ApiState) -> App {
         ShieldBuilder::api()
             .client_ip(client_ip)
             .guard(RateLimit::new(Quota::per_second(per_second).burst(burst)))
+            // Random, the key of a WebSocket may look like an attack.
+            .guard(Waf::new().skip_headers(["sec-websocket-key"]))
             // A push to GitHub can weigh up to 25 MiB; the rest stays small.
             .guard(
                 BodyLimit::new(1024 * 1024)
@@ -1294,6 +1307,7 @@ pub fn app(state: ApiState) -> App {
     users::routes(&mut app);
     apps::routes(&mut app);
     secrets::routes(&mut app);
+    variables::routes(&mut app);
     domains::routes(&mut app);
     volumes::routes(&mut app);
     backups::routes(&mut app);

@@ -110,6 +110,16 @@ pub struct AppDetail {
     pub app: App,
     /// Its domains.
     pub domains: Vec<Domain>,
+    /// Its environments.
+    #[serde(default)]
+    pub environments: Vec<Environment>,
+}
+
+/// An environment of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Environment {
+    /// Its name.
+    pub name: String,
 }
 
 /// A deployment, as listed.

@@ -3438,6 +3438,7 @@ dependencies = [
  "hostrix-plugins",
  "hostrix-runtime",
  "hostrix-sdk",
+ "hostrix-secrets",
  "hostrix-snapshot",
  "hostrix-storage",
  "hostrix-update",

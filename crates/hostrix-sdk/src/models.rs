@@ -610,6 +610,86 @@ pub struct AppBackups {
     pub checks: Vec<BackupCheck>,
 }
 
+/// The variables of an environment written in HOSTRIX.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Variables {
+    /// The environment.
+    pub environment: String,
+    /// By name.
+    pub variables: Vec<Variable>,
+    /// Something changed since the release that runs was made.
+    pub pending: bool,
+}
+
+/// A variable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Variable {
+    /// Its name.
+    pub name: String,
+    /// Its value; none for a secret, which never comes back.
+    pub value: Option<String>,
+    /// Whether it is a secret.
+    pub secret: bool,
+    /// A secret of the application, which this environment has not its own of.
+    #[serde(default)]
+    pub inherited: bool,
+    /// Its value was revoked: given to nothing until it is set again.
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// Changes to the variables of an environment: those named, no other. A name
+/// is a secret when `secret` says so, or when it is one already, or when it
+/// or its value looks like one; not when `plain` says so.
+#[derive(Clone, Default, Serialize)]
+pub struct VariablesChange {
+    /// Those to set.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub set: BTreeMap<String, String>,
+    /// The text of a `.env` file: those it gives are set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dotenv: Option<String>,
+    /// Of those set, the secrets.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secret: Vec<String>,
+    /// Of those set, those that are not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plain: Vec<String>,
+    /// Those to forget.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unset: Vec<String>,
+    /// Deploys what runs again, with them.
+    pub apply: bool,
+}
+
+/// Never a value.
+impl fmt::Debug for VariablesChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VariablesChange")
+            .field("set", &self.set.keys().collect::<Vec<_>>())
+            .field("unset", &self.unset)
+            .field("apply", &self.apply)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What changed, and the variables now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VariablesChanged {
+    /// Those set.
+    pub set: Vec<String>,
+    /// Those forgotten.
+    pub unset: Vec<String>,
+    /// Of the `.env` file, left aside: set by HOSTRIX itself (`PORT`), or a
+    /// secret without a value.
+    pub ignored: Vec<String>,
+    /// Whether a deployment was asked for.
+    pub applied: bool,
+    /// The variables now.
+    #[serde(flatten)]
+    pub now: Variables,
+}
+
 /// How much an environment is given: what is `None` is left as it is when
 /// asked, and as `hostrix.toml` says when answered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

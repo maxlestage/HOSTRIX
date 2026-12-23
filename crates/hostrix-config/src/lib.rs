@@ -27,10 +27,12 @@ use serde::{Deserialize, Serialize};
 pub const ENV_PREFIX: &str = "HOSTRIX_";
 
 /// The variables of `hostrixd` that are not settings: the file to read
-/// (`HOSTRIX_CONFIG`), the password given to `--create-owner`.
-pub const NOT_SETTINGS: [&str; 5] = [
+/// (`HOSTRIX_CONFIG`), the password given to `--create-owner`, the
+/// passphrase given to `--move-out` and `--move-in`.
+pub const NOT_SETTINGS: [&str; 6] = [
     "HOSTRIX_CONFIG",
     "HOSTRIX_OWNER_PASSWORD",
+    "HOSTRIX_MOVE_PASSPHRASE",
     // Those of the command line `hostrix`, which may share a shell with it.
     "HOSTRIX_API_URL",
     "HOSTRIX_API_TOKEN",
@@ -2544,6 +2546,7 @@ mod tests {
                 "/etc/hostrix/hostrix.toml".to_owned(),
             ),
             ("HOSTRIX_OWNER_PASSWORD".to_owned(), "secret".to_owned()),
+            ("HOSTRIX_MOVE_PASSPHRASE".to_owned(), "secret".to_owned()),
             // Those of the command line, in the same shell.
             (
                 "HOSTRIX_API_URL".to_owned(),

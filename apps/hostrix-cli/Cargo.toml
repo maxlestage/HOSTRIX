@@ -39,6 +39,7 @@ hostrix-monitor = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-runtime = { workspace = true }
+hostrix-secrets = { workspace = true }
 hostrix-snapshot = { workspace = true }
 hostrix-storage = { workspace = true }
 

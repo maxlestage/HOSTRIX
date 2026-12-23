@@ -65,6 +65,7 @@ server; `--server` wins over them.
 | `rollback <app> [--version] [--force]` | Goes back to the release before, or to a version |
 | `restart <app>`, `scale <app> [--instances] [--memory-mib] [--cpu-millis]` | Starts again; changes the size |
 | `logs <app> [-f] [--grep] [--instance] [--limit]` | The lines written; `-f` goes on with the new ones |
+| `env <app> [--env] [set\|unset\|import\|apply]` | The [variables](apps.md#variables) of an application: `set NAME=value` (`set NAME` asks for it), `unset NAME`, `import <file>`; `--apply` deploys again with them |
 | `domains <app> [add\|verify\|remove <hostname>]` | The domains of an application |
 | `backups <app> [now\|policy\|off]` | The backups an application has of its own: its policy and those kept; one now; how often, what is kept and where |
 | `backups <app> check [<name>]` | One of them (the last one) restored aside, to know that it can be |

@@ -1460,6 +1460,38 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Variables",
+        object(
+            &["environment", "variables", "pending"],
+            json!({
+                "environment": { "type": "string" },
+                "variables": { "type": "array", "items": object(
+                    &["name", "value", "secret", "inherited", "revoked"],
+                    json!({
+                        "name": { "type": "string" },
+                        "value": { "type": ["string", "null"], "description": "Null for a secret: it never comes back." },
+                        "secret": { "type": "boolean" },
+                        "inherited": { "type": "boolean", "description": "A secret of the application, which this environment has not its own of." },
+                        "revoked": { "type": "boolean", "description": "It is given to nothing until it is set again." }
+                    }),
+                ) },
+                "pending": { "type": "boolean", "description": "Something changed since the release that runs was made: `apply` to use it." }
+            }),
+        ),
+    )
+    .schema(
+        "VariablesChanged",
+        json!({ "allOf": [schema("Variables"), object(
+            &["set", "unset", "ignored", "applied"],
+            json!({
+                "set": { "type": "array", "items": { "type": "string" } },
+                "unset": { "type": "array", "items": { "type": "string" } },
+                "ignored": { "type": "array", "items": { "type": "string" }, "description": "Of `dotenv`, left aside: set by HOSTRIX itself (`PORT`), or a secret without a value." },
+                "applied": { "type": "boolean", "description": "A deployment was asked for." }
+            }),
+        )] }),
+    )
+    .schema(
         "SecretStages",
         json!({
             "type": "array",
@@ -3309,6 +3341,47 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(202, "Asked for", schema("Scale")),
             )),
         )),
+        ("GET", "/v1/apps/:id/environments/:env/variables") => missing(ok(
+            env_name(app_id(
+                op.summary("The variables of an environment")
+                    .description(
+                        "What is written in HOSTRIX for it: the plain variables with their value, \
+                         the secrets without it. Those of `hostrix.toml` are in the repository; \
+                         these replace them.",
+                    )
+                    .tag("apps")
+                    .operation_id("getVariables"),
+            )),
+            "The variables, by name",
+            schema("Variables"),
+        )),
+        ("PATCH", "/v1/apps/:id/environments/:env/variables") => missing(invalid(ok(
+            env_name(app_id(
+                op.summary("Writes variables of an environment")
+                    .description(
+                        "Those named change, the others stay. Whether one is a secret: what \
+                         `secret` or `plain` says, or what it is already, or what its name or its \
+                         value looks like. A secret set in production is given to every environment \
+                         without its own. They are used from the next deployment, or at once with \
+                         `apply` (the commit that runs, deployed again). Secrets take \
+                         `manage_secrets` too. Audited, without the values.",
+                    )
+                    .tag("apps")
+                    .operation_id("changeVariables")
+                    .body(body(&[], json!({
+                        "set": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "dotenv": { "type": "string", "description": "The text of a `.env` file." },
+                        "secret": { "type": "array", "items": { "type": "string" }, "description": "Those set that are secrets." },
+                        "plain": { "type": "array", "items": { "type": "string" }, "description": "Those set that are not, whatever their name." },
+                        "unset": { "type": "array", "items": { "type": "string" } },
+                        "apply": { "type": "boolean" }
+                    }))),
+            )),
+            "What changed, and the variables now",
+            schema("VariablesChanged"),
+        )))
+        .response_json(409, "Not from here: what is said is kept elsewhere", schema("Problem"))
+        .response_json(503, "The server keeps no secrets", schema("Problem")),
         ("PUT", "/v1/apps/:id/environments/:env/bounds") => missing(invalid(
             env_name(app_id(
                 op.summary("Sets the bounds of an environment")

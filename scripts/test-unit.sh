@@ -56,4 +56,34 @@ for test in delegated_limits_hold_for_real \
   done
   [ "$found" = 1 ] || { echo "$test is not found" >&2; exit 1; }
 done
+
+# Where AppArmor refuses user namespaces to programs without a profile
+# (Ubuntu), the one of hostrixd allows the sandbox: tried with the path of a
+# test in the place of that of hostrixd, then taken back.
+restricted=kernel.apparmor_restrict_unprivileged_userns
+if before=$(sysctl -n "$restricted" 2>/dev/null) && command -v apparmor_parser >/dev/null; then
+  test=a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix
+  for program in "$dir"/tests-*; do
+    name=$("$program" --list 2>/dev/null | sed -n "s/^\(.*$test\): test\$/\1/p")
+    [ -z "$name" ] || break
+  done
+  profile="$dir/profile"
+  sed "s|/usr/local/bin/hostrixd|$program|" packaging/hostrixd.apparmor > "$profile"
+  sudo apparmor_parser -r "$profile"
+  sudo sysctl -q -w "$restricted=1"
+  status=0
+  out=$(sudo systemd-run --wait --pipe --collect --quiet "$@" \
+    --uid="$(id -u)" --gid="$(id -g)" --working-directory="$dir" \
+    --setenv=PATH=/usr/bin:/bin --setenv=BWRAP_REQUIRED=1 \
+    "$program" --exact "$name" --nocapture 2>&1) || status=$?
+  sudo sysctl -q -w "$restricted=$before"
+  sudo apparmor_parser -R "$profile"
+  case "$status $out" in
+    "0 "*"test result: ok. 1 passed"*) echo "unit: the sandbox is allowed by the AppArmor profile" ;;
+    *)
+      printf '%s\nunit: the AppArmor profile does not allow the sandbox (%s)\n' "$out" "$status" >&2
+      exit 1
+      ;;
+  esac
+fi
 echo "unit: all checks passed"

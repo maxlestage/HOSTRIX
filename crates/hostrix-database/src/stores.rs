@@ -2971,6 +2971,23 @@ impl SecretRecordStore<'_> {
         Ok(found)
     }
 
+    /// The names of the secrets of `app` whose value, or use, is no longer
+    /// the one there was `at` that time.
+    pub async fn changed_since(&self, app: AppId, at: DateTime<Utc>) -> HostrixResult<Vec<String>> {
+        let found = SecretEvent::query()
+            .filter(SecretEvent::APP.eq(app))
+            .filter(SecretEvent::AT.gt(at))
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        // Revoked: said by the secret itself, and nothing to deploy.
+        Ok(found
+            .into_iter()
+            .filter(|event| event.action != "revoke")
+            .map(|event| event.name)
+            .collect())
+    }
+
     /// When each secret of `app` is given, for those it was decided for.
     pub async fn uses(&self, app: AppId) -> HostrixResult<Vec<SecretUse>> {
         SecretUse::query()

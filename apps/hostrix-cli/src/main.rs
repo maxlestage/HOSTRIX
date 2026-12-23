@@ -32,6 +32,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser, Subcommand};
 use hostrix_sdk::models::{
     AppBackups, AppChange, IncidentQuery, LogLine, LogQuery, NewApp, Recovery, Scale, Updates,
+    Variables, VariablesChange,
 };
 use hostrix_sdk::{Client, Error};
 use serde::Serialize;
@@ -267,6 +268,20 @@ enum Command {
         #[arg(long)]
         cpu_millis: Option<u64>,
     },
+    /// The variables of an application; `set`, `unset`, `import`, `apply`.
+    ///
+    /// They are written in HOSTRIX, not in the repository, and replace those
+    /// of `hostrix.toml`. A secret (what is named or looks like one) is
+    /// sealed: its value never comes back.
+    Env {
+        /// The application.
+        app: String,
+        /// The environment.
+        #[arg(long, default_value = "production", global = true)]
+        env: String,
+        #[command(subcommand)]
+        action: Option<EnvAction>,
+    },
     /// The lines an application wrote.
     Logs {
         /// The application.
@@ -391,6 +406,45 @@ enum Command {
         /// bash, zsh, fish, elvish or powershell.
         shell: clap_complete::Shell,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum EnvAction {
+    /// Sets some: NAME=value. With NAME alone, its value is read on the
+    /// input, away from the history of the shell.
+    Set {
+        /// NAME=value, or one NAME.
+        #[arg(required = true, value_name = "NAME=VALUE")]
+        variables: Vec<String>,
+        /// They are secrets, whatever their names.
+        #[arg(long, conflicts_with = "plain")]
+        secret: bool,
+        /// They are not, whatever their names.
+        #[arg(long)]
+        plain: bool,
+        /// Deploys what runs again, with them.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Forgets some.
+    Unset {
+        /// Their names.
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+        /// Deploys what runs again, without them.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Sets those of a `.env` file; the others stay.
+    Import {
+        /// The file; `-` for the input.
+        file: PathBuf,
+        /// Deploys what runs again, with them.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Deploys what runs again, with the variables as they are now.
+    Apply,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1124,6 +1178,7 @@ async fn served(session: &Session, command: Command) -> Done {
             };
             logs(&hostrix, out, &app, &which, follow).await
         }
+        Command::Env { app, env, action } => variables(&hostrix, out, &app, &env, action).await,
         Command::Domains { app, action } => domains(&hostrix, out, &app, action).await,
         Command::Backups { app, action } => backups(&hostrix, out, &app, action).await,
         Command::Updates => out.show(&hostrix.updates().await?, updates_text),
@@ -1609,6 +1664,123 @@ fn recovery_text(all: &[&Recovery]) -> String {
         "ALLOWED",
     ];
     table(&head, &rows)
+}
+
+/// What `action` asks to change.
+fn variables_change(action: EnvAction) -> Result<VariablesChange, Failure> {
+    let mut change = VariablesChange::default();
+    match action {
+        EnvAction::Set {
+            variables,
+            secret,
+            plain,
+            apply,
+        } => {
+            let one = variables.len() == 1;
+            for variable in variables {
+                let (name, value) = match variable.split_once('=') {
+                    Some((name, value)) => (name.to_owned(), value.to_owned()),
+                    None if one => {
+                        let value = ask(&format!("Value of {variable}"), true)?;
+                        (variable, value)
+                    }
+                    None => {
+                        return Err(Failure::usage(format!(
+                            "{variable}: NAME=value (a NAME alone is read on the input, by itself)"
+                        )));
+                    }
+                };
+                change.set.insert(name, value);
+            }
+            let names = change.set.keys().cloned().collect();
+            if secret {
+                change.secret = names;
+            } else if plain {
+                change.plain = names;
+            }
+            change.apply = apply;
+        }
+        EnvAction::Unset { names, apply } => {
+            change.unset = names;
+            change.apply = apply;
+        }
+        EnvAction::Import { file, apply } => {
+            let text = if file.as_os_str() == "-" {
+                std::io::read_to_string(std::io::stdin())
+            } else {
+                std::fs::read_to_string(&file)
+            };
+            let text = text.map_err(|e| Failure::usage(format!("{}: {e}", file.display())))?;
+            change.dotenv = Some(text);
+            change.apply = apply;
+        }
+        EnvAction::Apply => change.apply = true,
+    }
+    Ok(change)
+}
+
+fn variables_text(app: &str, view: &Variables) -> String {
+    if view.variables.is_empty() {
+        return format!("No variable: hostrix env {app} set NAME=value\n");
+    }
+    let rows: Vec<Vec<String>> = view
+        .variables
+        .iter()
+        .map(|v| {
+            let value = match &v.value {
+                // On its line, whatever it holds.
+                Some(value) => value.escape_debug().to_string().replace("\\\"", "\""),
+                None if v.revoked => "(secret, revoked: set it again)".to_owned(),
+                None if v.inherited => "(secret, of the application)".to_owned(),
+                None => "(secret)".to_owned(),
+            };
+            vec![v.name.clone(), value]
+        })
+        .collect();
+    let mut text = table(&["NAME", "VALUE"], &rows);
+    if view.pending {
+        text.push_str(&format!(
+            "Changed since what runs was deployed: hostrix env {app} apply --env {}\n",
+            view.environment
+        ));
+    }
+    text
+}
+
+async fn variables(
+    hostrix: &Client,
+    out: &Out,
+    app: &str,
+    env: &str,
+    action: Option<EnvAction>,
+) -> Done {
+    let Some(action) = action else {
+        let view = hostrix.variables(app, env).await?;
+        return out.show(&view, |view| variables_text(app, view));
+    };
+    let change = variables_change(action)?;
+    let changed = hostrix.change_variables(app, env, &change).await?;
+    out.show(&changed, |changed| {
+        let mut text = String::new();
+        for (what, names) in [
+            ("set", &changed.set),
+            ("unset", &changed.unset),
+            (
+                "left aside (HOSTRIX sets it, or a secret without a value)",
+                &changed.ignored,
+            ),
+        ] {
+            if !names.is_empty() {
+                text.push_str(&format!("{what}: {}\n", names.join(", ")));
+            }
+        }
+        text.push_str(&if changed.applied {
+            format!("{app} ({env}) is being deployed again with them\n")
+        } else {
+            format!("used from the next deployment, or now: hostrix env {app} apply --env {env}\n")
+        });
+        text
+    })
 }
 
 async fn domains(hostrix: &Client, out: &Out, app: &str, action: Option<DomainAction>) -> Done {

@@ -5156,6 +5156,100 @@
         ],
         "type": "object"
       },
+      "Variables": {
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "pending": {
+            "description": "Something changed since the release that runs was made: `apply` to use it.",
+            "type": "boolean"
+          },
+          "variables": {
+            "items": {
+              "properties": {
+                "inherited": {
+                  "description": "A secret of the application, which this environment has not its own of.",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "revoked": {
+                  "description": "It is given to nothing until it is set again.",
+                  "type": "boolean"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "Null for a secret: it never comes back.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "value",
+                "secret",
+                "inherited",
+                "revoked"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environment",
+          "variables",
+          "pending"
+        ],
+        "type": "object"
+      },
+      "VariablesChanged": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Variables"
+          },
+          {
+            "properties": {
+              "applied": {
+                "description": "A deployment was asked for.",
+                "type": "boolean"
+              },
+              "ignored": {
+                "description": "Of `dotenv`, left aside: set by HOSTRIX itself (`PORT`), or a secret without a value.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "set": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unset": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "set",
+              "unset",
+              "ignored",
+              "applied"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Volumes": {
         "properties": {
           "quota": {
@@ -9480,6 +9574,284 @@
         "x-hostrix-roles": [
           "developer",
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/environments/{env}/variables": {
+      "get": {
+        "description": "What is written in HOSTRIX for it: the plain variables with their value, the secrets without it. Those of `hostrix.toml` are in the repository; these replace them.",
+        "operationId": "getVariables",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Variables"
+                }
+              }
+            },
+            "description": "The variables, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The variables of an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "patch": {
+        "description": "Those named change, the others stay. Whether one is a secret: what `secret` or `plain` says, or what it is already, or what its name or its value looks like. A secret set in production is given to every environment without its own. They are used from the next deployment, or at once with `apply` (the commit that runs, deployed again). Secrets take `manage_secrets` too. Audited, without the values.",
+        "operationId": "changeVariables",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment, like `staging`",
+            "in": "path",
+            "name": "env",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "apply": {
+                    "type": "boolean"
+                  },
+                  "dotenv": {
+                    "description": "The text of a `.env` file.",
+                    "type": "string"
+                  },
+                  "plain": {
+                    "description": "Those set that are not, whatever their name.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "secret": {
+                    "description": "Those set that are secrets.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "set": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "unset": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariablesChanged"
+                }
+              }
+            },
+            "description": "What changed, and the variables now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not from here: what is said is kept elsewhere"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server keeps no secrets"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Writes variables of an environment",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
           "admin",
           "owner"
         ]

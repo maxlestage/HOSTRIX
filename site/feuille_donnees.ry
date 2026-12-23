@@ -269,5 +269,12 @@ versions = [
       ["32.6" false true "Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels"]
       ["32.7" false true "Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone"]
     ]]
+    ["33" "Liberté : n'importe quel VPS, les variables dans HOSTRIX" [
+      ["33.1" true false "Variables d'une application écrites dans HOSTRIX : API, `hostrix env`, un `.env` entier, secrets reconnus, appliquées aussitôt si on le demande"]
+      ["33.2" true false "Onglet « Variables » du tableau de bord, par environnement, utilisable au téléphone (FR, EN, ES)"]
+      ["33.3" true false "Programmes qui démarrent dès glibc 2.28 (2018), sur x86_64 et ARM64"]
+      ["33.4" true false "Installateur pour tout Linux avec systemd : essayé par la CI sur douze systèmes (Debian, Ubuntu, AlmaLinux, Fedora, Amazon Linux, openSUSE, Arch Linux)"]
+      ["33.5" true false "Changer de VPS : le serveur entier dans un dossier scellé (`--move-out`, `HOSTRIX_MOVE_IN`)"]
+    ]]
   ]]
 ]

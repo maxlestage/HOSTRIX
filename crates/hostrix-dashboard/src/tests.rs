@@ -594,7 +594,7 @@ fn on_shop(fake: &Arc<Fake>) -> (Dashboard, egui::Context) {
         "/v1/apps/shop",
         serde_json::json!({
             "id": "app_1", "name": "shop", "repository": null, "branch": "main", "mode": null,
-            "environments": [], "domains": []
+            "environments": [{ "name": "production" }, { "name": "staging" }], "domains": []
         }),
     );
     fake.ok("/v1/apps/shop/deployments?limit=10", serde_json::json!([]));
@@ -915,6 +915,114 @@ fn domains_are_added_with_what_to_do() {
 }
 
 #[test]
+fn variables_are_written_here() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let production = "/v1/apps/shop/environments/production/variables";
+    let staging = "/v1/apps/shop/environments/staging/variables";
+    let view = |environment: &str, pending: bool| {
+        serde_json::json!({ "environment": environment, "pending": pending, "variables": [
+            { "name": "API_TOKEN", "value": null, "secret": true, "inherited": environment != "production", "revoked": false },
+            { "name": "A_VARIABLE_WITH_QUITE_A_LONG_NAME_INDEED", "value": "https://example.com/".repeat(20), "secret": false, "inherited": false, "revoked": false },
+            { "name": "OLD_KEY", "value": null, "secret": true, "inherited": false, "revoked": true }
+        ]})
+    };
+    let changed = |environment: &str, applied: bool, ignored: &[&str]| {
+        let mut answer = view(environment, !applied);
+        for (name, value) in [
+            ("set", serde_json::json!(["A"])),
+            ("unset", serde_json::json!([])),
+            ("ignored", serde_json::json!(ignored)),
+            ("applied", applied.into()),
+        ] {
+            answer[name] = value;
+        }
+        answer
+    };
+    let sent = |fake: &Fake, path: &str| {
+        let call = last_call(fake, path);
+        assert_eq!(call.method, "PATCH");
+        serde_json::from_str::<serde_json::Value>(call.body.as_deref().unwrap()).unwrap()
+    };
+    fake.ok(production, view("production", false));
+    d.open_tab(AppTab::Variables);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.variables, Load::Loaded(v) if v.variables.len() == 3));
+
+    // One, said to be secret.
+    fake.ok(production, changed("production", false, &[]));
+    d.variable_form.name = " FEED ".into();
+    d.variable_form.value = "x=1".into();
+    d.variable_form.secret = true;
+    d.save_variables(false);
+    assert!(d.variable_form.sending);
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, production),
+        serde_json::json!({ "set": { "FEED": "x=1" }, "secret": ["FEED"], "apply": false })
+    );
+    assert!(d.variable_form.name.is_empty() && !d.variable_form.sending);
+    assert_eq!(
+        d.said,
+        Some((true, "Saved: used from the next deployment.".into()))
+    );
+    assert!(matches!(&d.variables, Load::Loaded(v) if v.pending));
+
+    // A file, applied at once; refused first: what was pasted stays.
+    d.variable_form.pasting = true;
+    d.variable_form.dotenv = "PORT=1\nA=2".into();
+    let refused = Failure {
+        status: 400,
+        message: r#"{"detail": "line 1 of the .env: no"}"#.into(),
+    };
+    fake.answer(production, Err(refused));
+    d.save_variables(true);
+    frame(&ctx, &mut d);
+    assert_eq!(d.said, Some((false, "line 1 of the .env: no".into())));
+    assert_eq!(d.variable_form.dotenv, "PORT=1\nA=2");
+    fake.ok(production, changed("production", true, &["PORT"]));
+    d.save_variables(true);
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, production),
+        serde_json::json!({ "dotenv": "PORT=1\nA=2", "apply": true })
+    );
+    let (fine, said) = d.said.clone().unwrap();
+    assert!(fine && said.contains("Being deployed") && said.contains("PORT"));
+    assert!(d.variable_form.dotenv.is_empty());
+
+    // Another environment, which has its own.
+    fake.ok(staging, view("staging", true));
+    d.show_variables_of("staging");
+    frame(&ctx, &mut d);
+    fake.ok(staging, changed("staging", false, &[]));
+    d.unset_variable("OLD_KEY");
+    frame(&ctx, &mut d);
+    assert_eq!(
+        sent(&fake, staging),
+        serde_json::json!({ "unset": ["OLD_KEY"] })
+    );
+    fake.ok(staging, changed("staging", true, &[]));
+    d.apply_variables();
+    assert_eq!(sent(&fake, staging), serde_json::json!({ "apply": true }));
+    frame(&ctx, &mut d);
+
+    // On a phone, in every language, whatever the form shows.
+    for lang in Lang::ALL {
+        d.set_lang(lang);
+        for pasting in [false, true] {
+            d.variable_form.pasting = pasting;
+            frame_at(&ctx, &mut d, 320.0);
+            let used = frame_at(&ctx, &mut d, 320.0);
+            assert!(used.max.x <= 320.5, "{lang:?}: {used:?}");
+        }
+    }
+    d.set_lang(Lang::En);
+    d.sign_out();
+    assert_eq!(d.variables, Load::NotAsked);
+}
+
+#[test]
 fn secrets_are_set_and_their_value_is_not_kept() {
     let fake = server();
     let (mut d, ctx) = on_shop(&fake);
@@ -1127,6 +1235,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("ui.rs"),
         include_str!("ui_more.rs"),
         include_str!("ui_pages.rs"),
+        include_str!("variables.rs"),
         include_str!("web.rs"),
     ];
     let used: std::collections::BTreeSet<String> =

@@ -47,7 +47,7 @@ fn the_calls_allowed_are_known_and_none_reaches_out() {
     assert_eq!(number("execve"), if x86 { 59 } else { 221 });
     assert_eq!(number("flistxattr"), if x86 { 196 } else { 13 });
     assert_eq!(PLUGIN_CALLS.contains(&"open"), x86);
-    assert_eq!(NAMESPACES, 0x7E02_0000);
+    assert_eq!(crate::jail::NAMESPACES, 0x7E02_0000);
     for refused in [
         "socket",
         "connect",

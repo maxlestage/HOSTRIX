@@ -329,7 +329,7 @@ async fn commands_run_as_the_build_user() {
 
 #[test]
 fn the_seccomp_filter_refuses_each_call_listed() {
-    let Some(filter) = seccomp_filter().unwrap() else {
+    let Some(filter) = seccomp_filter(true).unwrap() else {
         return;
     };
     // BPF instructions of 8 bytes: at least a check per call refused.
@@ -340,7 +340,7 @@ fn the_seccomp_filter_refuses_each_call_listed() {
 
 #[test]
 fn the_jail_binds_hides_and_cuts() {
-    let jail = Jail::new("/usr/bin/bwrap", Network::None)
+    let jail = Jail::of("/usr/bin/bwrap".into(), Network::None, true)
         .unwrap()
         .hiding("/var/lib/hostrix")
         .hiding("/etc/hostrix")
@@ -353,17 +353,22 @@ fn the_jail_binds_hides_and_cuts() {
         "--disable-userns",
         "--cap-drop ALL",
         "--ro-bind / /",
-        "--tmpfs /run --unshare-net",
+        "--tmpfs /run --disable-userns --unshare-net",
         "--tmpfs /var/lib/hostrix --tmpfs /etc/hostrix --ro-bind-try /var/lib/hostrix/runtimes /var/lib/hostrix/runtimes --bind /var/lib/hostrix/builds/dependencies/tools /var/lib/hostrix/builds/dependencies/tools --bind /var/lib/hostrix/builds/b1/project /var/lib/hostrix/builds/b1/project --chdir /var/lib/hostrix/builds/b1/project",
     ] {
         assert!(args.contains(wanted), "{wanted}: {args}");
     }
-    let open = Jail::new("/usr/bin/bwrap", Network::Open).unwrap();
+    // An older bubblewrap is not given what it does not know.
+    let older = Jail::of("/usr/bin/bwrap".into(), Network::None, false).unwrap();
+    assert!(!older.args(dir).contains(&"--disable-userns".to_owned()));
+    let open = Jail::of("/usr/bin/bwrap".into(), Network::Open, true).unwrap();
     assert!(!open.args(dir).contains(&"--unshare-net".to_owned()));
     let open_args = open.args(dir).join(" ");
     let resolver = "/run/systemd/resolve/stub-resolv.conf";
     assert!(
-        open_args.contains(&format!("--tmpfs /run --ro-bind-try {resolver} {resolver}")),
+        open_args.contains(&format!(
+            "--tmpfs /run --disable-userns --ro-bind-try {resolver} {resolver}"
+        )),
         "{open_args}"
     );
     assert!(!args.contains(resolver), "{args}");
@@ -424,6 +429,14 @@ async fn a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix() {
     let Some(bwrap) = bubblewrap() else {
         return;
     };
+    // As this bubblewrap does it, then as with one too old to close the user
+    // namespaces itself (Ubuntu 22.04, Red Hat 9): the same walls.
+    let jail = Jail::new(&bwrap, Network::None).unwrap();
+    walls_of(jail).await;
+    walls_of(Jail::of(bwrap, Network::None, false).unwrap()).await;
+}
+
+async fn walls_of(jail: Jail) {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     let project = data.join("builds/b1/project");
@@ -435,11 +448,7 @@ async fn a_jailed_build_writes_only_its_folder_and_sees_nothing_of_hostrix() {
     let runtimes = data.join("runtimes");
     std::fs::create_dir_all(&runtimes).unwrap();
     std::fs::write(runtimes.join("rythme"), "installed").unwrap();
-    let jail = Jail::new(bwrap, Network::None)
-        .unwrap()
-        .hiding(&data)
-        .reading(&runtimes)
-        .writing(&cache);
+    let jail = jail.hiding(&data).reading(&runtimes).writing(&cache);
     let secret = data.join("secrets/master.key").display().to_string();
     let script = format!(
         "set -e
@@ -457,6 +466,9 @@ echo interfaces=$(grep -c : /proc/net/dev)
 echo processes=$(ls /proc | grep -c '^[0-9]')
 grep -E '^(Seccomp|NoNewPrivs|CapEff):' /proc/self/status | tr -s '\\t ' ' '
 if unshare -r true 2>/dev/null; then echo NAMESPACE-$((40+2)); fi
+# Bubblewrap makes its namespaces by `clone`, `unshare` by the call of its name.
+if bwrap --unshare-user --ro-bind / / true 2>/dev/null; then echo NESTED-$((40+2)); fi
+echo threads=$(seq 200000 | sort -n --parallel=4 | tail -1)
 if mount -t tmpfs none /tmp 2>/dev/null; then echo MOUNTED-$((40+2)); fi
 echo uid=$(id -u)",
         cache = cache.display(),
@@ -490,6 +502,7 @@ echo uid=$(id -u)",
         "NoNewPrivs: 1",
         "CapEff: 0000000000000000",
         "runtime=installed",
+        "threads=200000",
     ] {
         assert!(text.contains(wanted), "{wanted}:\n{text}");
     }
@@ -497,6 +510,7 @@ echo uid=$(id -u)",
         "SECRET-42",
         "SYSTEM-42",
         "NAMESPACE-42",
+        "NESTED-42",
         "MOUNTED-42",
         "RUNTIME-42",
         "DOCKER-42",
@@ -558,7 +572,7 @@ async fn without_bubblewrap_the_log_says_so() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("sandbox: none (install bubblewrap")),
+            .any(|l| l.contains("sandbox: none (install the package bubblewrap")),
         "{lines:?}"
     );
 }

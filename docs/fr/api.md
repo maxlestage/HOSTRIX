@@ -224,6 +224,8 @@ existe ou non.
 | `POST /v1/apps/:id/domains` | manage_domains |
 | `POST /v1/apps/:id/domains/:hostname/verify` | manage_domains |
 | `DELETE /v1/apps/:id/domains/:hostname` | manage_domains |
+| `GET /v1/apps/:id/environments/:env/variables` | view_apps |
+| `PATCH /v1/apps/:id/environments/:env/variables` | manage_apps |
 | `GET /v1/apps/:id/secrets` | view_apps |
 | `GET /v1/apps/:id/secrets/:name` | manage_secrets |
 | `PUT /v1/apps/:id/secrets/:name` | manage_secrets |

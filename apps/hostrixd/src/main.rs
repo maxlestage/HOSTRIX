@@ -75,6 +75,16 @@ struct Cli {
     /// --list-backups, the database directory being empty, then exits.
     #[arg(long, value_name = "NAME")]
     restore_backup: Option<String>,
+    /// Puts the whole server into this folder, to move it to another one:
+    /// the database, the volumes, the configuration, and the keys sealed
+    /// under a passphrase, read from HOSTRIX_MOVE_PASSPHRASE or else from the
+    /// first line of the input. hostrixd must be stopped.
+    #[arg(long, value_name = "FOLDER", conflicts_with = "move_in")]
+    move_out: Option<PathBuf>,
+    /// Brings back, on a new server, the folder made by --move-out, with the
+    /// same passphrase, then exits.
+    #[arg(long, value_name = "FOLDER")]
+    move_in: Option<PathBuf>,
     /// With --restore-backup: only the volumes of this application, which
     /// must exist; the database and the other applications are left as they
     /// are. From one of its backups, one of the server, or one of an
@@ -200,6 +210,12 @@ fn main() -> ExitCode {
     if let (Some(name), Some(app)) = (&cli.restore_backup, &cli.into) {
         return restore_into_command(&config, name, app, cli.volume.as_deref());
     }
+    if let Some(folder) = &cli.move_out {
+        return move_command(config, path.as_deref(), folder, true);
+    }
+    if let Some(folder) = &cli.move_in {
+        return move_command(config, path.as_deref(), folder, false);
+    }
     if cli.list_backups || cli.backup_now || cli.restore_backup.is_some() {
         return backup_command(
             &config,
@@ -302,18 +318,86 @@ fn init_logs(config: &HostrixConfig) {
     }
 }
 
-/// `--create-owner`: the first account, with a password from the environment
-/// or the input (never from the command line, which `ps` shows).
+/// A password, from the variable `name` or the first line of the input:
+/// never from the command line, which `ps` shows.
+fn password_given(name: &str) -> std::io::Result<String> {
+    if let Ok(password) = std::env::var(name) {
+        return Ok(password);
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// `--move-out` and `--move-in`: a backup of the whole server in a folder,
+/// wherever the others go, its keys always beside it.
+fn move_command(
+    mut config: HostrixConfig,
+    config_file: Option<&std::path::Path>,
+    folder: &std::path::Path,
+    out: bool,
+) -> ExitCode {
+    let passphrase = match password_given("HOSTRIX_MOVE_PASSPHRASE") {
+        Ok(passphrase) => passphrase,
+        Err(e) => {
+            eprintln!("hostrixd: reading the passphrase: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if passphrase.chars().count() < 12 {
+        eprintln!("hostrixd: the passphrase of a move has 12 characters or more");
+        return ExitCode::from(2);
+    }
+    if config.database.encryption_key.is_some() {
+        tracing::warn!(
+            "the key of the database is in the configuration, not in the folder: the new server \
+             needs the same [database] encryption_key before --move-in"
+        );
+    }
+    config.backups.dir = Some(folder.to_path_buf());
+    config.backups.s3 = None;
+    config.backups.destinations = Vec::new();
+    config.backups.passphrase = Some(Secret::new(passphrase));
+    if out {
+        let done = backup_command(&config, config_file, true, None);
+        if done == ExitCode::SUCCESS {
+            println!(
+                "hostrixd: the server is in {}: copy this folder to the new one",
+                folder.display()
+            );
+        }
+        return done;
+    }
+    // Their names say when they were made: the last is the newest.
+    let newest = std::fs::read_dir(folder).map(|files| {
+        files
+            .filter_map(|file| file.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with("hostrix-") && name.ends_with(".hxb"))
+            .max()
+    });
+    match newest {
+        Ok(Some(name)) => backup_command(&config, config_file, false, Some(&name)),
+        Ok(None) => {
+            eprintln!(
+                "hostrixd: {} holds no server: it is made by hostrixd --move-out",
+                folder.display()
+            );
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("hostrixd: reading {}: {e}", folder.display());
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `--create-owner`: the first account.
 fn create_owner(config: &HostrixConfig, email: &str, name: &str) -> ExitCode {
-    let password = match std::env::var("HOSTRIX_OWNER_PASSWORD") {
-        Ok(p) => p,
-        Err(_) => {
-            let mut line = String::new();
-            if let Err(e) = std::io::stdin().read_line(&mut line) {
-                eprintln!("hostrixd: reading the password: {e}");
-                return ExitCode::from(2);
-            }
-            line.trim_end_matches(['\r', '\n']).to_string()
+    let password = match password_given("HOSTRIX_OWNER_PASSWORD") {
+        Ok(password) => password,
+        Err(e) => {
+            eprintln!("hostrixd: reading the password: {e}");
+            return ExitCode::from(2);
         }
     };
     let made = tokio::runtime::Builder::new_current_thread()
@@ -952,7 +1036,7 @@ fn confiner(
         None => {
             if config.builds.sandbox {
                 tracing::warn!(
-                    "bubblewrap is missing: builds run without a sandbox (apt install bubblewrap)"
+                    "bubblewrap is missing: builds run without a sandbox (install the package bubblewrap)"
                 );
             }
             None

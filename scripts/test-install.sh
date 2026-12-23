@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests scripts/install.sh on the real systems it supports, in containers:
-# Debian 13 and Ubuntu 26.04 LTS. For each:
+# Tests scripts/install.sh on the systems of the VPS providers, in containers
+# side by side: those of SYSTEMS below, or the images given. For each:
 #
 # - the installer runs from the archive of scripts/package.sh, the owner
 #   account made, the service not started (no systemd in a container);
@@ -11,7 +11,11 @@
 #   the nftables of the system, in a network namespace of its own (that of
 #   the host is not touched), and bans an attacker read in the journal;
 # - the installer runs again (an upgrade): the configuration stays;
-# - a system it does not support, and an archive altered, are refused.
+# - the server moves (--move-out, HOSTRIX_MOVE_IN) to an empty one: its owner
+#   signs in there, with the configuration it had;
+# - an archive altered is refused.
+#
+# A system without the GNU C library, and one too old, are refused.
 #
 # Needs Docker, and the archive of this machine (dist/hostrix-linux-ARCH.tar.gz).
 set -euo pipefail
@@ -25,6 +29,23 @@ set -euo pipefail
 # The programs of HOSTRIX run without the installer's settings, which they
 # would read as their own configuration (HOSTRIX_<KEY>).
 clean() { env -u HOSTRIX_ARCHIVE -u HOSTRIX_START -u HOSTRIX_EMAIL -u HOSTRIX_PASSWORD -u HOSTRIX_FIREWALL "$@"; }
+# hostrixd answers as hostrix, on ports of this container's own (they share
+# the network of the host): its page, its owner.
+answers() {
+  clean HOSTRIX_API__LISTEN=127.0.0.1:$PORT HOSTRIX_PROXY__HTTP_PORT=$((PORT + 100)) \
+    HOSTRIX_PROXY__HTTPS_PORT=$((PORT + 200)) \
+    runuser -u hostrix -- sh -c "echo \$\$ > /tmp/hostrixd.\$PORT; exec /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml" > /tmp/run.log 2>&1 &
+  for _ in $(seq 1 60); do curl --noproxy '*' -fsS http://127.0.0.1:$PORT/health >/dev/null 2>&1 && break; sleep 1; done
+  curl --noproxy '*' -fsS http://127.0.0.1:$PORT/health > /tmp/health || { cat /tmp/run.log >&2; exit 1; }
+  grep -q '"ok"' /tmp/health
+  curl --noproxy '*' -fsS http://127.0.0.1:$PORT/ > /tmp/page
+  grep -q 'id="hostrix"' /tmp/page
+  curl --noproxy '*' -fsS -X POST http://127.0.0.1:$PORT/v1/auth/sign-in -H 'content-type: application/json' \
+    -d '{"email":"max@example.com","password":"correct horse battery staple"}' > /tmp/signed
+  grep -q '"token"' /tmp/signed
+  # Its own number, not that of what started it: it must be gone.
+  kill "$(cat /tmp/hostrixd.$PORT)"; wait || true
+}
 archive=hostrix-linux-$(uname -m).tar.gz
 export HOSTRIX_ARCHIVE=/src/dist/$archive HOSTRIX_START=0
 export HOSTRIX_EMAIL=max@example.com HOSTRIX_PASSWORD='correct horse battery staple' HOSTRIX_FIREWALL=1
@@ -50,17 +71,9 @@ if clean HOSTRIX_UPDATES__URL=file:///tmp/releases hostrix-agent --update > /tmp
   echo "an unsigned release was installed" >&2; exit 1
 fi
 grep -q -- "--allow-unsigned" /tmp/unsigned.log
-[ "$(getent passwd hostrix | cut -d: -f7)" = /usr/sbin/nologin ]
+case "$(getent passwd hostrix | cut -d: -f7)" in */nologin) ;; *) echo "hostrix may log in" >&2; exit 1 ;; esac
 
-# hostrixd answers as hostrix.
-clean runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml > /tmp/run.log 2>&1 &
-pid=$!
-for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:7070/health >/dev/null 2>&1 && break; sleep 1; done
-curl -fsS http://127.0.0.1:7070/health | grep -q '"ok"' || { cat /tmp/run.log >&2; exit 1; }
-curl -fsS http://127.0.0.1:7070/ | grep -q 'id="hostrix"'
-curl -fsS -X POST http://127.0.0.1:7070/v1/auth/sign-in -H 'content-type: application/json' \
-  -d '{"email":"max@example.com","password":"correct horse battery staple"}' | grep -q '"token"'
-kill "$pid"; wait "$pid" || true
+answers
 
 # The firewall, by hostrix-agent: the journal of the SSH server played by
 # a stand-in, the rules applied in a network namespace of their own.
@@ -92,6 +105,26 @@ HOSTRIX_EMAIL= bash /src/scripts/install.sh > /tmp/again.log
 grep -q "configuration kept" /tmp/again.log
 grep -q "# mine" /etc/hostrix/hostrix.toml
 
+# The server moves: out of here, everything lost, then back on an empty one.
+# As the user hostrix, whose folder this is.
+hostrixd_as() { clean HOSTRIX_MOVE_PASSPHRASE="a passphrase to move" runuser -u hostrix -- /usr/local/bin/hostrixd --config /etc/hostrix/hostrix.toml "$@"; }
+hostrixd_as --move-out /var/lib/hostrix/move > /tmp/out.log 2>&1 || { cat /tmp/out.log >&2; exit 1; }
+cp -R /var/lib/hostrix/move /root/hostrix-move
+rm -rf /var/lib/hostrix /etc/hostrix
+HOSTRIX_EMAIL= HOSTRIX_MOVE_IN=/root/hostrix-move HOSTRIX_MOVE_PASSPHRASE="a passphrase to move" \
+  bash /src/scripts/install.sh > /tmp/moved.log 2>&1 || { cat /tmp/moved.log >&2; exit 1; }
+grep -q "server brought here" /tmp/moved.log
+grep -q "# mine" /etc/hostrix/hostrix.toml
+[ "$(stat -c '%U:%G %a' /etc/hostrix/hostrix.toml)" = "root:hostrix 640" ]
+[ ! -e /var/lib/hostrix/move-in ]
+answers
+# Never over a server that is there.
+if HOSTRIX_EMAIL= HOSTRIX_MOVE_IN=/root/hostrix-move HOSTRIX_MOVE_PASSPHRASE="a passphrase to move" \
+  bash /src/scripts/install.sh > /tmp/over.log 2>&1; then
+  echo "a server was overwritten" >&2; exit 1
+fi
+grep -q "nothing is brought over it" /tmp/over.log
+
 # An archive altered is refused.
 mkdir -p /tmp/bad && cp /src/dist/SHA256SUMS /tmp/bad/
 printf 'x' | cat "/src/dist/$archive" - > "/tmp/bad/$archive"
@@ -99,25 +132,70 @@ if HOSTRIX_ARCHIVE=/tmp/bad/$archive HOSTRIX_EMAIL= bash /src/scripts/install.sh
   echo "an altered archive was installed" >&2; exit 1
 fi
 grep -q "does not match its SHA256SUMS" /tmp/bad.log
-echo "installed, running, firewall applied, upgraded, tampering refused"
+echo "installed, running, firewall applied, upgraded, moved, tampering refused"
 EOF
 }
 
 proxies=(-e http_proxy -e https_proxy -e HTTP_PROXY -e HTTPS_PROXY -e no_proxy -e NO_PROXY)
-for image in debian:trixie ubuntu:26.04; do
-  echo "== $image"
+SYSTEMS=(debian:bookworm debian:trixie ubuntu:22.04 ubuntu:24.04 ubuntu:26.04
+  almalinux:8 almalinux:9 almalinux:10 fedora:latest amazonlinux:2023
+  opensuse/leap:15.6 archlinux:latest)
+[ $# -eq 0 ] || SYSTEMS=("$@")
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+
+try() {
+  local image="$1" port="$2" first=""
+  case "$image" in
+    # Its list of packages is not in the image.
+    *archlinux*) first="pacman -Syu --noconfirm >/dev/null 2>&1;" ;;
+  esac
   # NET_ADMIN and SYS_ADMIN: for nft, in a namespace of its own (unshare -n).
   docker run --rm --network host --cap-add NET_ADMIN --cap-add SYS_ADMIN \
-    "${proxies[@]}" -e DEBIAN_FRONTEND=noninteractive \
-    -v "$PWD:/src:ro" "$image" \
-    bash -c "apt-get update -qq && apt-get install -y -qq curl >/dev/null && $(inside)"
-done
+    --security-opt apparmor=unconfined "${proxies[@]}" -e PORT="$port" \
+    -v "$PWD:/src:ro" "$image" bash -c "$first$(inside)"
+}
 
-echo "== an unsupported system"
-if docker run --rm --network host -v "$PWD:/src:ro" debian:bookworm \
-  bash /src/scripts/install.sh > /tmp/hostrix-bookworm.log 2>&1; then
-  echo "Debian 12 was accepted" >&2
-  exit 1
-fi
-grep -q "installs on Debian 13 or Ubuntu 26.04" /tmp/hostrix-bookworm.log
-echo "refused, as it should"
+# Four at a time: each compiles nothing, but installs and hashes.
+port=7170
+running=0
+for image in "${SYSTEMS[@]}"; do
+  # Not made for ARM64.
+  if [ "$image" = archlinux:latest ] && [ "$(uname -m)" != x86_64 ]; then continue; fi
+  port=$((port + 1))
+  log="$logs/$port"
+  echo "$image" > "$log.name"
+  (try "$image" "$port" > "$log" 2>&1 && echo ok > "$log.done") &
+  running=$((running + 1))
+  if [ "$running" -ge 4 ]; then
+    wait -n || true
+    running=$((running - 1))
+  fi
+done
+wait
+failed=0
+for name in "$logs"/*.name; do
+  log="${name%.name}"
+  if [ -f "$log.done" ]; then
+    echo "== $(cat "$name"): $(tail -n 1 "$log")"
+  else
+    failed=1
+    echo "== $(cat "$name"): FAILED" >&2
+    tail -n 60 "$log" >&2
+  fi
+done
+[ "$failed" = 0 ] || exit 1
+[ $# -eq 0 ] || exit 0
+
+refused() {
+  local image="$1" why="$2" first="$3"
+  if docker run --rm --network host "${proxies[@]}" -v "$PWD:/src:ro" "$image" \
+    sh -c "$first bash /src/scripts/install.sh" > "$logs/refused" 2>&1; then
+    echo "$image was accepted" >&2
+    exit 1
+  fi
+  grep -q "$why" "$logs/refused" || { cat "$logs/refused" >&2; exit 1; }
+  echo "== $image: refused, as it should ($why)"
+}
+refused alpine:latest "needs the GNU C library" "apk add -q bash;"
+refused centos:7 "too old: glibc 2.17" ""

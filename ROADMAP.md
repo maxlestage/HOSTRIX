@@ -1,7 +1,7 @@
 # HOSTRIX — feuille de route
 
 Les 20 phases du cahier des charges 1.0, puis les 12 phases du cahier des charges 2.0
-(phases 21 à 32), découpées en tâches qu'une séance de travail termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
+(phases 21 à 32) et la phase 33, découpées en tâches qu'une séance de travail termine avec leurs tests. Une tâche cochée est fusionnée dans `master` avec une CI verte.
 
 **Comment s'en servir depuis un téléphone :** cocher, décocher, réordonner ou annoter
 une ligne directement sur github.com. La tâche suivante est toujours la première case
@@ -302,3 +302,10 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 32.5 Audit final ; les conditions de publication d'une version vérifiées par la CI
 - [ ] 32.6 ⏸ Tests sur un VPS OVH (avec 18.4) et sur plusieurs nœuds réels
 - [ ] 32.7 ⏸ Les cinq démonstrations : GitHub → HTTPS sans intervention ; nouvelle version sans interruption ; perte d'un nœud ; serveur neuf depuis une sauvegarde ; tout depuis un téléphone
+
+### Phase 33 · Liberté : n'importe quel VPS, les variables dans HOSTRIX
+- [x] 33.1 Variables d'une application écrites dans HOSTRIX : API, `hostrix env`, un `.env` entier, secrets reconnus, appliquées aussitôt si on le demande
+- [x] 33.2 Onglet « Variables » du tableau de bord, par environnement, utilisable au téléphone (FR, EN, ES)
+- [x] 33.3 Programmes qui démarrent dès glibc 2.28 (2018), sur x86_64 et ARM64
+- [x] 33.4 Installateur pour tout Linux avec systemd : essayé par la CI sur douze systèmes (Debian, Ubuntu, AlmaLinux, Fedora, Amazon Linux, openSUSE, Arch Linux)
+- [x] 33.5 Changer de VPS : le serveur entier dans un dossier scellé (`--move-out`, `HOSTRIX_MOVE_IN`)

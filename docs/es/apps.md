@@ -332,6 +332,35 @@ esté en los secretos o en `[env]`. Un secreto nunca recibe un valor aquí.
 - Con `proxy.acme_email`, cada dominio recibe un certificado de Let's Encrypt
   (HTTP-01) una vez verificado, renovado solo; HTTP redirige a HTTPS.
 
+## Variables
+
+Las variables de una aplicación se escriben en el propio HOSTRIX, sin archivo que
+subir al repositorio: en el panel (la pestaña **Variables** de la aplicación, una
+a una o un `.env` entero pegado), en un terminal o por la API.
+
+```sh
+hostrix env shop                              # las de producción; --env staging para otras
+hostrix env shop set LOG_LEVEL=info REGION=eu
+hostrix env shop set API_TOKEN                # se pide, nunca en la línea de comandos
+hostrix env shop import .env --apply          # un archivo entero, y se vuelve a desplegar con él
+hostrix env shop unset REGION
+curl -X PATCH …/v1/apps/shop/environments/production/variables -d '{"set": {"LOG_LEVEL": "info"}, "apply": true}'
+```
+
+- **Un secreto se reconoce** por su nombre (`API_TOKEN`, `DATABASE_PASSWORD`) o su
+  valor (una clave privada, una URL con contraseña) y va a los
+  [secretos](#secretos), cifrado, sin volver a mostrarse; `secret` y `plain`
+  deciden otra cosa. Exige el permiso de gestionar los secretos; las demás, el de
+  gestionar la aplicación.
+- **Cuál gana**: `[env]` de `hostrix.toml`, luego las variables escritas aquí,
+  luego los secretos.
+- **Cada entorno tiene las suyas**; un secreto definido en producción se da
+  también a los demás, salvo que tengan uno del mismo nombre.
+- **Cuándo**: en el siguiente despliegue, o enseguida con `--apply` («Guardar y
+  aplicar»): el commit que funciona se vuelve a desplegar.
+- `PORT`, `HOST` y `HOSTRIX_*` las define HOSTRIX: se rechazan, o se dejan aparte
+  en un archivo.
+
 ## Secretos
 
 `PUT /v1/apps/:id/secrets/:name` con `{"value": "…"}`, o el panel. Se cifran

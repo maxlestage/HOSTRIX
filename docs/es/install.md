@@ -4,7 +4,12 @@
 
 ## El servidor
 
-- Debian 13 o Ubuntu 26.04 LTS, x86_64 o ARM64, recién instalado.
+- Cualquier VPS, de cualquier proveedor, o una máquina suya: x86_64 o ARM64,
+  con systemd y la biblioteca C de GNU 2.28 o más. La CI prueba el instalador en
+  Debian 12 y 13, Ubuntu 22.04, 24.04 y 26.04, AlmaLinux 8, 9 y 10, Fedora,
+  Amazon Linux 2023, openSUSE Leap y Arch Linux; los que derivan de ellos (Rocky
+  Linux, RHEL, CentOS Stream, Linux Mint…) se instalan igual. No Alpine, que
+  tiene otra biblioteca C: elija otra imagen.
 - 2 GB de memoria como mínimo (4 GB para construir en contenedores), 20 GB de disco.
 - Puertos 22, 80 y 443 accesibles; un dominio cuyos registros apunten al
   servidor si las aplicaciones han de tener certificados.
@@ -17,8 +22,9 @@ Como root:
 curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | bash
 ```
 
-Comprueba el sistema, instala `ca-certificates`, `curl`, `tar` y `nftables`,
-crea el usuario de sistema `hostrix` (sin inicio de sesión), descarga la última
+Comprueba el sistema, instala lo que falta (`curl`, `tar`, `nftables`,
+`bubblewrap`…) con los paquetes del sistema, deja pasar la web por su
+cortafuegos (firewalld, ufw) si tiene uno, crea el usuario de sistema `hostrix` (sin inicio de sesión), descarga la última
 versión y la comprueba con sus `SHA256SUMS`, la instala, escribe la
 configuración si no hay ninguna, la comprueba, y arranca los servicios.
 
@@ -34,7 +40,8 @@ Ajustes, dados como variables antes de `bash`:
 | `HOSTRIX_ARCHIVE=/ruta.tar.gz` | Instala este archivo (hecho con `scripts/package.sh`) en lugar de descargar |
 | `HOSTRIX_URL=https://…` | Dónde están el archivo y sus `SHA256SUMS` |
 | `HOSTRIX_START=0` | Instala sin arrancar los servicios |
-| `HOSTRIX_ANY_OS=1` | Prueba otro sistema, bajo su responsabilidad |
+| `HOSTRIX_MOVE_IN=/carpeta` | Trae aquí el servidor puesto en esta carpeta por `hostrixd --move-out` ([mudarse](#cambiar-de-vps)) |
+| `HOSTRIX_MOVE_PASSPHRASE=…` | Su frase, cuando nadie puede escribirla |
 
 ## Lo que se instala
 
@@ -88,7 +95,7 @@ ajuste `api.public_url` y `api.trust_proxy = true`.
 Lo que muestra y lo que hace:
 
 - **Páginas**: el resumen, las aplicaciones (despliegues, registros,
-  supervisión, dominios, secretos), los nodos de un clúster (vaciar,
+  supervisión, dominios, variables, secretos), los nodos de un clúster (vaciar,
   reintegrar), las alertas (incidentes, lo enviado a cada canal, una prueba),
   el servidor, los runtimes instalados, NUAGE (la base de datos embebida, su
   cifrado, su copia de seguridad), los usuarios.
@@ -128,6 +135,35 @@ no se ha quitado ningún ajuste. Una sola vez, a mano:
 
 De una versión posterior a la siguiente, la anterior sigue arrancando con la
 base de datos: una actualización que falla vuelve atrás sola.
+
+## Cambiar de VPS
+
+HOSTRIX no pertenece a ningún proveedor: el servidor entero (aplicaciones,
+variables, secretos, volúmenes, cuentas, configuración) se muda en una sola
+carpeta, sellada con una frase que usted elige (12 caracteres o más).
+
+En el servidor antiguo:
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- /usr/local/bin/hostrixd --move-out /var/lib/hostrix/move   # espera la frase: escríbala, y luego Intro
+scp -r /var/lib/hostrix/move root@SERVIDOR-NUEVO:/root/hostrix-move
+```
+
+En el nuevo, sea cual sea su Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \
+  | HOSTRIX_MOVE_IN=/root/hostrix-move bash
+```
+
+Apunte después el DNS de sus dominios hacia él. Cada aplicación se reconstruye
+allí desde su commit (su repositorio debe ser accesible), y los certificados se
+emiten de nuevo. Ponga las nuevas direcciones en `domains.server_addresses` si
+estaba definido. Añada `HOSTRIX_DOCKER=1` para aplicaciones en contenedores. Si
+`[database] encryption_key` estaba definido, el servidor nuevo necesita antes el
+mismo. Conserve el antiguo hasta que el nuevo responda: nada se borra de él. La
+carpeta lo contiene todo: bórrela de ambos al terminar.
 
 ## Desinstalación
 

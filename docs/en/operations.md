@@ -30,6 +30,9 @@ backups and the passphrase (**keep it away from the server**). Without it, copy
 the folder `data_dir/secrets/` of the old server into the new one first;
 hostrixd says what is missing otherwise.
 
+To move to another server, `--move-out` and `HOSTRIX_MOVE_IN` do all of this in
+two commands: [Moving to another VPS](install.md#moving-to-another-vps).
+
 To restore the whole server, from an empty database directory (a new server):
 
 ```sh

@@ -4,7 +4,12 @@
 
 ## The server
 
-- Debian 13 or Ubuntu 26.04 LTS, x86_64 or ARM64, freshly installed.
+- Any VPS, of any provider, or a machine of your own: x86_64 or ARM64, with
+  systemd and the GNU C library 2.28 or more. The installer is tried by the CI
+  on Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, AlmaLinux 8, 9 and 10,
+  Fedora, Amazon Linux 2023, openSUSE Leap and Arch Linux; those made from them
+  (Rocky Linux, RHEL, CentOS Stream, Linux Mint…) install the same way. Not
+  Alpine, which has another C library: choose another image.
 - 2 GB of memory at least (4 GB to build in containers), 20 GB of disk.
 - Ports 22, 80 and 443 reachable; a domain whose records point to the server if
   the applications are to have certificates.
@@ -17,8 +22,9 @@ As root:
 curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh | bash
 ```
 
-It checks the system, installs `ca-certificates`, `curl`, `tar` and
-`nftables`, creates the system user `hostrix` (no login), downloads the latest
+It checks the system, installs what is missing (`curl`, `tar`, `nftables`,
+`bubblewrap`…) with the packages of the system, lets the web through its firewall
+(firewalld, ufw) when it has one, creates the system user `hostrix` (no login), downloads the latest
 release and checks it against its `SHA256SUMS`, installs it, writes the
 configuration if there is none, checks it, and starts the services.
 
@@ -34,7 +40,8 @@ Settings, given as variables before `bash`:
 | `HOSTRIX_ARCHIVE=/path.tar.gz` | Installs this archive (made by `scripts/package.sh`) instead of downloading |
 | `HOSTRIX_URL=https://…` | Where the archive and its `SHA256SUMS` are |
 | `HOSTRIX_START=0` | Installs without starting the services |
-| `HOSTRIX_ANY_OS=1` | Tries another system, at your own risk |
+| `HOSTRIX_MOVE_IN=/folder` | Brings here the server put in this folder by `hostrixd --move-out` ([moving](#moving-to-another-vps)) |
+| `HOSTRIX_MOVE_PASSPHRASE=…` | Its passphrase, when nobody can type it |
 
 ## What is installed
 
@@ -88,7 +95,7 @@ it behind a proxy forwarding that domain to `127.0.0.1:7070`, and set
 What it shows and does:
 
 - **Pages**: the overview, the applications (deployments, logs, monitoring,
-  domains, secrets), the nodes of a cluster (drain, reintegrate), the alerts
+  domains, variables, secrets), the nodes of a cluster (drain, reintegrate), the alerts
   (incidents, what was sent to each channel, a test), the server, the
   runtimes installed, NUAGE (the embedded database, its encryption, its
   backup), the users.
@@ -127,6 +134,35 @@ setting was removed. Once, by hand:
 
 From one later version to the next, the previous one still starts on the
 database: an update that fails goes back by itself.
+
+## Moving to another VPS
+
+HOSTRIX belongs to no provider: the whole server (applications, variables,
+secrets, volumes, accounts, configuration) moves in one folder, sealed under a
+passphrase you choose (12 characters or more).
+
+On the old server:
+
+```sh
+systemctl stop hostrixd
+runuser -u hostrix -- /usr/local/bin/hostrixd --move-out /var/lib/hostrix/move   # asks: type the passphrase, then Enter
+scp -r /var/lib/hostrix/move root@NEW-SERVER:/root/hostrix-move
+```
+
+On the new one, whatever its Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maxlestage/HOSTRIX/master/scripts/install.sh \
+  | HOSTRIX_MOVE_IN=/root/hostrix-move bash
+```
+
+Then point the DNS of your domains to it. Each application is built again there
+from its commit (its repository must be reachable), and the certificates are
+issued again. Put the new addresses in `domains.server_addresses` if it was
+set. Add `HOSTRIX_DOCKER=1` for applications in containers. If
+`[database] encryption_key` was set, the new server needs the same one first.
+Keep the old server until the new one answers: nothing is deleted from it. The
+folder holds everything: delete it from both once done.
 
 ## Uninstalling
 

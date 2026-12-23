@@ -32,6 +32,9 @@ serveur n'a besoin que des sauvegardes et de la phrase (**gardez-la loin du
 serveur**). Sans elle, copiez d'abord le dossier `data_dir/secrets/` de l'ancien
 serveur dans le nouveau ; sinon, hostrixd dit ce qui manque.
 
+Pour changer de serveur, `--move-out` et `HOSTRIX_MOVE_IN` font tout cela en deux
+commandes : [Changer de VPS](install.md#changer-de-vps).
+
 Pour restaurer tout le serveur, depuis un dossier de base vide (un nouveau
 serveur) :
 
