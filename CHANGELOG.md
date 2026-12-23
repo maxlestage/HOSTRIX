@@ -13,6 +13,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- A region can be a whole HOSTRIX of its own, joined to a global server
+  (`[region]`, `hostrix clusters`, the Regions page). The global one sees what it
+  runs and what happens there, and has it deploy, restart or scale. Cut off, the
+  region goes on alone, then says what happened; an order is done at most once, and
+  refused when the region changed in between. The link is mutual TLS 1.3, opened by
+  the region: no port to open on its side.
 - GitHub is connected from the dashboard, on a phone too: a few touches make the
   GitHub App and choose its repositories, with no key to copy, no file to change
   and no restart. The same page makes an application from a repository and

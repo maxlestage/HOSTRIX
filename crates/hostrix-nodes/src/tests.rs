@@ -13,6 +13,8 @@ use tokio::io::DuplexStream;
 
 use super::*;
 
+mod link;
+
 #[derive(Default)]
 struct Seen(
     std::sync::Mutex<Vec<(String, String)>>,

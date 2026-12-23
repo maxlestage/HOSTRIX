@@ -13,6 +13,7 @@ name = "hostrixd"
 path = "src/main.rs"
 
 [dependencies]
+hostrix-agent-protocol = { workspace = true }
 hostrix-contracts = { workspace = true }
 chrono = { workspace = true }
 async-trait = { workspace = true }
@@ -69,7 +70,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-hostrix-agent-protocol = { workspace = true }
 hostrix-plugin-protocol = { workspace = true }
 hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-git = { workspace = true, features = ["testing"] }

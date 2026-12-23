@@ -1090,6 +1090,345 @@
         ],
         "type": "object"
       },
+      "Cluster": {
+        "properties": {
+          "apps": {
+            "description": "How many applications it has, in all their environments.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/Room"
+          },
+          "connected": {
+            "description": "Whether it is connected at this moment.",
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "orders": {
+            "description": "Whether it takes orders, as it said last.",
+            "type": "boolean"
+          },
+          "protocol": {
+            "description": "The version of the protocol agreed.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "type": "string"
+          },
+          "registered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "software": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "registered",
+              "online",
+              "lost"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "region",
+          "state",
+          "connected",
+          "software",
+          "protocol",
+          "orders",
+          "capacity",
+          "apps",
+          "nodes",
+          "registered_at",
+          "last_seen_at",
+          "reported_at"
+        ],
+        "type": "object"
+      },
+      "ClusterDetail": {
+        "properties": {
+          "apps": {
+            "description": "What it runs, as it said it last.",
+            "items": {
+              "properties": {
+                "commit": {
+                  "description": "The commit that serves there; null when nothing was deployed.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environment": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "An identifier starting with `app_`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "environment",
+                "commit",
+                "version"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cluster": {
+            "$ref": "#/components/schemas/Cluster"
+          },
+          "events": {
+            "description": "What happened there, the newest first.",
+            "items": {
+              "properties": {
+                "app": {
+                  "description": "Its application, when the cluster still has it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "event": {
+                  "type": "object"
+                },
+                "kind": {
+                  "description": "What it is, like `deployment_failed`.",
+                  "type": "string"
+                },
+                "seq": {
+                  "description": "Its number there.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "seq",
+                "at",
+                "kind",
+                "app",
+                "event"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "orders": {
+            "description": "What was asked of it, the newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ClusterOrder"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cluster",
+          "apps",
+          "events",
+          "orders"
+        ],
+        "type": "object"
+      },
+      "ClusterEnrollment": {
+        "properties": {
+          "ca_pem": {
+            "type": "string"
+          },
+          "cert_pem": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "key_pem": {
+            "description": "Given once.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "protocol_key": {
+            "description": "64 hexadecimal digits, given once.",
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cluster",
+          "region",
+          "ca_pem",
+          "cert_pem",
+          "key_pem",
+          "protocol_key"
+        ],
+        "type": "object"
+      },
+      "ClusterOrder": {
+        "properties": {
+          "asked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "asked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expect": {
+            "description": "The commit that had to serve there still.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `tsk_`.",
+            "type": "string"
+          },
+          "said": {
+            "description": "What the cluster said of it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`conflict`: another commit serves there than the one it was decided on.",
+            "enum": [
+              "waiting",
+              "done",
+              "conflict",
+              "expired",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "until": {
+            "description": "Not done past this.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "work": {
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "commit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "do": {
+                "enum": [
+                  "deploy",
+                  "restart",
+                  "scale"
+                ],
+                "type": "string"
+              },
+              "environment": {
+                "type": "string"
+              },
+              "instances": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "do",
+              "app"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "work",
+          "state",
+          "said",
+          "expect",
+          "asked_by",
+          "asked_at",
+          "until",
+          "sent_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
       "CreatedToken": {
         "allOf": [
           {
@@ -5247,6 +5586,72 @@
           "version",
           "signed",
           "preparation"
+        ],
+        "type": "object"
+      },
+      "Uplink": {
+        "properties": {
+          "link": {
+            "description": "Null: this server is not in a region of another.",
+            "properties": {
+              "cluster": {
+                "description": "The name of this server there.",
+                "type": "string"
+              },
+              "control": {
+                "description": "Where the global Control Plane is.",
+                "type": "string"
+              },
+              "orders": {
+                "description": "Whether this server takes orders.",
+                "type": "boolean"
+              },
+              "region": {
+                "type": "string"
+              },
+              "since": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "connected",
+                  "alone",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "waiting": {
+                "description": "How many events wait to be said.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "why": {
+                "description": "Why it is not connected.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cluster",
+              "region",
+              "control",
+              "state",
+              "since",
+              "why",
+              "waiting",
+              "orders"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "link"
         ],
         "type": "object"
       },
@@ -15472,6 +15877,716 @@
         "x-hostrix-audit": "always"
       }
     },
+    "/v1/clusters": {
+      "get": {
+        "description": "Each is a server of HOSTRIX of its own, in another region: how it is, whether it is connected, what its server has free, its nodes. 503 without `[cluster] listen`.",
+        "operationId": "listClusters",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Cluster"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The clusters, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The clusters of the regions",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "Answers, once, what it needs to join, to be saved there as the file of `[region] enrollment`: its certificate and key (mutual TLS, it connects to `[cluster] listen`) and the key of its messages. Nothing keeps a copy. Audited, without the keys.",
+        "operationId": "registerCluster",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, like `paris`.",
+                    "type": "string"
+                  },
+                  "region": {
+                    "description": "A region other than `local`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "region"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterEnrollment"
+                }
+              }
+            },
+            "description": "What the cluster needs, once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken, or the region takes nothing new"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Registers the cluster of a region",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/clusters/{cluster}": {
+      "delete": {
+        "description": "Cut now, its certificates revoked. What it runs goes on, and is no longer seen here. Audited.",
+        "operationId": "removeCluster",
+        "parameters": [
+          {
+            "description": "The cluster",
+            "in": "path",
+            "name": "cluster",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Removes a cluster",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      },
+      "get": {
+        "operationId": "showCluster",
+        "parameters": [
+          {
+            "description": "The cluster, like `paris`",
+            "in": "path",
+            "name": "cluster",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterDetail"
+                }
+              }
+            },
+            "description": "The cluster, with its last 100 events and orders"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A cluster, what it runs, what happened there, what was asked of it",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/clusters/{cluster}/orders": {
+      "post": {
+        "description": "To deploy (`commit`: the last of the branch when it is not said), to start again or to scale an application it has. Given now when it is connected, when it comes back otherwise, and done there once. A deployment is refused there (`conflict`) when another commit than `expect` serves by then; without `expect`, it is the one that served at its last report. With an `Idempotency-Key`, sent twice it is one order. Audited here and there.",
+        "operationId": "askCluster",
+        "parameters": [
+          {
+            "description": "The cluster",
+            "in": "path",
+            "name": "cluster",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "app": {
+                    "description": "The name of the application there.",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "40 hexadecimal digits.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "do": {
+                    "enum": [
+                      "deploy",
+                      "restart",
+                      "scale"
+                    ],
+                    "type": "string"
+                  },
+                  "environment": {
+                    "default": "production",
+                    "type": "string"
+                  },
+                  "expect": {
+                    "description": "The commit that must serve there still.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "instances": {
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "valid_minutes": {
+                    "description": "Not done past this; a day when it is not said.",
+                    "maximum": 10080,
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "do",
+                  "app"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterOrder"
+                }
+              }
+            },
+            "description": "The order"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It takes no orders, or the key was given for another order"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Asks something of a cluster",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/clusters/{cluster}/orders/{order}": {
+      "delete": {
+        "description": "Only one not given to its cluster yet. Audited.",
+        "operationId": "cancelOrder",
+        "parameters": [
+          {
+            "description": "The cluster",
+            "in": "path",
+            "name": "cluster",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The order",
+            "in": "path",
+            "name": "order",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterOrder"
+                }
+              }
+            },
+            "description": "The order, cancelled"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The cluster has it already, or it ended"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No cluster"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Cancels an order",
+        "tags": [
+          "regions"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/database": {
       "get": {
         "description": "NUAGE (the engine) and MEMOIRE (the models): their versions, what was checked of them at start, how many tables the database holds, its size, and how its backup is. Where the backup goes is not said.",
@@ -23537,6 +24652,75 @@
           "nodes"
         ],
         "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/uplink": {
+      "get": {
+        "description": "For a server that is in a region of another (`[region]`). Cut off, it goes on alone; what happens waits to be said.",
+        "operationId": "showUplink",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Uplink"
+                }
+              }
+            },
+            "description": "The link, or null"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How this server is joined to a global one",
+        "tags": [
+          "regions"
+        ],
         "x-hostrix-permission": "manage_settings",
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [

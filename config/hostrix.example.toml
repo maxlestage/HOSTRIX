@@ -309,6 +309,16 @@ max_cache_mib = 10240
 # A node not heard from for this long is lost.
 heartbeat_timeout_secs = 30
 
+[region]
+# When this server is in a region of a global HOSTRIX: the file that one gave
+# when this server was registered there (hostrix clusters paris --register
+# france --save region.json), and where it is. Cut off, this server goes on.
+# enrollment = "/etc/hostrix/region.json"
+# control = "cloud.example.com:7443"
+# Whether it may deploy, start again and scale the applications of this
+# server; without, it only sees them.
+orders = true
+
 [autoscaling]
 # Follow the autoscaling policies of the environments (PUT
 # /v1/apps/:id/autoscaling); none scales without one.

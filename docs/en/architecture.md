@@ -58,6 +58,19 @@ HOSTRIX follows a region through its nodes: `degraded` when some no longer answe
 `unreachable` when none does, `active` as soon as they are back. Each change is an
 event (`region_changed`).
 
+## The regions that live on their own
+
+A region can be a whole HOSTRIX, joined to a **global** server ([how
+to](servers.md#a-whole-server-for-each-region)). It is the one that connects, with
+mutual TLS 1.3; each message is signed, numbered and dated as well, so neither changed
+nor played again. Its certificate is of no use to a node, nor that of a node to a
+region; it is renewed over the link before it ends.
+
+What the region runs is the truth: the global server keeps what it said last, and
+never corrects it by itself. An order says the commit that served when it was decided;
+when the region changed in between, it refuses the order and says so. It sends no
+secret, no variable and no line of log.
+
 Everything the cloud manages follows one model: an identifier (UUID v7) that says
 what it is (`reg_…`, `vol_…`), an organisation, a state, a version, and who made and
 changed it.

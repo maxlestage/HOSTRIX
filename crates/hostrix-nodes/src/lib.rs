@@ -30,6 +30,9 @@
 //!   carried by streams ([`streams`]) the nodes open.
 //! - **Updated** ([`rollout`]): given the program of a new release, one
 //!   after the other, before the Control Plane itself.
+//! - **In regions** ([`clusters`], [`uplink`]): a region may be a server of
+//!   HOSTRIX of its own; it connects to this one, says what it runs, is given
+//!   orders, and needs none of it to go on.
 //! - **Revoked** ([`Registry::revoke`]): its certificates go in the
 //!   revocation list; it is refused at its next connection.
 
@@ -80,23 +83,7 @@ pub struct Enrollment {
 impl Enrollment {
     /// The key of its messages.
     pub fn protocol_key(&self) -> HostrixResult<[u8; 32]> {
-        let bad = || {
-            HostrixError::Config(
-                "the protocol key of the enrollment is not 64 hexadecimal digits".into(),
-            )
-        };
-        if self.protocol_key.len() != 64 {
-            return Err(bad());
-        }
-        let mut key = [0u8; 32];
-        for (i, byte) in key.iter_mut().enumerate() {
-            *byte = self
-                .protocol_key
-                .get(i * 2..i * 2 + 2)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-                .ok_or_else(bad)?;
-        }
-        Ok(key)
+        key_from_hex(&self.protocol_key)
     }
 
     /// Its certificate and key, for the channel.
@@ -143,6 +130,10 @@ pub struct Registry {
     links: Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio::sync::mpsc::Sender<Outgoing>>>,
     >,
+    /// The clusters of the regions.
+    clusters: Arc<clusters::Clusters>,
+    /// The certificate of a cluster is replaced when it ends within this.
+    renew_before: chrono::Duration,
 }
 
 /// What a node said last, on any of its connections.
@@ -173,6 +164,26 @@ impl std::fmt::Debug for Registry {
             .field("timeout", &self.timeout)
             .finish_non_exhaustive()
     }
+}
+
+/// The key an enrollment says.
+fn key_from_hex(text: &str) -> HostrixResult<[u8; 32]> {
+    let bad = || {
+        HostrixError::Config(
+            "the protocol key of the enrollment is not 64 hexadecimal digits".into(),
+        )
+    };
+    if text.len() != 64 {
+        return Err(bad());
+    }
+    let mut key = [0u8; 32];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = text
+            .get(i * 2..i * 2 + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .ok_or_else(bad)?;
+    }
+    Ok(key)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -236,6 +247,8 @@ impl Registry {
             seen_events: Arc::default(),
             release_keys: hostrix_update::Keys::default(),
             links: Arc::default(),
+            clusters: Arc::default(),
+            renew_before: clusters::RENEW_BEFORE,
         })
     }
 
@@ -250,9 +263,13 @@ impl Registry {
     /// The protocol key of the node `name` (and of the Control Plane
     /// towards it).
     pub fn key_of(&self, name: &str) -> [u8; 32] {
+        self.derived(b"hostrix node protocol key\n", name)
+    }
+
+    fn derived(&self, label: &[u8], name: &str) -> [u8; 32] {
         let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.secret)
             .unwrap_or_else(|_| unreachable!());
-        mac.update(b"hostrix node protocol key\n");
+        mac.update(label);
         mac.update(name.as_bytes());
         mac.finalize().into_bytes().into()
     }
@@ -501,6 +518,9 @@ impl Registry {
                 lost.push(node.name);
             }
         }
+        if let Err(error) = self.sweep_clusters(limit).await {
+            tracing::warn!(%error, "the clusters of the regions are not followed this time");
+        }
         // The nodes lost are said whatever becomes of the regions: what they
         // ran starts elsewhere.
         if let Err(error) = self.follow_regions().await {
@@ -509,7 +529,8 @@ impl Registry {
         Ok(lost)
     }
 
-    /// Accepts the nodes that connect to `listener`, each in its own task,
+    /// Accepts the nodes, and the clusters of the regions, that connect to
+    /// `listener`, each in its own task,
     /// until the listener fails.
     pub async fn accept(&self, listener: tokio::net::TcpListener) -> HostrixResult<()> {
         loop {
@@ -522,12 +543,20 @@ impl Registry {
                     let stream = acceptor.accept(socket).await.map_err(|e| {
                         HostrixError::Unauthenticated(format!("the handshake failed: {e}"))
                     })?;
-                    let (node, session) = {
+                    let (peer, session) = {
                         let (_, connection) = stream.get_ref();
                         (
-                            tls::peer_node(connection.peer_certificates().unwrap_or_default())?,
+                            tls::peer(connection.peer_certificates().unwrap_or_default())?,
                             connection.alpn_protocol() != Some(tls::STREAM),
                         )
+                    };
+                    let node = match peer {
+                        tls::Peer::Node(node) => node,
+                        tls::Peer::Cluster(cluster, ends) => {
+                            let ends =
+                                chrono::DateTime::from_timestamp(ends, 0).unwrap_or_default();
+                            return registry.serve_cluster(&cluster, ends, stream).await;
+                        }
                     };
                     if !session {
                         return registry.arrived(&node, stream).await;
@@ -536,7 +565,7 @@ impl Registry {
                 }
                 .await;
                 if let Err(error) = outcome {
-                    tracing::warn!(%address, %error, "a node connection ended");
+                    tracing::warn!(%address, %error, "the connection of a node or of a region ended");
                 }
             });
         }
@@ -884,6 +913,7 @@ impl Registry {
 
 pub mod agent;
 pub mod cluster;
+pub mod clusters;
 pub mod journal;
 pub mod outpost;
 pub mod placement;
@@ -891,6 +921,7 @@ mod regions;
 pub mod rollout;
 pub mod software;
 pub mod streams;
+pub mod uplink;
 
 #[cfg(test)]
 mod tests;

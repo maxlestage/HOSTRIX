@@ -105,6 +105,11 @@ impl Stores {
         OrganizationStore(self)
     }
 
+    /// The clusters of the regions.
+    pub fn clusters(&self) -> clusters::ClusterStore<'_> {
+        clusters::ClusterStore(self)
+    }
+
     /// Which application may reach which on the internal network.
     pub fn links(&self) -> AppLinkStore<'_> {
         AppLinkStore(self)
@@ -3109,6 +3114,7 @@ impl SecretRecordStore<'_> {
 }
 
 mod backups;
+pub mod clusters;
 mod links;
 mod organizations;
 mod resources;

@@ -131,6 +131,50 @@ zonas, dice dónde está cada nodo, de qué está hecho y qué tiene libre. Una 
 ningún nodo responde está **inaccesible**: una alerta lo dice, y sus instancias
 arrancan en otra región permitida.
 
+### Un servidor completo por región
+
+Un nodo no decide nada: lejos de su servidor, conserva lo que funciona, sin más. Una
+región que debe vivir sola tiene su propio HOSTRIX, con su base de datos, su proxy y
+sus nodos. Un servidor **global** la sigue y le da órdenes.
+
+1. En el servidor global, `[cluster] listen` está ajustado, como para los nodos, y la
+   región existe. Registre ahí el otro servidor:
+
+   ```bash
+   hostrix clusters paris --register france --save region.json
+   ```
+
+   El archivo contiene una clave privada y se da **una sola vez**.
+2. Póngalo en el servidor de la región (`install -m 0640 -g hostrix region.json
+   /etc/hostrix/region.json`), borre las otras copias, y luego en su `hostrix.toml`:
+
+   ```toml
+   [region]
+   enrollment = "/etc/hostrix/region.json"
+   control = "cloud.example.com:7443"
+   ```
+
+   Reinicie hostrixd ahí. Se conecta por sí mismo: ningún puerto que abrir en su lado.
+3. `hostrix clusters paris` dice lo que ejecuta y lo que pasó ahí; la página
+   **Regiones** también lo muestra.
+
+```bash
+hostrix clusters paris --deploy shop --commit 1a2b3c4   # o --restart shop
+hostrix clusters paris --scale shop --instances 3
+hostrix clusters --uplink                               # visto desde la región
+```
+
+**Aislado del servidor global**, el servidor de la región sigue: sus aplicaciones
+sirven, y se despliega ahí como antes. A la vuelta, dice lo que ejecuta, luego lo que
+pasó (10 000 eventos guardados como máximo), y luego recibe las órdenes que lo
+esperaban.
+
+**Una orden se hace una vez como máximo.** Se rechaza (`conflict`) si otro commit
+sirve desde que se dio, y ya no se hace pasadas 24 horas (`valid_minutes` en la API).
+Con `orders = false`, la región se ve y no obedece.
+
+`hostrix clusters paris --remove` corta y rechaza ese servidor; lo que ejecuta sigue.
+
 **Lo que se queda en el servidor**: las aplicaciones en contenedor (y por tanto sus
 volúmenes), cuya imagen solo está ahí.
 

@@ -1,8 +1,8 @@
 //! What becomes of the regions and their zones, from what becomes of the
-//! nodes in them.
+//! nodes and of the clusters in them.
 //!
-//! A region, or a zone, is **lost** (`unreachable`) when none of its nodes
-//! answers, **degraded** when some do not, and active again as soon as they
+//! A region, or a zone, is **lost** (`unreachable`) when none of its nodes,
+//! nor its cluster, answers, **degraded** when some do not, and active again as soon as they
 //! do. That of this server is never lost: this server answers. One that a
 //! person drained stays so. Each change is an event, and what ran in a lost
 //! region starts elsewhere as for any node lost, where its application may
@@ -19,16 +19,15 @@ use hostrix_core::id::TaskId;
 use crate::Registry;
 use crate::placement::Candidate;
 
-/// What a place becomes, from the states of its nodes; `None`: nothing is
-/// known of it, no node ever answered there.
-fn health(states: &[&str], this_server: bool) -> Option<ResourceState> {
+/// What a place becomes, from the states of its nodes and of its clusters.
+/// Nothing in it, or nothing that ever answered: nothing is lost there.
+fn health(states: &[&str], this_server: bool) -> ResourceState {
     let lost = states.iter().filter(|s| **s == "lost").count();
     let online = states.iter().filter(|s| **s == "online").count();
     match (lost, online) {
-        (0, 0) => this_server.then_some(ResourceState::Active),
-        (0, _) => Some(ResourceState::Active),
-        (_, 0) if !this_server => Some(ResourceState::Unreachable),
-        _ => Some(ResourceState::Degraded),
+        (0, _) => ResourceState::Active,
+        (_, 0) if !this_server => ResourceState::Unreachable,
+        _ => ResourceState::Degraded,
     }
 }
 
@@ -53,6 +52,7 @@ impl Registry {
         let nodes = self.candidates().await?;
         let zones = Filter::kind(ResourceKind::AvailabilityZone);
         let zones = self.stores.resources().list(&zones).await?;
+        let clusters = self.stores.clusters().list().await?;
         for region in self.regions().await? {
             let here = region.name == LOCAL_REGION;
             let inside: Vec<&Candidate> =
@@ -68,7 +68,9 @@ impl Registry {
                 self.becomes(zone, becomes, &region.name, Some(&zone.name))
                     .await?;
             }
-            let states: Vec<&str> = inside.iter().map(|n| n.state.as_str()).collect();
+            let nodes = inside.iter().map(|n| n.state.as_str());
+            let clusters = clusters.iter().filter(|c| c.region == region.name);
+            let states: Vec<&str> = nodes.chain(clusters.map(|c| c.state.as_str())).collect();
             self.becomes(&region, health(&states, here), &region.name, None)
                 .await?;
         }
@@ -78,7 +80,7 @@ impl Registry {
     async fn becomes(
         &self,
         place: &Resource,
-        state: Option<ResourceState>,
+        state: ResourceState,
         region: &str,
         zone: Option<&str>,
     ) -> HostrixResult<()> {
@@ -86,9 +88,9 @@ impl Registry {
             place.state,
             ResourceState::Active | ResourceState::Degraded | ResourceState::Unreachable
         );
-        let Some(state) = state.filter(|s| followed && *s != place.state) else {
+        if !followed || state == place.state {
             return Ok(());
-        };
+        }
         let change = Change::Move {
             id: place.id,
             expect: Some(place.version),
@@ -129,15 +131,11 @@ mod tests {
     fn a_place_is_lost_when_none_of_its_nodes_answers() {
         use ResourceState::{Active, Degraded, Unreachable};
         for (states, elsewhere, here) in [
-            (&["online", "online"][..], Some(Active), Some(Active)),
-            (&["online", "lost"], Some(Degraded), Some(Degraded)),
-            (
-                &["lost", "lost", "revoked"],
-                Some(Unreachable),
-                Some(Degraded),
-            ),
-            (&["registered", "revoked"], None, Some(Active)),
-            (&[], None, Some(Active)),
+            (&["online", "online"][..], Active, Active),
+            (&["online", "lost"], Degraded, Degraded),
+            (&["lost", "lost", "revoked"], Unreachable, Degraded),
+            (&["registered", "revoked"], Active, Active),
+            (&[], Active, Active),
         ] {
             assert_eq!(health(states, false), elsewhere, "{states:?}");
             assert_eq!(health(states, true), here, "{states:?}");

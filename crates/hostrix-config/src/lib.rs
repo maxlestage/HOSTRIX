@@ -86,6 +86,8 @@ pub struct HostrixConfig {
     pub repositories: RepositoryCacheSettings,
     /// The nodes of the cluster.
     pub cluster: ClusterSettings,
+    /// The global Control Plane, when this server is in one of its regions.
+    pub region: RegionSettings,
     /// Automatic scaling, as each environment's policy says, within these
     /// limits for the whole server.
     pub autoscaling: AutoscalingSettings,
@@ -1157,6 +1159,31 @@ impl Default for ClusterSettings {
     }
 }
 
+/// The link of this server with a global Control Plane, when it is the
+/// cluster of one of its regions. Cut off, this server goes on alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegionSettings {
+    /// The file given by the global Control Plane when this server was
+    /// registered there; none: this server is its own.
+    pub enrollment: Option<PathBuf>,
+    /// Where it is (`cloud.example.com:7443`).
+    pub control: Option<String>,
+    /// Whether it may deploy, start again and scale the applications of this
+    /// server; without, it only sees them.
+    pub orders: bool,
+}
+
+impl Default for RegionSettings {
+    fn default() -> Self {
+        Self {
+            enrollment: None,
+            control: None,
+            orders: true,
+        }
+    }
+}
+
 /// Automatic scaling: what no policy may go past. On one server, more
 /// instances share its CPU and memory: more throughput when the
 /// application uses several cores, never high availability.
@@ -1922,6 +1949,20 @@ impl HostrixConfig {
         if self.cluster.heartbeat_timeout_secs < 5 {
             out.push("cluster.heartbeat_timeout_secs must be at least 5".into());
         }
+        if self.region.enrollment.is_some() != self.region.control.is_some() {
+            out.push("region.enrollment and region.control go together".into());
+        }
+        if let Some(control) = &self.region.control {
+            let port = control
+                .rsplit_once(':')
+                .filter(|(host, _)| !host.is_empty());
+            if port
+                .and_then(|(_, port)| port.parse::<u16>().ok())
+                .is_none_or(|p| p == 0)
+            {
+                out.push("region.control is a name and a port, as cloud.example.com:7443".into());
+            }
+        }
         if self.deployments.blue_green_keep_mins == 0 {
             out.push("deployments.blue_green_keep_mins must be at least 1".into());
         }
@@ -2329,6 +2370,31 @@ mod tests {
             "[[plugins.publishers]]\nname = \"acme\"\nkeys = [\"{}\"]\nplugins = [\"pushover\"]\n{more}",
             "0a".repeat(32)
         )
+    }
+
+    #[test]
+    fn a_region_says_who_it_is_and_where_the_global_one_is() {
+        let good = "[region]\nenrollment = \"/etc/r.json\"\ncontrol = \"cloud.example.com:7443\"";
+        assert!(problems_of(good).is_empty(), "{:?}", problems_of(good));
+        for (bad, says) in [
+            ("enrollment = \"/etc/r.json\"", "go together"),
+            ("control = \"cloud.example.com:7443\"", "go together"),
+            (
+                "enrollment = \"/r\"\ncontrol = \"cloud\"",
+                "a name and a port",
+            ),
+            (
+                "enrollment = \"/r\"\ncontrol = \"cloud:0\"",
+                "a name and a port",
+            ),
+            (
+                "enrollment = \"/r\"\ncontrol = \":7443\"",
+                "a name and a port",
+            ),
+        ] {
+            let said = problems_of(&format!("[region]\n{bad}")).join("; ");
+            assert!(said.contains(says), "{bad}: {said}");
+        }
     }
 
     fn problems_of(text: &str) -> Vec<String> {

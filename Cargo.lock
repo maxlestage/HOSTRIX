@@ -3207,6 +3207,7 @@ dependencies = [
 name = "hostrix-agent-protocol"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "getrandom 0.4.4",
  "hmac",
  "hostrix-contracts",

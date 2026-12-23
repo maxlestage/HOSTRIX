@@ -30,7 +30,6 @@ import contextlib
 import hashlib
 import hmac
 import http.client
-import http.server
 import json
 import os
 import pathlib
@@ -41,7 +40,6 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 import uuid
@@ -59,7 +57,6 @@ SHOP = f"shop.{BASE}"
 EMAIL, PASSWORD = "owner@example.com", "correct horse battery staple"
 WEBHOOKS, MOVE = "the secret of the webhook", "a passphrase to move"
 # This machine, seen from the virtual ones.
-OUTSIDE = "10.0.2.2"
 
 MANIFEST = """[app]
 stack = "static"
@@ -120,24 +117,6 @@ def free_port():
         return s.getsockname()[1]
 
 
-class Quiet(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
-    def send(self, status, body, kind="application/json"):
-        self.send_response(status)
-        self.send_header("content-type", kind)
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-def serve(handler):
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server.server_address[1]
-
-
 class Machine:
     """A virtual machine, its ports 22, 80, 443 and 7070 reached from here."""
 
@@ -149,23 +128,19 @@ class Machine:
         run("qemu-img", "create", "-q", "-f", "qcow2", "-b", str(image.resolve()), "-F", "qcow2",
             str(self.disk), "12G")
         public = key.with_suffix(".pub").read_text().strip()
-        seed = {
-            "/meta-data": f"instance-id: {uuid.uuid4()}\nlocal-hostname: {name.replace('.', '-')}\n",
-            "/user-data": "#cloud-config\n" + json.dumps({
-                "disable_root": False,
-                "users": [{"name": "root", "ssh_authorized_keys": [public]}],
-                "ssh_authorized_keys": [public],
-                "package_update": False,
-            }),
-            "/vendor-data": "",
-        }
-
-        class Seed(Quiet):
-            def do_GET(self):
-                found = seed.get(self.path)
-                self.send(404 if found is None else 200, (found or "").encode(), "text/plain")
-
-        self.seed = serve(Seed)
+        # Given on a disk of its own, as many providers do: read before there is
+        # a network. Over HTTP, a restart that finds it late starts from
+        # nothing, and closes SSH to root.
+        self.seed = self.work / "seed"
+        self.seed.mkdir()
+        (self.seed / "meta-data").write_text(
+            f"instance-id: {uuid.uuid4()}\nlocal-hostname: {name.replace('.', '-')}\n")
+        (self.seed / "user-data").write_text("#cloud-config\n" + json.dumps({
+            "disable_root": False,
+            "users": [{"name": "root", "ssh_authorized_keys": [public]}],
+            "ssh_authorized_keys": [public],
+            "package_update": False,
+        }))
         self.process = None
 
     def boot(self):
@@ -175,9 +150,9 @@ class Machine:
             "qemu-system-x86_64", "-machine", "q35", *fast, "-smp", "2", "-m", "2048",
             "-display", "none", "-serial", f"file:{self.work / 'console.log'}", "-monitor", "none",
             "-drive", f"file={self.disk},if=virtio,cache=unsafe",
+            "-drive", f"driver=vvfat,dir={self.seed},label=cidata,if=virtio,read-only=on",
             "-device", "virtio-rng-pci",
             "-netdev", f"user,id=n,{forwards}", "-device", "virtio-net-pci,netdev=n",
-            "-smbios", f"type=1,serial=ds=nocloud;s=http://{OUTSIDE}:{self.seed}/",
         ])
         self.up()
 

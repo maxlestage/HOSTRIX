@@ -5,9 +5,10 @@ use egui::RichText;
 use serde::Deserialize;
 
 use crate::i18n::{fill, t, tw};
+use crate::model::day_time;
 use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
-use crate::{Answer, Dashboard, Key, Load, Screen, model, parse, problem};
+use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
 
 /// The region of this server: it takes instances as long as it answers.
 const LOCAL: &str = "local";
@@ -85,6 +86,48 @@ pub struct Region {
     pub elsewhere: Vec<Machine>,
 }
 
+/// The cluster of a region: a server of HOSTRIX of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Cluster {
+    /// Its name.
+    pub name: String,
+    /// Its region.
+    pub region: String,
+    /// `registered`, `online` or `lost`.
+    pub state: String,
+    /// The version of its HOSTRIX.
+    pub software: Option<String>,
+    /// Whether it takes orders.
+    pub orders: bool,
+    /// How many applications it has, in all their environments.
+    pub apps: usize,
+    /// When it was last heard from.
+    pub last_seen_at: Option<String>,
+    /// When it last said what it runs.
+    pub reported_at: Option<String>,
+}
+
+/// How this server is joined to a global one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Link {
+    /// Where the global one is.
+    pub control: String,
+    /// `connected`, `alone` or `refused`.
+    pub state: String,
+    /// Since when.
+    pub since: String,
+    /// Why it is not connected.
+    pub why: Option<String>,
+    /// How many events wait to be said.
+    pub waiting: usize,
+}
+
+/// `GET /v1/uplink`.
+#[derive(Debug, Deserialize)]
+struct Uplink {
+    link: Option<Link>,
+}
+
 /// What is typed on the page.
 #[derive(Debug, Clone, Default)]
 pub struct RegionForm {
@@ -111,6 +154,8 @@ impl Dashboard {
     pub(crate) fn ask_regions(&mut self) {
         self.regions = Load::Loading;
         self.ask(Key::Regions, "GET", "/v1/regions".into(), None);
+        self.ask(Key::Clusters, "GET", "/v1/clusters".into(), None);
+        self.ask(Key::Uplink, "GET", "/v1/uplink".into(), None);
     }
 
     fn change_region(&mut self, method: &'static str, path: &str, body: Option<serde_json::Value>) {
@@ -179,6 +224,10 @@ impl Dashboard {
             self.regions = parse(answer);
             return;
         }
+        if matches!(key, Key::Clusters | Key::Uplink) {
+            self.clusters_data(key, answer);
+            return;
+        }
         self.region_form.sending = false;
         match answer {
             Ok(_) => {
@@ -191,11 +240,46 @@ impl Dashboard {
     }
 }
 
+impl Dashboard {
+    fn clusters_data(&mut self, key: &Key, answer: &Answer) {
+        // No cluster, or a server that does not know them: nothing to show.
+        if let Err(Failure {
+            status: 403 | 404 | 503,
+            ..
+        }) = answer
+        {
+            return;
+        }
+        let failed = if *key == Key::Clusters {
+            match parse::<Vec<Cluster>>(answer) {
+                Load::Loaded(clusters) => {
+                    self.clusters = clusters;
+                    None
+                }
+                Load::Failed(why) => Some(why),
+                _ => None,
+            }
+        } else {
+            match parse::<Uplink>(answer) {
+                Load::Loaded(uplink) => {
+                    self.link = uplink.link;
+                    None
+                }
+                Load::Failed(why) => Some(why),
+                _ => None,
+            }
+        };
+        if let Some(why) = failed {
+            self.said = Some((false, why));
+        }
+    }
+}
+
 /// A state, in its color.
 fn state(ui: &mut egui::Ui, state: &str) {
     let color = match state {
-        "active" | "online" => accent(),
-        "unreachable" | "lost" | "failed" => red(),
+        "active" | "online" | "connected" => accent(),
+        "unreachable" | "lost" | "failed" | "refused" => red(),
         _ => amber(),
     };
     ui.label(RichText::new("●").color(color));
@@ -228,6 +312,10 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
             }
         });
     }
+    if let Some(link) = d.link.clone() {
+        joined(ui, &link);
+        ui.add_space(12.0);
+    }
     for region in &regions {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -236,6 +324,54 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     ui.add_space(12.0);
     new_region(d, ui);
+}
+
+/// How this server is joined to a global one.
+fn joined(ui: &mut egui::Ui, link: &Link) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(fill(t("In a region of {}"), &[&link.control]));
+        state(ui, &link.state);
+        let since = fill(t("since {} (UTC)"), &[&day_time(&link.since)]);
+        ui.label(RichText::new(since).color(muted()));
+    });
+    if link.state != "connected" {
+        ui.label(t("This server goes on alone."));
+        if let Some(why) = &link.why {
+            ui.label(RichText::new(why).color(muted()));
+        }
+    }
+    if link.waiting > 0 {
+        let waiting = fill(
+            t("{} event(s) wait to be said"),
+            &[&link.waiting.to_string()],
+        );
+        ui.label(RichText::new(waiting).color(amber()));
+    }
+}
+
+/// The server of a region.
+fn cluster(ui: &mut egui::Ui, cluster: &Cluster) {
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(fill(t("Server {}"), &[&cluster.name]));
+        state(ui, &cluster.state);
+        if cluster.reported_at.is_some() {
+            ui.label(fill(t("{} application(s)"), &[&cluster.apps.to_string()]));
+        }
+    });
+    let mut said = Vec::new();
+    if let Some(version) = &cluster.software {
+        said.push(format!("HOSTRIX {version}"));
+    }
+    if let Some(at) = &cluster.last_seen_at {
+        said.push(fill(t("last seen {} (UTC)"), &[&day_time(at)]));
+    }
+    if cluster.reported_at.is_some() && !cluster.orders {
+        said.push(t("takes no orders").to_owned());
+    }
+    if !said.is_empty() {
+        ui.label(RichText::new(said.join(" · ")).color(muted()));
+    }
 }
 
 fn one(d: &mut Dashboard, ui: &mut egui::Ui, region: &Region) {
@@ -258,6 +394,9 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, region: &Region) {
             ],
         );
         ui.label(RichText::new(free).color(muted()));
+    }
+    for server in d.clusters.iter().filter(|c| c.region == region.name) {
+        cluster(ui, server);
     }
     for zone in &region.zones {
         ui.add_space(4.0);

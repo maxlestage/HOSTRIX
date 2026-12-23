@@ -298,14 +298,14 @@ versions = [
     ]]
     ["35" "Multi-Region Orchestrator" [
       ["35.1" true false "Gestion de plusieurs régions"]
-      ["35.2" false false "Enregistrement des clusters régionaux"]
+      ["35.2" true false "Enregistrement des clusters régionaux"]
       ["35.3" true false "Inventaire des machines et des capacités"]
       ["35.4" true false "Placement géographique des applications"]
       ["35.5" true false "Contraintes de résidence des données"]
-      ["35.6" false false "Communication inter-régions sécurisée"]
+      ["35.6" true false "Communication inter-régions sécurisée"]
       ["35.7" true false "Détection de la perte d'une région"]
       ["35.8" true false "Répartition des applications selon les politiques"]
-      ["35.9" false false "Mode déconnecté et resynchronisation"]
+      ["35.9" true false "Mode déconnecté et resynchronisation"]
     ]]
     ["36" "Global Control Plane HA" [
       ["36.1" false false "Control Plane redondant"]

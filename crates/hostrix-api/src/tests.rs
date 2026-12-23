@@ -6141,7 +6141,12 @@ mod given_roles {
     }
 
     pub(super) async fn world() -> World {
-        let (dir, state, sessions) = state_with_every_role().await;
+        world_with(|_, _| {}).await
+    }
+
+    pub(super) async fn world_with(change: impl FnOnce(&mut ApiState, &std::path::Path)) -> World {
+        let (dir, mut state, sessions) = state_with_every_role().await;
+        change(&mut state, dir.path());
         let stores = state.stores.clone();
         let ana = signed_as(&state, "ana@example.com", Role::Guest).await;
         let ben = signed_as(&state, "ben@example.com", Role::Guest).await;
@@ -9243,6 +9248,167 @@ mod regions {
             assert_eq!(w.status("DELETE", empty, admin, none.clone()).await, 204);
         }
         assert_eq!(w.status("DELETE", path, admin, none).await, 404);
+    }
+
+    #[tokio::test]
+    async fn the_cluster_of_a_region_is_registered_asked_and_removed() {
+        use super::given_roles::world_with;
+
+        let nothing = Value::Null;
+        // Without `[cluster] listen`, there is none.
+        let alone = world().await;
+        let admin = alone.of(Role::Admin);
+        assert_eq!(alone.get("/v1/clusters", admin).await.0, 503);
+        let (_, uplink) = alone.get("/v1/uplink", admin).await;
+        assert_eq!(uplink, serde_json::json!({ "link": null }));
+
+        let w = world_with(|state, dir| {
+            let registry = hostrix_nodes::Registry::open(
+                &dir.join("cluster"),
+                state.stores.clone(),
+                state.stores.clock().clone(),
+                state.events.clone(),
+                std::time::Duration::from_secs(30),
+            );
+            state.nodes = Some(registry.unwrap());
+        })
+        .await;
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        w.stores.resources().ensure_local().await.unwrap();
+        let region = serde_json::json!({ "name": "france" });
+        assert_eq!(w.status("POST", "/v1/regions", admin, region).await, 201);
+
+        let all = "/v1/clusters";
+        let new = serde_json::json!({ "name": "paris", "region": "france" });
+        assert_eq!(w.status("POST", all, developer, new.clone()).await, 403);
+        let (status, given) = w.call("POST", all, admin, new.clone()).await;
+        assert_eq!(status, 201, "{given}");
+        documented::conforms(&doc, "POST", all, 201, &given);
+        assert_eq!(w.status("POST", all, admin, new).await, 409);
+        for (bad, status) in [
+            (
+                serde_json::json!({ "name": "lyon", "region": "local" }),
+                400,
+            ),
+            (
+                serde_json::json!({ "name": "lyon", "region": "spain" }),
+                404,
+            ),
+        ] {
+            assert_eq!(w.status("POST", all, admin, bad).await, status);
+        }
+        let (_, listed) = w.get(all, admin).await;
+        documented::conforms(&doc, "GET", all, 200, &listed);
+        assert_eq!(listed[0]["state"], "registered");
+        // Its region holds something: it stays.
+        let region = w.status("DELETE", "/v1/regions/france", admin, nothing.clone());
+        assert_eq!(region.await, 409);
+
+        // What it said, and what happened there.
+        let shop = AppId::new();
+        let commit = "1".repeat(40);
+        let report = serde_json::json!({
+            "total": 1, "nodes": [{ "name": "par-1", "state": "online" }],
+            "apps": [{ "id": shop, "name": "shop", "environment": "production",
+                "commit": commit, "version": 4 }],
+        });
+        let (now, report) = (w.stores.now(), report.to_string());
+        let clusters = w.stores.clusters();
+        let said = clusters.change("paris", move |c| {
+            c.report.clone_from(&report);
+            c.reported_at = Some(now);
+            c.orders = true;
+        });
+        said.await.unwrap();
+        let event = serde_json::json!({ "type": "deployment_failed", "at": now, "app": shop });
+        let taken = clusters.take_events("paris", &[(1, event)]).await;
+        taken.unwrap();
+
+        let one = "/v1/clusters/paris";
+        let orders = "/v1/clusters/paris/orders";
+        let deploy = serde_json::json!({ "do": "deploy", "app": "shop" });
+        assert_eq!(
+            w.status("POST", orders, developer, deploy.clone()).await,
+            403
+        );
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let answer = w
+                .client
+                .post(orders)
+                .header("authorization", admin)
+                .header("idempotency-key", "k")
+                .json(&deploy)
+                .await;
+            assert_eq!(answer.status(), 202);
+            let order: Value = answer.json();
+            documented::conforms(&doc, "POST", "/v1/clusters/:cluster/orders", 202, &order);
+            assert_eq!(order["expect"], commit.as_str(), "what serves there");
+            ids.push(order["id"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(ids[0], ids[1], "one order");
+        for (bad, status) in [
+            (serde_json::json!({ "do": "deploy", "app": "bank" }), 404),
+            (
+                serde_json::json!({ "do": "deploy", "app": "shop", "commit": "x" }),
+                400,
+            ),
+            (
+                serde_json::json!({ "do": "deploy", "app": "shop", "instances": 2 }),
+                400,
+            ),
+            (
+                serde_json::json!({ "do": "restart", "app": "shop", "commit": commit }),
+                400,
+            ),
+            (
+                serde_json::json!({ "do": "restart", "app": "shop", "environment": "staging" }),
+                400,
+            ),
+            (serde_json::json!({ "do": "scale", "app": "shop" }), 400),
+            (
+                serde_json::json!({ "do": "scale", "app": "shop", "instances": 0 }),
+                400,
+            ),
+            (serde_json::json!({ "do": "delete", "app": "shop" }), 400),
+            (
+                serde_json::json!({ "do": "restart", "app": "shop", "valid_minutes": 0 }),
+                400,
+            ),
+        ] {
+            let said = w.call("POST", orders, admin, bad.clone()).await;
+            assert_eq!(said.0, status, "{bad}: {}", said.1);
+        }
+        let (_, detail) = w.get(one, admin).await;
+        documented::conforms(&doc, "GET", "/v1/clusters/:cluster", 200, &detail);
+        assert_eq!(detail["cluster"]["nodes"][0]["name"], "par-1");
+        assert_eq!(detail["events"][0]["app"], "shop");
+        assert_eq!(detail["orders"].as_array().unwrap().len(), 1);
+
+        // Not given yet: cancelled, once.
+        let cancel = format!("{orders}/{}", ids[0]);
+        let (status, order) = w.call("DELETE", &cancel, admin, nothing.clone()).await;
+        assert_eq!((status, &order["state"]), (200, &"cancelled".into()));
+        let route = "/v1/clusters/:cluster/orders/:order";
+        documented::conforms(&doc, "DELETE", route, 200, &order);
+        assert_eq!(
+            w.status("DELETE", &cancel, admin, nothing.clone()).await,
+            409
+        );
+
+        assert_eq!(w.status("DELETE", one, admin, nothing.clone()).await, 204);
+        assert_eq!(w.status("DELETE", one, admin, nothing.clone()).await, 404);
+        assert_eq!(w.get(one, admin).await.0, 404);
+        let region = w.status("DELETE", "/v1/regions/france", admin, nothing);
+        assert_eq!(region.await, 204);
+        // Who did it is kept, never the keys.
+        let audit = w.stores.audit().list(&Default::default()).await.unwrap();
+        let audit = serde_json::to_string(&audit).unwrap();
+        for action in ["register", "order", "cancel", "remove"] {
+            assert!(audit.contains(&format!("cluster.{action}")), "{action}");
+        }
+        assert!(!audit.contains(given["protocol_key"].as_str().unwrap()));
     }
 
     #[tokio::test]

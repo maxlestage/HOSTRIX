@@ -241,6 +241,17 @@ o todas las razones por las que no pueden.
 | `listen` | ninguna | Dónde se conectan los nodos (`0.0.0.0:7443`); ninguna: sin clúster |
 | `heartbeat_timeout_secs` | `30` | Un nodo sin noticias desde este tiempo se da por perdido |
 
+## `[region]`
+
+Cuando este servidor es el de una región de un HOSTRIX global:
+[Un servidor completo por región](servers.md#un-servidor-completo-por-región).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enrollment` | ninguna | El archivo dado por el servidor global (`hostrix clusters NOMBRE --register REGIÓN --save ARCHIVO`); ninguna: este servidor está solo |
+| `control` | ninguna | Dónde está el servidor global (`cloud.example.com:7443`); va con `enrollment` |
+| `orders` | `true` | Si puede desplegar, reiniciar y escalar las aplicaciones de este servidor; si no, solo las ve |
+
 ## `[autoscaling]`
 
 Los límites del escalado automático para todo el servidor; la política de cada

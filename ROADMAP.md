@@ -345,14 +345,14 @@ Objectif : préparer le passage du PaaS multi-serveurs à une plateforme cloud c
 Objectif : gérer plusieurs infrastructures géographiques.
 
 - [x] 35.1 Gestion de plusieurs régions
-- [ ] 35.2 Enregistrement des clusters régionaux
+- [x] 35.2 Enregistrement des clusters régionaux
 - [x] 35.3 Inventaire des machines et des capacités
 - [x] 35.4 Placement géographique des applications
 - [x] 35.5 Contraintes de résidence des données
-- [ ] 35.6 Communication inter-régions sécurisée
+- [x] 35.6 Communication inter-régions sécurisée
 - [x] 35.7 Détection de la perte d'une région
 - [x] 35.8 Répartition des applications selon les politiques
-- [ ] 35.9 Mode déconnecté et resynchronisation
+- [x] 35.9 Mode déconnecté et resynchronisation
 
 ### Phase 36 · Global Control Plane HA
 Objectif : la perte du serveur principal n'arrête ni les applications ni l'administration. Terminée

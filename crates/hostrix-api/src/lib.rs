@@ -75,6 +75,7 @@ pub mod alerts;
 pub mod apps;
 pub mod auth;
 pub mod backups;
+pub mod clusters;
 pub mod dashboard;
 pub mod domains;
 pub mod environments;
@@ -713,6 +714,41 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/clusters",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/clusters",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/clusters/:cluster",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/clusters/:cluster",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/clusters/:cluster/orders",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "DELETE",
+        "/v1/clusters/:cluster/orders/:order",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/uplink",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
         "/v1/regions",
         Access::Needs(Permission::ManageSettings),
     ),
@@ -981,6 +1017,9 @@ pub struct ApiState {
     pub backups: Option<hostrix_backup::AppBackups>,
     /// The nodes of the cluster, when the server has one.
     pub nodes: Option<hostrix_nodes::Registry>,
+    /// The link with a global Control Plane, when this server is in one of
+    /// its regions.
+    pub uplink: Option<Arc<hostrix_nodes::uplink::Uplink>>,
     /// What prepares the updates of HOSTRIX itself.
     pub updates: Option<updates::Updates>,
     /// The external plugins, when the server holds some or may.
@@ -1035,6 +1074,7 @@ impl ApiState {
             storage: None,
             backups: None,
             nodes: None,
+            uplink: None,
             updates: None,
             plugins: None,
             logs: None,
@@ -1429,6 +1469,7 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    clusters::routes(&mut app);
     regions::routes(&mut app);
     updates::routes(&mut app);
     plugins::routes(&mut app);

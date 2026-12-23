@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{body, require};
 use crate::{ApiError, record, state};
 
-fn registry(req: &Request) -> Result<Registry, ApiError> {
+pub(crate) fn registry(req: &Request) -> Result<Registry, ApiError> {
     state(req).nodes.clone().ok_or_else(|| {
         HostrixError::Unavailable("this server has no cluster ([cluster] listen)".into()).into()
     })
