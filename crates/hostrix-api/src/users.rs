@@ -5,6 +5,8 @@
 //! - `PATCH /v1/users/:id` `{name?, role?, disabled?}`: changes a user.
 //! - `POST /v1/users/:id/totp/reset`: turns off the two-factor authentication
 //!   of someone who lost both their phone and their recovery codes.
+//! - `DELETE /v1/users/:id/identity`: forgets who a user is at the provider
+//!   people sign in with, and ends their sessions.
 //! - `GET /v1/users/:id/access`: what a user may do: their role, and the roles
 //!   given to them on one application or environment.
 //! - `POST /v1/users/:id/lock`: disables a user and ends their sessions, for
@@ -132,6 +134,22 @@ async fn reset_totp(req: Request) -> Result<Response, ApiError> {
         )));
     }
     state.auth.reset_totp(id, Actor::User(who.user.id)).await?;
+    Ok(Response::new().status(204))
+}
+
+async fn unlink_identity(req: Request) -> Result<Response, ApiError> {
+    let who = require(&req, Permission::ManageUsers).await?;
+    let given = req.param("id").unwrap_or_default();
+    let id: UserId = given
+        .parse()
+        .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
+    let state = state(&req);
+    let user = state.stores.users().get(id).await?;
+    check_user_change(who.user.role, user.role, user.role)?;
+    state
+        .auth
+        .unlink_identity(id, Actor::User(who.user.id))
+        .await?;
     Ok(Response::new().status(204))
 }
 
@@ -368,6 +386,11 @@ pub fn routes(app: &mut App) {
         .doc(crate::openapi::operation(
             "POST",
             "/v1/users/:id/totp/reset",
+        ));
+    app.delete("/v1/users/:id/identity", unlink_identity)
+        .doc(crate::openapi::operation(
+            "DELETE",
+            "/v1/users/:id/identity",
         ));
     app.get("/v1/users/:id/access", user_access)
         .doc(crate::openapi::operation("GET", "/v1/users/:id/access"));

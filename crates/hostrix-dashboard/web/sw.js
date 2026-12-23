@@ -43,7 +43,9 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok) {
+        // Not an address with a question: the way back from the provider
+        // one signs in with holds its answer.
+        if (response.ok && !url.search) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy));
         }

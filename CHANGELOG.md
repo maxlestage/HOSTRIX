@@ -30,6 +30,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   checked, the instances are spread, watched and measured there, the proxy
   reaches them through the connections the nodes open. They move when their node
   is lost, at the same address. Containers stay on the server.
+- Signing in with a provider (OpenID Connect: Google, GitLab, Keycloak,
+  Microsoft Entra…), beside the password: `[oidc]`. The account must exist; its
+  second factor is still asked. The dashboard shows the button.
 - The HTTP health check reads the whole answer: an application that writes it in
   several parts no longer finds its connection cut, nor says so in its logs.
 - A stop of hostrixd longer than the timeout of the heartbeats no longer holds

@@ -460,6 +460,26 @@ pub struct Device {
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
+/// Who a user is at the provider people sign in with: once linked, it is
+/// this, not the e-mail address, that says whose account it is.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "user_identities")]
+pub struct UserIdentity {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Whose it is: one each.
+    #[memoire(unique)]
+    pub user: UserId,
+    /// The provider (its issuer).
+    pub issuer: String,
+    /// The person, there.
+    #[memoire(index)]
+    pub subject: String,
+    /// When it was linked.
+    pub created_at: DateTime<Utc>,
+}
+
 /// The device a session began on.
 #[derive(Model, Debug, Clone, PartialEq)]
 #[memoire(table = "session_devices")]

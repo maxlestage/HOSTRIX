@@ -266,7 +266,7 @@ derrière l'interface `RuntimeProvider` (22.1).
 - [x] 28.4 Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes
 - [x] 28.5 Journal d'audit chaîné par empreintes et sauvegardé à part, pour chaque action sensible
 - [x] 28.6 Réseau : communications entre applications restreintes, règles nftables appliquées atomiquement avec retour arrière
-- [ ] 28.7 ⏸ OAuth2 / OIDC en option
+- [x] 28.7 OAuth2 / OIDC en option (`[oidc]`) : se connecter avec Google, GitLab, Keycloak, Entra… (code d'autorisation, PKCE, jetons vérifiés) ; le compte doit exister, son second facteur reste demandé ; bouton dans le tableau de bord
 
 ### Phase 29 · Observability 2.0
 - [x] 29.1 Métriques applicatives par le proxy : requêtes par seconde, temps de réponse, taux d'erreur, disponibilité, connexions

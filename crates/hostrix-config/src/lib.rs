@@ -95,6 +95,8 @@ pub struct HostrixConfig {
     pub database: DatabaseSettings,
     /// The GitHub App.
     pub github: GitHub,
+    /// The provider people may sign in with, beside their password.
+    pub oidc: OidcSettings,
 }
 
 /// The database (nuage, embedded and encrypted).
@@ -1314,6 +1316,37 @@ impl Default for GitHub {
     }
 }
 
+/// The provider people may sign in with, beside their password (OpenID
+/// Connect: Google, GitLab, Keycloak, Microsoft Entra…). None without
+/// `issuer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OidcSettings {
+    /// Its issuer: `https://accounts.google.com`.
+    pub issuer: Option<String>,
+    /// What the button of the dashboard calls it.
+    pub name: String,
+    /// The identifier of HOSTRIX there.
+    pub client_id: String,
+    /// Its secret there. Better given as `HOSTRIX_OIDC__CLIENT_SECRET`.
+    pub client_secret: Option<Secret<String>>,
+    /// Whether an e-mail address counts when the provider does not say it
+    /// verified it. Only for one that knows nobody but your people.
+    pub trust_unverified_email: bool,
+}
+
+impl Default for OidcSettings {
+    fn default() -> Self {
+        Self {
+            issuer: None,
+            name: "SSO".to_owned(),
+            client_id: String::new(),
+            client_secret: None,
+            trust_unverified_email: false,
+        }
+    }
+}
+
 /// Whether `url` is HTTPS, or plain HTTP to this server only (a test, a
 /// local relay).
 fn safe_url(url: &str) -> bool {
@@ -1870,6 +1903,23 @@ impl HostrixConfig {
                 "the GitHub App needs github.app_id, github.private_key_path and github.webhook_secret together"
                     .into(),
             );
+        }
+        if let Some(issuer) = &self.oidc.issuer {
+            if !safe_url(issuer) {
+                out.push(format!("oidc.issuer `{issuer}`: https://"));
+            }
+            if self.oidc.client_id.trim().is_empty() {
+                out.push("oidc.client_id is missing: the provider gives it".into());
+            }
+            if !self.api.public_url.as_deref().is_some_and(safe_url) {
+                out.push(
+                    "oidc needs api.public_url, in https://: the provider sends people back there"
+                        .into(),
+                );
+            }
+            if !(1..=40).contains(&self.oidc.name.trim().chars().count()) {
+                out.push("oidc.name: 1 to 40 characters".into());
+            }
         }
         if let Some(url) = &self.api.public_url
             && !url.starts_with("https://")
@@ -2453,6 +2503,37 @@ mod tests {
             .map(DestinationSettings::kind)
             .collect();
         assert_eq!(kinds, ["folder", "s3"]);
+    }
+
+    #[test]
+    fn a_provider_to_sign_in_with_needs_all_of_it() {
+        let toml = "[api]\npublic_url = \"https://hostrix.example.com\"\n[oidc]\n\
+                    issuer = \"https://accounts.google.com\"\nclient_id = \"id\"\nname = \"Google\"\n";
+        let secret = vars(&[("HOSTRIX_OIDC__CLIENT_SECRET", "s3cr3t-value")]);
+        let config = HostrixConfig::from_toml_str(toml).unwrap();
+        assert_eq!(config.oidc.name, "Google");
+        assert!(!config.oidc.trust_unverified_email);
+        let mut given = config;
+        given.oidc.client_secret = HostrixConfig::load_with(None, &secret)
+            .unwrap()
+            .oidc
+            .client_secret;
+        assert!(given.oidc.client_secret.is_some());
+        assert!(!format!("{given:?}").contains("s3cr3t"));
+
+        let error = HostrixConfig::from_toml_str(
+            "[oidc]\nissuer = \"http://sso.example.com\"\nname = \"\"\n",
+        )
+        .unwrap_err()
+        .to_string();
+        for part in [
+            "oidc.issuer",
+            "oidc.client_id",
+            "api.public_url",
+            "oidc.name",
+        ] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
     }
 
     #[test]

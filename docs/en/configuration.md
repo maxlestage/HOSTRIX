@@ -298,6 +298,19 @@ written here.**
 | `snapshot_every_minutes`, `keep_snapshots` | `60`, `7` | How often, how many |
 | `restore_required` | `false` | Refuse to start on an empty database when the backup holds nothing |
 
+## `[oidc]`
+
+The provider people may sign in with, beside their password: how, in
+[Signing in with a provider](operations.md#signing-in-with-a-provider).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `issuer` | none | Its issuer (`https://accounts.google.com`). None: passwords only. Needs `api.public_url` |
+| `name` | `SSO` | What the button of the dashboard calls it |
+| `client_id` | empty | The identifier it gave to HOSTRIX |
+| `client_secret` | none | Its secret; better in `hostrix.env`, as `HOSTRIX_OIDC__CLIENT_SECRET` |
+| `trust_unverified_email` | `false` | Whether an address counts when the provider does not say it verified it: only for one that knows nobody but your people |
+
 ## `[github]`
 
 The GitHub App HOSTRIX acts as; the three together.

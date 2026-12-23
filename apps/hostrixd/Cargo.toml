@@ -42,6 +42,7 @@ hostrix-native = { workspace = true }
 hostrix-network = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-update = { workspace = true }
+hostrix-oidc = { workspace = true }
 hostrix-plugins = { workspace = true }
 hostrix-process = { workspace = true }
 hostrix-runtime = { workspace = true }

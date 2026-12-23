@@ -189,20 +189,25 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
         _ => {}
     }
     ui.add_space(8.0);
+    // Signed in at the provider: only the code is missing.
+    let with_provider = d.form.ticket.is_some();
+    let mut submit = false;
     let width = ui.available_width();
-    ui.label(t("E-mail"));
-    ui.add(
-        egui::TextEdit::singleline(&mut d.form.email)
-            .hint_text("you@example.com")
-            .desired_width(width),
-    );
-    ui.label(t("Password"));
-    let password = ui.add(
-        egui::TextEdit::singleline(&mut d.form.password)
-            .password(true)
-            .desired_width(width),
-    );
-    let mut submit = password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if !with_provider {
+        ui.label(t("E-mail"));
+        ui.add(
+            egui::TextEdit::singleline(&mut d.form.email)
+                .hint_text("you@example.com")
+                .desired_width(width),
+        );
+        ui.label(t("Password"));
+        let password = ui.add(
+            egui::TextEdit::singleline(&mut d.form.password)
+                .password(true)
+                .desired_width(width),
+        );
+        submit = password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    }
     if d.form.needs_code {
         ui.label(t("Code (two-factor authentication)"));
         let code = ui.add(
@@ -213,7 +218,12 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
         submit |= code.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     }
     ui.add_space(6.0);
-    let ready = !d.form.sending && !d.form.email.trim().is_empty() && !d.form.password.is_empty();
+    let filled = if with_provider {
+        !d.form.code.trim().is_empty()
+    } else {
+        !d.form.email.trim().is_empty() && !d.form.password.is_empty()
+    };
+    let ready = !d.form.sending && filled;
     let button = ui.add_enabled(
         ready,
         egui::Button::new(if d.form.sending {
@@ -224,7 +234,22 @@ fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
         .min_size(egui::vec2(width, 36.0)),
     );
     if ready && (button.clicked() || submit) {
-        d.sign_in();
+        if with_provider {
+            d.finish_with_code();
+        } else {
+            d.sign_in();
+        }
+    }
+    if let Load::Loaded(info) = &d.info
+        && let Some(provider) = &info.sign_in_with
+        && !with_provider
+    {
+        let label = fill(t("Sign in with {}"), &[provider]);
+        ui.add_space(6.0);
+        let button = egui::Button::new(label).min_size(egui::vec2(width, 36.0));
+        if ui.add_enabled(!d.form.sending, button).clicked() {
+            d.sign_in_with_provider();
+        }
     }
     if let Some(error) = &d.form.error {
         ui.colored_label(red(), error);

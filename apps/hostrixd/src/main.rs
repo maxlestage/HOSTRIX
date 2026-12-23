@@ -864,6 +864,29 @@ fn installer(
     Ok(Some(Arc::new(runtimes(config)?)))
 }
 
+/// The provider people may sign in with, when `[oidc]` says one.
+fn sign_on(
+    config: &HostrixConfig,
+    clock: &SharedClock,
+) -> HostrixResult<Option<Arc<hostrix_oidc::SignOn>>> {
+    let oidc = &config.oidc;
+    let (Some(issuer), Some(public)) = (&oidc.issuer, &config.api.public_url) else {
+        return Ok(None);
+    };
+    let settings = hostrix_oidc::Settings {
+        issuer: issuer.clone(),
+        name: oidc.name.trim().to_owned(),
+        client_id: oidc.client_id.trim().to_owned(),
+        client_secret: oidc.client_secret.clone(),
+        redirect_uri: format!("{}/", public.trim_end_matches('/')),
+        trust_email: oidc.trust_unverified_email,
+    };
+    Ok(Some(Arc::new(hostrix_oidc::SignOn::new(
+        settings,
+        Arc::clone(clock),
+    )?)))
+}
+
 /// Where the runtimes are installed, and from where: nowhere when
 /// `[runtimes] install` is off, and then it only says what is there.
 fn runtimes(config: &HostrixConfig) -> HostrixResult<hostrix_dependency::Installer> {
@@ -1836,6 +1859,7 @@ async fn run(
         config.api.rate_limit_burst,
     );
     api_state.trust_proxy = config.api.trust_proxy;
+    api_state.sign_on = sign_on(&config, &clock)?;
     // The dashboard, when it is installed.
     if config.api.dashboard_dir.join("index.html").is_file() {
         api_state.dashboard_dir = Some(config.api.dashboard_dir.clone());

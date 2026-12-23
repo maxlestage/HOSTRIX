@@ -83,7 +83,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "Info",
         object(
-            &["name", "version", "api", "started_at", "uptime_secs", "public_url"],
+            &["name", "version", "api", "started_at", "uptime_secs", "public_url", "sign_in_with"],
             json!({
                 "name": { "const": "HOSTRIX" },
                 "version": { "type": "string" },
@@ -93,7 +93,8 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 })),
                 "started_at": date(),
                 "uptime_secs": { "type": "integer" },
-                "public_url": nullable("string")
+                "public_url": nullable("string"),
+                "sign_in_with": { "type": ["string", "null"], "description": "The provider people may sign in with, by its name (`POST /v1/auth/oidc/start`)." }
             }),
         ),
     )
@@ -1861,6 +1862,40 @@ fn describe(method: &str, path: &str) -> Operation {
             "SignedIn",
         ))
         .response_json(401, "Wrong credentials, or a code is needed", schema("Problem")),
+        ("POST", "/v1/auth/oidc/start") => ok(
+            op.summary("Begins a sign-in with the provider")
+                .description(
+                    "Keep the ticket and send the browser to the address. The provider sends \
+                     it back to the dashboard, with `state` and `code` in the address.",
+                )
+                .tag("auth")
+                .operation_id("startOidc"),
+            "Where to sign in",
+            object(&["url", "ticket"], json!({
+                "url": { "type": "string" },
+                "ticket": { "type": "string", "description": "For this browser alone, for ten minutes." }
+            })),
+        ),
+        ("POST", "/v1/auth/oidc/finish") => invalid(created(
+            op.summary("Opens a session for whoever the provider recognised")
+                .description(
+                    "The account must exist. With two-factor authentication and no `code`, the \
+                     answer is a `401` whose `code` is `totp_required`: send the ticket again \
+                     with it.",
+                )
+                .tag("auth")
+                .operation_id("finishOidc")
+                .body(body(&["ticket"], json!({
+                    "ticket": { "type": "string" },
+                    "state": { "type": "string", "description": "The one the provider sent back." },
+                    "authorization_code": { "type": "string", "description": "The `code` the provider sent back." },
+                    "code": { "type": "string", "description": "A TOTP code or a recovery code." },
+                    "device": { "type": "string", "description": "The `device_token` this device was given, if it kept one." }
+                }))),
+            "The session",
+            "SignedIn",
+        ))
+        .response_json(401, "Nobody was signed in, or a code is needed", schema("Problem")),
         ("POST", "/v1/auth/sign-out") => op
             .summary("Ends the session that signs the request")
             .tag("auth")
@@ -2025,6 +2060,17 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response(204, "Off"),
         ))
         .response_json(409, "It is off already", schema("Problem")),
+        ("DELETE", "/v1/users/:id/identity") => missing(
+            op.summary("Forgets who a user is at the provider people sign in with")
+                .description(
+                    "For an account linked to the wrong person: their sessions end, and the next \
+                     to sign in there with the address of the account is linked to it.",
+                )
+                .tag("users")
+                .operation_id("unlinkIdentity")
+                .path_param("id", "The user", id("usr"))
+                .response(204, "Forgotten"),
+        ),
         ("GET", "/v1/users/:id/access") => missing(ok(
             op.summary("What a user may do")
                 .description(

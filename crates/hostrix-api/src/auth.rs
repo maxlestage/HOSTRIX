@@ -17,6 +17,9 @@
 //! gets a `401` whose `code` is `totp_required`: ask for the code and send
 //! the sign-in again with it. So does what protects the account.
 //!
+//! With a provider ([`crate::oidc`]): `POST /v1/auth/oidc/start`, then
+//! `POST /v1/auth/oidc/finish`, which answers as a sign-in does.
+//!
 //! A sign-in from a device HOSTRIX does not know answers a `device_token`:
 //! the device keeps it and sends it (`device`) at its next sign-ins, to be
 //! recognised. It signs nobody in.
@@ -27,7 +30,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use hostrix_auth::{Credential, OpenSession, Principal, Proof, SignIn};
+use hostrix_auth::{Credential, NewSession, OpenSession, Principal, Proof, SignIn};
 use hostrix_contracts::prelude::*;
 use hostrix_database::models::{ApiToken, Device, GrantRecord, Role, User, scope};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
@@ -294,18 +297,28 @@ async fn sign_in(req: Request) -> Result<Response, ApiError> {
     let email = input.email.clone();
     let ip = crate::client_ip(&req);
     let mut attempt = SignIn::new(input.email, input.password);
-    attempt.ip = ip.clone();
+    attempt.ip = ip;
     attempt.user_agent = req.header("user-agent").map(str::to_string);
     if let Some(code) = input.code {
         attempt = attempt.code(code);
     }
     attempt.device = input.device.map(Secret::new);
-    let auth = &state(&req).auth;
-    let opened = match auth.sign_in(attempt).await {
+    let opened = state(&req).auth.sign_in(attempt).await;
+    answer(&req, opened, &email).await
+}
+
+/// What a sign-in of `email` answers.
+pub(crate) async fn answer(
+    req: &Request,
+    opened: HostrixResult<NewSession>,
+    email: &str,
+) -> Result<Response, ApiError> {
+    let auth = &state(req).auth;
+    let opened = match opened {
         Ok(opened) => opened,
         Err(e @ HostrixError::LimitExceeded(_)) => {
             let wait = auth
-                .locked(&email, ip.as_deref())
+                .locked(email, crate::client_ip(req).as_deref())
                 .map_or(60, |lock| lock.retry_after().as_secs().max(1));
             let mut res = ApiError(e).into_response();
             if let Ok(value) = wait.to_string().parse() {

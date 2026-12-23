@@ -86,6 +86,7 @@ pub mod metrics;
 pub mod needs;
 pub mod network;
 pub mod nodes;
+pub mod oidc;
 pub mod openapi;
 pub mod organizations;
 pub mod plugins;
@@ -207,6 +208,9 @@ pub const ROUTES: &[RouteSpec] = &[
     route("GET", "/v1/info", Access::Public),
     route("GET", "/v1/openapi.json", Access::Public),
     route("POST", "/v1/auth/sign-in", Access::Public),
+    route("POST", "/v1/auth/oidc/start", Access::Public)
+        .unaudited("it only gives the address to sign in at: `finish` is what signs in"),
+    route("POST", "/v1/auth/oidc/finish", Access::Public),
     route("POST", "/v1/auth/sign-out", Access::Signed),
     route("GET", "/v1/me", Access::Signed),
     route("POST", "/v1/me/totp/setup", Access::Signed)
@@ -245,6 +249,11 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "POST",
         "/v1/users/:id/totp/reset",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "DELETE",
+        "/v1/users/:id/identity",
         Access::Needs(Permission::ManageUsers),
     ),
     route(
@@ -866,6 +875,8 @@ pub struct ApiState {
     pub github: Option<hostrix_github::GitHubApp>,
     /// The secret that signs the webhooks of the App.
     pub webhook_secret: Option<Secret<String>>,
+    /// The provider people may sign in with.
+    pub sign_on: Option<Arc<hostrix_oidc::SignOn>>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<hostrix_secrets::Vault>,
     /// The domains: verified by DNS, automatic sub-domains.
@@ -923,6 +934,7 @@ impl ApiState {
             recheck_every: events::RECHECK_EVERY,
             github: None,
             webhook_secret: None,
+            sign_on: None,
             secrets: None,
             domains: None,
             storage: None,
@@ -1158,6 +1170,9 @@ pub struct Info {
     pub uptime_secs: i64,
     /// The address of the API from outside, if known.
     pub public_url: Option<String>,
+    /// The provider people may sign in with (`POST /v1/auth/oidc/start`), by
+    /// its name.
+    pub sign_in_with: Option<String>,
 }
 
 /// The versions of the API.
@@ -1182,6 +1197,7 @@ async fn info(req: Request) -> ApiResult<Info> {
         started_at: state.started_at,
         uptime_secs: (now - state.started_at).num_seconds().max(0),
         public_url: state.public_url.clone(),
+        sign_in_with: state.sign_on.as_ref().map(|s| s.name().to_owned()),
     }))
 }
 
@@ -1272,6 +1288,7 @@ pub fn app(state: ApiState) -> App {
     app.get("/v1/info", info)
         .doc(crate::openapi::operation("GET", "/v1/info"));
     auth::routes(&mut app);
+    oidc::routes(&mut app);
     access::routes(&mut app);
     organizations::routes(&mut app);
     users::routes(&mut app);

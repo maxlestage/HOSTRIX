@@ -16,6 +16,8 @@ struct Fake {
     preferences: Mutex<HashMap<String, String>>,
     language: Mutex<Option<String>>,
     page: Mutex<Option<(bool, Lang)>>,
+    left: Mutex<Option<(String, String)>>,
+    arrival: Mutex<Option<Arrival>>,
 }
 
 impl Fake {
@@ -115,6 +117,14 @@ impl Platform for Fake {
 
     fn language(&self) -> Option<String> {
         self.language.lock().unwrap().clone()
+    }
+
+    fn leave(&self, url: &str, ticket: &str) {
+        *self.left.lock().unwrap() = Some((url.to_owned(), ticket.to_owned()));
+    }
+
+    fn arrival(&self) -> Option<Arrival> {
+        self.arrival.lock().unwrap().take()
     }
 
     fn page(&self, light: bool, lang: Lang) {
@@ -318,6 +328,101 @@ fn a_wrong_password_and_the_code_of_two_factor_authentication() {
     let body: serde_json::Value = serde_json::from_str(last.body.as_deref().unwrap()).unwrap();
     assert_eq!(body["code"], "123456");
     assert!(dashboard.signed_in());
+}
+
+#[test]
+fn a_sign_in_with_the_provider_and_its_way_back() {
+    let ctx = egui::Context::default();
+    let last = |fake: &Fake| {
+        let asked = fake.asked.lock().unwrap();
+        let mut sent = asked.iter().rev();
+        let call = sent.find(|c| c.path == "/v1/auth/oidc/finish").unwrap();
+        serde_json::from_str::<serde_json::Value>(call.body.as_deref().unwrap()).unwrap()
+    };
+    let refuse = |fake: &Fake, detail: &str| {
+        let message = serde_json::json!({ "detail": detail }).to_string();
+        let failure = Failure {
+            status: 401,
+            message,
+        };
+        fake.answer("/v1/auth/oidc/finish", Err(failure));
+    };
+    let back = |code: Option<&str>| {
+        let fake = server();
+        *fake.arrival.lock().unwrap() = Some(Arrival {
+            ticket: "ticket-1".into(),
+            state: "state-1".into(),
+            code: code.map(str::to_owned),
+        });
+        fake
+    };
+
+    // Going there: the page is left, with the ticket kept.
+    let fake = server();
+    fake.ok(
+        "/v1/auth/oidc/start",
+        serde_json::json!({ "url": "https://sso.example.com/?x", "ticket": "ticket-1" }),
+    );
+    let mut dashboard = Dashboard::new(fake.clone());
+    dashboard.sign_in_with_provider();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(
+        fake.left.lock().unwrap().clone().unwrap(),
+        ("https://sso.example.com/?x".into(), "ticket-1".into())
+    );
+    assert!(dashboard.form.sending);
+
+    // Back: the account asks for a code, then the session opens.
+    let fake = back(Some("code-1"));
+    fake.device.lock().unwrap().replace("hxd_mine".into());
+    refuse(&fake, "a code from the authenticator app is required");
+    signed(&fake);
+    let mut dashboard = Dashboard::new(fake.clone());
+    assert_eq!(
+        last(&fake),
+        serde_json::json!({ "ticket": "ticket-1", "state": "state-1",
+            "authorization_code": "code-1", "device": "hxd_mine" })
+    );
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.form.needs_code && !dashboard.signed_in());
+    fake.ok(
+        "/v1/auth/oidc/finish",
+        serde_json::json!({ "token": "hxs_secret",
+            "session": {"id": "ses_1", "expires_at": "2026-12-21T00:00:00Z"},
+            "user": {"id": "usr_1", "email": "max@example.com", "name": "Max",
+                "role": "owner", "created_at": "2026-01-01T00:00:00Z"} }),
+    );
+    dashboard.form.code = " 123456 ".into();
+    dashboard.finish_with_code();
+    assert_eq!(
+        last(&fake),
+        serde_json::json!({ "ticket": "ticket-1", "code": "123456", "device": "hxd_mine" })
+    );
+    frame(&ctx, &mut dashboard);
+    assert!(dashboard.signed_in());
+    assert_eq!(dashboard.form.ticket, None);
+
+    // Refused: what it says, and the password again.
+    let fake = back(Some("code-1"));
+    refuse(&fake, "ask an admin for an account");
+    let mut dashboard = Dashboard::new(fake.clone());
+    frame(&ctx, &mut dashboard);
+    let form = &dashboard.form;
+    assert_eq!(form.error.as_deref(), Some("ask an admin for an account"));
+    assert!(form.ticket.is_none() && !form.needs_code && !form.sending);
+
+    // Nobody signed in there: nothing is asked of the server.
+    let fake = back(None);
+    let dashboard = Dashboard::new(fake.clone());
+    assert!(dashboard.form.error.is_some());
+    assert!(fake.paths().is_empty());
+
+    // Signed in already: taken out of the address, and not used.
+    let fake = back(Some("code-1"));
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    let _dashboard = Dashboard::new(fake.clone());
+    assert!(fake.arrival.lock().unwrap().is_none());
+    assert!(!fake.paths().contains(&"/v1/auth/oidc/finish".to_owned()));
 }
 
 #[test]

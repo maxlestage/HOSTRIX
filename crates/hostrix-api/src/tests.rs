@@ -6941,6 +6941,7 @@ mod audited {
         assert_eq!(
             quiet,
             [
+                "/v1/auth/oidc/start",
                 "/v1/me/totp/setup",
                 "/v1/invitations/look",
                 "/v1/apps/:id/placement",
@@ -8490,5 +8491,166 @@ mod plugins {
             "bubblewrap is missing: apt install bubblewrap"
         );
         assert!(w.sandbox.launched().is_empty());
+    }
+}
+
+mod oidc {
+    use hostrix_database::audit::AuditQuery;
+    use hostrix_oidc::testing::Provider;
+    use hostrix_oidc::{Settings, SignOn};
+    use serde_json::json;
+
+    use super::*;
+
+    async fn setup() -> (tempfile::TempDir, Provider, Stores, TestClient, String) {
+        let (dir, mut state, roles) = state_with_every_role().await;
+        let provider = Provider::start().await;
+        let settings = Settings {
+            issuer: provider.issuer.clone(),
+            name: "Acme".into(),
+            client_id: "hostrix".into(),
+            client_secret: None,
+            redirect_uri: "https://hostrix.example.com/".into(),
+            trust_email: false,
+        };
+        state.sign_on = Some(Arc::new(
+            SignOn::new(settings, Arc::new(SystemClock)).unwrap(),
+        ));
+        let owner = roles.iter().find(|(r, _)| *r == Role::Owner).unwrap();
+        let (stores, auth) = (state.stores.clone(), owner.1.clone());
+        (dir, provider, stores, TestClient::new(app(state)), auth)
+    }
+
+    async fn post(client: &TestClient, path: &str, body: Value) -> (u16, Value) {
+        let res = client.post(path).json(&body).await;
+        (res.status().into(), res.json())
+    }
+
+    /// Goes to the provider and back: what to finish with.
+    async fn back(client: &TestClient, provider: &Provider) -> Value {
+        let (status, started) = post(client, "/v1/auth/oidc/start", json!({})).await;
+        assert_eq!(status, 200, "{started}");
+        let (state, code) = provider.sign_in(started["url"].as_str().unwrap());
+        json!({ "ticket": started["ticket"], "state": state, "authorization_code": code })
+    }
+
+    async fn finish(client: &TestClient, provider: &Provider) -> (u16, Value) {
+        let body = back(client, provider).await;
+        post(client, "/v1/auth/oidc/finish", body).await
+    }
+
+    fn says(provider: &Provider, claims: Value) {
+        provider.said.lock().unwrap().claims = claims;
+    }
+
+    #[tokio::test]
+    async fn people_sign_in_with_the_provider() {
+        let (_dir, provider, stores, client, owner) = setup().await;
+        let info: Value = client.get("/v1/info").await.json();
+        assert_eq!(info["sign_in_with"], "Acme");
+        let user = stores.users().by_email("owner@example.com").await.unwrap();
+
+        // Nobody gets an account by signing in there.
+        let (status, refused) = finish(&client, &provider).await;
+        assert_eq!((status, &refused["code"]), (401, &json!("unauthenticated")));
+        assert!(refused["detail"].as_str().unwrap().contains("ask an admin"));
+        // Nor that of an address the provider does not vouch for.
+        says(
+            &provider,
+            json!({ "email": "owner@example.com", "email_verified": false }),
+        );
+        assert_eq!(finish(&client, &provider).await.0, 401);
+
+        says(&provider, json!({ "email": "Owner@Example.com" }));
+        let body = back(&client, &provider).await;
+        let (status, signed) = post(&client, "/v1/auth/oidc/finish", body.clone()).await;
+        assert_eq!(status, 201, "{signed}");
+        assert_eq!(signed["user"]["email"], "owner@example.com");
+        assert!(signed["device_token"].is_string());
+        let session = format!("Bearer {}", signed["token"].as_str().unwrap());
+        let me = client.get("/v1/me").header("authorization", &session).await;
+        assert_eq!(me.json::<Value>()["user"]["id"], user.id.to_string());
+        // The same answer opens nothing more.
+        assert_eq!(post(&client, "/v1/auth/oidc/finish", body).await.0, 401);
+
+        // Linked: the person counts, no longer the address.
+        says(&provider, json!({ "email": "new-name@example.com" }));
+        let (_, same) = finish(&client, &provider).await;
+        assert_eq!(same["user"]["email"], "owner@example.com");
+        let another = json!({ "sub": "person-2", "email": "owner@example.com" });
+        says(&provider, another);
+        let (status, refused) = finish(&client, &provider).await;
+        assert_eq!(status, 401);
+        assert!(refused["detail"].as_str().unwrap().contains("unlink"));
+
+        // Until an admin says it is.
+        let path = format!("/v1/users/{}/identity", user.id);
+        let unlink = async |auth: &str| {
+            let res = client.delete(&path).header("authorization", auth).await;
+            res.status()
+        };
+        assert_eq!(unlink(&owner).await, 204);
+        let gone = client.get("/v1/me").header("authorization", &session).await;
+        assert_eq!(gone.status(), 401, "the sessions ended");
+        let (_, linked) = finish(&client, &provider).await;
+        assert_eq!(linked["user"]["email"], "owner@example.com");
+
+        let log = stores.audit().list(&AuditQuery::default()).await.unwrap();
+        let seen = |action: &str| log.iter().filter(|e| e.action == action).count();
+        assert_eq!(seen("user.identity_link"), 2);
+        assert_eq!(seen("user.identity_unlink"), 1);
+        assert_eq!(seen("user.sign_in_failed"), 3);
+        let last = log.iter().find(|e| e.action == "user.sign_in").unwrap();
+        assert!(last.details.contains(&provider.issuer), "{}", last.details);
+    }
+
+    #[tokio::test]
+    async fn the_second_factor_and_the_lock_still_count() {
+        let (_dir, provider, stores, client, _) = setup().await;
+        says(&provider, json!({ "email": "dev@example.com" }));
+        let mut user = stores.users().by_email("dev@example.com").await.unwrap();
+        let key = b"12345678901234567890";
+        user.totp_secret = Some(hostrix_auth::totp::base32_encode(key));
+        let mut user = stores.users().update(user).await.unwrap();
+
+        let body = back(&client, &provider).await;
+        let (status, asked) = post(&client, "/v1/auth/oidc/finish", body.clone()).await;
+        assert_eq!((status, &asked["code"]), (401, &json!("totp_required")));
+        assert!(
+            stores
+                .identities()
+                .of_user(user.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "not linked before the second factor"
+        );
+        // The ticket alone, with the code: the answer was used.
+        let with = |code: &str| json!({ "ticket": body["ticket"], "code": code });
+        let (status, wrong) = post(&client, "/v1/auth/oidc/finish", with("000000")).await;
+        assert_eq!((status, &wrong["code"]), (401, &json!("unauthenticated")));
+        let step = hostrix_auth::totp::step_of(stores.now().timestamp());
+        let code = format!("{:06}", hostrix_auth::totp::code_at(key, step));
+        let (status, signed) = post(&client, "/v1/auth/oidc/finish", with(&code)).await;
+        assert_eq!(status, 201, "{signed}");
+
+        user.totp_secret = None;
+        user.disabled = true;
+        stores.users().update(user).await.unwrap();
+        let (status, refused) = finish(&client, &provider).await;
+        assert_eq!(status, 401);
+        assert!(refused["detail"].as_str().unwrap().contains("disabled"));
+    }
+
+    #[tokio::test]
+    async fn without_a_provider_the_routes_say_so() {
+        let (_dir, client) = client_with_owner().await;
+        let info: Value = client.get("/v1/info").await.json();
+        assert_eq!(info["sign_in_with"], Value::Null);
+        for path in ["/v1/auth/oidc/start", "/v1/auth/oidc/finish"] {
+            let (status, said) = post(&client, path, json!({})).await;
+            assert_eq!(status, 503);
+            assert!(said["detail"].as_str().unwrap().contains("[oidc]"));
+        }
     }
 }

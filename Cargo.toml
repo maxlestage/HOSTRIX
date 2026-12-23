@@ -52,6 +52,7 @@ hostrix-native = { path = "crates/hostrix-native" }
 hostrix-network = { path = "crates/hostrix-network" }
 hostrix-nodes = { path = "crates/hostrix-nodes" }
 hostrix-update = { path = "crates/hostrix-update" }
+hostrix-oidc = { path = "crates/hostrix-oidc" }
 hostrix-permissions = { path = "crates/hostrix-permissions" }
 hostrix-plugin-protocol = { path = "crates/hostrix-plugin-protocol" }
 hostrix-plugins = { path = "crates/hostrix-plugins" }

@@ -232,7 +232,7 @@ versions = [
       ["28.4" true false "Secrets : historique, révocation, injection au seul moment nécessaire ; jamais dans les images, journaux, dumps ni manifestes"]
       ["28.5" true false "Journal d'audit chaîné par empreintes et sauvegardé à part, pour chaque action sensible"]
       ["28.6" true false "Réseau : communications entre applications restreintes, règles nftables appliquées atomiquement avec retour arrière"]
-      ["28.7" false true "OAuth2 / OIDC en option"]
+      ["28.7" true false "OAuth2 / OIDC en option (`[oidc]`) : se connecter avec Google, GitLab, Keycloak, Entra… (code d'autorisation, PKCE, jetons vérifiés) ; le compte doit exister, son second facteur reste demandé ; bouton dans le tableau de bord"]
     ]]
     ["29" "Observability 2.0" [
       ["29.1" true false "Métriques applicatives par le proxy : requêtes par seconde, temps de réponse, taux d'erreur, disponibilité, connexions"]

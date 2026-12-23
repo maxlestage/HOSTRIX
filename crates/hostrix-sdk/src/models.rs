@@ -40,6 +40,9 @@ pub struct Info {
     pub api: ApiVersions,
     /// The public address of the dashboard, when it has one.
     pub public_url: Option<String>,
+    /// The provider people may sign in with in a browser, by its name.
+    #[serde(default)]
+    pub sign_in_with: Option<String>,
     /// Since when it runs.
     pub started_at: DateTime<Utc>,
     /// For how long, in seconds.

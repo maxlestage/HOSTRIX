@@ -358,6 +358,19 @@ keep_snapshots = 7
 # Refuse to start on an empty database when the backup holds nothing.
 restore_required = false
 
+[oidc]
+# The provider people may sign in with, beside their password (OpenID
+# Connect: Google, GitLab, Keycloak, Microsoft Entra…). None without `issuer`.
+# Declare HOSTRIX there with the address `api.public_url` followed by `/`.
+# The accounts must exist here: nobody gets one by signing in there.
+# issuer = "https://accounts.google.com"
+# name = "Google"                      # on the button of the dashboard
+# client_id = "…"
+# client_secret: better in hostrix.env, as HOSTRIX_OIDC__CLIENT_SECRET.
+# An address counts only when the provider says it verified it. True: always;
+# only for a provider that knows nobody but your people.
+trust_unverified_email = false
+
 [github]
 # Where repositories come from, and the API: GitHub, a GitHub Enterprise
 # Server (https://ghe.example.com, https://ghe.example.com/api/v3), or a

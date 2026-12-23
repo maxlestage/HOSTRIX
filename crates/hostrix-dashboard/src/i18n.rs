@@ -219,6 +219,16 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Code (double authentification)",
         "Código (autenticación en dos pasos)",
     ),
+    (
+        "Sign in with {}",
+        "Se connecter avec {}",
+        "Iniciar sesión con {}",
+    ),
+    (
+        "The provider signed nobody in.",
+        "Le fournisseur n'a connecté personne.",
+        "El proveedor no ha identificado a nadie.",
+    ),
     ("Signing in…", "Connexion…", "Iniciando sesión…"),
     ("Loading…", "Chargement…", "Cargando…"),
     ("The server", "Le serveur", "El servidor"),

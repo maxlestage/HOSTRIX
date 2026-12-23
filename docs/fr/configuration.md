@@ -301,6 +301,19 @@ personne, quoi qu'il soit écrit ici.**
 | `snapshot_every_minutes`, `keep_snapshots` | `60`, `7` | Fréquence, nombre |
 | `restore_required` | `false` | Refuser de démarrer sur une base vide quand la sauvegarde ne contient rien |
 
+## `[oidc]`
+
+Le fournisseur avec lequel on peut se connecter, à côté du mot de passe : comment,
+dans [Se connecter avec un fournisseur](operations.md#se-connecter-avec-un-fournisseur).
+
+| Clé | Par défaut | Sens |
+| --- | --- | --- |
+| `issuer` | aucun | Son émetteur (`https://accounts.google.com`). Aucun : mots de passe seulement. Demande `api.public_url` |
+| `name` | `SSO` | Son nom sur le bouton du tableau de bord |
+| `client_id` | vide | L'identifiant qu'il a donné à HOSTRIX |
+| `client_secret` | aucun | Son secret ; plutôt dans `hostrix.env`, sous `HOSTRIX_OIDC__CLIENT_SECRET` |
+| `trust_unverified_email` | `false` | Si une adresse compte quand le fournisseur ne dit pas l'avoir vérifiée : seulement pour un fournisseur qui ne connaît que les vôtres |
+
 ## `[github]`
 
 L'application GitHub au nom de laquelle HOSTRIX agit ; les trois ensemble.
