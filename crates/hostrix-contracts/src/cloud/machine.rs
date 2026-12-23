@@ -11,7 +11,7 @@ use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
 use serde::{Deserialize, Serialize};
 
-use super::Capacity;
+use super::{Capacity, ResourceId};
 
 /// The most keys a machine is given.
 const MAX_KEYS: usize = 20;
@@ -201,6 +201,54 @@ pub struct MachineSnapshot {
     pub taken_at: hostrix_core::clock::Timestamp,
 }
 
+/// The most disks a machine has beside its own.
+pub const MAX_VOLUMES: usize = 4;
+
+/// What is particular to a disk apart from the machines, a resource of the
+/// kind [`Volume`](super::ResourceKind::Volume): one of them has it, then
+/// another. Its size is its capacity.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VolumeSpec {
+    /// The machine that is to have it; none: it is kept, on its own.
+    pub machine: Option<ResourceId>,
+    /// What was last seen of it.
+    pub seen: VolumeSeen,
+}
+
+/// What the control plane last saw of a disk: never what is wanted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VolumeSeen {
+    /// The host it is on, chosen once.
+    pub host: Option<String>,
+    /// The machine that has it now.
+    pub machine: Option<ResourceId>,
+    /// What it waits for, or why it is not as it should be.
+    pub note: Option<String>,
+}
+
+/// A disk there is on a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeStatus {
+    /// Which one.
+    pub id: ResourceId,
+    /// Its size.
+    pub size_mib: u64,
+    /// The machine that has it.
+    pub machine: Option<InstanceId>,
+}
+
+/// A disk given to a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plugged {
+    /// Which one.
+    pub id: ResourceId,
+    /// Its name, which the machine reads as its serial number
+    /// (`/dev/disk/by-id/virtio-<name>`): 20 characters at most.
+    pub name: String,
+}
+
 /// What a machine takes of its host at a moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct MachineUse {
@@ -285,25 +333,58 @@ pub trait Hypervisor: Send + Sync {
         Err(not_here("gives no console: use that of the provider"))
     }
 
-    /// The snapshots of its disk, the oldest first.
-    async fn snapshots(&self, _id: InstanceId) -> HostrixResult<Vec<MachineSnapshot>> {
+    /// Whether it keeps disks apart from its machines.
+    fn keeps_volumes(&self) -> bool {
+        false
+    }
+
+    /// The disks there, that a machine has them or not.
+    async fn volumes(&self) -> HostrixResult<Vec<VolumeStatus>> {
+        Ok(Vec::new())
+    }
+
+    /// Makes a disk, empty.
+    async fn make_volume(&self, _id: ResourceId, _size_mib: u64) -> HostrixResult<()> {
+        Err(not_here("keeps no disk apart"))
+    }
+
+    /// Makes a disk larger, even while a machine has it.
+    async fn grow_volume(&self, _id: ResourceId, _size_mib: u64) -> HostrixResult<()> {
+        Err(not_here("keeps no disk apart"))
+    }
+
+    /// Takes a disk away with what it holds. A machine has it: a conflict.
+    async fn remove_volume(&self, _id: ResourceId) -> HostrixResult<()> {
+        Err(not_here("keeps no disk apart"))
+    }
+
+    /// Gives a machine these disks and no other, while it runs too: the
+    /// ones it no longer has are taken back.
+    async fn plug(&self, _id: InstanceId, _volumes: &[Plugged]) -> HostrixResult<()> {
+        Err(not_here("keeps no disk apart"))
+    }
+
+    /// The snapshots of its disk, the oldest first; `of` a machine, or a
+    /// disk apart.
+    async fn snapshots(&self, _of: ResourceId) -> HostrixResult<Vec<MachineSnapshot>> {
         Err(not_here("takes no snapshot"))
     }
 
     /// Takes one, running or not: running, as if its power had been cut
-    /// then. One of that name is there already: a conflict.
-    async fn snapshot(&self, _id: InstanceId, _name: &str) -> HostrixResult<()> {
+    /// then. One of that name is there already: a conflict. What changes
+    /// since is all it takes.
+    async fn snapshot(&self, _of: ResourceId, _name: &str) -> HostrixResult<()> {
         Err(not_here("takes no snapshot"))
     }
 
     /// Puts its disk back as it was, stopped. What it holds since is lost;
     /// the snapshot stays.
-    async fn restore(&self, _id: InstanceId, _name: &str) -> HostrixResult<()> {
+    async fn restore(&self, _of: ResourceId, _name: &str) -> HostrixResult<()> {
         Err(not_here("takes no snapshot"))
     }
 
     /// Lets a snapshot go.
-    async fn forget_snapshot(&self, _id: InstanceId, _name: &str) -> HostrixResult<()> {
+    async fn forget_snapshot(&self, _of: ResourceId, _name: &str) -> HostrixResult<()> {
         Err(not_here("takes no snapshot"))
     }
 }

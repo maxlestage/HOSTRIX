@@ -78,6 +78,7 @@ pub mod backups;
 pub mod buckets;
 pub mod clusters;
 pub mod dashboard;
+pub mod disks;
 pub mod domains;
 pub mod environments;
 pub mod events;
@@ -835,6 +836,66 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "POST",
         "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/disks",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/disks",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/disks/:disk",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/disks/:disk",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/disks/:disk",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/disks/:disk/attach",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/disks/:disk/detach",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/disks/:disk/retry",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/disks/:disk/snapshots",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/disks/:disk/snapshots",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/disks/:disk/snapshots/:snapshot",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/disks/:disk/snapshots/:snapshot/restore",
         Access::Needs(Permission::DeleteApps),
     ),
     route(
@@ -1648,6 +1709,7 @@ pub fn app(state: ApiState) -> App {
     nodes::routes(&mut app);
     clusters::routes(&mut app);
     machines::routes(&mut app);
+    disks::routes(&mut app);
     buckets::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);

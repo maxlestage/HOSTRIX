@@ -16,6 +16,8 @@
 //!   and says it.
 //! - **From a catalogue** ([`catalog`]): the images the distributions
 //!   publish, checked.
+//! - **Disks apart** ([`NewVolume`]): one machine has them, then another,
+//!   without being stopped; they outlive it.
 //! - **What costs money is asked for by name**: no machine goes to a
 //!   provider of servers ([`hetzner`]) unless its owner said so.
 
@@ -29,19 +31,22 @@ pub mod qemu;
 mod qmp;
 mod seed;
 pub mod simulated;
+mod volumes;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 pub use crate::seed::user_data;
+pub use crate::volumes::{AskVolume, NewVolume};
 pub use hostrix_contracts::cloud::Applied;
 use hostrix_contracts::cloud::{
     Capacity, Change, Filter, Hypervisor, Image, MachinePlan, MachineSnapshot, MachineSpec,
-    MachineState, MachineStatus, MachineUse, NewResource, Operation, Power, Resource, ResourceId,
-    ResourceKind, ResourceState, ResourceStore, Seen,
+    MachineState, MachineStatus, MachineUse, NewResource, Operation, Plugged, Power, Resource,
+    ResourceId, ResourceKind, ResourceState, ResourceStore, Seen, VolumeSpec, VolumeStatus,
 };
 use hostrix_contracts::prelude::*;
+use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -61,7 +66,7 @@ const FORGIVEN: Duration = Duration::from_secs(600);
 const CONSOLE_WAIT: Duration = Duration::from_secs(10);
 /// How long what is being done to a machine is waited for.
 const ALONE_WAIT: Duration = Duration::from_secs(20);
-/// The most snapshots of a machine: each may take as much as its disk.
+/// The most snapshots of a disk: each may take as much as its disk.
 const MAX_SNAPSHOTS: usize = 5;
 
 /// A machine to make.
@@ -175,6 +180,8 @@ struct Found {
     status: Option<MachineStatus>,
     /// Whether its host gives less than what is asked of it.
     full: bool,
+    /// The disks to give it, when they are not those it has.
+    plug: Option<Vec<Plugged>>,
 }
 
 /// What the hosts have, at a round.
@@ -184,6 +191,8 @@ struct Room {
     /// Those asked for more than they give.
     full: HashSet<String>,
     there: BTreeMap<String, HostrixResult<Vec<MachineStatus>>>,
+    /// The disks apart they keep.
+    volumes: BTreeMap<String, HostrixResult<Vec<VolumeStatus>>>,
 }
 
 impl Compute {
@@ -394,10 +403,14 @@ impl Compute {
         Ok(done)
     }
 
-    /// The host of a machine that is there, and its identifier.
+    /// The host of a machine, or of a disk, that is there, and its
+    /// identifier.
     fn on(&self, machine: &Resource) -> HostrixResult<(&Arc<dyn Hypervisor>, InstanceId)> {
-        let spec: MachineSpec = machine.spec()?;
-        let host = spec.seen.host.as_ref().ok_or_else(|| {
+        let host = match machine.kind() {
+            ResourceKind::Volume => machine.spec::<VolumeSpec>()?.seen.host,
+            _ => machine.spec::<MachineSpec>()?.seen.host,
+        };
+        let host = host.as_ref().ok_or_else(|| {
             HostrixError::Conflict(format!("`{}` is not there yet", machine.name))
         })?;
         let host = self.0.hosts.get(host);
@@ -441,10 +454,10 @@ impl Compute {
         host.type_in(id, text.as_bytes()).await
     }
 
-    /// The snapshots of a machine, the oldest first.
-    pub async fn snapshots(&self, machine: &Resource) -> HostrixResult<Vec<MachineSnapshot>> {
-        let (host, id) = self.on(machine)?;
-        host.snapshots(id).await
+    /// The snapshots of a machine, or of a disk, the oldest first.
+    pub async fn snapshots(&self, of: &Resource) -> HostrixResult<Vec<MachineSnapshot>> {
+        let (host, _) = self.on(of)?;
+        host.snapshots(of.id).await
     }
 
     /// Nothing else is done to the machine meanwhile.
@@ -456,15 +469,15 @@ impl Compute {
             }
             if Instant::now() >= end {
                 return Err(HostrixError::Conflict(
-                    "something is being done to this machine: try again in a moment".into(),
+                    "something is being done to it: try again in a moment".into(),
                 ));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
-    /// Keeps the disk of a machine as it is now, under `name`.
-    pub async fn snapshot(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
+    /// Keeps the disk of a machine, or a disk, as it is now, under `name`.
+    pub async fn snapshot(&self, of: &Resource, name: &str) -> HostrixResult<()> {
         let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
         // A number would be read as the one QEMU gives them.
         let fine = name.len() <= 40
@@ -475,28 +488,37 @@ impl Compute {
                 "a snapshot is named with lower-case letters, digits and dashes, a letter first, 40 at most",
             ));
         }
-        let (host, id) = self.on(machine)?;
+        let (host, id) = self.on(of)?;
         let _busy = self.alone(id).await?;
-        if host.snapshots(id).await?.len() >= MAX_SNAPSHOTS {
+        if host.snapshots(of.id).await?.len() >= MAX_SNAPSHOTS {
             return Err(HostrixError::LimitExceeded(format!(
-                "a machine has {MAX_SNAPSHOTS} snapshots at most: let one go"
+                "a disk has {MAX_SNAPSHOTS} snapshots at most: let one go"
             )));
         }
-        host.snapshot(id, name).await
+        host.snapshot(of.id, name).await
     }
 
     /// Puts the disk of a machine back as it was, and starts it again when
-    /// it is to run. What it holds since is lost.
+    /// it is to run. What it holds since is lost. A disk apart: its machine
+    /// is to be stopped, or without it.
     pub async fn restore(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
         let (host, id) = self.on(machine)?;
         let _busy = self.alone(id).await?;
         // Before it is cut.
-        if !host.snapshots(id).await?.iter().any(|s| s.name == name) {
+        if !host
+            .snapshots(machine.id)
+            .await?
+            .iter()
+            .any(|s| s.name == name)
+        {
             return Err(HostrixError::not_found("snapshot", name));
+        }
+        if machine.kind() == ResourceKind::Volume {
+            return host.restore(machine.id, name).await;
         }
         // What it would write as it stops goes away with the rest.
         host.stop(id, 0).await?;
-        host.restore(id, name).await?;
+        host.restore(machine.id, name).await?;
         let spec: MachineSpec = self.0.store.get(machine.id).await?.spec()?;
         if spec.power == Power::On {
             host.start(id).await?;
@@ -505,10 +527,10 @@ impl Compute {
     }
 
     /// Lets a snapshot go.
-    pub async fn forget_snapshot(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
-        let (host, id) = self.on(machine)?;
+    pub async fn forget_snapshot(&self, of: &Resource, name: &str) -> HostrixResult<()> {
+        let (host, id) = self.on(of)?;
         let _busy = self.alone(id).await?;
-        host.forget_snapshot(id, name).await
+        host.forget_snapshot(of.id, name).await
     }
 
     /// Brings the machines to what is wanted, again and again, until `stop`.
@@ -546,7 +568,10 @@ impl Compute {
     /// done to yet.
     async fn round(&self, doing: &mut JoinSet<()>) -> HostrixResult<()> {
         let machines = self.list(None).await?;
-        let mut room = self.room(&machines).await;
+        let volumes = self.volumes(None).await?;
+        let mut room = self.room(&machines, &volumes).await;
+        self.round_volumes(&volumes, &machines, &mut room, doing)
+            .await;
         for resource in machines {
             let id = instance(&resource);
             let quiet = lock(&self.0.troubles)
@@ -556,9 +581,13 @@ impl Compute {
                 continue;
             }
             let Some(busy) = self.take(id) else { continue };
-            let Some((host, found)) = self.found(resource, &mut room).await else {
+            let Some((host, mut found)) = self.found(resource, &mut room).await else {
                 continue;
             };
+            let on = found.spec.seen.host.as_ref();
+            if let Some(Ok(there)) = on.and_then(|on| room.volumes.get(on)) {
+                found.plug = volumes::to_plug(found.resource.id, &volumes, there);
+            }
             let this = self.clone();
             doing.spawn(async move {
                 let _busy = busy;
@@ -579,15 +608,17 @@ impl Compute {
         Some(Busy(Arc::clone(&self.0), id))
     }
 
-    /// What each host has, and has left beside `machines`.
-    async fn room(&self, machines: &[Resource]) -> Room {
+    /// What each host has, and has left beside `machines` and `volumes`.
+    async fn room(&self, machines: &[Resource], volumes: &[Resource]) -> Room {
         let mut room = Room {
             free: BTreeMap::new(),
             full: HashSet::new(),
             there: BTreeMap::new(),
+            volumes: BTreeMap::new(),
         };
         let specs = machines.iter().filter_map(|m| m.spec::<MachineSpec>().ok());
-        let on: Vec<Option<String>> = specs.map(|spec| spec.seen.host.or(spec.host)).collect();
+        let mut on: Vec<Option<String>> = specs.map(|spec| spec.seen.host.or(spec.host)).collect();
+        on.extend(volumes.iter().map(volumes::host_of));
         for (name, host) in &self.0.hosts {
             // One nobody asks for is left alone: to ask it is a call to a
             // provider, which counts them.
@@ -598,7 +629,8 @@ impl Compute {
                 continue;
             }
             let there = host.machines().await;
-            if let (Ok(there), Ok(offers)) = (&there, host.offers().await) {
+            let disks = host.volumes().await;
+            if let (Ok(there), Ok(disks), Ok(offers)) = (&there, &disks, host.offers().await) {
                 let mut free = offers;
                 for machine in machines {
                     let on = machine.spec::<MachineSpec>().ok().and_then(|s| s.seen.host);
@@ -614,8 +646,19 @@ impl Compute {
                     }
                     free = free.beyond(&takes);
                 }
+                for volume in volumes {
+                    if volumes::host_of(volume).as_ref() != Some(name) {
+                        continue;
+                    }
+                    let takes = volumes::takes(volume, disks);
+                    if free.less(&takes).is_none() {
+                        room.full.insert(name.clone());
+                    }
+                    free = free.beyond(&takes);
+                }
                 room.free.insert(name.clone(), free);
             }
+            room.volumes.insert(name.clone(), disks);
             room.there.insert(name.clone(), there);
         }
         room
@@ -665,6 +708,7 @@ impl Compute {
                     spec,
                     status,
                     full: room.full.contains(&name),
+                    plug: None,
                 };
                 Some((Arc::clone(host), found))
             }
@@ -855,6 +899,20 @@ impl Compute {
                 }
             }
         }
+        if let Some(volumes) = &found.plug {
+            match host.plug(id, volumes).await {
+                // It has them now: they are told of it.
+                Ok(()) => self.0.asked.notify_one(),
+                // It works on with those it has. It would not start without
+                // one it is to have.
+                Err(error) if running => {
+                    did.wrong = true;
+                    did.note = Some(format!("its disks: {error}"));
+                    self.trouble(id);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         if spec.power == Power::On && !running {
             host.start(id).await?;
             running = true;
@@ -892,7 +950,8 @@ impl Compute {
 
     /// It was turned off from inside: that is what is wanted now.
     async fn turned_off(&self, id: ResourceId) {
-        self.write(id, |spec| spec.power = Power::Off, None).await;
+        let off = |spec: &mut MachineSpec| spec.power = Power::Off;
+        self.write(id, off, None).await;
     }
 
     /// Writes what was seen of a machine, when it changed, and the state it
@@ -903,13 +962,14 @@ impl Compute {
         note: impl Fn(&mut Seen),
         to: Option<ResourceState>,
     ) -> bool {
-        self.write(id, |spec| note(&mut spec.seen), to).await
+        let seen = |spec: &mut MachineSpec| note(&mut spec.seen);
+        self.write(id, seen, to).await
     }
 
-    async fn write(
+    async fn write<S: Spec>(
         &self,
         id: ResourceId,
-        change: impl Fn(&mut MachineSpec),
+        change: impl Fn(&mut S),
         to: Option<ResourceState>,
     ) -> bool {
         // Its owner may write at the same time: what they wanted stays.
@@ -919,7 +979,7 @@ impl Compute {
                 Err(HostrixError::Conflict(_)) => {}
                 Err(HostrixError::NotFound { .. }) => return false,
                 Err(error) => {
-                    tracing::warn!(%id, %error, "what was seen of a machine is not written");
+                    tracing::warn!(%id, %error, "what was seen of it is not written");
                     return false;
                 }
             }
@@ -927,17 +987,17 @@ impl Compute {
         false
     }
 
-    async fn write_once(
+    async fn write_once<S: Spec>(
         &self,
         id: ResourceId,
-        change: impl Fn(&mut MachineSpec),
+        change: impl Fn(&mut S),
         to: Option<ResourceState>,
     ) -> HostrixResult<()> {
         let mut now = self.0.store.get(id).await?;
         if now.state == ResourceState::Deleting {
             return Ok(());
         }
-        let before: MachineSpec = now.spec()?;
+        let before: S = now.spec()?;
         let mut after = before.clone();
         change(&mut after);
         if after != before {
@@ -967,10 +1027,10 @@ impl Compute {
         match self.0.store.apply(&own(remove)).await {
             Ok(gone) => {
                 lock(&self.0.troubles).remove(&instance(&gone.resource));
-                tracing::info!(machine = %gone.resource.name, "machine removed");
+                tracing::info!(%id, name = %gone.resource.name, "removed");
             }
             Err(HostrixError::NotFound { .. }) => {}
-            Err(error) => tracing::warn!(%id, %error, "a machine that is gone is still listed"),
+            Err(error) => tracing::warn!(%id, %error, "what is gone is still listed"),
         }
     }
 }
@@ -993,6 +1053,10 @@ fn own(change: Change) -> Operation {
     Operation::new(format!("once:{}", TaskId::new()), change)
 }
 
-fn written(spec: &MachineSpec) -> HostrixResult<serde_json::Value> {
-    serde_json::to_value(spec).map_err(|e| HostrixError::other(format!("writing a machine: {e}")))
+/// What is written of a machine, or of a disk.
+trait Spec: Clone + PartialEq + Serialize + DeserializeOwned {}
+impl<S: Clone + PartialEq + Serialize + DeserializeOwned> Spec for S {}
+
+fn written(spec: &impl Spec) -> HostrixResult<serde_json::Value> {
+    serde_json::to_value(spec).map_err(|e| HostrixError::other(format!("writing it: {e}")))
 }

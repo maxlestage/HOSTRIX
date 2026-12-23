@@ -2009,6 +2009,25 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Disk",
+        object(
+            &["id", "name", "state", "version", "size_mib", "machine", "attached", "device", "host", "note", "created_at"],
+            json!({
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "state": { "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] },
+                "version": { "type": "integer" },
+                "size_mib": { "type": "integer" },
+                "machine": { "type": ["string", "null"], "description": "The machine that is to have it." },
+                "attached": { "type": "boolean", "description": "Whether that machine has it." },
+                "device": { "type": "string", "description": "Where its machine finds it." },
+                "host": { "type": ["string", "null"], "description": "What keeps it." },
+                "note": { "type": ["string", "null"], "description": "What it waits for, or why it is not as it should be." },
+                "created_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
         "MachineHost",
         object(
             &["name", "about", "paid", "offers", "trouble", "used", "machines"],
@@ -2367,6 +2386,37 @@ fn describe(method: &str, path: &str) -> Operation {
             "The name of the snapshot",
             json!({ "type": "string" }),
         )
+    };
+    let disks_off = |op: Operation| {
+        missing(org(op)).response_json(503, "This server makes no machines", schema("Problem"))
+    };
+    let of_disk = |op: Operation| {
+        disks_off(op).path_param(
+            "disk",
+            "Its name or its identifier",
+            json!({ "type": "string" }),
+        )
+    };
+    let of_disk_snapshot = |op: Operation| {
+        of_disk(op)
+            .path_param(
+                "snapshot",
+                "The name of the snapshot",
+                json!({ "type": "string" }),
+            )
+            .response_json(
+                409,
+                "A machine that runs has it, or something is being done to it",
+                schema("Problem"),
+            )
+    };
+    let disk_asked = |op: Operation| {
+        op.response_json(202, "The disk, as it is now", schema("Disk"))
+            .response_json(
+                409,
+                "It changed in the meantime, a machine has it, its name is taken, or it cannot",
+                schema("Problem"),
+            )
     };
     let objects_off = |op: Operation| {
         missing(org(op)).response_json(503, "This server has no buckets", schema("Problem"))
@@ -4846,6 +4896,113 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response(204, "Put back"),
             )
         }
+        ("GET", "/v1/organizations/:org/disks") => ok(
+            disks_off(op.summary("The disks apart of an organisation")
+                .description("Given to a virtual machine, then to another, with what they hold.")
+                .tag("machines")
+                .operation_id("listDisks")),
+            "The disks",
+            list_of("Disk"),
+        ),
+        ("POST", "/v1/organizations/:org/disks") => disk_asked(disks_off(invalid(
+            op.summary("Makes a disk, empty")
+                .description(
+                    "Written and answered now, there in a moment. For `machine`, it is on its \
+                     host, and given to it. It counts in what the organisation may have. Audited.",
+                )
+                .tag("machines")
+                .operation_id("createDisk")
+                .body(body(&["name", "size_mib"], json!({
+                    "name": { "type": "string", "description": "20 characters at most: its machine reads it." },
+                    "size_mib": { "type": "integer", "minimum": 1024 },
+                    "machine": { "type": ["string", "null"], "description": "The machine it is for: its name or its identifier." }
+                }))),
+        ))),
+        ("GET", "/v1/organizations/:org/disks/:disk") => ok(
+            of_disk(op.summary("A disk apart").tag("machines").operation_id("readDisk")),
+            "The disk",
+            schema("Disk"),
+        ),
+        ("PUT", "/v1/organizations/:org/disks/:disk") => disk_asked(of_disk(invalid(
+            op.summary("Makes a disk larger")
+                .description("Its machine running or not; the file system on it is yours to grow. Audited.")
+                .tag("machines")
+                .operation_id("growDisk")
+                .body(body(&["size_mib"], json!({
+                    "size_mib": { "type": "integer", "minimum": 1024 },
+                    "version": { "type": ["integer", "null"], "description": "The version it was decided on." }
+                }))),
+        ))),
+        ("DELETE", "/v1/organizations/:org/disks/:disk") => disk_asked(of_disk(
+            op.summary("Removes a disk and what it holds")
+                .description("Refused while a machine is to have it. Nothing keeps a copy. Audited.")
+                .tag("machines")
+                .operation_id("deleteDisk"),
+        )),
+        ("POST", "/v1/organizations/:org/disks/:disk/attach") => disk_asked(of_disk(invalid(
+            op.summary("Gives a disk to a virtual machine")
+                .description(
+                    "Without stopping it; a microVM has it once started again. One machine has \
+                     it at a time, of the same host. Audited.",
+                )
+                .tag("machines")
+                .operation_id("attachDisk")
+                .body(body(&["machine"], json!({
+                    "machine": { "type": "string", "description": "Its name or its identifier." }
+                }))),
+        ))),
+        ("POST", "/v1/organizations/:org/disks/:disk/detach") => disk_asked(of_disk(
+            op.summary("Takes a disk back from its virtual machine")
+                .description("Unmount it there first: `attached` says when it is done. Audited.")
+                .tag("machines")
+                .operation_id("detachDisk"),
+        )),
+        ("POST", "/v1/organizations/:org/disks/:disk/retry") => disk_asked(of_disk(
+            op.summary("Tries again what failed of a disk")
+                .description("One its host lost is made again, empty. Audited.")
+                .tag("machines")
+                .operation_id("retryDisk"),
+        )),
+        ("GET", "/v1/organizations/:org/disks/:disk/snapshots") => ok(
+            of_disk(op.summary("The snapshots of a disk")
+                .tag("machines")
+                .operation_id("listDiskSnapshots")
+                .response_json(409, "It is not there yet", schema("Problem"))),
+            "The snapshots, the oldest first",
+            list_of("MachineSnapshot"),
+        ),
+        ("POST", "/v1/organizations/:org/disks/:disk/snapshots") => of_disk(invalid(
+            op.summary("Keeps a disk as it is now")
+                .description(
+                    "Its machine running or not. Only what changes since takes room. Kept beside \
+                     it, five at most: to go back, never a backup. Audited.",
+                )
+                .tag("machines")
+                .operation_id("takeDiskSnapshot")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, a letter first." }
+                })))
+                .response_json(201, "Its snapshots, this one too", list_of("MachineSnapshot"))
+                .response_json(409, "It is not there yet, has one of that name, or something is being done to it", schema("Problem"))
+                .response_json(507, "The server has less room left than the disk takes", schema("Problem")),
+        )),
+        ("DELETE", "/v1/organizations/:org/disks/:disk/snapshots/:snapshot") => of_disk_snapshot(
+            op.summary("Lets a snapshot of a disk go")
+                .description("Audited.")
+                .tag("machines")
+                .operation_id("deleteDiskSnapshot")
+                .response(204, "Gone"),
+        ),
+        ("POST", "/v1/organizations/:org/disks/:disk/snapshots/:snapshot/restore") => of_disk_snapshot(
+            op.summary("Puts a disk back as it was")
+                .description(
+                    "Its machine stopped, or without it. What it holds since is lost; the \
+                     snapshot stays. Audited.",
+                )
+                .tag("machines")
+                .operation_id("restoreDiskSnapshot")
+                .response(204, "Put back"),
+        ),
         ("GET", "/v1/organizations/:org/buckets") => ok(
             objects_off(op.summary("The buckets of an organisation")
                 .description("Files kept by name, for the programs that speak S3 (`[objects]`).")

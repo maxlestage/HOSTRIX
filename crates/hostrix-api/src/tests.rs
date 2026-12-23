@@ -9621,6 +9621,157 @@ mod machines {
     }
 
     #[tokio::test]
+    async fn a_disk_goes_to_a_machine_and_comes_back() {
+        let host = Arc::new(SimulatedHost::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 8192,
+            disk_mib: 100_000,
+            gpus: 0,
+        }));
+        let mut made = None;
+        let w = world_with(|state, _| {
+            let host: Arc<dyn Hypervisor> = host.clone();
+            let store = Arc::new(state.stores.resources());
+            let compute = Compute::new(store, [("server".into(), host)], Catalog::default());
+            state.compute = Some(compute.clone());
+            made = Some(compute);
+        })
+        .await;
+        let compute = made.unwrap();
+        let settle = async || {
+            for _ in 0..4 {
+                compute.settle().await.unwrap();
+            }
+        };
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let guest = w.of(Role::Guest);
+        for name in ["acme", "other"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+            let machine = serde_json::json!({
+                "name": "web", "image": "debian-13", "setup": "#!/bin/sh",
+                "size": { "cpus": 1, "memory_mib": 1024, "disk_mib": 10_240 },
+            });
+            let machines = format!("/v1/organizations/{name}/machines");
+            assert_eq!(w.status("POST", &machines, admin, machine).await, 202);
+        }
+        settle().await;
+
+        let all = "/v1/organizations/acme/disks";
+        let route = "/v1/organizations/:org/disks";
+        let new = |name: &str, machine: Value| serde_json::json!({ "name": name, "size_mib": 2048, "machine": machine });
+        let data = new("data", "web".into());
+        assert_eq!(w.status("POST", all, guest, data.clone()).await, 403);
+        let lost = new("lost", "nowhere".into());
+        assert_eq!(w.status("POST", all, developer, lost).await, 404);
+        let (status, disk) = w.call("POST", all, developer, data).await;
+        assert_eq!(status, 202, "{disk}");
+        documented::conforms(&doc, "POST", route, 202, &disk);
+        assert_eq!(disk["attached"], false);
+        settle().await;
+        let (_, disks) = w.get(all, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &disks);
+        assert_eq!(disks[0]["attached"], true, "{disks}");
+        let one = format!("{all}/data");
+        let of_one = format!("{route}/:disk");
+        let (status, disk) = w.get(&one, developer).await;
+        assert_eq!((status, &disk["machine"]), (200, &"web".into()));
+        documented::conforms(&doc, "GET", &of_one, 200, &disk);
+        assert_eq!(disk["device"], "/dev/disk/by-id/virtio-data");
+        assert_eq!(w.get(&one, guest).await.0, 403);
+        let elsewhere = "/v1/organizations/other/disks/data";
+        assert_eq!(w.get(elsewhere, admin).await.0, 404);
+        // It takes the room of its host too.
+        let (_, hosts) = w.get("/v1/machine-hosts", admin).await;
+        assert_eq!(hosts[0]["used"]["disk_mib"], 2 * 10_240 + 2048);
+
+        let larger = serde_json::json!({ "size_mib": 4096, "version": disk["version"] });
+        assert_eq!(w.status("PUT", &one, guest, larger.clone()).await, 403);
+        let (status, grown) = w.call("PUT", &one, developer, larger.clone()).await;
+        assert_eq!((status, &grown["size_mib"]), (202, &4096.into()), "{grown}");
+        documented::conforms(&doc, "PUT", &of_one, 202, &grown);
+        assert_eq!(w.status("PUT", &one, developer, larger).await, 409);
+        settle().await;
+
+        // As it was: not under a machine that runs.
+        let snapshots = format!("{one}/snapshots");
+        let of_all = format!("{of_one}/snapshots");
+        let named = serde_json::json!({ "name": "before" });
+        let (status, taken) = w.call("POST", &snapshots, developer, named).await;
+        assert_eq!(status, 201, "{taken}");
+        documented::conforms(&doc, "POST", &of_all, 201, &taken);
+        let (_, taken) = w.get(&snapshots, developer).await;
+        documented::conforms(&doc, "GET", &of_all, 200, &taken);
+        assert_eq!(taken[0]["name"], "before");
+        let before = format!("{snapshots}/before");
+        let back = format!("{before}/restore");
+        assert_eq!(w.status("POST", &back, admin, Value::Null).await, 409);
+
+        // Kept while a machine is to have it.
+        assert_eq!(w.status("DELETE", &one, admin, Value::Null).await, 409);
+        let detach = format!("{one}/detach");
+        let (status, alone) = w.call("POST", &detach, developer, Value::Null).await;
+        assert_eq!((status, &alone["machine"]), (202, &Value::Null));
+        documented::conforms(&doc, "POST", &format!("{of_one}/detach"), 202, &alone);
+        settle().await;
+        assert_eq!(w.status("POST", &back, guest, Value::Null).await, 403);
+        assert_eq!(w.status("POST", &back, admin, Value::Null).await, 204);
+        assert_eq!(w.status("DELETE", &before, admin, Value::Null).await, 204);
+        let attach = format!("{one}/attach");
+        let to = |machine: &str| serde_json::json!({ "machine": machine });
+        assert_eq!(w.status("POST", &attach, guest, to("web")).await, 403);
+        assert_eq!(w.status("POST", &attach, developer, to("no")).await, 404);
+        let (status, disk) = w.call("POST", &attach, developer, to("web")).await;
+        assert_eq!(status, 202, "{disk}");
+        documented::conforms(&doc, "POST", &format!("{of_one}/attach"), 202, &disk);
+        settle().await;
+        assert_eq!(w.get(&one, developer).await.1["attached"], true);
+        assert_eq!(w.status("POST", &detach, developer, Value::Null).await, 202);
+        settle().await;
+
+        // Lost by its host: made again once asked, never in silence.
+        host.remove_volume(host.volumes().await.unwrap()[0].id)
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(w.get(&one, developer).await.1["state"], "failed");
+        let retry = format!("{one}/retry");
+        let (status, again) = w.call("POST", &retry, developer, Value::Null).await;
+        assert_eq!((status, &again["state"]), (202, &"pending".into()));
+        documented::conforms(&doc, "POST", &format!("{of_one}/retry"), 202, &again);
+        settle().await;
+
+        assert_eq!(w.status("DELETE", &one, developer, Value::Null).await, 403);
+        let (status, gone) = w.call("DELETE", &one, admin, Value::Null).await;
+        assert_eq!((status, &gone["state"]), (202, &"deleting".into()));
+        documented::conforms(&doc, "DELETE", &of_one, 202, &gone);
+        settle().await;
+        assert_eq!(w.get(all, admin).await.1, serde_json::json!([]));
+        assert!(host.volumes().await.unwrap().is_empty());
+        let audit = w.stores.audit().list(&Default::default()).await.unwrap();
+        for action in [
+            "create",
+            "grow",
+            "snapshot",
+            "restore",
+            "snapshot_delete",
+            "attach",
+            "detach",
+            "retry",
+            "delete",
+        ] {
+            let action = format!("disk.{action}");
+            assert!(
+                audit
+                    .iter()
+                    .any(|e| e.action == action && e.target.as_deref() == Some("acme/data")),
+                "{action}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_machine_is_made_resized_stopped_and_removed() {
         let host_size = Capacity {
             cpu_millis: 4000,

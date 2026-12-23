@@ -1252,6 +1252,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("variables.rs"),
         include_str!("github.rs"),
         include_str!("machines.rs"),
+        include_str!("disks.rs"),
         include_str!("buckets.rs"),
         include_str!("regions.rs"),
         include_str!("web.rs"),
@@ -1717,6 +1718,116 @@ fn the_servers_of_the_regions_and_the_link_are_shown() {
     frame(&ctx, &mut dashboard);
     assert!(dashboard.clusters.is_empty() && dashboard.link.is_none());
     assert_eq!(dashboard.said, None);
+}
+
+#[test]
+fn the_disks_are_under_the_machines() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let disk = |name: &str, machine: Option<&str>, attached: bool| {
+        serde_json::json!({
+            "id": "vol_1", "name": name, "state": "active", "version": 4, "size_mib": 2048,
+            "machine": machine, "attached": attached, "host": "server", "note": null,
+            "device": format!("/dev/disk/by-id/virtio-{name}"),
+            "created_at": "2026-12-23T18:00:00Z",
+        })
+    };
+    let disks = "/v1/organizations/acme/disks";
+    let show = |all: serde_json::Value| fake.ok(disks, all);
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    fake.ok("/v1/organizations", organization);
+    fake.ok("/v1/machine-images", serde_json::json!([]));
+    fake.ok("/v1/machine-hosts", serde_json::json!([]));
+    fake.ok("/v1/organizations/acme/machines", serde_json::json!([]));
+    show(serde_json::json!([
+        disk("data", None, false),
+        disk("logs", Some("web"), true)
+    ]));
+    dashboard.open(Screen::Machines);
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    let Load::Loaded(all) = dashboard.machines.disks.clone() else {
+        panic!("{:?}", dashboard.machines.disks)
+    };
+    assert!(all.iter().all(crate::disks::Disk::settled));
+    let sent = |path: &str| {
+        let call = last_call(&fake, path);
+        let body = call.body.as_deref().unwrap_or("null");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        (call.method, body)
+    };
+
+    dashboard.machines.disk.attaching = Some("data".into());
+    frame(&ctx, &mut dashboard);
+    let attach = format!("{disks}/data/attach");
+    fake.answer(&attach, Ok("{}".into()));
+    show(serde_json::json!([disk("data", Some("web"), false)]));
+    dashboard.attach_disk("web");
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    let body = serde_json::json!({ "machine": "web" });
+    assert_eq!(sent(&attach), ("POST", body));
+    assert!(dashboard.machines.disk.attaching.is_none());
+    let Load::Loaded(now) = dashboard.machines.disks.clone() else {
+        panic!("{:?}", dashboard.machines.disks)
+    };
+    assert!(!now[0].settled(), "it is read again until it is there");
+
+    let one = format!("{disks}/data");
+    dashboard.machines.disk.growing = Some(("data".into(), "3,5".into()));
+    frame(&ctx, &mut dashboard);
+    fake.answer(&one, Ok("{}".into()));
+    dashboard.grow_disk(&all[0]);
+    frame(&ctx, &mut dashboard);
+    let body = serde_json::json!({ "size_mib": 3584, "version": 4 });
+    assert_eq!(sent(&one), ("PUT", body));
+
+    let detach = format!("{disks}/data/detach");
+    fake.answer(&detach, Ok("{}".into()));
+    dashboard.ask_disk("data", "detach");
+    frame(&ctx, &mut dashboard);
+    assert_eq!(sent(&detach).0, "POST");
+
+    // Its snapshots, not those of a machine of the same name.
+    let kept = format!("{one}/snapshots");
+    let taken = serde_json::json!([{ "name": "first", "taken_at": "2026-12-23T18:00:00Z" }]);
+    fake.ok(&kept, taken);
+    dashboard.open_disk_snapshots("data");
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    let open = dashboard.machines.snapshots.as_mut().unwrap();
+    assert!(matches!(&open.all, Load::Loaded(all) if all.len() == 1));
+    open.restoring = Some("first".into());
+    let back = format!("{kept}/first/restore");
+    fake.answer(&back, Ok(String::new()));
+    dashboard.restore_snapshot();
+    frame(&ctx, &mut dashboard);
+    assert_eq!(sent(&back).0, "POST");
+
+    dashboard.machines.snapshots = None;
+    dashboard.machines.disk.removing = Some("data".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer(&one, Ok("{}".into()));
+    dashboard.remove_disk();
+    dashboard.receive();
+    assert_eq!(sent(&one).0, "DELETE");
+
+    dashboard.machines.disk.name = " more ".into();
+    dashboard.machines.disk.size = "2".into();
+    fake.answer(disks, Ok("{}".into()));
+    dashboard.create_disk();
+    dashboard.receive();
+    let calls = fake.asked.lock().unwrap();
+    let made = calls
+        .iter()
+        .rfind(|c| c.path == disks && c.method == "POST");
+    let body: serde_json::Value =
+        serde_json::from_str(made.unwrap().body.as_deref().unwrap()).unwrap();
+    let expected = serde_json::json!({ "name": "more", "size_mib": 2048, "machine": null });
+    assert_eq!(body, expected);
 }
 
 #[test]

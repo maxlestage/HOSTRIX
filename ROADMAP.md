@@ -397,9 +397,9 @@ Objectif : un véritable stockage cloud.
 - [x] 38.2 API compatible S3
 - [x] 38.3 Buckets et permissions
 - [x] 38.4 Versionnage des objets
-- [ ] 38.5 Block Storage
-- [ ] 38.6 Volumes attachables
-- [ ] 38.7 Snapshots incrémentaux
+- [x] 38.5 Block Storage
+- [x] 38.6 Volumes attachables
+- [x] 38.7 Snapshots incrémentaux
 - [ ] 38.8 Réplication entre nœuds
 - [x] 38.9 Chiffrement et gestion des clés
 - [x] 38.10 Quotas et rétention

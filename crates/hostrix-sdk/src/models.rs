@@ -1418,6 +1418,43 @@ pub struct VirtualMachine {
     pub note: Option<String>,
 }
 
+/// A disk apart from the virtual machines: one has it, then another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// `pending`, `active`, `degraded`, `unreachable`, `failed`, `deleting`.
+    pub state: String,
+    /// Its version, one more at each change.
+    pub version: u64,
+    /// Its size.
+    pub size_mib: u64,
+    /// The machine that is to have it.
+    pub machine: Option<String>,
+    /// Whether that machine has it.
+    pub attached: bool,
+    /// Where its machine finds it.
+    pub device: String,
+    /// What keeps it.
+    pub host: Option<String>,
+    /// What it waits for, or why it is not as it should be.
+    pub note: Option<String>,
+}
+
+/// A disk to make.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDisk {
+    /// Its name, 20 characters at most.
+    pub name: String,
+    /// Its size, 1024 at least.
+    pub size_mib: u64,
+    /// The machine it is for; none: it is on its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
 /// An image virtual machines are made from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineImage {

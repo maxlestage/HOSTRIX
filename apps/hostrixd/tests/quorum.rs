@@ -420,6 +420,21 @@ fn node(dir: &Path, given: &Value, control: &str) -> Arc<dyn hostrix_contracts::
     running
 }
 
+/// Stops what a node runs when the test ends, even on a failure: left
+/// behind, it would hold a port of the next run.
+struct Emptied(Arc<dyn hostrix_contracts::node::DataPlane>);
+
+impl Drop for Emptied {
+    fn drop(&mut self) {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            return;
+        };
+        for instance in self.0.all_instances() {
+            runtime.block_on(self.0.retire(instance.id, Duration::ZERO));
+        }
+    }
+}
+
 #[test]
 fn the_applications_of_the_nodes_run_again_from_the_next_server() {
     let temporary = tempfile::tempdir().unwrap();
@@ -458,6 +473,7 @@ fn the_applications_of_the_nodes_run_again_from_the_next_server() {
     assert_eq!(status, 201, "{given}");
     let control: Vec<String> = ports.iter().map(|port| Server::nodes(*port)).collect();
     let node = node(&dir.join("node-1"), &given, &control.join(","));
+    let _emptied = Emptied(Arc::clone(&node));
     servers[0].whole(&bearer);
 
     let app = json!({ "name": "shop", "repository": "acme/shop", "branch": "main" });

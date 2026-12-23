@@ -22,7 +22,7 @@
 use hostrix_compute::{Applied, Ask, Compute, NewMachine};
 use hostrix_contracts::cloud::{
     Capacity, Image, MachineSnapshot, MachineSpec, MachineUse, Power, Resource, ResourceId,
-    ResourceState,
+    ResourceState, VolumeSpec,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -37,7 +37,7 @@ use crate::organizations::on_org;
 use crate::regions::key;
 use crate::{ApiError, record, state};
 
-fn compute(req: &Request) -> Result<Compute, ApiError> {
+pub(crate) fn compute(req: &Request) -> Result<Compute, ApiError> {
     let compute = state(req).compute.clone();
     Ok(compute.ok_or_else(|| {
         HostrixError::Unavailable("this server makes no machines: [compute] enabled is off".into())
@@ -126,7 +126,7 @@ struct HostView {
     offers: Option<Capacity>,
     /// Why it does not.
     trouble: Option<String>,
-    /// What its machines take of it.
+    /// What its machines and the disks apart take of it.
     used: Capacity,
     machines: u64,
 }
@@ -135,6 +135,7 @@ async fn list_hosts(req: Request) -> Result<Json<Vec<HostView>>, ApiError> {
     require(&req, Permission::ManageSettings).await?;
     let compute = compute(&req)?;
     let machines = compute.list(None).await?;
+    let disks = compute.volumes(None).await?;
     let mut hosts = Vec::new();
     for (name, about, offers) in compute.hosts().await {
         let mut used = Capacity::default();
@@ -144,6 +145,12 @@ async fn list_hosts(req: Request) -> Result<Json<Vec<HostView>>, ApiError> {
             if spec.seen.host.as_ref() == Some(&name) {
                 used = used.plus(&machine.capacity).unwrap_or(used);
                 count += 1;
+            }
+        }
+        for disk in &disks {
+            let spec: VolumeSpec = disk.spec()?;
+            if spec.seen.host.as_ref() == Some(&name) {
+                used = used.plus(&disk.capacity).unwrap_or(used);
             }
         }
         let (offers, trouble) = match offers {

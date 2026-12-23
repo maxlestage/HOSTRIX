@@ -349,6 +349,41 @@ Ce qu'il est bon de savoir :
 - Essayé pour de vrai avec une machine Debian 13, sur un serveur Ubuntu 24.04 en x86_64. Les
   autres systèmes, les autres images et ARM64 ne sont pas encore essayés.
 
+### Des disques à part
+
+Ce qui doit survivre à une machine se met sur un disque à part : une machine l'a, puis une
+autre, sans être arrêtée, et la supprimer ne le supprime pas. Sur la page **Machines**, ou :
+
+```bash
+hostrix disks create data --size 20480 --machine web
+hostrix disks                                  # lesquels il y a, et où leur machine les trouve
+hostrix disks grow data --size 40960            # sa machine en marche ou non
+hostrix disks detach data                    # démontez-le d'abord dans la machine
+hostrix disks attach data other
+hostrix disks snapshot data avant
+hostrix disks remove data --confirm data
+```
+
+Dans la machine, il est à `/dev/disk/by-id/virtio-data`, vide la première fois :
+
+```bash
+sudo mkfs.ext4 /dev/disk/by-id/virtio-data
+echo '/dev/disk/by-id/virtio-data /data ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+sudo mkdir -p /data && sudo mount /data
+```
+
+- **Une seule machine à la fois** : un disque passe à une autre une fois que la première l'a
+  lâché. Une machine en a quatre au plus, en plus du sien.
+- **Il grandit en marche** ; agrandissez ensuite son système de fichiers dans la machine
+  (`sudo resize2fs /dev/disk/by-id/virtio-data`).
+- **Ses snapshots** ne prennent que ce qui change ensuite. Pour y revenir, arrêtez sa machine
+  ou détachez-le. Comme lui, ils restent sur ce serveur : ce n'est pas une sauvegarde.
+- **Une microVM** prend et rend ses disques en redémarrant.
+- Il est sur le même serveur que sa machine, prend sa part de ce que donne `[compute]`, compte
+  dans ce que l'organisation peut avoir, et suit le serveur vers
+  [un autre VPS](install.md#changer-de-vps), quelle que soit l'architecture, sans ses
+  snapshots. Les machines d'un hébergeur n'en ont pas.
+
 ### Des machines chez un hébergeur
 
 HOSTRIX peut aussi demander un serveur à un hébergeur, et s'en occuper comme des autres :

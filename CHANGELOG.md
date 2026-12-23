@@ -27,6 +27,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   Their disks are in no backup of HOSTRIX yet, but follow the server to another VPS
   (`--move-out`). Their console, for the one SSH does not open; snapshots, to go back to;
   what each takes; and microVMs, if wanted (`microvm = true`).
+- Disks apart from the machines (`hostrix disks`, the Machines page): given to one, then to
+  another, without stopping them; they grow while they are used, are kept as they are and
+  put back, and outlive their machine.
 - Machines at a provider (`[compute.providers.NAME]`, `--host NAME`): a server of Hetzner
   Cloud, made, resized and removed like the others. Never without being named, nor beyond
   what the section allows. Not yet tried with a real account.
