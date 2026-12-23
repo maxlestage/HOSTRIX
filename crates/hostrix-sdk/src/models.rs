@@ -1224,6 +1224,10 @@ pub struct NewMachine {
     pub keys: Vec<String>,
     /// What it runs at its first start; empty: nothing.
     pub setup: String,
+    /// The host it is to be on; none: HOSTRIX chooses one that costs nothing
+    /// more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 /// A virtual machine.
@@ -1279,6 +1283,8 @@ pub struct MachineHost {
     pub name: String,
     /// What it is.
     pub about: String,
+    /// Whether its machines are paid for, to someone else.
+    pub paid: bool,
     /// What it gives, all together; none: it does not say.
     pub offers: Option<CloudSize>,
     /// Why it does not.

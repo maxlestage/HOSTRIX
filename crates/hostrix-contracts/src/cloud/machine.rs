@@ -35,6 +35,10 @@ pub enum Power {
 pub struct MachineSpec {
     /// The image of the catalogue it was made from.
     pub image: String,
+    /// The host its owner chose; none: HOSTRIX chooses, among those that
+    /// cost nothing more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// Whether it is to run.
     pub power: Power,
     /// The public SSH keys that open it.
@@ -196,6 +200,17 @@ pub trait Hypervisor: Send + Sync {
 
     /// The processor its machines have.
     fn arch(&self) -> String;
+
+    /// Whether it can make a machine from this image.
+    fn makes(&self, image: &Image) -> bool {
+        image.arch == self.arch()
+    }
+
+    /// Whether each of its machines is paid for, to someone else: no machine
+    /// goes there without its owner saying so.
+    fn paid(&self) -> bool {
+        false
+    }
 
     /// Refuses a size its machines cannot have, whatever is left.
     fn allows(&self, _capacity: &Capacity) -> HostrixResult<()> {

@@ -96,7 +96,7 @@ fn view(req: &Request, compute: &Compute, machine: Resource) -> HostrixResult<Ma
         power: spec.power,
         running: spec.seen.running,
         ssh: spec.seen.ssh.map(|ssh| reached(ssh, public_url)),
-        host: spec.seen.host,
+        host: spec.seen.host.or(spec.host),
         note: spec.seen.note,
         keys: spec.keys,
         created_at: machine.audit.created_at,
@@ -114,6 +114,8 @@ struct HostView {
     name: String,
     /// What it is.
     about: String,
+    /// Whether its machines are paid for, to someone else.
+    paid: bool,
     /// What it gives, all together; null when it does not say.
     offers: Option<Capacity>,
     /// Why it does not.
@@ -143,6 +145,7 @@ async fn list_hosts(req: Request) -> Result<Json<Vec<HostView>>, ApiError> {
             Err(error) => (None, Some(error.to_string())),
         };
         hosts.push(HostView {
+            paid: compute.is_paid(&name)?,
             name,
             about,
             offers,
@@ -232,6 +235,18 @@ struct Wanted {
     keys: Vec<String>,
     #[serde(default)]
     setup: String,
+    /// The host it is to be on; none: HOSTRIX chooses.
+    #[serde(default)]
+    host: Option<String>,
+}
+
+/// What costs money is decided by who runs the installation, not by each
+/// organisation.
+async fn may_pay(req: &Request, compute: &Compute, host: Option<&str>) -> Result<(), ApiError> {
+    if host.is_some_and(|name| compute.is_paid(name).unwrap_or(false)) {
+        require(req, Permission::ManageSettings).await?;
+    }
+    Ok(())
 }
 
 async fn create_machine(req: Request) -> Result<Response, ApiError> {
@@ -243,6 +258,7 @@ async fn create_machine(req: Request) -> Result<Response, ApiError> {
             HostrixError::invalid("nobody could open this machine: give a public SSH key").into(),
         );
     }
+    may_pay(&req, &compute, input.host.as_deref()).await?;
     let who = &caller.who;
     let new = NewMachine {
         organization: Some(organization.id),
@@ -251,6 +267,7 @@ async fn create_machine(req: Request) -> Result<Response, ApiError> {
         capacity: input.size.into(),
         keys: input.keys,
         setup: input.setup,
+        host: input.host,
     };
     let made = compute
         .create(key(&req, who)?, Some(who.user.id), new)
@@ -285,7 +302,9 @@ struct Resized {
 
 async fn resize_machine(req: Request) -> Result<Response, ApiError> {
     // Refused before the request is read.
-    machine_of(&req, Permission::ManageApps).await?;
+    let (_, _, compute, machine) = machine_of(&req, Permission::ManageApps).await?;
+    let spec: MachineSpec = machine.spec()?;
+    may_pay(&req, &compute, spec.seen.host.or(spec.host).as_deref()).await?;
     let input: Resized = body(&req).await?;
     let ask = Ask::Resize(input.size.into());
     asked(

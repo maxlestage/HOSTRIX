@@ -3533,10 +3533,17 @@ name = "hostrix-compute"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
+ "bytes",
  "hostrix-contracts",
  "hostrix-core",
  "hostrix-dependency",
  "hostrix-testkit",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",

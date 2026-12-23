@@ -921,6 +921,13 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Aucune machine pour l'instant.",
         "Ninguna máquina por ahora.",
     ),
+    ("HOSTRIX chooses", "HOSTRIX choisit", "HOSTRIX elige"),
+    (
+        "Paid for, to this provider, until it is deleted, even stopped.",
+        "Payée à cet hébergeur jusqu'à sa suppression, même arrêtée.",
+        "Se paga a este proveedor hasta que se elimine, incluso detenida.",
+    ),
+    ("Where", "Où", "Dónde"),
     ("Processors", "Processeurs", "Procesadores"),
     (
         "Set enabled = true in [compute] of hostrix.toml, then restart hostrixd and hostrix-machines.",

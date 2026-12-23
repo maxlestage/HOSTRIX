@@ -326,7 +326,7 @@ versions = [
       ["37.2" true false "Catalogue d'images Linux"]
       ["37.3" true false "Gestion du CPU, de la RAM et du disque"]
       ["37.4" true false "Cycle de vie des instances"]
-      ["37.5" false false "Adaptateurs de VPS et d'hyperviseurs"]
+      ["37.5" true false "Adaptateurs de VPS et d'hyperviseurs"]
       ["37.6" true false "Backend KVM/QEMU"]
       ["37.7" false false "Backend microVM facultatif"]
       ["37.8" false false "Console distante sécurisée"]

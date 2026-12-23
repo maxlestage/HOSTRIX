@@ -340,6 +340,7 @@ impl Dashboard {
             | Key::FirstDeployment(_)) => self.github_data(key, &answer),
             key @ (Key::Organizations
             | Key::MachineImages
+            | Key::MachineHosts
             | Key::Machines(_)
             | Key::MachineChanged) => self.machines_data(&key, &answer),
             key @ (Key::Regions

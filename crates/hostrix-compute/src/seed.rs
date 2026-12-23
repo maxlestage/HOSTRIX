@@ -4,6 +4,7 @@
 //!
 //! The disk is an ISO 9660 of one folder, written here: no tool to install.
 
+use base64::Engine as _;
 use hostrix_contracts::cloud::MachinePlan;
 
 const SECTOR: usize = 2048;
@@ -25,6 +26,55 @@ pub fn disk(plan: &MachinePlan) -> Vec<u8> {
         ("META-DATA", meta.to_string().as_bytes()),
         ("USER-DATA", user.as_bytes()),
     ])
+}
+
+/// The same in one text, for the providers of servers that take only one:
+/// the user of the image and its keys, then the script, as cloud-init reads
+/// several (MIME).
+pub fn user_data(plan: &MachinePlan) -> String {
+    let user = serde_json::json!({
+        "name": plan.image.user,
+        "sudo": "ALL=(ALL) NOPASSWD:ALL",
+        "shell": "/bin/bash",
+        "lock_passwd": true,
+        "ssh_authorized_keys": plan.keys,
+    });
+    let ours = serde_json::json!({
+        "hostname": plan.name,
+        "users": [user],
+        "ssh_pwauth": false,
+        "disable_root": true,
+    });
+    let ours = format!("#cloud-config\n{ours}\n");
+    let kind = if plan.setup.starts_with("#!") {
+        "x-shellscript"
+    } else {
+        "cloud-config"
+    };
+    // Nobody knew the identifier when the script was written.
+    let end = format!("--{}", plan.id);
+    let mut text = format!(
+        "Content-Type: multipart/mixed; boundary=\"{}\"\nMIME-Version: 1.0\n\n",
+        plan.id
+    );
+    for (kind, part) in [("cloud-config", ours.as_str()), (kind, &plan.setup)] {
+        if part.is_empty() {
+            continue;
+        }
+        // The lists of theirs are added to ours: their users beside this one.
+        text.push_str(&format!(
+            "{end}\nContent-Type: text/{kind}; charset=\"utf-8\"\nMIME-Version: 1.0\n\
+             Content-Transfer-Encoding: base64\n\
+             Merge-Type: list(append)+dict(recurse_array,no_replace)+str()\n\n"
+        ));
+        let part = base64::engine::general_purpose::STANDARD.encode(part);
+        for line in part.as_bytes().chunks(76) {
+            text.push_str(&String::from_utf8_lossy(line));
+            text.push('\n');
+        }
+        text.push('\n');
+    }
+    text + &end + "--\n"
 }
 
 /// A number, in both orders, as the format has them.
@@ -126,4 +176,54 @@ fn iso(files: &[(&str, &[u8])]) -> Vec<u8> {
     disk.extend(fill(folder));
     disk.extend(contents);
     disk
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use hostrix_contracts::cloud::{Capacity, Image};
+    use hostrix_contracts::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn a_provider_is_given_the_user_then_the_script() {
+        let mut image = crate::catalog::Catalog::default()
+            .find("debian-13", "x86_64")
+            .cloned()
+            .unwrap();
+        image.user = "visitor".into();
+        let plan = |setup: &str, image: Image| MachinePlan {
+            id: InstanceId::new(),
+            name: "web".into(),
+            image,
+            capacity: Capacity::default(),
+            keys: vec!["ssh-ed25519 AAAA me".into()],
+            setup: setup.into(),
+        };
+        let theirs = "#cloud-config\nusers:\n  - name: second\nruncmd:\n  - echo été > /made\n";
+        let text = user_data(&plan(theirs, image.clone()));
+        let parts = |text: &str| -> Vec<(String, String)> {
+            let end = format!("--{}", text.split('"').nth(1).unwrap());
+            let parts = text.split(&end).skip(1);
+            let read = |part: &str| {
+                let (head, body) = part.split_once("\n\n")?;
+                let kind = head.split("text/").nth(1)?.split(';').next()?;
+                let body = base64::engine::general_purpose::STANDARD.decode(body.replace('\n', ""));
+                Some((kind.to_owned(), String::from_utf8(body.unwrap()).unwrap()))
+            };
+            parts.filter_map(read).collect()
+        };
+        let both = parts(&text);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[1], ("cloud-config".to_owned(), theirs.to_owned()));
+        let ours = both[0].1.strip_prefix("#cloud-config\n").unwrap();
+        let ours: serde_json::Value = serde_json::from_str(ours).unwrap();
+        assert_eq!(ours["users"][0]["name"], "visitor");
+        assert_eq!(ours["hostname"], "web");
+        let script = parts(&user_data(&plan("#!/bin/sh\n", image.clone())));
+        assert_eq!(script[1].0, "x-shellscript");
+        assert_eq!(parts(&user_data(&plan("", image))).len(), 1);
+    }
 }

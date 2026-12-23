@@ -321,5 +321,42 @@ Lo que conviene saber:
 - **Sus discos no están en ninguna copia de seguridad de HOSTRIX**, y no siguen a
   `--move-out`: guarde desde dentro lo que contienen. Sin su disco, una máquina se declara
   fallida; nunca se rehace, vacía, en silencio.
+- **Sin KVM, o para tener más sitio**, una máquina puede ser un servidor de un proveedor: vea
+  más abajo.
 - Probado de verdad con una máquina Debian 13, en un servidor Ubuntu 24.04 x86_64. Los demás
   sistemas, las demás imágenes y ARM64 aún no se han probado.
+
+### Máquinas en un proveedor
+
+HOSTRIX también puede pedir un servidor a un proveedor y ocuparse de él como de los demás: la
+misma página, los mismos comandos. El que conoce es Hetzner Cloud.
+
+```toml
+[compute.providers.cloud]
+kind = "hetzner"
+location = "fsn1"
+cpus = 8
+memory_mib = 16384
+disk_mib = 163840
+```
+
+Su token (de un proyecto aparte, con permiso de escritura) va en `/etc/hostrix/hostrix.env`:
+`HOSTRIX_COMPUTE__PROVIDERS__CLOUD__TOKEN=…`. Con `cpus = 0` en `[compute]`, no se crea
+ninguna máquina en este servidor: no necesita KVM ni QEMU. Después:
+
+```bash
+hostrix machines hosts
+hostrix machines create web --host cloud --image debian-13 --cpus 2 --memory 4096 --disk 40960 --key ~/.ssh/id_ed25519.pub
+```
+
+- **Paga cada una al proveedor hasta que se elimina, incluso detenida.** Por eso una máquina
+  solo va allí si se le nombra, y si la persona puede cambiar los ajustes
+  (`manage_settings`); todas juntas quedan dentro de lo que permite la sección.
+- El proveedor tiene sus propios tamaños: HOSTRIX toma el más barato que tiene lo que pide,
+  así que la máquina puede tener más.
+- Una máquina cuyo disco creció no puede volver a una más pequeña: es la regla del proveedor.
+- Su SSH responde en el puerto 22 de su propia dirección, desde todas partes: HOSTRIX no pone
+  ningún cortafuegos delante.
+- Sus imágenes son las del proveedor. Las suyas (`[[compute.images]]`) y Arch Linux no están.
+- Escrito según la API que publica el proveedor y probado contra una copia; aún no se ha
+  probado con una cuenta real. Empiece por una máquina pequeña, y mire su consola.

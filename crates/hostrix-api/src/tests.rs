@@ -9478,17 +9478,20 @@ mod machines {
 
     #[tokio::test]
     async fn a_machine_is_made_resized_stopped_and_removed() {
-        let host = Arc::new(SimulatedHost::new(Capacity {
+        let host_size = Capacity {
             cpu_millis: 4000,
             memory_mib: 8192,
             disk_mib: 100_000,
             gpus: 0,
-        }));
+        };
+        let host = Arc::new(SimulatedHost::new(host_size));
         let mut made = None;
         let w = world_with(|state, _| {
             let host: Arc<dyn Hypervisor> = host.clone();
             let store = Arc::new(state.stores.resources());
-            let compute = Compute::new(store, [("server".into(), host)], Catalog::default());
+            let cloud: Arc<dyn Hypervisor> = Arc::new(SimulatedHost::new(host_size).costly());
+            let hosts = [("server".into(), host), ("cloud".into(), cloud)];
+            let compute = Compute::new(store, hosts, Catalog::default());
             state.compute = Some(compute.clone());
             made = Some(compute);
         })
@@ -9566,10 +9569,30 @@ mod machines {
         let (_, seen) = w.get(hosts, admin).await;
         documented::conforms(&doc, "GET", hosts, 200, &seen);
         assert_eq!(
-            (&seen[0]["machines"], &seen[0]["used"]["memory_mib"]),
+            (&seen[0]["name"], &seen[0]["paid"]),
+            (&"cloud".into(), &true.into())
+        );
+        let seen = &seen[1];
+        assert_eq!(
+            (&seen["machines"], &seen["used"]["memory_mib"]),
             (&1.into(), &1024.into())
         );
         assert_eq!(w.get(hosts, developer).await.0, 403);
+        // What is paid for is decided by who runs the installation.
+        let mut paid = new("paid", 1);
+        paid["host"] = "cloud".into();
+        assert_eq!(w.status("POST", all, developer, paid.clone()).await, 403);
+        let (status, asked) = w.call("POST", all, admin, paid).await;
+        assert_eq!((status, &asked["host"]), (202, &"cloud".into()), "{asked}");
+        let paid = "/v1/organizations/acme/machines/paid";
+        let larger = serde_json::json!({
+            "size": { "cpus": 2, "memory_mib": 1024, "disk_mib": 10_240 },
+        });
+        assert_eq!(w.status("PUT", paid, developer, larger).await, 403);
+        assert_eq!(w.status("DELETE", paid, admin, Value::Null).await, 202);
+        let mut lost = new("lost", 1);
+        lost["host"] = "moon".into();
+        assert_eq!(w.status("POST", all, admin, lost).await, 404);
 
         let size = serde_json::json!({
             "size": { "cpus": 2, "memory_mib": 2048, "disk_mib": 20_480 },

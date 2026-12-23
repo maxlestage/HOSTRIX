@@ -2961,6 +2961,10 @@
             ],
             "description": "What it gives, all together; null when it does not say."
           },
+          "paid": {
+            "description": "Whether its machines are paid for, to a provider: none goes there without being asked to by name.",
+            "type": "boolean"
+          },
           "trouble": {
             "description": "Why it gives nothing.",
             "type": [
@@ -2975,6 +2979,7 @@
         "required": [
           "name",
           "about",
+          "paid",
           "offers",
           "trouble",
           "used",
@@ -21252,6 +21257,13 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "host": {
+                    "description": "The host it is to be on, one of `/v1/machine-hosts`; without it, HOSTRIX chooses one that costs nothing more. One that is paid for takes `manage_settings` too, here and to resize.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "image": {
                     "description": "One of the images, like `debian-13`.",
                     "type": "string"

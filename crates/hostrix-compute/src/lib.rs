@@ -16,7 +16,11 @@
 //!   and says it.
 //! - **From a catalogue** ([`catalog`]): the images the distributions
 //!   publish, checked.
+//! - **What costs money is asked for by name**: no machine goes to a
+//!   provider of servers ([`hetzner`]) unless its owner said so.
+
 pub mod catalog;
+pub mod hetzner;
 pub mod images;
 pub mod launcher;
 pub mod qemu;
@@ -28,6 +32,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+pub use crate::seed::user_data;
 pub use hostrix_contracts::cloud::Applied;
 use hostrix_contracts::cloud::{
     Capacity, Change, Filter, Hypervisor, Image, MachinePlan, MachineSpec, MachineState,
@@ -65,6 +70,9 @@ pub struct NewMachine {
     pub keys: Vec<String>,
     /// What it runs at its first start.
     pub setup: String,
+    /// The host it is to be on; none: the one with the most room, among
+    /// those that cost nothing more.
+    pub host: Option<String>,
 }
 
 /// What is asked of a machine there is.
@@ -188,16 +196,29 @@ impl Compute {
 
     /// The images machines are made from here: those a host can run.
     pub fn images(&self) -> Vec<&Image> {
-        let archs: HashSet<String> = self.0.hosts.values().map(|h| h.arch()).collect();
-        let all = self.0.catalog.all().iter();
-        all.filter(|image| archs.contains(&image.arch)).collect()
+        let made = |image: &&Image| self.0.hosts.values().any(|h| h.makes(image));
+        self.0.catalog.all().iter().filter(made).collect()
+    }
+
+    /// Whether the machines of the host `name` are paid for; an error when
+    /// there is no such host.
+    pub fn is_paid(&self, name: &str) -> HostrixResult<bool> {
+        let host = self.0.hosts.get(name);
+        Ok(host
+            .ok_or_else(|| HostrixError::not_found("host", name))?
+            .paid())
     }
 
     /// The hosts: their name, what they are and what they give.
     pub async fn hosts(&self) -> Vec<(String, String, HostrixResult<Capacity>)> {
         let mut hosts = Vec::new();
         for (name, host) in &self.0.hosts {
-            hosts.push((name.clone(), host.about(), host.offers().await));
+            // One that does not say what it has gives nothing.
+            let offers = match host.machines().await {
+                Ok(_) => host.offers().await,
+                Err(error) => Err(error),
+            };
+            hosts.push((name.clone(), host.about(), offers));
         }
         hosts
     }
@@ -218,11 +239,13 @@ impl Compute {
         by: Option<UserId>,
         new: NewMachine,
     ) -> HostrixResult<Applied> {
-        self.fits(&new.image, &new.capacity).await?;
+        self.fits(&new.image, &new.capacity, new.host.as_deref())
+            .await?;
         let spec = MachineSpec {
             image: new.image,
             keys: new.keys,
             setup: new.setup,
+            host: new.host,
             ..MachineSpec::default()
         };
         let mut resource = NewResource::new(ResourceKind::Instance, new.name)
@@ -237,8 +260,11 @@ impl Compute {
     }
 
     /// Whether a machine of this image can have this size: enough for the
-    /// image, and a host that gives as much, empty.
-    async fn fits(&self, image: &str, capacity: &Capacity) -> HostrixResult<()> {
+    /// image, and a host that gives as much, empty: `on`, when it is chosen.
+    async fn fits(&self, image: &str, capacity: &Capacity, on: Option<&str>) -> HostrixResult<()> {
+        if let Some(name) = on {
+            self.is_paid(name)?;
+        }
         let mut images = self.0.catalog.named(image).peekable();
         let Some(first) = images.peek() else {
             return Err(HostrixError::not_found("image", image));
@@ -254,10 +280,11 @@ impl Compute {
                 "a machine takes a tenth of a processor at least (100)",
             ));
         }
-        let archs: HashSet<&str> = images.map(|i| i.arch.as_str()).collect();
+        let images: Vec<&Image> = images.collect();
         let mut largest = None;
-        for host in self.0.hosts.values() {
-            if !archs.contains(host.arch().as_str()) {
+        for (name, host) in &self.0.hosts {
+            let may = on.map_or(!host.paid(), |on| on == name);
+            if !may || !images.iter().any(|image| host.makes(image)) {
                 continue;
             }
             host.allows(capacity)?;
@@ -275,7 +302,10 @@ impl Compute {
                 "no host gives that much: {} thousandths of a processor, {} MiB of memory and {} MiB of disk at most",
                 offers.cpu_millis, offers.memory_mib, offers.disk_mib
             )),
-            None => HostrixError::Unavailable(format!("no host runs {image}")),
+            None => match on {
+                Some(name) => HostrixError::invalid(format!("{name} does not make {image}")),
+                None => HostrixError::Unavailable(format!("no host runs {image}")),
+            },
         })
     }
 
@@ -323,7 +353,8 @@ impl Compute {
                 None
             }
             Ask::Resize(wanted) => {
-                self.fits(&spec.image, &wanted).await?;
+                let on = spec.seen.host.as_deref().or(spec.host.as_deref());
+                self.fits(&spec.image, &wanted, on).await?;
                 if wanted.disk_mib < machine.capacity.disk_mib {
                     return Err(HostrixError::invalid(format!(
                         "a disk only grows: it has {} MiB",
@@ -429,7 +460,17 @@ impl Compute {
             full: HashSet::new(),
             there: BTreeMap::new(),
         };
+        let specs = machines.iter().filter_map(|m| m.spec::<MachineSpec>().ok());
+        let on: Vec<Option<String>> = specs.map(|spec| spec.seen.host.or(spec.host)).collect();
         for (name, host) in &self.0.hosts {
+            // One nobody asks for is left alone: to ask it is a call to a
+            // provider, which counts them.
+            let asked = on
+                .iter()
+                .any(|on| on.as_ref().map_or(!host.paid(), |on| on == name));
+            if !asked {
+                continue;
+            }
             let there = host.machines().await;
             if let (Ok(there), Ok(offers)) = (&there, host.offers().await) {
                 let mut free = offers;
@@ -518,8 +559,15 @@ impl Compute {
         room: &mut Room,
     ) -> Option<String> {
         let runs = |name: &String| {
-            let arch = self.0.hosts.get(name).map(|h| h.arch());
-            arch.is_some_and(|arch| self.0.catalog.find(&spec.image, &arch).is_ok())
+            let Some(host) = self.0.hosts.get(name) else {
+                return false;
+            };
+            spec.host.as_ref().map_or(!host.paid(), |on| on == name)
+                && self
+                    .0
+                    .catalog
+                    .named(&spec.image)
+                    .any(|image| host.makes(image))
         };
         let fits = room.free.iter().filter_map(|(name, free)| {
             let left = free.less(&resource.capacity).filter(|_| runs(name))?;
@@ -531,7 +579,15 @@ impl Compute {
                 let why = format!("the image {} is no longer in the catalogue", spec.image);
                 (why, Some(ResourceState::Failed))
             } else {
-                ("no host has room for it: it waits".to_owned(), None)
+                let why = match &spec.host {
+                    None => "no host has room for it: it waits".to_owned(),
+                    Some(name) => match room.there.get(name) {
+                        Some(Err(error)) => format!("{name}: {error}"),
+                        Some(Ok(_)) => format!("{name} has no room for it: it waits"),
+                        None => format!("it is to be on {name}, which is not one of the hosts"),
+                    },
+                };
+                (why, None)
             };
             let note = |seen: &mut Seen| seen.note = Some(why.clone());
             self.say(resource.id, note, to).await;
@@ -609,7 +665,9 @@ impl Compute {
         let mut running = false;
         match &found.status {
             None if resource.state == ResourceState::Pending => {
-                let image = self.0.catalog.find(&spec.image, &host.arch())?;
+                let mut images = self.0.catalog.named(&spec.image);
+                let image = images.find(|image| host.makes(image));
+                let image = image.ok_or_else(|| HostrixError::not_found("image", &spec.image))?;
                 let plan = MachinePlan {
                     id,
                     name: resource.name.clone(),
@@ -620,8 +678,14 @@ impl Compute {
                 };
                 host.prepare(&plan).await?;
             }
-            // Never made again, empty, without being asked to.
+            // Never made again, empty, without being asked to. Looked at
+            // twice: what is said now is said for good.
             None => {
+                if host.machines().await?.iter().any(|m| m.id == id) {
+                    return Err(HostrixError::Unavailable(
+                        "its host no longer had it, then had it again".into(),
+                    ));
+                }
                 return Err(HostrixError::not_found(
                     "disk",
                     format!("{} is no longer on its host", resource.name),
