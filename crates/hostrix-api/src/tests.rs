@@ -9621,6 +9621,168 @@ mod machines {
     }
 
     #[tokio::test]
+    async fn a_database_is_made_given_and_taken_back() {
+        use hostrix_databases::simulated::SimulatedServer;
+        use hostrix_databases::{Databases, Parts};
+        let server = SimulatedServer::new(Capacity {
+            cpu_millis: 4000,
+            memory_mib: 4096,
+            disk_mib: 40_000,
+            gpus: 0,
+        });
+        let mut made = None;
+        let w = world_with(|state, dir| {
+            let secrets = dir.join("keys");
+            std::fs::create_dir_all(&secrets).unwrap();
+            let keyring = hostrix_secrets::Keyring::open(&secrets).unwrap();
+            let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+            let databases = Databases::new(Parts {
+                store: Arc::new(state.stores.resources()),
+                hosts: std::collections::BTreeMap::from([(
+                    "server".to_owned(),
+                    Arc::new(server.clone()) as _,
+                )]),
+                vault: vault.clone(),
+                network: None,
+                events: Arc::clone(&state.events) as _,
+                clock: Arc::clone(state.stores.clock()),
+            });
+            state.secrets = Some(vault);
+            state.databases = Some(databases.clone());
+            made = Some(databases);
+        })
+        .await;
+        let databases = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let guest = w.of(Role::Guest);
+        for name in ["acme", "other"] {
+            let new = serde_json::json!({ "name": name });
+            assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+            let new = serde_json::json!({ "name": "web" });
+            let projects = format!("/v1/organizations/{name}/projects");
+            assert_eq!(w.status("POST", &projects, admin, new).await, 201);
+        }
+        let engines = "/v1/database-engines";
+        let (_, all) = w.get(engines, guest).await;
+        documented::conforms(&doc, "GET", engines, 200, &all);
+        assert_eq!(all[0]["series"][0]["name"], "18");
+
+        let all = "/v1/organizations/acme/databases";
+        let route = "/v1/organizations/:org/databases";
+        let new = |name: &str, engine: &str| {
+            serde_json::json!({
+                "name": name, "engine": engine,
+                "size": { "cpu_millis": 500, "memory_mib": 512, "disk_mib": 2048 },
+            })
+        };
+        let wanted = new("shop-db", "postgresql");
+        assert_eq!(w.status("POST", all, guest, wanted.clone()).await, 403);
+        let (status, one) = w.call("POST", all, developer, wanted.clone()).await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", route, 202, &one);
+        assert_eq!(w.status("POST", all, developer, wanted).await, 409);
+        let old = serde_json::json!({
+            "name": "old", "engine": "mysql", "engine_version": "5.7",
+            "size": { "cpu_millis": 500, "memory_mib": 1024, "disk_mib": 2048 },
+        });
+        assert_eq!(w.status("POST", all, developer, old).await, 404);
+        databases.settle().await.unwrap();
+        let (_, list) = w.get(all, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &list);
+        let path = "/v1/organizations/acme/databases/shop-db";
+        let route = "/v1/organizations/:org/databases/:database";
+        let (_, one) = w.get(path, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        assert_eq!(
+            (&one["ready"], &one["state"]),
+            (&true.into(), &"active".into())
+        );
+        let elsewhere = "/v1/organizations/other/databases/shop-db";
+        assert_eq!(w.get(elsewhere, admin).await.0, 404);
+
+        // Given to an application of the same organisation only.
+        for (app, place) in [
+            ("store", Some("acme")),
+            ("notes", Some("other")),
+            ("lone", None),
+        ] {
+            let new = serde_json::json!({ "name": app, "organization": place, "project": place.map(|_| "web") });
+            let (status, app) = w.call("POST", "/v1/apps", admin, new).await;
+            assert_eq!(status, 201, "{app}");
+        }
+        for stranger in ["notes", "lone", "none"] {
+            let to = format!("{path}/apps/{stranger}");
+            assert_eq!(w.status("PUT", &to, admin, Value::Null).await, 404);
+        }
+        let to = format!("{path}/apps/store");
+        assert_eq!(w.status("PUT", &to, guest, Value::Null).await, 403);
+        let (status, given) = w.call("PUT", &to, admin, serde_json::json!({})).await;
+        assert_eq!(status, 202, "{given}");
+        documented::conforms(&doc, "PUT", &format!("{route}/apps/:app"), 202, &given);
+        assert_eq!(given["apps"][0]["secret"], "DATABASE_URL");
+        databases.settle().await.unwrap();
+        let (_, one) = w.get(path, developer).await;
+        assert_eq!(one["apps"][0]["given"], true);
+        let (_, secrets) = w.get("/v1/apps/store/secrets", admin).await;
+        assert!(secrets.to_string().contains("DATABASE_URL"), "{secrets}");
+        assert_eq!(w.status("DELETE", path, admin, Value::Null).await, 409);
+
+        // Its address: to who may read secrets, and written down.
+        let address = format!("{path}/address");
+        assert_eq!(w.status("POST", &address, guest, Value::Null).await, 403);
+        let (status, shown) = w.call("POST", &address, admin, Value::Null).await;
+        assert_eq!(status, 200, "{shown}");
+        documented::conforms(&doc, "POST", &format!("{route}/address"), 200, &shown);
+        let password = server.password(one["id"].as_str().unwrap().parse().unwrap());
+        assert!(
+            shown["address"]
+                .as_str()
+                .unwrap()
+                .contains(&password.unwrap())
+        );
+
+        let size = serde_json::json!({
+            "size": { "cpu_millis": 1000, "memory_mib": 1024, "disk_mib": 4096 }
+        });
+        let (status, one) = w.call("PUT", path, developer, size).await;
+        assert_eq!(status, 202);
+        documented::conforms(&doc, "PUT", route, 202, &one);
+        for does in ["password", "restart", "stop", "start"] {
+            let (status, one) = w
+                .call("POST", &format!("{path}/{does}"), admin, Value::Null)
+                .await;
+            assert_eq!(status, 202, "{does}: {one}");
+            documented::conforms(&doc, "POST", &format!("{route}/{does}"), 202, &one);
+            databases.settle().await.unwrap();
+        }
+        let (status, used) = w.get(&format!("{path}/usage"), developer).await;
+        assert_eq!(status, 200, "{used}");
+        documented::conforms(&doc, "GET", &format!("{route}/usage"), 200, &used);
+
+        // Its application goes away: it is no longer given to it.
+        let gone = "/v1/apps/store?confirm=store";
+        assert_eq!(w.status("DELETE", gone, admin, Value::Null).await, 204);
+        databases.settle().await.unwrap();
+        let (_, one) = w.get(path, developer).await;
+        assert_eq!(one["apps"], serde_json::json!([]));
+        assert_eq!(w.status("DELETE", path, developer, Value::Null).await, 403);
+        let (status, one) = w.call("DELETE", path, admin, Value::Null).await;
+        assert_eq!(status, 202);
+        documented::conforms(&doc, "DELETE", route, 202, &one);
+        databases.settle().await.unwrap();
+        assert_eq!(w.get(path, admin).await.0, 404);
+
+        let entries = w.get("/v1/audit?limit=100", admin).await.1.to_string();
+        for action in [
+            "create", "give", "address", "resize", "password", "stop", "delete",
+        ] {
+            assert!(entries.contains(&format!("database.{action}")), "{action}");
+        }
+        assert!(!entries.contains("postgresql://"));
+    }
+
+    #[tokio::test]
     async fn a_disk_is_copied_elsewhere_and_put_back() {
         use hostrix_backup::{
             BackupKey, Copies, CopyPlan, Destination, DirectoryTarget, Retention,

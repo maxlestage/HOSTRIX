@@ -20,7 +20,7 @@ hostrix-dependency = { workspace = true }
 hostrix-manifest = { workspace = true }
 serde_json = { workspace = true }
 tar = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "rt", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]

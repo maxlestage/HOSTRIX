@@ -270,6 +270,20 @@ Tras un cambio: `systemctl restart hostrix-machines hostrixd`.
 | `[[compute.images]]` | ninguna | Imágenes propias, con cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 o SHA-512), `user`, `arch` (`x86_64` por defecto) |
 | `[compute.providers.NOMBRE]` | ninguno | Un [proveedor](servers.md#máquinas-en-un-proveedor) al que pedir máquinas con este nombre, y al que se paga: `kind` (`hetzner`), `token` (mejor en `hostrix.env`), `location`, `arch` (`x86_64` por defecto), y como máximo, todas juntas, `cpus`, `memory_mib`, `disk_mib` |
 
+## `[databases]`
+
+Las bases de datos de las aplicaciones: [Bases de datos](storage.md#bases-de-datos). No
+`[database]`, que es la del propio HOSTRIX. Necesita Docker. Tras un cambio:
+`systemctl restart hostrixd`, y `hostrix-agent` también cuando las aplicaciones están separadas.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `enabled` | `false` | Si este servidor tiene bases de datos |
+| `cpus` | `2` | Los procesadores que tienen, todas juntas |
+| `memory_mib` | `2048` | Su memoria, todas juntas |
+| `disk_mib` | `20480` | Su disco, todas juntas |
+| `port_start`, `port_end` | `43000`, `43099` | Los puertos del bucle local donde escuchan, uno para cada una |
+
 ## `[objects]`
 
 Los buckets, para los programas que hablan S3: [Buckets](storage.md#buckets).

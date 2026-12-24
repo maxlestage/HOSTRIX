@@ -13,6 +13,16 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- Databases (`[databases]`, `hostrix databases`, the Databases page): PostgreSQL, MariaDB,
+  MySQL, Valkey and Redis, as their publishers make them, each in a container without any
+  privilege. Given to an application, whose secret `DATABASE_URL` or `REDIS_URL` has the
+  address: nobody copies a password, and another one is given in one command. Of one
+  organisation, on the loopback of the server; where applications are kept apart, the
+  kernel refuses them to those they were not given to. Started again when they end,
+  watched, and said when they fill up. Off by default; no backup has them yet.
+- An application deleted stops at once, and is routed no more: until now what ran went on
+  until the next start of `hostrixd`. What the applications in containers write is in their
+  logs, as for the others, and Docker keeps 30 MiB of it for each at most.
 - Buckets (`[objects]`, `hostrix buckets`, the Buckets page): files kept by name, for the
   programs that speak S3. On your server, encrypted with a key for each bucket, at a name
   of your own in HTTPS. Older versions kept, objects nobody can remove before a date,

@@ -319,6 +319,19 @@ heartbeat_timeout_secs = 30
 # server; without, it only sees them.
 orders = true
 
+[databases]
+# PostgreSQL, MariaDB, MySQL, Valkey and Redis for the applications
+# (hostrix databases), each in a container: needs Docker. Not [database],
+# which is that of HOSTRIX itself.
+enabled = false
+# What they have, all together.
+cpus = 2
+memory_mib = 2048
+disk_mib = 20480
+# Where they listen, on the loopback: one port each.
+port_start = 43000
+port_end = 43099
+
 [compute]
 # Virtual machines, opened by SSH (hostrix machines). Needs QEMU, passt and
 # KVM, and the service hostrix-machines: docs/en/servers.md.

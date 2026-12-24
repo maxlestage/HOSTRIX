@@ -51,7 +51,9 @@ use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
-use hostrix_contracts::cloud::{LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _};
+use hostrix_contracts::cloud::{
+    LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
+};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, KeptIn, Placement, Route, RouteChange, Routing,
@@ -1350,6 +1352,33 @@ impl Deployer {
         Ok(stopped)
     }
 
+    /// Stops the instances of `app`, deleted, and routes nothing to it any
+    /// more: how many were stopped.
+    pub async fn retire_app(&self, app: AppId) -> HostrixResult<usize> {
+        let turn = self.turn_of(app);
+        let _turn = turn.lock().await;
+        if let Some(proxy) = &self.proxy {
+            let routes = proxy.routes().await?.into_iter();
+            let remove: Vec<String> = routes.filter(|r| r.app == app).map(|r| r.domain).collect();
+            if !remove.is_empty() {
+                let set = Vec::new();
+                proxy.apply(RouteChange { set, remove }).await?;
+            }
+        }
+        let mut stopped = 0;
+        for instance in self.node.instances_of(app) {
+            if is_alive(instance.status.state) {
+                self.node.retire(instance.id, Duration::from_secs(10)).await;
+                stopped += 1;
+            }
+            self.node.forget(instance.id);
+        }
+        if let Some(network) = &self.network {
+            network.forget(app)?;
+        }
+        Ok(stopped)
+    }
+
     /// Steps 12 to 17: the instances of `release` started from its frozen
     /// configuration, checked, given the traffic, the previous ones drained
     /// and stopped, and the release made current. A failure stops the new
@@ -1368,11 +1397,19 @@ impl Deployer {
         // Decrypted here, right before the instances start, and nowhere
         // earlier.
         let place = self.stores.environments().get(environment).await?;
-        let given = if frozen.secrets.is_empty() {
+        let mut given = if frozen.secrets.is_empty() {
             Given::default()
         } else {
             self.secrets_given(app, &place.name, Stage::Run).await?
         };
+        // The address of a database names the server: as an instance of
+        // this release reaches it.
+        let server = hostrix_network::server_for(frozen.mode == ExecutionMode::Container);
+        for value in given.values.values_mut() {
+            if value.contains(SERVER_NAME) {
+                *value = value.replace(SERVER_NAME, server);
+            }
+        }
         if let Some(revoked) = frozen
             .secrets
             .iter()
@@ -2681,11 +2718,15 @@ impl Deployer {
             let mut queues = Queues::default();
             while let Some(event) = subscription.next().await {
                 if let (Some(app), EventKind::AppDeleted) = (event.app, &event.kind) {
-                    if let Some(network) = &self.network
-                        && let Err(error) = network.forget(app)
-                    {
-                        tracing::warn!(%app, %error, "its service port was not given back");
-                    }
+                    let deployer = self.clone();
+                    queues.push(app, async move {
+                        match deployer.retire_app(app).await {
+                            Ok(stopped) => tracing::info!(%app, stopped, "application deleted"),
+                            Err(error) => {
+                                tracing::warn!(%app, %error, "a deleted application is not all gone");
+                            }
+                        }
+                    });
                     continue;
                 }
                 if let (Some(app), EventKind::EnvironmentDeleted { environment, name }) =

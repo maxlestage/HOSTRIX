@@ -409,17 +409,17 @@ Objectif : un véritable stockage cloud.
 ### Phase 39 · Database Cloud
 Objectif : des bases de données managées, par des adaptateurs Rust autour des moteurs existants.
 
-- [ ] 39.1 Catalogue de moteurs
-- [ ] 39.2 PostgreSQL
-- [ ] 39.3 MariaDB et MySQL
-- [ ] 39.4 Redis
-- [ ] 39.5 Isolation par organisation
-- [ ] 39.6 Réseau privé et authentification ; l'application reçoit son adresse comme secret
+- [x] 39.1 Catalogue de moteurs
+- [x] 39.2 PostgreSQL
+- [x] 39.3 MariaDB et MySQL
+- [x] 39.4 Redis
+- [x] 39.5 Isolation par organisation
+- [x] 39.6 Réseau privé et authentification ; l'application reçoit son adresse comme secret
 - [ ] 39.7 Sauvegardes et restaurations, à un instant précis
 - [ ] 39.8 Réplication
 - [ ] 39.9 Haute disponibilité
 - [ ] 39.10 Mise à jour contrôlée
-- [ ] 39.11 Monitoring des bases
+- [x] 39.11 Monitoring des bases
 - [ ] 39.12 Migration entre serveurs
 
 ## Version 3.1 — Cloud Services

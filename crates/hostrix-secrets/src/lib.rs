@@ -33,6 +33,7 @@ use std::sync::{Arc, RwLock};
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+use hostrix_contracts::cloud::password_in;
 use hostrix_contracts::prelude::{ErrorKind, HostrixError, HostrixResult};
 use hostrix_core::id::{AppId, UserId};
 use hostrix_core::secret::{Masks, Secret};
@@ -1009,6 +1010,12 @@ impl Vault {
         // What an instance is given, it may print: hidden in its lines.
         if stage == Stage::Run {
             self.masks.add(app, given.values.values().cloned());
+            // The address of a database is not printed as it is kept: the
+            // name of the server is another there. Its password is the same.
+            let passwords = given.values.values();
+            let passwords = passwords.filter_map(|value| password_in(value));
+            let passwords: Vec<String> = passwords.map(str::to_owned).collect();
+            self.masks.add(app, passwords);
         }
         Ok(given)
     }

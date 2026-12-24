@@ -1,0 +1,594 @@
+//! The databases of an organisation: made, given to the applications, their
+//! address, what they take, removed.
+
+use egui::RichText;
+use serde::Deserialize;
+
+use crate::i18n::{fill, t, tw};
+use crate::machines::{Organization, gib, mib};
+use crate::ui::{accent, amber, loading, muted, red, said};
+use crate::ui_pages::title;
+use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
+
+/// Between two looks at what is on its way, in seconds.
+const AGAIN: f64 = 3.0;
+
+/// An engine there is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Engine {
+    /// `postgresql`.
+    pub engine: String,
+    /// `PostgreSQL`.
+    pub title: String,
+    /// Its versions, the one advised first.
+    pub series: Vec<Series>,
+    /// The secret an application reads its address in.
+    pub secret: String,
+}
+
+/// Versions of an engine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Series {
+    /// `18`.
+    pub name: String,
+}
+
+/// What a database is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Size {
+    /// Thousandths of a processor.
+    pub cpu_millis: u64,
+    /// Its memory.
+    pub memory_mib: u64,
+    /// The disk it takes at most.
+    pub disk_mib: u64,
+}
+
+/// An application that has it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Given {
+    /// Its identifier.
+    pub app: String,
+    /// Its name; none once deleted.
+    pub name: Option<String>,
+    /// The secret it reads the address in.
+    pub secret: String,
+}
+
+/// A database.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Database {
+    /// Its name.
+    pub name: String,
+    /// What keeps the data.
+    pub engine: String,
+    /// Its version.
+    pub engine_version: String,
+    /// `active`, `pending`…
+    pub state: String,
+    /// What it is given.
+    pub capacity: Size,
+    /// `on` or `off`.
+    pub power: String,
+    /// Whether it answers.
+    pub ready: bool,
+    /// What is wrong, or awaited.
+    pub note: Option<String>,
+    /// The applications that have it.
+    pub apps: Vec<Given>,
+}
+
+impl Database {
+    /// Whether nothing is on its way.
+    fn settled(&self) -> bool {
+        match self.state.as_str() {
+            "active" => self.ready == (self.power == "on"),
+            state => state == "failed",
+        }
+    }
+}
+
+/// What one takes now.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Used {
+    /// Of one processor.
+    pub cpu_percent: f64,
+    /// Its memory.
+    pub memory_bytes: u64,
+    /// Its data.
+    pub disk_bytes: u64,
+    /// The programs connected.
+    pub connections: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    now: Used,
+}
+
+#[derive(Deserialize)]
+struct Address {
+    address: String,
+}
+
+/// What is typed on the page.
+#[derive(Debug, Clone)]
+pub struct DatabaseForm {
+    /// The name of a new one.
+    pub name: String,
+    /// Its engine, among those there are.
+    pub engine: usize,
+    /// Its version, among those of the engine.
+    pub series: usize,
+    /// Its memory, in GiB.
+    pub memory: String,
+    /// The most of disk, in GiB.
+    pub disk: String,
+    /// The one about to be removed.
+    pub removing: Option<String>,
+    /// The one being given, and the application typed.
+    pub giving: Option<(String, String)>,
+    /// Something was sent, and is not answered.
+    pub sending: bool,
+    /// When it was last read again.
+    pub asked_at: f64,
+}
+
+impl Default for DatabaseForm {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            engine: 0,
+            series: 0,
+            memory: "0.75".into(),
+            disk: "5".into(),
+            removing: None,
+            giving: None,
+            sending: false,
+            asked_at: 0.0,
+        }
+    }
+}
+
+/// What the page shows.
+#[derive(Clone, Default)]
+pub struct Databases {
+    /// The organisations.
+    pub organizations: Load<Vec<Organization>>,
+    /// The one shown.
+    pub organization: String,
+    /// Its databases.
+    pub all: Load<Vec<Database>>,
+    /// Whether this server runs none.
+    pub off: bool,
+    /// What there is to make one from.
+    pub engines: Vec<Engine>,
+    /// What one takes.
+    pub used: Option<(String, Load<Used>)>,
+    /// The address of one, until it is closed.
+    pub address: Option<(String, String)>,
+    /// What is typed.
+    pub form: DatabaseForm,
+}
+
+impl std::fmt::Debug for Databases {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Databases")
+            .field("organization", &self.organization)
+            .field("all", &self.all)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Databases {
+    pub(crate) fn waiting(&self) -> bool {
+        self.form.sending
+            || matches!(self.organizations, Load::Loading)
+            || matches!(self.all, Load::Loading)
+            || matches!(&self.used, Some((_, Load::Loading)))
+    }
+}
+
+impl Dashboard {
+    /// Asks for the organisations, then for the databases of one.
+    pub(crate) fn ask_databases(&mut self) {
+        self.databases.off = false;
+        self.databases.address = None;
+        self.databases.organizations = Load::Loading;
+        let organizations = "/v1/organizations".to_owned();
+        self.ask(Key::DatabaseOrganizations, "GET", organizations, None);
+        let engines = "/v1/database-engines".to_owned();
+        self.ask(Key::DatabaseEngines, "GET", engines, None);
+    }
+
+    fn of_databases(&self, what: &str) -> String {
+        let organization = model::encode(&self.databases.organization);
+        format!("/v1/organizations/{organization}/databases{what}")
+    }
+
+    /// Shows the databases of `organization`.
+    pub fn show_databases(&mut self, organization: &str) {
+        organization.clone_into(&mut self.databases.organization);
+        self.databases.all = Load::Loading;
+        self.databases.used = None;
+        self.databases.address = None;
+        self.read_databases();
+    }
+
+    fn read_databases(&mut self) {
+        let key = Key::Databases(self.databases.organization.clone());
+        self.ask(key, "GET", self.of_databases(""), None);
+    }
+
+    fn change_database(&mut self, method: &'static str, what: &str, body: Option<String>) {
+        if std::mem::replace(&mut self.databases.form.sending, true) {
+            return;
+        }
+        self.said = None;
+        let path = self.of_databases(what);
+        self.ask(Key::DatabaseChanged, method, path, body);
+    }
+
+    /// Makes the database typed.
+    pub fn create_database(&mut self) {
+        let form = &self.databases.form;
+        let (Some(memory), Some(disk)) = (mib(&form.memory), mib(&form.disk)) else {
+            return;
+        };
+        let Some(engine) = self.databases.engines.get(form.engine) else {
+            return;
+        };
+        let series = engine.series.get(form.series).map(|series| &series.name);
+        let body = serde_json::json!({
+            "name": form.name.trim(), "engine": engine.engine, "engine_version": series,
+            "size": { "cpu_millis": 1000, "memory_mib": memory, "disk_mib": disk },
+        });
+        self.change_database("POST", "", Some(body.to_string()));
+    }
+
+    /// Asks one to `start`, `stop`, `restart`, `retry`, or to have another
+    /// `password`.
+    pub fn ask_of_database(&mut self, name: &str, what: &str) {
+        self.databases.address = None;
+        let what = format!("/{}/{what}", model::encode(name));
+        self.change_database("POST", &what, None);
+    }
+
+    /// Gives the one chosen to the application typed.
+    pub fn give_database(&mut self) {
+        if let Some((name, app)) = &self.databases.form.giving {
+            let app = model::encode(app.trim());
+            let what = format!("/{}/apps/{app}", model::encode(name));
+            self.change_database("PUT", &what, Some("{}".into()));
+        }
+    }
+
+    /// Takes one back from an application.
+    pub fn take_database_back(&mut self, name: &str, app: &str) {
+        let what = format!("/{}/apps/{}", model::encode(name), model::encode(app));
+        self.change_database("DELETE", &what, None);
+    }
+
+    /// Removes the one chosen.
+    pub fn remove_database(&mut self) {
+        if let Some(name) = &self.databases.form.removing {
+            let what = format!("/{}", model::encode(name));
+            self.change_database("DELETE", &what, None);
+        }
+    }
+
+    /// Asks what one takes.
+    pub fn measure_database(&mut self, name: &str) {
+        self.databases.used = Some((name.to_owned(), Load::Loading));
+        let path = self.of_databases(&format!("/{}/usage", model::encode(name)));
+        self.ask(Key::DatabaseUsage(name.to_owned()), "GET", path, None);
+    }
+
+    /// Asks for the address of one.
+    pub fn show_database_address(&mut self, name: &str) {
+        if std::mem::replace(&mut self.databases.form.sending, true) {
+            return;
+        }
+        self.said = None;
+        let path = self.of_databases(&format!("/{}/address", model::encode(name)));
+        self.ask(Key::DatabaseAddress(name.to_owned()), "POST", path, None);
+    }
+
+    /// The answers of this page.
+    pub(crate) fn databases_data(&mut self, key: &Key, answer: &Answer) {
+        match key {
+            Key::DatabaseOrganizations => {
+                self.databases.organizations = parse(answer);
+                let Load::Loaded(all) = &self.databases.organizations else {
+                    return;
+                };
+                let shown = &self.databases.organization;
+                let shown = all.iter().find(|o| o.name == *shown).or(all.first());
+                if let Some(name) = shown.map(|o| o.name.clone()) {
+                    self.show_databases(&name);
+                }
+            }
+            Key::DatabaseEngines => {
+                self.databases.off = matches!(answer, Err(Failure { status: 503, .. }));
+                if let Load::Loaded(engines) = parse(answer) {
+                    self.databases.engines = engines;
+                }
+            }
+            Key::Databases(of) if *of == self.databases.organization => {
+                self.databases.all = parse(answer);
+            }
+            Key::DatabaseUsage(of) => {
+                if let Some((name, used)) = &mut self.databases.used
+                    && name == of
+                {
+                    *used = match parse::<Usage>(answer) {
+                        Load::Loaded(usage) => Load::Loaded(usage.now),
+                        Load::Failed(why) => Load::Failed(why),
+                        _ => Load::NotAsked,
+                    };
+                }
+            }
+            Key::DatabaseAddress(of) => {
+                self.databases.form.sending = false;
+                match parse::<Address>(answer) {
+                    Load::Loaded(it) => self.databases.address = Some((of.clone(), it.address)),
+                    Load::Failed(why) => self.said = Some((false, why)),
+                    _ => {}
+                }
+            }
+            Key::DatabaseChanged => {
+                self.databases.form.sending = false;
+                match answer {
+                    Ok(_) => {
+                        let form = &mut self.databases.form;
+                        form.name.clear();
+                        form.removing = None;
+                        form.giving = None;
+                        self.read_databases();
+                    }
+                    Err(failure) => self.said = Some((false, problem(failure))),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The page.
+pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
+    if title(ui, t("Databases")) {
+        d.open(Screen::Databases);
+        return;
+    }
+    said(d, ui);
+    if d.databases.off {
+        ui.label(t("This server runs no databases."));
+        let how = t("Set enabled = true in [databases] of hostrix.toml, then restart hostrixd.");
+        ui.label(RichText::new(how).color(muted()));
+        return;
+    }
+    if loading(ui, &d.databases.organizations) {
+        return;
+    }
+    let Load::Loaded(organizations) = d.databases.organizations.clone() else {
+        return;
+    };
+    if organizations.is_empty() {
+        ui.label(t(
+            "Databases belong to an organisation. Make the first one from the page Machines.",
+        ));
+        return;
+    }
+    if organizations.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            for one in &organizations {
+                let shown = one.name == d.databases.organization;
+                if ui.selectable_label(shown, &one.name).clicked() && !shown {
+                    d.show_databases(&one.name);
+                }
+            }
+        });
+    }
+    if loading(ui, &d.databases.all) {
+        return;
+    }
+    let Load::Loaded(databases) = d.databases.all.clone() else {
+        return;
+    };
+    if databases.is_empty() {
+        ui.label(RichText::new(t("No database yet.")).color(muted()));
+    }
+    for database in &databases {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            one(d, ui, database);
+        });
+    }
+    if databases.iter().any(|one| !one.settled()) {
+        let now = ui.input(|i| i.time);
+        if now - d.databases.form.asked_at > AGAIN {
+            d.databases.form.asked_at = now;
+            d.read_databases();
+        }
+        let after = std::time::Duration::from_millis(500);
+        ui.ctx().request_repaint_after(after);
+    }
+    ui.add_space(12.0);
+    new_database(d, ui);
+}
+
+/// How a database is, in its color.
+fn state(ui: &mut egui::Ui, database: &Database) {
+    let (how, color) = match database.state.as_str() {
+        "active" if database.ready => (t("it answers"), accent()),
+        "active" if database.power == "off" => (t("stopped"), muted()),
+        "active" | "pending" => (t("on its way"), amber()),
+        "deleting" => (t("goes away"), amber()),
+        other @ ("failed" | "unreachable") => (tw(other), red()),
+        other => (tw(other), amber()),
+    };
+    ui.label(RichText::new("●").color(color));
+    ui.label(RichText::new(how).color(color));
+}
+
+fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&database.name).strong());
+        state(ui, database);
+    });
+    let engines = d.databases.engines.iter();
+    let mut engine = engines.filter(|engine| engine.engine == database.engine);
+    let engine = engine
+        .next()
+        .map_or(&database.engine, |engine| &engine.title);
+    let size = &database.capacity;
+    let size = fill(
+        t("{} GiB of memory, {} GiB of disk"),
+        &[&gib(size.memory_mib), &gib(size.disk_mib)],
+    );
+    let about = format!("{engine} {} · {size}", database.engine_version);
+    ui.label(RichText::new(about).color(muted()));
+    if let Some(note) = &database.note {
+        ui.label(RichText::new(note).color(amber()));
+    }
+    if database.state == "deleting" {
+        return;
+    }
+    let sending = d.databases.form.sending;
+    for given in &database.apps {
+        ui.horizontal_wrapped(|ui| {
+            let app = given.name.as_ref().unwrap_or(&given.app);
+            ui.label(fill(t("{} has it, in {}"), &[app, &given.secret]));
+            let button = egui::Button::new(t("Take it back"));
+            if ui.add_enabled(!sending, button).clicked() {
+                d.take_database_back(&database.name, &given.app);
+            }
+        });
+    }
+    if d.databases.form.removing.as_ref() == Some(&database.name) {
+        ui.label(RichText::new(t("Its data goes with it.")).color(red()));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t("Confirm")).clicked() {
+                d.remove_database();
+            }
+            if ui.button(t("Cancel")).clicked() {
+                d.databases.form.removing = None;
+            }
+        });
+        return;
+    }
+    let giving = &mut d.databases.form.giving;
+    if let Some((_, app)) = giving.as_mut().filter(|g| g.0 == database.name) {
+        ui.label(t("The application, of the same organisation"));
+        ui.add(egui::TextEdit::singleline(app).desired_width(ui.available_width()));
+        let typed = !app.trim().is_empty();
+        ui.horizontal_wrapped(|ui| {
+            let button = egui::Button::new(t("Confirm"));
+            if ui.add_enabled(typed && !sending, button).clicked() {
+                d.give_database();
+            }
+            if ui.button(t("Cancel")).clicked() {
+                d.databases.form.giving = None;
+            }
+        });
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.add_enabled_ui(!sending, |ui| buttons(d, ui, database));
+    });
+    if let Some((_, used)) = d.databases.used.as_ref().filter(|u| u.0 == database.name)
+        && !loading(ui, used)
+        && let Load::Loaded(used) = used
+    {
+        let cpu = format!("{:.0}", used.cpu_percent);
+        let (memory, disk) = (gib(used.memory_bytes >> 20), gib(used.disk_bytes >> 20));
+        let text = t("It takes {} % of a processor, {} GiB of memory, {} GiB of disk.");
+        ui.label(fill(text, &[&cpu, &memory, &disk]));
+        if let Some(count) = used.connections {
+            ui.label(fill(t("{} program(s) connected"), &[&count.to_string()]));
+        }
+    }
+    let address = d.databases.address.clone();
+    if let Some((_, address)) = address.filter(|a| a.0 == database.name) {
+        let text = t("It opens everything in it, from the server itself.");
+        ui.label(RichText::new(text).color(amber()));
+        ui.label(RichText::new(&address).monospace());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t("Copy")).clicked() {
+                ui.ctx().copy_text(address.clone());
+            }
+            if ui.button(t("Close")).clicked() {
+                d.databases.address = None;
+            }
+        });
+    }
+}
+
+fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
+    let name = &database.name;
+    let actions = match (database.state.as_str(), database.power.as_str()) {
+        ("failed", _) => vec![("retry", t("Try again"))],
+        (_, "off") => vec![("start", t("Start"))],
+        _ => vec![("restart", t("Restart")), ("stop", t("Stop"))],
+    };
+    for (action, label) in actions {
+        if ui.button(label).clicked() {
+            d.ask_of_database(name, action);
+        }
+    }
+    if database.state != "failed" {
+        if ui.button(t("Give it to an application")).clicked() {
+            d.databases.form.giving = Some((name.clone(), String::new()));
+        }
+        if ui.button(t("Usage")).clicked() {
+            d.measure_database(name);
+        }
+        if ui.button(t("Address")).clicked() {
+            d.show_database_address(name);
+        }
+        if ui.button(t("New password")).clicked() {
+            d.ask_of_database(name, "password");
+        }
+    }
+    if ui.button(t("Delete")).clicked() {
+        d.databases.form.removing = Some(name.clone());
+    }
+}
+
+fn new_database(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let width = ui.available_width();
+    ui.label(RichText::new(t("New database")).strong());
+    let engines = d.databases.engines.clone();
+    let form = &mut d.databases.form;
+    ui.label(t("Name, in lowercase letters"));
+    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(width));
+    ui.horizontal_wrapped(|ui| {
+        for (at, engine) in engines.iter().enumerate() {
+            let chosen = ui.selectable_label(form.engine == at, &engine.title);
+            if chosen.clicked() {
+                (form.engine, form.series) = (at, 0);
+            }
+        }
+    });
+    let engine = engines.get(form.engine);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Version"));
+        let series = engine.map(|engine| engine.series.as_slice());
+        for (at, series) in series.unwrap_or_default().iter().enumerate() {
+            ui.selectable_value(&mut form.series, at, &series.name);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("Memory, in GiB"));
+        ui.add(egui::TextEdit::singleline(&mut form.memory).desired_width(48.0));
+        ui.label(t("Disk, in GiB"));
+        ui.add(egui::TextEdit::singleline(&mut form.disk).desired_width(48.0));
+    });
+    ui.add_space(6.0);
+    let sized = mib(&form.memory).is_some() && mib(&form.disk).is_some();
+    let ready = !form.sending && !form.name.trim().is_empty() && sized && engine.is_some();
+    let button = egui::Button::new(t("Create the database")).min_size(egui::vec2(width, 40.0));
+    if ui.add_enabled(ready, button).clicked() {
+        d.create_database();
+    }
+}

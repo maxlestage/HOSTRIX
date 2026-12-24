@@ -1783,11 +1783,26 @@ async fn applications_reach_each_other_on_their_service_port() {
         get(port, "/service.txt").await.lines().last().unwrap(),
         format!("127.0.0.1:{port}")
     );
-    world
-        .instances
-        .stop_app(world.app, Duration::from_secs(5))
-        .await
-        .unwrap();
+
+    // Deleted: it stops, it is routed no more, and its port is given back.
+    world.stores.apps().delete(world.app).await.unwrap();
+    world.bus.publish(Event::new(
+        world.stores.clock().as_ref(),
+        Some(world.app),
+        EventKind::AppDeleted,
+    ));
+    for _ in 0..200 {
+        if network.port(world.app).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(network.port(world.app), None);
+    assert!(world.instances.of_app(world.app).is_empty());
+    let left = world.deployer.proxy.as_ref().map(|proxy| proxy.routes());
+    if let Some(left) = left {
+        assert!(left.await.unwrap().iter().all(|r| r.app != world.app));
+    }
 }
 
 #[tokio::test]

@@ -347,3 +347,30 @@ async fn kept_apart_an_application_learns_and_reaches_only_what_it_was_given() {
     assert_eq!(Between::parse("open").unwrap().as_str(), "open");
     assert!(Between::parse("closed").is_err());
 }
+
+#[tokio::test]
+async fn a_database_is_reached_by_the_bridge_and_named_to_nobody() {
+    let network = Network::new(ServicePorts::in_memory(23420..=23421), loopback());
+    let (id, app) = (AppId::new(), AppId::new());
+    let one = server("one").await;
+    // On Linux, every 127.x.y.z is this computer: two bridges to try.
+    let bridge = |last: u8| IpAddr::from([127, 0, 9, last]);
+    let expose = async |besides| network.expose_apart(id, "store", vec![one], besides).await;
+    let port = expose(None).await.unwrap();
+    let answers = async |ip: IpAddr| TcpStream::connect((ip, port)).await.is_ok();
+    assert!(!answers(bridge(1)).await);
+    for besides in [Some(bridge(1)), Some(bridge(1)), None] {
+        assert_eq!(expose(besides).await.unwrap(), port);
+        assert!(answers(bridge(1)).await, "{besides:?}");
+        assert_eq!(ask(port).await, "one");
+    }
+    // The bridge is another one from now on.
+    expose(Some(bridge(2))).await.unwrap();
+    assert!(answers(bridge(2)).await);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!answers(bridge(1)).await);
+    assert!(network.env_for(app, false).is_empty());
+    network.forget(id).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!answers(bridge(2)).await);
+}

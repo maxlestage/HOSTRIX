@@ -1,8 +1,73 @@
 # Stockage
 
 Ce que gardent les applications, et où : leurs [volumes](apps.md) sont des dossiers du serveur,
-sauvegardés avec lui ; les buckets, ci-dessous, rangent des fichiers par nom pour tout
-programme qui parle S3.
+sauvegardés avec lui ; les bases de données, ci-dessous, tournent et sont surveillées pour
+elles ; les buckets rangent des fichiers par nom pour tout programme qui parle S3.
+
+## Bases de données
+
+PostgreSQL, MariaDB, MySQL, Valkey et Redis, tels que leurs éditeurs les font, sur votre
+serveur. HOSTRIX les crée, les donne à vos applications, les redémarre et les surveille.
+
+Dans `/etc/hostrix/hostrix.toml` ([Docker](install.md) est nécessaire) :
+
+```toml
+[databases]
+enabled = true
+memory_mib = 2048   # ce qu'elles ont, toutes ensemble
+```
+
+puis `systemctl restart hostrixd`. Ensuite, depuis la page **Bases de données** ou un terminal :
+
+```bash
+hostrix databases create shop-db postgresql --app shop   # créée, et donnée à l'application shop
+hostrix deploy shop                                      # qui lit DATABASE_URL dès maintenant
+hostrix databases                                        # comment va chacune, et qui l'a
+hostrix databases engines                                # ce qu'il y a, et dans quelles versions
+hostrix databases create cache valkey:8.1 --memory 256
+hostrix databases show shop-db                           # ce qu'elle prend
+```
+
+### Donnée à une application
+
+- **Son adresse est un secret de l'application** : `DATABASE_URL` pour PostgreSQL, MariaDB et
+  MySQL, `REDIS_URL` pour Valkey et Redis, ou le nom que vous dites (`--secret`). Personne n'a
+  de mot de passe à recopier, et il est masqué dans les logs. L'application la lit dès son
+  prochain déploiement ; ses constructions ne l'ont pas.
+- **Un secret que vous avez écrit n'est jamais remplacé** : si l'application en a déjà un de ce
+  nom, la base n'est pas donnée, et c'est dit.
+- **Un autre mot de passe** (`hostrix databases new-password shop-db`) : le précédent n'ouvre plus
+  rien, le secret est changé, et les applications en production redémarrent avec lui. Les
+  autres environnements l'ont dès leur prochain déploiement.
+- **Reprise** (`take-back`), son secret disparaît. Ce qui tourne encore connaît l'adresse :
+  changez aussi le mot de passe.
+- Pour une personne, `hostrix databases address shop-db` donne une adresse qui marche depuis le
+  serveur ; depuis votre ordinateur, par `ssh -L`. C'est écrit dans le journal d'audit.
+
+### À une seule organisation
+
+Une base est à une organisation, compte dans ce qu'elle peut avoir, et n'est donnée qu'à ses
+applications : celle qui quitte l'organisation la perd. Chacune tourne dans son propre
+conteneur, sans aucun privilège et avec l'utilisateur de HOSTRIX, jamais root ; elle n'écoute
+que sur la boucle locale du serveur et le pont de ses conteneurs, pas sur Internet, et
+n'atteint pas les autres. Avec
+`[network] between_apps = "restricted"`, le noyau la refuse aux applications qui ne l'ont pas
+reçue, avant tout mot de passe.
+
+### À savoir
+
+- **Une version ne change que si vous le demandez.** `postgresql` prend la version conseillée,
+  `postgresql:17` la plus récente connue de la série 17, `postgresql:17.12` celle-là même.
+- **Surveillées** : celle qui s'arrête est redémarrée, et c'est dit ; de même pour celle qui
+  utilise 90 % de son disque ou de ses connexions. Le disque est surveillé, pas coupé : une
+  base sans place pour écrire serait abîmée.
+- **Ses données ne sont jamais refaites en silence** : une base dont les fichiers ont disparu
+  échoue, et le dit.
+- **Aucune sauvegarde ne les a encore** : ni celles du serveur, ni `[copies]`. D'ici là, copiez ce
+  qui compte avec les outils du moteur (`pg_dump`, `mariadb-dump`, `mysqldump`) et son adresse.
+- Une application sur [un autre nœud](servers.md) ne les atteint pas : elles sont sur ce serveur.
+- Les données sont dans `/var/lib/hostrix/databases`, un dossier pour chacune. HOSTRIX ne les
+  chiffre pas : chiffrez le disque du serveur si vous en avez besoin.
 
 ## Buckets
 

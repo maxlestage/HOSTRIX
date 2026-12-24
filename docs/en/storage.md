@@ -1,7 +1,71 @@
 # Storage
 
 What the applications keep, and where: their [volumes](apps.md) are folders of the server,
-backed up with it; the buckets, below, hold files by name for any program that speaks S3.
+backed up with it; the databases, below, are run and watched for them; the buckets hold files
+by name for any program that speaks S3.
+
+## Databases
+
+PostgreSQL, MariaDB, MySQL, Valkey and Redis, as their publishers make them, on your server.
+HOSTRIX makes them, gives them to your applications, starts them again and watches them.
+
+In `/etc/hostrix/hostrix.toml` ([Docker](install.md) is needed):
+
+```toml
+[databases]
+enabled = true
+memory_mib = 2048   # what they have, all together
+```
+
+then `systemctl restart hostrixd`. Then, from the **Databases** page or a terminal:
+
+```bash
+hostrix databases create shop-db postgresql --app shop   # made, and given to the application shop
+hostrix deploy shop                                      # which reads DATABASE_URL from now on
+hostrix databases                                        # how each is, and who has it
+hostrix databases engines                                # what there is, and at which versions
+hostrix databases create cache valkey:8.1 --memory 256
+hostrix databases show shop-db                           # what it takes
+```
+
+### Given to an application
+
+- **Its address is a secret of the application**: `DATABASE_URL` for PostgreSQL, MariaDB and
+  MySQL, `REDIS_URL` for Valkey and Redis, or the name you say (`--secret`). Nobody has to
+  copy a password, and it is hidden in the logs. The application reads it from its next
+  deployment on; its builds do not have it.
+- **A secret you wrote is never replaced**: if the application has one of this name already,
+  the database is not given, and it is said.
+- **Another password** (`hostrix databases new-password shop-db`): the one before opens nothing
+  any more, the secret is changed, and the applications in production start again with it.
+  The other environments have it from their next deployment.
+- **Taken back** (`take-back`), its secret goes away. What still runs knows the address:
+  change the password too.
+- For a person, `hostrix databases address shop-db` gives an address that works from the server;
+  from your computer, through `ssh -L`. It is written in the audit log.
+
+### Of one organisation
+
+A database is of one organisation, counts in what it may have, and is given to its
+applications only: one that leaves the organisation loses it. Each database runs in a
+container of its own, without any privilege and as the user of HOSTRIX, never as root; it
+listens on the loopback of the server and on the bridge of its containers, not on the
+Internet, and does not reach the others. With `[network] between_apps = "restricted"`, the kernel refuses it to the
+applications that were not given it, before any password.
+
+### What to know
+
+- **A version changes only when you ask.** `postgresql` takes the version advised,
+  `postgresql:17` the newest known of the series 17, `postgresql:17.12` that very one.
+- **Watched**: one that ends is started again, and said; so is one that uses 90 % of its disk or
+  of its connections. The disk is watched, not cut: a database without room for its writing
+  would be damaged.
+- **Its data is never made again in silence**: a database whose files are gone fails, and says so.
+- **No backup has them yet**: neither those of the server nor `[copies]`. Until then, copy what
+  matters with the tools of the engine (`pg_dump`, `mariadb-dump`, `mysqldump`) and its address.
+- An application on [another node](servers.md) does not reach them: they are on this server.
+- The data is in `/var/lib/hostrix/databases`, one folder for each. It is not encrypted by
+  HOSTRIX: encrypt the disk of the server if you need it.
 
 ## Buckets
 

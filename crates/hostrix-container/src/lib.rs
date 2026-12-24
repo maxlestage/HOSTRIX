@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use bollard::Docker;
+use bollard::exec::StartExecResults;
 use bollard::models::{
     ContainerCreateBody, HostConfig, NetworkCreateRequest, PortBinding, RestartPolicy,
     RestartPolicyNameEnum,
@@ -37,6 +38,7 @@ use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::Clock;
 use hostrix_core::id::InstanceId;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt as _;
 
 pub mod image;
 
@@ -143,6 +145,17 @@ pub struct ContainerStats {
     pub tx_bytes: u64,
 }
 
+/// What a command run in a container answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ran {
+    /// Its exit code.
+    pub code: i64,
+    /// What it wrote on its standard output.
+    pub out: Vec<u8>,
+    /// What it wrote on its error output.
+    pub err: String,
+}
+
 /// What HOSTRIX needs from a container engine.
 #[async_trait]
 pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
@@ -156,6 +169,11 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     /// its containers do not reach each other (asked when it is created:
     /// a network that exists is left as it is).
     async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String>;
+    /// The address of this server on the bridge of the containers: what
+    /// `host.docker.internal` is for them. `None`: there is none.
+    async fn bridge(&self) -> HostrixResult<Option<std::net::IpAddr>> {
+        Ok(None)
+    }
     /// Creates a container; its identifier.
     async fn create(&self, spec: &ContainerSpec) -> HostrixResult<String>;
     /// Starts a container.
@@ -170,6 +188,31 @@ pub trait ContainerEngine: Send + Sync + std::fmt::Debug {
     async fn pause(&self, id: &str) -> HostrixResult<()>;
     /// Lets a frozen container run again.
     async fn unpause(&self, id: &str) -> HostrixResult<()>;
+    /// Runs `command` in a running container, as its user, and gives it
+    /// `input`: what it answered.
+    async fn run_in(&self, id: &str, command: &[String], input: &[u8]) -> HostrixResult<Ran> {
+        let _ = (command, input);
+        Err(HostrixError::NotImplemented(format!(
+            "no command is run in {id} here"
+        )))
+    }
+    /// The last lines a container wrote, stopped or not.
+    async fn said(&self, id: &str, lines: u32) -> HostrixResult<String> {
+        let _ = (id, lines);
+        Ok(String::new())
+    }
+    /// Writes to `out` what a container writes, from `after` on (`None`:
+    /// from its start), until it stops. Answers where that got, to go on
+    /// from there.
+    async fn follow(
+        &self,
+        id: &str,
+        after: Option<String>,
+        out: &mut (dyn std::io::Write + Send),
+    ) -> HostrixResult<Option<String>> {
+        let _ = (id, out);
+        Ok(after)
+    }
     /// What the engine says about a container.
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo>;
     /// The containers carrying the label `key=value`.
@@ -382,6 +425,17 @@ impl ContainerEngine for DockerEngine {
         Ok(())
     }
 
+    async fn bridge(&self) -> HostrixResult<Option<std::net::IpAddr>> {
+        let found = self.client().await.inspect_network("bridge", None).await;
+        let bridge = found.map_err(|e| docker_error("bridge", e))?;
+        let ranges = bridge.ipam.and_then(|ipam| ipam.config).unwrap_or_default();
+        let mut addresses = ranges.into_iter().filter_map(|range| range.gateway);
+        Ok(addresses.find_map(|address| {
+            let address = address.parse::<std::net::Ipv4Addr>().ok()?;
+            Some(address.into())
+        }))
+    }
+
     async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String> {
         let filters = HashMap::from([("name", vec![name])]);
         let found = self
@@ -450,6 +504,14 @@ impl ContainerEngine for DockerEngine {
                 memory_swap: memory,
                 nano_cpus: spec.cpu_millis.map(|millis| i64::from(millis) * 1_000_000),
                 pids_limit: spec.pids.map(i64::from),
+                // Kept by the engine for a while only: HOSTRIX reads them.
+                log_config: Some(bollard::models::HostConfigLogConfig {
+                    typ: Some("json-file".to_owned()),
+                    config: Some(HashMap::from([
+                        ("max-size".to_owned(), "10m".to_owned()),
+                        ("max-file".to_owned(), "3".to_owned()),
+                    ])),
+                }),
                 binds: (!spec.volumes.is_empty()).then(|| {
                     spec.volumes
                         .iter()
@@ -597,6 +659,104 @@ impl ContainerEngine for DockerEngine {
         }
     }
 
+    async fn run_in(&self, id: &str, command: &[String], input: &[u8]) -> HostrixResult<Ran> {
+        use bollard::container::LogOutput;
+        let client = self.client().await;
+        let config = bollard::models::ExecConfig {
+            attach_stdin: Some(true),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(command.to_vec()),
+            ..Default::default()
+        };
+        let made = client.create_exec(id, config).await;
+        let exec = made.map_err(|e| docker_error(id, e))?.id;
+        let started = client.start_exec(&exec, None).await;
+        let mut ran = Ran::default();
+        if let StartExecResults::Attached {
+            mut output,
+            input: mut into,
+        } = started.map_err(|e| docker_error(id, e))?
+        {
+            // It may end without reading all of it.
+            let give = async {
+                let _ = into.write_all(input).await;
+                let _ = into.shutdown().await;
+            };
+            let read = async {
+                while let Some(said) = output.next().await {
+                    match said.map_err(|e| docker_error(id, e))? {
+                        LogOutput::StdErr { message } => {
+                            ran.err.push_str(&String::from_utf8_lossy(&message));
+                        }
+                        LogOutput::StdOut { message } | LogOutput::Console { message } => {
+                            ran.out.extend_from_slice(&message);
+                        }
+                        LogOutput::StdIn { .. } => {}
+                    }
+                }
+                HostrixResult::Ok(())
+            };
+            tokio::join!(give, read).1?;
+        }
+        let ended = client.inspect_exec(&exec).await;
+        let ended = ended.map_err(|e| docker_error(id, e))?;
+        ran.code = ended.exit_code.unwrap_or(-1);
+        Ok(ran)
+    }
+
+    async fn said(&self, id: &str, lines: u32) -> HostrixResult<String> {
+        let options = bollard::query_parameters::LogsOptionsBuilder::default()
+            .stdout(true)
+            .stderr(true)
+            .tail(&lines.to_string())
+            .build();
+        let client = self.client().await;
+        let mut all = client.logs(id, Some(options));
+        let mut said = String::new();
+        while let Some(line) = all.next().await {
+            said.push_str(&line.map_err(|e| docker_error(id, e))?.to_string());
+        }
+        Ok(said)
+    }
+
+    async fn follow(
+        &self,
+        id: &str,
+        after: Option<String>,
+        out: &mut (dyn std::io::Write + Send),
+    ) -> HostrixResult<Option<String>> {
+        // The engine goes back to a second; each line comes with its own
+        // moment, always as long, and what was read is known by it.
+        let since = after.as_deref().and_then(|at| {
+            let at: hostrix_core::clock::Timestamp = at.parse().ok()?;
+            i32::try_from(at.timestamp()).ok()
+        });
+        let options = bollard::query_parameters::LogsOptionsBuilder::default()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .follow(true)
+            .since(since.unwrap_or_default())
+            .build();
+        let client = self.client().await;
+        let mut all = client.logs(id, Some(options));
+        let mut last = after;
+        while let Some(line) = all.next().await {
+            let line = line.map_err(|e| docker_error(id, e))?.into_bytes();
+            let Some(at) = line.iter().position(|byte| *byte == b' ') else {
+                continue;
+            };
+            let when = String::from_utf8_lossy(&line[..at]);
+            if last.as_deref().is_some_and(|last| *when <= *last) {
+                continue;
+            }
+            out.write_all(&line[at + 1..])?;
+            last = Some(when.into_owned());
+        }
+        Ok(last)
+    }
+
     async fn inspect(&self, id: &str) -> HostrixResult<ContainerInfo> {
         let found = self
             .client()
@@ -729,6 +889,7 @@ struct MemoryState {
     /// The networks whose containers do not reach each other.
     apart: std::collections::BTreeSet<String>,
     stats: BTreeMap<String, ContainerStats>,
+    said: BTreeMap<String, Vec<String>>,
     dangling: u64,
 }
 
@@ -740,6 +901,13 @@ impl MemoryEngine {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The container `name` writes `line`.
+    pub fn says(&self, name: &str, line: &str) {
+        let mut state = self.lock();
+        let said = state.said.entry(name.to_owned()).or_default();
+        said.push(line.to_owned());
     }
 
     /// Whether the containers of the network `name` are kept from
@@ -866,6 +1034,24 @@ impl ContainerEngine for MemoryEngine {
         state.pulls.push(image.to_owned());
         state.images.push(image.to_owned());
         Ok(())
+    }
+
+    async fn follow(
+        &self,
+        id: &str,
+        after: Option<String>,
+        out: &mut (dyn std::io::Write + Send),
+    ) -> HostrixResult<Option<String>> {
+        let state = self.lock();
+        let Some((spec, _)) = state.containers.get(id) else {
+            return Err(HostrixError::not_found("container", id));
+        };
+        let read = after.and_then(|n| n.parse().ok()).unwrap_or(0);
+        let said = state.said.get(&spec.name).map_or(&[][..], Vec::as_slice);
+        for line in said.iter().skip(read) {
+            writeln!(out, "{line}")?;
+        }
+        Ok(Some(said.len().to_string()))
     }
 
     async fn ensure_network(&self, name: &str, apart: bool) -> HostrixResult<String> {
@@ -1077,6 +1263,7 @@ pub struct ContainerRuntime {
     user: Option<String>,
     storage: Option<hostrix_storage::Storage>,
     secrets_dir: Option<std::path::PathBuf>,
+    logs: Option<std::path::PathBuf>,
     apart: bool,
 }
 
@@ -1117,6 +1304,7 @@ impl ContainerRuntime {
             user: Some(DEFAULT_USER.to_owned()),
             storage: None,
             secrets_dir: None,
+            logs: None,
             apart: false,
         }
     }
@@ -1141,6 +1329,46 @@ impl ContainerRuntime {
     pub fn with_secrets_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.secrets_dir = Some(dir.into());
         self
+    }
+
+    /// The same runtime, what each container writes going to
+    /// `<instance>.log` in `dir`, as for the instances that run natively.
+    pub fn with_logs(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.logs = Some(dir.into());
+        self
+    }
+
+    /// Writes down what the container `id` of `instance` says, until it is
+    /// gone.
+    fn follow(&self, instance: InstanceId, id: String) -> HostrixResult<()> {
+        let Some(dir) = &self.logs else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(dir)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(format!("{instance}.log")))?;
+        let engine = Arc::clone(&self.engine);
+        tokio::spawn(async move {
+            let mut read = None;
+            loop {
+                // Asked before: what it says as it ends is read still.
+                let ended = match engine.inspect(&id).await {
+                    Ok(info) => !info.running && !info.restarting,
+                    Err(e) => e.kind() == hostrix_core::ErrorKind::NotFound,
+                };
+                match engine.follow(&id, read.clone(), &mut file).await {
+                    Ok(until) => read = until,
+                    Err(error) => tracing::debug!(%instance, %error, "its logs are not read"),
+                }
+                if ended {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        });
+        Ok(())
     }
 
     /// Writes the secrets of `spec` as files; the folder to mount.
@@ -1324,6 +1552,9 @@ impl Runtime for ContainerRuntime {
         if let Err(error) = self.engine.start(&id).await {
             let _ = self.engine.remove(&id).await;
             return Err(error);
+        }
+        if let Err(error) = self.follow(spec.instance, id) {
+            tracing::warn!(instance = %spec.instance, %error, "its logs are not kept");
         }
         logs.line(&format!(
             "started the container {name} on port {}",

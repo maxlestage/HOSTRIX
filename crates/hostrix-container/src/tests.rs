@@ -7,7 +7,7 @@ use hostrix_contracts::ports::NullLogs;
 use hostrix_core::clock::ManualClock;
 use hostrix_core::id::{AppId, BuildId, ReleaseId};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 
 use super::*;
 
@@ -969,4 +969,30 @@ async fn images_and_health_reach_the_docker_api() {
     assert_eq!(info.health.as_deref(), Some("unhealthy"));
     api.lock().unwrap().health = None;
     assert_eq!(engine.inspect("c0ffee").await.unwrap().health, None);
+}
+
+#[tokio::test]
+async fn what_a_container_writes_is_kept_until_it_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = MemoryEngine::new();
+    let runtime = ContainerRuntime::new(engine.clone(), Arc::new(ManualClock::default()))
+        .with_logs(dir.path());
+    let spec = spec("app:1", 41071);
+    let name = container_name(spec.instance);
+    let read = async |lines: &str| {
+        let file = dir.path().join(format!("{}.log", spec.instance));
+        for _ in 0..100 {
+            if std::fs::read_to_string(&file).unwrap_or_default() == lines {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{:?}", std::fs::read_to_string(&file));
+    };
+    engine.says(&name, "it starts");
+    runtime.start(&spec, &NullLogs).await.unwrap();
+    read("it starts\n").await;
+    engine.says(&name, "a visit");
+    read("it starts\na visit\n").await;
+    runtime.stop(spec.instance, 1).await.unwrap();
 }
