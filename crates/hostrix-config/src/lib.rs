@@ -109,6 +109,8 @@ pub struct HostrixConfig {
     pub security: SecuritySettings,
     /// Where the audit log goes besides this server.
     pub audit: AuditSettings,
+    /// What the installation asks of itself.
+    pub compliance: ComplianceSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -1572,6 +1574,55 @@ pub struct AuditSettings {
     pub source: Option<String>,
 }
 
+/// What the installation asks of itself, checked each day: nothing unless
+/// said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ComplianceSettings {
+    /// The roles whose people need a second factor (`["owner", "admin"]`).
+    pub second_factor: Vec<String>,
+    /// How old a token or a key of a program may be, in days.
+    pub token_days: Option<u32>,
+    /// How old the last backup of what runs may be, in hours.
+    pub backup_hours: Option<u32>,
+    /// The least rating of the vulnerabilities to fix or accept: `low`,
+    /// `medium`, `high` or `critical`.
+    pub vulnerabilities: Option<String>,
+    /// Within how many days.
+    pub fix_days: u32,
+    /// Whether a build that would bring one, or keep one past its time, is
+    /// refused.
+    pub block: bool,
+    /// Whether the audit log is to be sent outside (`[audit]`).
+    pub audit_forwarded: bool,
+}
+
+impl Default for ComplianceSettings {
+    fn default() -> Self {
+        Self {
+            second_factor: Vec::new(),
+            token_days: None,
+            backup_hours: None,
+            vulnerabilities: None,
+            fix_days: 30,
+            block: false,
+            audit_forwarded: false,
+        }
+    }
+}
+
+/// The roles `compliance.second_factor` may name.
+pub const ROLES: [&str; 8] = [
+    "guest",
+    "viewer",
+    "billing",
+    "developer",
+    "operator",
+    "security",
+    "admin",
+    "owner",
+];
+
 /// What is looked up about what runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2475,6 +2526,28 @@ impl HostrixConfig {
         }
         if !self.security.osv_url.starts_with("https://") {
             out.push("security.osv_url must start with https://".into());
+        }
+        for role in &self.compliance.second_factor {
+            if !ROLES.contains(&role.as_str()) {
+                out.push(format!(
+                    "compliance.second_factor: {role:?} is not a role ({})",
+                    ROLES.join(", ")
+                ));
+            }
+        }
+        if self.compliance.token_days == Some(0) || self.compliance.backup_hours == Some(0) {
+            out.push("compliance.token_days and backup_hours must be at least 1".into());
+        }
+        if let Some(rating) = &self.compliance.vulnerabilities
+            && !ALERT_FROM.contains(&rating.as_str())
+        {
+            out.push(format!(
+                "compliance.vulnerabilities ({rating:?}) is one of: {}",
+                ALERT_FROM.join(", ")
+            ));
+        }
+        if self.compliance.block && self.compliance.vulnerabilities.is_none() {
+            out.push("compliance.block needs compliance.vulnerabilities".into());
         }
         if let Some(url) = &self.audit.forward_url
             && !url.starts_with("https://")

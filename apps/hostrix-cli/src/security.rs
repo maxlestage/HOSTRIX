@@ -5,7 +5,7 @@ use clap::Subcommand;
 use hostrix_sdk::Client;
 use hostrix_sdk::models::{AppVulnerabilities, AuditEntry};
 
-use crate::{Done, Out, or_dash, table};
+use crate::{Done, Failure, Out, WRONG, or_dash, table};
 
 /// What to do about the vulnerabilities of an application.
 #[derive(Debug, Subcommand)]
@@ -243,4 +243,38 @@ pub async fn collection(hostrix: &Client, out: &Out) -> Done {
         }
         text
     })
+}
+
+/// What the installation asks of itself, and who does not follow it.
+pub async fn compliance(hostrix: &Client, out: &Out, look: bool) -> Done {
+    let rules = if look {
+        hostrix.look_at_compliance().await?
+    } else {
+        hostrix.compliance().await?
+    };
+    out.show(&rules, |rules| {
+        if rules.is_empty() {
+            return "Nothing is asked: `[compliance]` says no rule.\n".into();
+        }
+        let mut text = String::new();
+        for rule in rules {
+            let since = rule
+                .since
+                .map(|at| at.format(" since %Y-%m-%d").to_string());
+            let since = since.unwrap_or_default();
+            text.push_str(&format!("{}{since}: {}\n", rule.state, rule.wanted));
+            for finding in &rule.findings {
+                let sure = if finding.sure { "" } else { "not known: " };
+                text.push_str(&format!("  {}: {sure}{}\n", finding.subject, finding.why));
+            }
+        }
+        text
+    })?;
+    match rules.iter().filter(|rule| rule.state == "failing").count() {
+        0 => Ok(()),
+        failing => Err(Failure {
+            code: WRONG,
+            message: format!("{failing} rule(s) not followed"),
+        }),
+    }
 }

@@ -44,6 +44,7 @@ impl Fake {
             ("/v1/service-accounts", "ServiceAccount"),
             ("/v1/access-rules", "AccessRule"),
             ("/v1/keys", "ServerKey"),
+            ("/v1/compliance", "ComplianceRule"),
             ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/apps/shop/vulnerabilities", "AppVulnerabilities"),
             ("/v1/apps/shop/vulnerabilities/look", "AppVulnerabilities"),
@@ -3506,6 +3507,20 @@ fn the_programs_and_the_rules_are_under_the_users() {
     };
     fake.ok("/v1/users", serde_json::json!([]));
     again(true);
+    let rules = [
+        ("second_factor", "failing"),
+        ("tokens", "unknown"),
+        ("backups", "ok"),
+        ("vulnerabilities", "ok"),
+        ("audit", "ok"),
+    ];
+    let rules = rules.map(|(rule, state)| {
+        serde_json::json!({
+            "rule": rule, "wanted": "w", "state": state, "since": null,
+            "findings": [{ "subject": "ada", "why": "none", "sure": state == "failing" }]
+        })
+    });
+    fake.ok("/v1/compliance", serde_json::json!(rules));
     d.open(Screen::Users);
     for lang in Lang::ALL {
         d.set_lang(lang);

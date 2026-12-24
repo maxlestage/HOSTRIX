@@ -870,6 +870,50 @@ fn watch_of(
     ))
 }
 
+/// When what the installation asks of itself is checked: after the
+/// vulnerabilities.
+const COMPLIANCE_SCHEDULE: &str = "53 4 * * *";
+
+/// Checks what the installation asks of itself.
+struct Follow(Arc<hostrix_security::compliance::Compliance>);
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for Follow {
+    async fn run(&self) -> HostrixResult<()> {
+        self.0.look().await.map(|_| ())
+    }
+}
+
+/// What the installation asks of itself, as `[compliance]` says.
+fn compliance_of(
+    config: &HostrixConfig,
+    stores: &Stores,
+    watching: &hostrix_security::watch::Watch,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+) -> Arc<hostrix_security::compliance::Compliance> {
+    use hostrix_security::advisories::Rating;
+    use hostrix_security::compliance::{Compliance, Policy};
+
+    let asked = &config.compliance;
+    let role = |name: &String| serde_json::from_value(serde_json::json!(name)).ok();
+    let policy = Policy {
+        second_factor: asked.second_factor.iter().filter_map(role).collect(),
+        token_days: asked.token_days,
+        backup_hours: asked.backup_hours,
+        vulnerabilities: asked.vulnerabilities.as_deref().and_then(Rating::named),
+        fix_days: asked.fix_days,
+        block: asked.block,
+        audit_forwarded: asked.audit_forwarded,
+    };
+    Arc::new(Compliance::new(
+        stores.clone(),
+        policy,
+        watching.clone(),
+        config.audit.forward_url.is_some(),
+        events,
+    ))
+}
+
 /// Who sends the audit log on, as `[audit]` says.
 async fn forwarder_of(
     config: &HostrixConfig,
@@ -960,6 +1004,8 @@ struct Parts {
     nodes: Option<(hostrix_nodes::Registry, watch::Receiver<bool>)>,
     /// Those that answer the visitors near them.
     edges: Option<hostrix_nodes::edges::Edges>,
+    /// What the installation asks of a build.
+    compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
 }
 
 /// The internal network of the applications; kept apart when the
@@ -1048,6 +1094,7 @@ fn deployer(
         cgroups,
         nodes,
         edges,
+        compliance,
     } = parts;
     let paths = &config.paths;
     let logs = paths.logs().join("instances");
@@ -1149,6 +1196,7 @@ fn deployer(
                 data: paths.data_dir.clone(),
             }) as Arc<dyn hostrix_deploy::room::Room>
         }),
+        compliance,
         min_free_disk_mib: config.deployments.min_free_disk_mib,
         caches: hostrix_deploy::cache::Caches::new(usize::from(config.builds.max_parallel)),
         previews: hostrix_deploy::previews::PreviewSettings {
@@ -2456,6 +2504,13 @@ async fn run(
             stopped.clone(),
         ));
     }
+    let compliance = compliance_of(&config, &stores, &watching, events.clone());
+    scheduler.add(
+        "compliance",
+        COMPLIANCE_SCHEDULE,
+        Follow(Arc::clone(&compliance)),
+    )?;
+    api_state.compliance = Some(Arc::clone(&compliance));
     api_state.watch = Some(watching);
     if let Some(forwarder) = forwarder_of(&config, &stores, &secrets, events.clone()).await? {
         tokio::spawn(Arc::clone(&forwarder).follow(stopped.clone()));
@@ -2645,6 +2700,7 @@ async fn run(
                 .clone()
                 .map(|nodes| (nodes, stopped.clone())),
             edges: edges.clone(),
+            compliance: Some(compliance),
         },
     )?;
     // The backups of the whole server, when a destination is configured.

@@ -682,6 +682,34 @@ hostrix provenance --key                      # la clave pública que lo comprue
   firmar cualquier cosa.
 - Un build hecho antes de esta versión no tiene lista hasta el siguiente.
 
+### Lo que la instalación se exige
+
+```toml
+[compliance]
+second_factor = ["owner", "admin"]   # sus personas necesitan un segundo factor
+token_days = 180                     # ningún token ni clave de programa más viejos
+backup_hours = 48                    # lo que se ejecuta tiene una copia de menos que eso
+vulnerabilities = "high"             # las de esa nota o peor se corrigen o se aceptan…
+fix_days = 30                        # …en esos días
+block = true                         # y un build no trae ninguna
+audit_forwarded = true               # el registro de auditoría se envía fuera
+```
+
+- `hostrix compliance` comprueba cada regla ahora, y nombra a quién o qué no la cumple;
+  sale con 1 cuando alguna no se cumple. La página Usuarios también lo muestra. Una
+  regla que no está escrita no se exige.
+- **Cada noche**, lo que cambió se anuncia con una alerta y se escribe en el registro de
+  auditoría (`compliance.failing`, `compliance.ok`, `compliance.unknown`): lo que se
+  enseña a un auditor.
+- **Lo que no se sabe se dice así**: quien entra con un proveedor quizá tenga allí un
+  segundo factor; HOSTRIX no lo ve.
+- **`block`** rechaza, antes de construirlo, lo que traería una vulnerabilidad de esa
+  nota o mantendría una más allá de `fix_days`; una que ya se ejecuta conserva su plazo
+  para corregirse, para que otra corrección pueda salir. Una vuelta atrás nunca se
+  rechaza. Cuando osv.dev no responde en 20 segundos el build sigue, y la noche siguiente
+  mira.
+- Es una ayuda para seguir sus propias reglas, no una certificación (ISO 27001, SOC 2…).
+
 ### Iniciar sesión con un proveedor
 
 Se puede iniciar sesión con la cuenta que se tiene en otra parte (Google, GitLab,

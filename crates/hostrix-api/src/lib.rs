@@ -355,6 +355,8 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/access-rules/:name",
         Access::Needs(Permission::ManageUsers),
     ),
+    route("GET", "/v1/compliance", Access::Needs(Permission::ViewAudit)),
+    route("POST", "/v1/compliance/look", Access::Needs(Permission::ViewAudit)),
     route("GET", "/v1/audit/collection", Access::Needs(Permission::ViewAudit)),
     route("GET", "/v1/audit/regions", Access::Needs(Permission::ViewAudit)),
     route("GET", "/v1/vulnerabilities", Access::Needs(Permission::ViewApps)),
@@ -1586,6 +1588,8 @@ pub struct ApiState {
     pub key_files: Option<std::path::PathBuf>,
     /// The vulnerabilities known in what runs; `None`: nobody is asked.
     pub watch: Option<hostrix_security::watch::Watch>,
+    /// What the installation asks of itself.
+    pub compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
     /// Who sends the audit log on; `None`: it stays here.
     pub forwarder: Option<Arc<hostrix_security::forward::Forwarder>>,
     workloads: Arc<std::sync::OnceLock<hostrix_oidc::workload::Workloads>>,
@@ -1688,6 +1692,7 @@ impl ApiState {
             key_files: None,
             watch: None,
             forwarder: None,
+            compliance: None,
             workloads: Arc::default(),
             secrets: None,
             domains: None,

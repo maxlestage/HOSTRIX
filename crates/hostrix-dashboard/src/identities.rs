@@ -200,6 +200,41 @@ pub struct RuleForm {
     pub two_factor: bool,
 }
 
+/// Who does not follow what is asked.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Finding {
+    /// Who or what.
+    pub subject: String,
+    /// Why.
+    pub why: String,
+    /// Whether it is known.
+    pub sure: bool,
+}
+
+/// What the installation asks of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Asked {
+    /// The rule.
+    pub rule: String,
+    /// How it stands.
+    pub state: String,
+    /// Who does not follow it.
+    pub findings: Vec<Finding>,
+}
+
+impl Asked {
+    fn what(&self) -> &'static str {
+        match self.rule.as_str() {
+            "second_factor" => t("A second factor"),
+            "tokens" => t("Keys replaced in time"),
+            "backups" => t("What runs is backed up"),
+            "vulnerabilities" => t("Vulnerabilities fixed in time"),
+            "audit" => t("The audit log sent outside"),
+            _ => t("Another rule"),
+        }
+    }
+}
+
 /// What this part of the page shows.
 #[derive(Debug, Default)]
 pub struct Identities {
@@ -209,6 +244,8 @@ pub struct Identities {
     pub rules: Load<Vec<Rule>>,
     /// The keys of the server.
     pub server: Load<Vec<ServerKey>>,
+    /// What the installation asks of itself.
+    pub asked: Load<Vec<Asked>>,
     /// The name and the role typed for a new program.
     pub program: (String, String),
     /// The rule typed.
@@ -227,6 +264,8 @@ impl Dashboard {
         self.ask(Key::Programs, "GET", "/v1/service-accounts".into(), None);
         self.ask(Key::Rules, "GET", "/v1/access-rules".into(), None);
         self.ask(Key::ServerKeys, "GET", "/v1/keys".into(), None);
+        self.identities.asked = Load::Loading;
+        self.ask(Key::Compliance, "GET", "/v1/compliance".into(), None);
     }
 
     /// Makes the program typed.
@@ -314,6 +353,7 @@ impl Dashboard {
             Key::Programs => self.identities.programs = parse(answer),
             Key::Rules => self.identities.rules = parse(answer),
             Key::ServerKeys => self.identities.server = parse(answer),
+            Key::Compliance => self.identities.asked = parse(answer),
             Key::ProgramGiven => {
                 #[derive(Deserialize)]
                 struct Made {
@@ -366,6 +406,35 @@ pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
     if let Load::Loaded(keys) = &d.identities.server {
         let keys = keys.clone();
         keys_of(d, ui, &keys);
+    }
+    if let Load::Loaded(asked) = &d.identities.asked {
+        asked_of(ui, asked);
+    }
+}
+
+/// What the installation asks of itself; nothing when it asks nothing.
+fn asked_of(ui: &mut egui::Ui, asked: &[Asked]) {
+    if asked.is_empty() {
+        return;
+    }
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("What the installation asks of itself")).strong());
+    for rule in asked {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(rule.what()).strong());
+            let (how, color) = match rule.state.as_str() {
+                "ok" => (t("followed"), accent()),
+                "failing" => (t("not followed"), red()),
+                _ => (t("not known of all"), amber()),
+            };
+            ui.label(RichText::new(how).color(color));
+        });
+        for finding in rule.findings.iter().take(20) {
+            let color = if finding.sure { red() } else { muted() };
+            let said = format!("{}: {}", finding.subject, finding.why);
+            ui.label(RichText::new(said).color(color));
+        }
     }
 }
 

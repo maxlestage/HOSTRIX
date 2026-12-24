@@ -12195,3 +12195,199 @@ async fn the_audit_log_goes_on_signed_with_those_of_the_regions() {
     let nowhere = "/v1/audit/regions?cluster=lyon";
     assert_eq!(get(nowhere, Role::Security).await.1, serde_json::json!([]));
 }
+
+#[tokio::test]
+async fn what_the_installation_asks_of_itself_is_checked_told_and_refuses_a_build() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_security::advisories::{Advisory, Found, Rating, Simulated};
+    use hostrix_security::compliance::{Compliance, Policy, Standing};
+    use hostrix_security::parts::{Ecosystem, Part, Parts};
+    use hostrix_security::watch::{Watch, keep};
+
+    let (_dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let events = hostrix_events::EventBus::new(16, 64);
+    let mut alerts = events.subscribe(hostrix_events::Filter::all().kind("alert"));
+    let known = Arc::new(Simulated::default());
+    let watch = Watch::new(
+        stores.clone(),
+        Some(known.clone()),
+        events.clone(),
+        Rating::Critical,
+    );
+    let policy = Policy {
+        second_factor: vec![Role::Owner],
+        token_days: Some(1),
+        backup_hours: Some(24),
+        vulnerabilities: Some(Rating::High),
+        fix_days: 0,
+        block: true,
+        audit_forwarded: true,
+    };
+    let of_policy = |policy: Policy, forwarded: bool| {
+        Compliance::new(
+            stores.clone(),
+            policy,
+            watch.clone(),
+            forwarded,
+            events.clone(),
+        )
+    };
+    let compliance = of_policy(policy.clone(), false);
+    let rule = |rules: &[hostrix_security::compliance::Rule], name: &str| {
+        rules.iter().find(|r| r.rule == name).unwrap().clone()
+    };
+    // Nothing asked, nothing said.
+    let quiet = of_policy(Policy::default(), false);
+    assert!(quiet.look().await.unwrap().is_empty());
+
+    let rules = compliance.check().await.unwrap();
+    assert_eq!(rules.len(), 5);
+    let factor = rule(&rules, "second_factor");
+    assert_eq!(factor.state, Standing::Failing, "{factor:?}");
+    assert_eq!(factor.findings.len(), 1, "the owner alone");
+    assert_eq!(rule(&rules, "backups").state, Standing::Ok, "nothing runs");
+    assert_eq!(rule(&rules, "audit").state, Standing::Failing);
+    assert_eq!(rule(&rules, "tokens").state, Standing::Ok, "of today");
+    // At a provider: not known.
+    let owner = stores.users().list().await.unwrap();
+    let owner = owner.into_iter().find(|u| u.role == Role::Owner).unwrap();
+    let there = stores.identities();
+    there
+        .link(owner.id, "https://id.example.com", "ada")
+        .await
+        .unwrap();
+    let rules = compliance.check().await.unwrap();
+    assert_eq!(rule(&rules, "second_factor").state, Standing::Unknown);
+
+    // Told and written once, then again when it changes.
+    compliance.look().await.unwrap();
+    let told = alerts.next().await.unwrap();
+    assert!(
+        matches!(&told.kind, EventKind::Alert { message, .. } if message.contains("audit log")),
+        "{told:?}"
+    );
+    let count = async |action: &str| {
+        let query = hostrix_database::audit::AuditQuery {
+            action: Some(action.into()),
+            ..Default::default()
+        };
+        stores.audit().list(&query).await.unwrap().len()
+    };
+    let written = count("compliance.").await;
+    assert_eq!(written, 5);
+    let rules = compliance.look().await.unwrap();
+    assert!(rules.iter().all(|r| r.since.is_some()));
+    assert_eq!(count("compliance.").await, written);
+    of_policy(policy.clone(), true).look().await.unwrap();
+    assert_eq!(count("compliance.ok").await, 4);
+    let told = alerts.next().await.unwrap();
+    assert!(
+        matches!(&told.kind, EventKind::Alert { message, .. } if message.starts_with("followed again")),
+        "{told:?}"
+    );
+
+    // A build that would bring a vulnerability is not made.
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let part = Part {
+        from: Ecosystem::Npm,
+        name: "minimist".into(),
+        version: "1.2.5".into(),
+    };
+    known.learn(Found {
+        part: part.clone(),
+        advisory: Advisory {
+            id: "GHSA-1".into(),
+            aliases: vec!["CVE-1".into()],
+            summary: "Prototype pollution".into(),
+            rating: Rating::High,
+            url: "https://osv.dev/GHSA-1".into(),
+        },
+        fixed: Some("1.2.6".into()),
+    });
+    let parts = Parts {
+        files: vec!["package-lock.json".into()],
+        parts: [part].into(),
+        cut: false,
+    };
+    let refused = compliance.may_build(shop, &parts).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    assert!(refused.to_string().contains("fixed in 1.2.6"), "{refused}");
+    let free = of_policy(
+        Policy {
+            block: false,
+            ..policy.clone()
+        },
+        true,
+    );
+    assert_eq!(free.may_build(shop, &parts).await.unwrap(), None);
+    // Nobody answers: it is made, and it is said.
+    known.answers(false);
+    assert!(compliance.may_build(shop, &parts).await.unwrap().is_some());
+    known.answers(true);
+    // It runs: in its time another fix may go, past it no longer.
+    let build = stores
+        .builds()
+        .create(shop, &"a".repeat(40))
+        .await
+        .unwrap()
+        .id;
+    stores.builds().start(build).await.unwrap();
+    let artifact = Artifact {
+        build,
+        location: "shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    let done = stores.builds().finish(build, Ok(&artifact)).await;
+    done.unwrap();
+    keep(&stores, shop, build, &parts).await.unwrap();
+    let production = stores.environments().production(shop).await.unwrap().id;
+    let nothing = serde_json::json!({});
+    let release = stores.releases().create(production, build, &nothing).await;
+    let environments = stores.environments();
+    let now = environments.set_current_release(production, release.unwrap().id);
+    now.await.unwrap();
+    let rules = compliance.check().await.unwrap();
+    let unseen = rule(&rules, "vulnerabilities");
+    assert_eq!(unseen.state, Standing::Unknown, "not looked up yet");
+    watch.look(&[shop]).await.unwrap();
+    let patient = of_policy(
+        Policy {
+            fix_days: 30,
+            ..policy
+        },
+        true,
+    );
+    assert_eq!(patient.may_build(shop, &parts).await.unwrap(), None);
+    let rules = patient.check().await.unwrap();
+    assert_eq!(rule(&rules, "vulnerabilities").state, Standing::Ok);
+    assert!(compliance.may_build(shop, &parts).await.is_err());
+    let rules = compliance.check().await.unwrap();
+    let found = rule(&rules, "vulnerabilities");
+    assert_eq!(found.state, Standing::Failing);
+    assert_eq!(found.findings[0].subject, "shop (production)");
+    // Accepted, it may.
+    watch
+        .waive(shop, "CVE-1", "never reached", 7, None)
+        .await
+        .unwrap();
+    assert_eq!(compliance.may_build(shop, &parts).await.unwrap(), None);
+
+    // By the API: whoever sees the audit log.
+    state.compliance = Some(Arc::new(compliance));
+    let client = TestClient::new(app(state));
+    let get = async |role: Role| {
+        let request = client.get("/v1/compliance");
+        request.header("authorization", &of(role)).await
+    };
+    assert_eq!(get(Role::Developer).await.status(), 403);
+    let rules: Value = get(Role::Security).await.json();
+    assert_eq!(rules.as_array().unwrap().len(), 5);
+    let look = client.post("/v1/compliance/look");
+    let look = look.header("authorization", &of(Role::Security)).await;
+    assert_eq!(look.status(), 200);
+    assert_eq!(count("compliance.look").await, 1);
+}

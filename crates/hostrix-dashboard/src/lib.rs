@@ -347,6 +347,7 @@ pub(crate) enum Key {
     IdentityChanged,
     /// The keys of the server.
     ServerKeys,
+    Compliance,
     Nodes,
     NodeChanged,
     Regions,

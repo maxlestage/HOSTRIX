@@ -10,6 +10,10 @@
 //! - `GET /v1/apps/:id/builds/:build/sbom`: what a build is made of
 //!   (CycloneDX); `current` is the one production runs;
 //! - `GET /v1/apps/:id/builds/:build/provenance`: what made it, signed;
+//! - `GET /v1/compliance`, `POST /v1/compliance/look`: what the installation
+//!   asks of itself (`[compliance]`), and who does not follow it; the second
+//!   writes what changed in the audit log, as each night. Whoever sees the
+//!   audit log;
 //! - `GET /v1/provenance-key`: the public key that checks it.
 
 use std::collections::BTreeMap;
@@ -20,6 +24,7 @@ use hostrix_database::models::{App as AppModel, Build, VulnerabilityWaiver};
 use hostrix_permissions::Permission;
 use hostrix_security::advisories::{Found, Rating};
 use hostrix_security::bill::{self, Built, Signer};
+use hostrix_security::compliance::Rule;
 use hostrix_security::parts::Parts;
 use hostrix_security::watch::{Standing, Watch, parts_of, waived};
 use paquets::vitesse::{App, Json, Request};
@@ -27,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::apps::{audit, on_app};
-use crate::auth::{body, require_somewhere};
+use crate::auth::{body, require, require_somewhere};
 use crate::clusters::param;
 use crate::{ApiError, ApiState, state};
 
@@ -318,6 +323,26 @@ async fn provenance_key(req: Request) -> Result<Json<Value>, ApiError> {
     ))
 }
 
+async fn compliance(req: Request) -> Result<Json<Vec<Rule>>, ApiError> {
+    require(&req, Permission::ViewAudit).await?;
+    Ok(Json(match &state(&req).compliance {
+        Some(compliance) => compliance.check().await?,
+        None => Vec::new(),
+    }))
+}
+
+async fn look_at_compliance(req: Request) -> Result<Json<Vec<Rule>>, ApiError> {
+    let who = require(&req, Permission::ViewAudit).await?;
+    let rules = match &state(&req).compliance {
+        Some(compliance) => compliance.look().await?,
+        None => Vec::new(),
+    };
+    let actor = hostrix_database::audit::Actor::User(who.user.id);
+    let entry = hostrix_database::audit::NewEntry::new(actor, "compliance.look");
+    crate::record(&req, entry).await;
+    Ok(Json(rules))
+}
+
 /// Adds the routes.
 pub(crate) fn routes(app: &mut App) {
     use crate::openapi::operation;
@@ -327,6 +352,8 @@ pub(crate) fn routes(app: &mut App) {
     const WAIVER: &str = "/v1/apps/:id/vulnerabilities/waivers/:advisory";
     const SBOM: &str = "/v1/apps/:id/builds/:build/sbom";
     const PROVENANCE: &str = "/v1/apps/:id/builds/:build/provenance";
+    const RULES: &str = "/v1/compliance";
+    const RULES_LOOK: &str = "/v1/compliance/look";
     const KEY: &str = "/v1/provenance-key";
     app.get(ALL, everything).doc(operation("GET", ALL));
     app.get(ONE, one).doc(operation("GET", ONE));
@@ -336,5 +363,8 @@ pub(crate) fn routes(app: &mut App) {
     app.get(SBOM, sbom).doc(operation("GET", SBOM));
     app.get(PROVENANCE, provenance)
         .doc(operation("GET", PROVENANCE));
+    app.get(RULES, compliance).doc(operation("GET", RULES));
+    app.post(RULES_LOOK, look_at_compliance)
+        .doc(operation("POST", RULES_LOOK));
     app.get(KEY, provenance_key).doc(operation("GET", KEY));
 }

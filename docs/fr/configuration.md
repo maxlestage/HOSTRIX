@@ -379,6 +379,20 @@ Combien de temps servent les [clés du serveur](operations.md#les-clés-du-serve
 | `rotate_secrets_days` | `0` | La clé maîtresse des secrets est remplacée quand elle a tant de jours ; `0` : seulement quand on le demande |
 | `keep_retired_days` | `400` | Combien de temps une clé remplacée est gardée, pour les sauvegardes faites avec elle |
 
+## `[compliance]`
+
+Ce que [l'installation exige d'elle-même](operations.md#ce-que-linstallation-exige-delle-même), vérifié chaque jour.
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `second_factor` | `[]` | Les rôles dont les personnes ont besoin d'un second facteur |
+| `token_days` | — | L'âge que peut avoir un jeton ou une clé de programme, en jours |
+| `backup_hours` | — | L'âge que peut avoir la dernière sauvegarde de ce qui tourne, en heures |
+| `vulnerabilities` | — | La moindre note des vulnérabilités à corriger ou accepter : `low`, `medium`, `high` ou `critical` |
+| `fix_days` | `30` | En combien de jours |
+| `block` | `false` | Refuse un build qui en apporterait une, ou en garderait une au-delà de son délai |
+| `audit_forwarded` | `false` | Le journal d'audit doit être envoyé ailleurs (`[audit]`) |
+
 ## `[audit]`
 
 Où va le [journal d'audit](operations.md#un-seul-endroit-pour-tous-les-journaux) en plus de ce serveur.

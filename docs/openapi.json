@@ -2421,6 +2421,71 @@
         ],
         "type": "object"
       },
+      "ComplianceRule": {
+        "properties": {
+          "findings": {
+            "items": {
+              "properties": {
+                "subject": {
+                  "type": "string"
+                },
+                "sure": {
+                  "description": "False: it is not known.",
+                  "type": "boolean"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "subject",
+                "why",
+                "sure"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rule": {
+            "enum": [
+              "second_factor",
+              "tokens",
+              "backups",
+              "vulnerabilities",
+              "audit"
+            ],
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when it stands so, as last written; null: it changed since.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "unknown",
+              "failing"
+            ],
+            "type": "string"
+          },
+          "wanted": {
+            "description": "What is asked, for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "wanted",
+          "state",
+          "since",
+          "findings"
+        ],
+        "type": "object"
+      },
       "Copy": {
         "properties": {
           "bytes": {
@@ -23589,6 +23654,151 @@
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/compliance": {
+      "get": {
+        "description": "What `[compliance]` says, checked now.",
+        "operationId": "getCompliance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComplianceRule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The rules asked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What the installation asks of itself, and who does not follow it",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/compliance/look": {
+      "post": {
+        "description": "As each night.",
+        "operationId": "lookAtCompliance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComplianceRule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The rules asked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The same, and what changed is told and written in the audit log",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
           "admin",
           "owner"
         ]

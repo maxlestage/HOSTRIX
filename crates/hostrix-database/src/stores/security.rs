@@ -8,7 +8,9 @@ use memoire_orm::prelude::*;
 
 use super::{Stores, missing};
 use crate::db_error;
-use crate::models::{BuildParts, PartList, VulnerabilitiesTold, VulnerabilityWaiver};
+use crate::models::{
+    BuildParts, ComplianceRecord, PartList, VulnerabilitiesTold, VulnerabilityWaiver,
+};
 
 /// What the builds are made of.
 #[derive(Debug, Clone, Copy)]
@@ -144,5 +146,33 @@ impl SecurityStore<'_> {
             .all(self.0.db())
             .await
             .map_err(db_error)
+    }
+
+    /// How `rule` stood when it was last looked at.
+    pub async fn compliance(&self, rule: &str) -> HostrixResult<Option<ComplianceRecord>> {
+        ComplianceRecord::find(self.0.db(), rule.to_owned())
+            .await
+            .map_err(db_error)
+    }
+
+    /// How a rule stands now.
+    pub async fn note_compliance(&self, mut now: ComplianceRecord) -> HostrixResult<()> {
+        ComplianceRecord::delete_by_key(self.0.db(), now.rule.clone())
+            .await
+            .map_err(db_error)?;
+        now.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Forgets the rules that are not in `rules`: no longer asked.
+    pub async fn keep_compliance(&self, rules: &[&str]) -> HostrixResult<()> {
+        let kept = ComplianceRecord::query().all(self.0.db()).await;
+        for record in kept.map_err(db_error)? {
+            if !rules.contains(&record.rule.as_str()) {
+                ComplianceRecord::delete_by_key(self.0.db(), record.rule)
+                    .await
+                    .map_err(db_error)?;
+            }
+        }
+        Ok(())
     }
 }

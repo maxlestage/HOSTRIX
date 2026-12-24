@@ -79,6 +79,7 @@ server; `--server` wins over them.
 | `access-rules [set NAME … \| enable NAME [--off] \| delete NAME]` | What is asked beside a role: from where, at which hours, with a second factor |
 | `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | The [keys of the server](operations.md#the-keys-of-the-server): what each protects, how old it is, and their replacement |
 | `audit [--action A] [--region [SERVER]] [--before N] [--limit N]`, `audit --collection` | The [audit log](operations.md#the-audit-log): who did what; those [collected from the regions](operations.md#one-place-for-every-log); how far they were collected and sent on |
+| `compliance [--look]` | What the [installation asks of itself](operations.md#what-the-installation-asks-of-itself), and who does not follow it; exits with 1 when a rule is not followed |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | The [vulnerabilities](operations.md#what-runs-libraries-vulnerabilities-provenance) known in what the applications run; `accept` lives with one for a time |
 | `sbom APP [--build BUILD]` | What the build in production, or another, is made of (CycloneDX) |
 | `provenance APP [--build BUILD]`, `provenance --key` | What made it, signed (SLSA); `--key`: the public key that checks it |

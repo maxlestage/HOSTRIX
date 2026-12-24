@@ -121,6 +121,7 @@ async fn journey_on(ports: u16, healing: &str, on_a_node: bool) -> Journey {
             cgroups: None,
             nodes,
             edges: None,
+            compliance: None,
         },
     )
     .unwrap();

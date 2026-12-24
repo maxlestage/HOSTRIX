@@ -2903,6 +2903,32 @@ pub struct AuditCollection {
     pub regions: Vec<CollectedLog>,
 }
 
+/// Who or what does not follow a rule, or of which it is not known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplianceFinding {
+    /// Who or what.
+    pub subject: String,
+    /// Why.
+    pub why: String,
+    /// Whether it is known.
+    pub sure: bool,
+}
+
+/// A rule the installation asks of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplianceRule {
+    /// Its name.
+    pub rule: String,
+    /// What is asked.
+    pub wanted: String,
+    /// `ok`, `unknown` or `failing`.
+    pub state: String,
+    /// Since when, as last written.
+    pub since: Option<DateTime<Utc>>,
+    /// Who does not follow it.
+    pub findings: Vec<ComplianceFinding>,
+}
+
 /// A library of a build.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Library {

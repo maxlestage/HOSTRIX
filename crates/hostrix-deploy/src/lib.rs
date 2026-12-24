@@ -198,6 +198,8 @@ pub struct Deployer {
     /// What the server has free (disk, memory), checked before building;
     /// none: not checked.
     pub room: Option<Arc<dyn room::Room>>,
+    /// What the installation asks of a build, when it does.
+    pub compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
     /// The free disk kept to build, in MiB.
     pub min_free_disk_mib: u64,
     /// The detections kept, and how many build at once.
@@ -764,6 +766,19 @@ impl Deployer {
             )?;
             tracing::info!(%app, %checked, "the server can take it");
         }
+        // What it is made of: read before the build moves the project.
+        let made_of = {
+            let dir = project.clone();
+            let read = move || hostrix_security::parts::read(&dir);
+            let read = tokio::task::spawn_blocking(read).await;
+            read.map_err(|e| HostrixError::other(e.to_string()))
+                .flatten()
+        };
+        if let (Some(compliance), Ok(parts)) = (&self.compliance, &made_of)
+            && let Some(why) = compliance.may_build(app, parts).await?
+        {
+            tracing::warn!(%app, %why, "the vulnerabilities of this build are not checked");
+        }
         t.done();
 
         // What the secrets give, by name: nothing is decrypted before it is
@@ -992,14 +1007,10 @@ impl Deployer {
             }
         }
 
-        // What it is made of: never a reason not to deploy.
+        // Kept with the build; not known, it is no reason not to deploy.
         if reused.is_none() {
-            let dir = project.clone();
-            let read = move || hostrix_security::parts::read(&dir);
-            let read = tokio::task::spawn_blocking(read).await;
             let kept = async {
-                let parts = read.map_err(|e| HostrixError::other(e.to_string()))??;
-                hostrix_security::watch::keep(&self.stores, app, build.id, &parts).await
+                hostrix_security::watch::keep(&self.stores, app, build.id, &made_of?).await
             };
             if let Err(error) = kept.await {
                 tracing::warn!(build = %build.id, %error, "what a build is made of is not kept");

@@ -533,6 +533,7 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     let collection = ok!("audit", "--collection").out;
     assert!(collection.starts_with("Sent nowhere"), "{collection}");
+    assert!(ok!("compliance").out.starts_with("Nothing is asked"));
     let known = ok!("vulnerabilities", "shop").out;
     assert!(known.starts_with("Nobody is asked"), "{known}");
     let all = ok!("vulnerabilities").out;

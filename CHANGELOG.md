@@ -36,6 +36,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - One place for every audit log: sent as it is written, signed, to an address of yours
   (`[audit] forward_url`), with those of the regions that give theirs (`[region] audit`).
   `hostrix audit` reads them.
+- What the installation asks of itself (`[compliance]`): second factor, age of the keys,
+  backups, vulnerabilities, audit log sent outside; checked each night, kept in the audit
+  log (`hostrix compliance`). A build that would bring a vulnerability can be refused.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

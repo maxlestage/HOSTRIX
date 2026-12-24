@@ -501,7 +501,7 @@ Objectif : une sécurité transversale.
 - [x] 44.7 Analyse des vulnérabilités
 - [x] 44.8 SBOM et provenance
 - [x] 44.9 Audit centralisé
-- [ ] 44.10 Politiques de conformité
+- [x] 44.10 Politiques de conformité
 - [ ] 44.11 Détection des comportements anormaux
 - [ ] 44.12 Gestion des incidents de sécurité
 

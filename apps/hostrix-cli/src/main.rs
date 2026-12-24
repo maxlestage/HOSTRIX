@@ -307,6 +307,13 @@ enum Command {
         #[arg(long, conflicts_with_all = ["action", "region", "before"])]
         collection: bool,
     },
+    /// What the installation asks of itself (`[compliance]`), and who does not
+    /// follow it; exits with 1 when a rule is not followed.
+    Compliance {
+        /// Writes what changed in the audit log and tells it, as each night.
+        #[arg(long)]
+        look: bool,
+    },
     /// The vulnerabilities known in what the applications run.
     #[command(args_conflicts_with_subcommands = true)]
     Vulnerabilities {
@@ -1169,6 +1176,7 @@ async fn served(session: &Session, command: Command) -> Done {
             limit,
             ..
         } => security::audit(&hostrix, out, action, region, before, limit).await,
+        Command::Compliance { look } => security::compliance(&hostrix, out, look).await,
         Command::Vulnerabilities { app, action } => {
             security::vulnerabilities(&hostrix, out, app, action).await
         }

@@ -335,6 +335,7 @@ impl Dashboard {
             | Key::ProgramGiven
             | Key::Rules
             | Key::ServerKeys
+            | Key::Compliance
             | Key::IdentityChanged) => {
                 self.identities_data(&key, &answer);
             }

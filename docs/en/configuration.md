@@ -376,6 +376,20 @@ How long the [keys of the server](operations.md#the-keys-of-the-server) serve.
 | `rotate_secrets_days` | `0` | The master key of the secrets is replaced once it is so many days old; `0`: only when it is asked |
 | `keep_retired_days` | `400` | How long one that was replaced is kept, for the backups made with it |
 
+## `[compliance]`
+
+What the [installation asks of itself](operations.md#what-the-installation-asks-of-itself), checked each day.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `second_factor` | `[]` | The roles whose people need a second factor |
+| `token_days` | — | How old a token or a key of a program may be, in days |
+| `backup_hours` | — | How old the last backup of what runs may be, in hours |
+| `vulnerabilities` | — | The least rating of the vulnerabilities to fix or accept: `low`, `medium`, `high` or `critical` |
+| `fix_days` | `30` | Within how many days |
+| `block` | `false` | Refuses a build that would bring one, or keep one past its time |
+| `audit_forwarded` | `false` | The audit log is to be sent outside (`[audit]`) |
+
 ## `[audit]`
 
 Where the [audit log](operations.md#one-place-for-every-log) goes besides this server.

@@ -2068,3 +2068,16 @@ pub struct AuditCursor {
     /// When it last moved.
     pub at: Option<DateTime<Utc>>,
 }
+
+/// How a rule of `[compliance]` stood when it was last looked at.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "compliance_states")]
+pub struct ComplianceRecord {
+    /// The rule.
+    #[memoire(primary_key)]
+    pub rule: String,
+    /// `ok`, `unknown` or `failing`.
+    pub state: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}

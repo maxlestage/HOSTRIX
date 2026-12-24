@@ -545,6 +545,26 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "ComplianceRule",
+        object(
+            &["rule", "wanted", "state", "since", "findings"],
+            json!({
+                "rule": { "type": "string", "enum": ["second_factor", "tokens", "backups", "vulnerabilities", "audit"] },
+                "wanted": { "type": "string", "description": "What is asked, for people." },
+                "state": { "type": "string", "enum": ["ok", "unknown", "failing"] },
+                "since": { "type": ["string", "null"], "format": DATE, "description": "Since when it stands so, as last written; null: it changed since." },
+                "findings": { "type": "array", "items": {
+                    "type": "object", "required": ["subject", "why", "sure"],
+                    "properties": {
+                        "subject": { "type": "string" },
+                        "why": { "type": "string" },
+                        "sure": { "type": "boolean", "description": "False: it is not known." }
+                    }
+                } }
+            }),
+        ),
+    )
+    .schema(
         "VulnerabilityWaiver",
         object(
             &["advisory", "reason", "until", "created_by"],
@@ -3914,6 +3934,22 @@ fn describe(method: &str, path: &str) -> Operation {
                 } } }
             })),
         )),
+        ("GET", "/v1/compliance") => ok(
+            op.summary("What the installation asks of itself, and who does not follow it")
+                .description("What `[compliance]` says, checked now.")
+                .tag("security")
+                .operation_id("getCompliance"),
+            "The rules asked",
+            list_of("ComplianceRule"),
+        ),
+        ("POST", "/v1/compliance/look") => ok(
+            op.summary("The same, and what changed is told and written in the audit log")
+                .description("As each night.")
+                .tag("security")
+                .operation_id("lookAtCompliance"),
+            "The rules asked",
+            list_of("ComplianceRule"),
+        ),
         ("GET", "/v1/provenance-key") => ok(
             op.summary("The public key that checks the provenance of the builds")
                 .tag("security")

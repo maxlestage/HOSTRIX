@@ -668,6 +668,33 @@ hostrix provenance --key                      # the public key that checks it
   sign anything.
 - A build made before this version has no list until the next one.
 
+### What the installation asks of itself
+
+```toml
+[compliance]
+second_factor = ["owner", "admin"]   # their people need a second factor
+token_days = 180                     # no older token, nor key of a program
+backup_hours = 48                    # what runs has a backup of less than that
+vulnerabilities = "high"             # those rated so or worse are fixed or accepted…
+fix_days = 30                        # …within so many days
+block = true                         # and a build does not bring any
+audit_forwarded = true               # the audit log is sent outside
+```
+
+- `hostrix compliance` checks each rule now, and names who or what does not follow
+  it; it exits with 1 when one is not followed. The Users page shows it too. A rule
+  not written is not asked.
+- **Each night** what changed is told as an alert and written in the audit log
+  (`compliance.failing`, `compliance.ok`, `compliance.unknown`): what to show an
+  auditor.
+- **What is not known is said so**: someone who signs in at a provider may have a
+  second factor there; HOSTRIX does not see it.
+- **`block`** refuses, before it is built, what would bring a vulnerability of that
+  rating or keep one past `fix_days`; one that runs already leaves its time to be
+  fixed, so that another fix may go. A rollback is never refused. When osv.dev does not
+  answer within 20 seconds the build goes on, and the next night looks.
+- It is a help to follow your own rules, not a certification (ISO 27001, SOC 2…).
+
 ### Signing in with a provider
 
 People can sign in with the account they have elsewhere (Google, GitLab,

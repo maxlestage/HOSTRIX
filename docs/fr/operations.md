@@ -702,6 +702,35 @@ hostrix provenance --key                      # la clé publique qui le vérifie
   signer n'importe quoi.
 - Un build fait avant cette version n'a pas de liste jusqu'au suivant.
 
+### Ce que l'installation exige d'elle-même
+
+```toml
+[compliance]
+second_factor = ["owner", "admin"]   # leurs personnes ont besoin d'un second facteur
+token_days = 180                     # aucun jeton, aucune clé de programme plus vieux
+backup_hours = 48                    # ce qui tourne a une sauvegarde de moins que cela
+vulnerabilities = "high"             # celles notées ainsi ou pire sont corrigées ou acceptées…
+fix_days = 30                        # …en autant de jours
+block = true                         # et un build n'en apporte aucune
+audit_forwarded = true               # le journal d'audit est envoyé ailleurs
+```
+
+- `hostrix compliance` vérifie chaque règle maintenant, et nomme qui ou quoi ne la
+  respecte pas ; il sort avec 1 quand une règle ne l'est pas. La page Utilisateurs le
+  montre aussi. Une règle qui n'est pas écrite n'est pas exigée.
+- **Chaque nuit**, ce qui a changé est annoncé par une alerte et écrit dans le journal
+  d'audit (`compliance.failing`, `compliance.ok`, `compliance.unknown`) : de quoi
+  montrer à un auditeur.
+- **Ce qui n'est pas connu est dit tel** : qui se connecte chez un fournisseur y a
+  peut-être un second facteur ; HOSTRIX ne le voit pas.
+- **`block`** refuse, avant de le construire, ce qui apporterait une vulnérabilité de
+  cette note ou en garderait une au-delà de `fix_days` ; une qui tourne déjà garde son
+  délai pour être corrigée, afin qu'un autre correctif puisse partir. Un retour en
+  arrière n'est jamais refusé. Quand osv.dev ne répond pas en 20 secondes, le build
+  continue, et la nuit suivante regarde.
+- C'est une aide à suivre vos propres règles, pas une certification (ISO 27001,
+  SOC 2…).
+
 ### Se connecter avec un fournisseur
 
 On peut se connecter avec le compte qu'on a ailleurs (Google, GitLab, Keycloak,

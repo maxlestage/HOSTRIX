@@ -162,6 +162,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
         auto_rollback: true,
         network: None,
         room: None,
+        compliance: None,
         min_free_disk_mib: 0,
         caches: Default::default(),
         previews: Default::default(),
@@ -602,6 +603,7 @@ mod modes {
             auto_rollback: true,
             network: None,
             room: None,
+            compliance: None,
             min_free_disk_mib: 0,
             caches: Default::default(),
             previews: Default::default(),
@@ -4188,4 +4190,66 @@ async fn kept_apart_an_instance_learns_only_the_applications_it_was_given() {
         .stop_app(world.app, Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_build_that_would_bring_a_vulnerability_is_refused_until_it_is_accepted() {
+    use hostrix_security::advisories::{Advisory, Found, Rating, Simulated};
+    use hostrix_security::compliance::{Compliance, Policy};
+    use hostrix_security::parts::{Ecosystem, Part};
+    use hostrix_security::watch::Watch;
+
+    let known = Arc::new(Simulated::default());
+    known.learn(Found {
+        part: Part {
+            from: Ecosystem::Pypi,
+            name: "requests".into(),
+            version: "2.19.1".into(),
+        },
+        advisory: Advisory {
+            id: "GHSA-2".into(),
+            aliases: Vec::new(),
+            summary: "Credentials sent elsewhere".into(),
+            rating: Rating::High,
+            url: "https://osv.dev/GHSA-2".into(),
+        },
+        fixed: Some("2.20.0".into()),
+    });
+    let mut kept = None;
+    let world = world_with(|deployer, _| {
+        let watch = Watch::new(
+            deployer.stores.clone(),
+            Some(known),
+            deployer.events.clone(),
+            Rating::High,
+        );
+        kept = Some(watch.clone());
+        let policy = Policy {
+            vulnerabilities: Some(Rating::High),
+            fix_days: 30,
+            block: true,
+            ..Default::default()
+        };
+        deployer.compliance = Some(Arc::new(Compliance::new(
+            deployer.stores.clone(),
+            policy,
+            watch,
+            false,
+            deployer.events.clone(),
+        )));
+    })
+    .await;
+    let commit = world.origin.commits.last().unwrap().clone();
+    let deploy = || world.deployer.deploy(world.app, &commit, Trigger::Manual);
+    let refused = deploy().await.unwrap_err().to_string();
+    assert!(refused.contains("requests 2.19.1: GHSA-2"), "{refused}");
+    let last = world.stores.deployments().recent(world.app, 1).await;
+    let last = last.unwrap();
+    assert_eq!(last[0].status, RunStatus::Failed);
+    assert_eq!(last[0].step, 5, "before the build");
+
+    let watch = kept.unwrap();
+    let accepted = watch.waive(world.app, "GHSA-2", "only in the tools", 7, None);
+    accepted.await.unwrap();
+    deploy().await.unwrap();
 }

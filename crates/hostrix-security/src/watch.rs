@@ -150,6 +150,15 @@ impl Watch {
         Ok(out)
     }
 
+    /// The vulnerabilities of `parts`, asked now; none when nobody is asked.
+    pub(crate) async fn known_in(&self, parts: &Parts) -> HostrixResult<Vec<Found>> {
+        let parts: Vec<_> = parts.parts.iter().cloned().collect();
+        match &self.advisories {
+            Some(advisories) if !parts.is_empty() => advisories.known(&parts).await,
+            _ => Ok(Vec::new()),
+        }
+    }
+
     /// Looks up the libraries of `list` now.
     async fn look_up(&self, advisories: &dyn Advisories, list: &PartList) -> HostrixResult<()> {
         let before: Vec<Known> = match &list.found {

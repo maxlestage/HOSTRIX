@@ -380,6 +380,20 @@ Cuánto tiempo sirven las [claves del servidor](operations.md#las-claves-del-ser
 | `rotate_secrets_days` | `0` | La clave maestra de los secretos se reemplaza cuando tiene tantos días; `0`: solo cuando se pide |
 | `keep_retired_days` | `400` | Cuánto tiempo se guarda una que fue reemplazada, para las copias hechas con ella |
 
+## `[compliance]`
+
+Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), comprobado cada día.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `second_factor` | `[]` | Los roles cuyas personas necesitan un segundo factor |
+| `token_days` | — | La edad que puede tener un token o una clave de programa, en días |
+| `backup_hours` | — | La edad que puede tener la última copia de lo que se ejecuta, en horas |
+| `vulnerabilities` | — | La nota mínima de las vulnerabilidades por corregir o aceptar: `low`, `medium`, `high` o `critical` |
+| `fix_days` | `30` | En cuántos días |
+| `block` | `false` | Rechaza un build que traería una, o mantendría una más allá de su plazo |
+| `audit_forwarded` | `false` | El registro de auditoría debe enviarse fuera (`[audit]`) |
+
 ## `[audit]`
 
 A dónde va el [registro de auditoría](operations.md#un-solo-lugar-para-todos-los-registros) además de este servidor.

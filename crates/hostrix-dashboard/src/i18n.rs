@@ -1777,6 +1777,40 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "Por qué se acepta",
     ),
     ("Accept", "Accepter", "Aceptar"),
+    (
+        "What the installation asks of itself",
+        "Ce que l'installation exige d'elle-même",
+        "Lo que la instalación se exige",
+    ),
+    ("A second factor", "Un second facteur", "Un segundo factor"),
+    (
+        "Keys replaced in time",
+        "Clés remplacées à temps",
+        "Claves reemplazadas a tiempo",
+    ),
+    (
+        "What runs is backed up",
+        "Ce qui tourne est sauvegardé",
+        "Lo que se ejecuta está respaldado",
+    ),
+    (
+        "Vulnerabilities fixed in time",
+        "Vulnérabilités corrigées à temps",
+        "Vulnerabilidades corregidas a tiempo",
+    ),
+    (
+        "The audit log sent outside",
+        "Le journal d'audit envoyé ailleurs",
+        "El registro de auditoría enviado fuera",
+    ),
+    ("Another rule", "Une autre règle", "Otra regla"),
+    ("followed", "respectée", "cumplida"),
+    ("not followed", "non respectée", "no cumplida"),
+    (
+        "not known of all",
+        "pas connue de tous",
+        "no conocida de todos",
+    ),
 ];
 
 /// The words the server sends that are shown as they are: states, roles,

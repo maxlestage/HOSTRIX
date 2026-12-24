@@ -48,19 +48,19 @@ use models::{
     AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, AppVulnerabilities,
     AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket, BucketListing,
     BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail, ClusterEnrollment,
-    ClusterOrder, ClusterWork, CollectedEntry, CopiesOf, CreatedToken, DatabaseAddress,
-    DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk,
-    Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged, Execution,
-    ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed, JoinNetwork,
-    LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot,
-    MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp,
-    NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node,
-    ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation,
-    Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState, QuorumTicket, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
-    ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token, TokenLimits, Triggers,
-    Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
-    VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
+    ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf, CreatedToken,
+    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
+    Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged,
+    Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed,
+    JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
+    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
+    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
+    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
+    PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
+    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
+    RotatedKey, Scale, ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token,
+    TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
+    VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -637,6 +637,17 @@ impl Client {
     /// How far the audit logs were collected and sent on.
     pub async fn audit_collection(&self) -> Result<AuditCollection> {
         self.get(&["v1", "audit", "collection"], &[]).await
+    }
+
+    /// What the installation asks of itself, and who does not follow it.
+    pub async fn compliance(&self) -> Result<Vec<ComplianceRule>> {
+        self.get(&["v1", "compliance"], &[]).await
+    }
+
+    /// The same, and what changed is told and written in the audit log.
+    pub async fn look_at_compliance(&self) -> Result<Vec<ComplianceRule>> {
+        let path = ["v1", "compliance", "look"];
+        self.call(Method::POST, &path, &[], NOTHING).await
     }
 
     /// How many vulnerabilities each application has.
