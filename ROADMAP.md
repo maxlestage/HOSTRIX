@@ -12,9 +12,10 @@ non cochée, dans l'ordre du fichier. Une ligne qui commence par `⏸` est mise 
 (`cargo clippy -D warnings`), le format (`cargo fmt`), pas de `unsafe`, pas de `unwrap`
 hors des tests, la documentation des fonctions publiques.
 
-**Langues :** le code nouveau est en Rust (la plateforme : `crates/`, `apps/`), en
-**Rythme 4** (la version de `.rythme-version` : le site, les outils de `tools/`) ou en
-Python. Ce qui existe déjà n'est pas réécrit.
+**Langues :** le code nouveau est en **Rust**, en **Rythme 4** (la version de
+`.rythme-version`), en **Python** ou en **Go**, pour la plateforme comme pour ses outils.
+Rust reste la langue des crates (`crates/`, `apps/`), Rythme 4 celle du site. Ce qui
+existe déjà n'est pas réécrit.
 
 **Critères de fusion (2.0) :** en plus des règles ci-dessus, la documentation (FR, EN, ES)
 et `CHANGELOG.md` sont à jour, et une fonction nouvelle a son test d'intégration.

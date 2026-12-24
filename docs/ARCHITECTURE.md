@@ -64,17 +64,24 @@ Each crate, its layer, its dependencies and its dependents:
 
 ## Languages
 
-New code is written in one of three languages.
+New code, of the platform and of its tools, is written in one of four languages.
 
-* **Rust** for the platform: `crates/` and `apps/`. It holds processes,
+* **Rust** for the crates and the programs of the workspace: `crates/` and `apps/`. It holds processes,
   sockets, TLS, encryption and system privileges.
 * **Rythme 4** for what is around it: the presentation site (`site/`, with
   Facile) and the tools of the repository (`tools/`: the roadmap page, the
   notes of a version and what it lacks to be published, the static export of
   the site), tested by
   `rythme test tools`.
-* **Python** (its standard library only) for a tool that needs what Rythme
+* **Python** (its standard library only) for what needs what Rythme
   does not do: start programs, or read and write files that are not text.
+* **Go** for a part of the platform that is a program of its own: one file to
+  put on a server, that speaks to the rest by the API, a plugin or a socket.
+  It is formatted by `gofmt`, passes `go vet` and has its tests (`go test`).
+
+A part in Python or Go does not repeat what a crate does: it goes through the
+API ([`openapi.json`](openapi.json)), so that there is one place for each
+decision.
 
 What exists in another language stays as it is: the shell scripts of
 `scripts/` (the installer, the packaging) and the browser tests of the site.

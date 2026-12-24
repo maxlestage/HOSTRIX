@@ -452,6 +452,16 @@ async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     };
     say(make).await;
     say(&add("apple")).await;
+    // What is before its first copy is not kept: on a slow machine, that
+    // copy comes after it answers.
+    for _ in 0..100 {
+        world.databases.back_up().await;
+        let (one, _) = world.get(id).await;
+        if !world.databases.backups(&one).await.unwrap().spans.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
     let mut before = Vec::new();
     for version in &versions[1..] {
         tokio::time::sleep(Duration::from_millis(1100)).await;
