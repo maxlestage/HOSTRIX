@@ -1688,6 +1688,7 @@ mod edges {
             balance: Default::default(),
             sticky: false,
             edge,
+            access: Default::default(),
         }
     }
 
@@ -1788,6 +1789,23 @@ mod edges {
             ("edge-1", "local")
         );
         assert!(all[0].connected && all[0].synchronized, "{all:?}");
+
+        // Who enters is asked at the server: the edge keeps nothing of it.
+        let kept = EdgePolicy {
+            cache: true,
+            ..near.clone()
+        };
+        let mut asks = route(app, "team.shop.test", kept.clone());
+        asks.access.people = Some(hostrix_contracts::access::People::Members);
+        edges.set_route(asks).await.unwrap();
+        let open = route(app, "open.shop.test", kept);
+        edges.set_route(open).await.unwrap();
+        let place = edges.place("edge-1").await.unwrap().unwrap();
+        let config = edges.config(&place).await.unwrap();
+        let of = |domain: &str| config.routes.iter().find(|r| r.domain == domain);
+        assert!(!of("team.shop.test").unwrap().policy.cache);
+        assert!(of("team.shop.test").unwrap().here.is_empty());
+        assert!(of("open.shop.test").unwrap().policy.cache);
     }
 
     #[tokio::test]

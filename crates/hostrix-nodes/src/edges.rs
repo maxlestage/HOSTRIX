@@ -372,7 +372,7 @@ impl Edges {
     }
 
     /// Where `node` is; `None`: it is not registered any more.
-    async fn place(&self, node: &str) -> HostrixResult<Option<Candidate>> {
+    pub(crate) async fn place(&self, node: &str) -> HostrixResult<Option<Candidate>> {
         let all = self.0.registry.candidates().await?;
         Ok(all.into_iter().find(|c| c.name == node))
     }
@@ -399,14 +399,14 @@ impl Edges {
     }
 
     /// All `edge` answers for now.
-    async fn config(&self, edge: &Candidate) -> HostrixResult<EdgeConfig> {
+    pub(crate) async fn config(&self, edge: &Candidate) -> HostrixResult<EdgeConfig> {
         let mut config = EdgeConfig {
             origin: self.0.registry.origin_ticket(&edge.name),
             ..EdgeConfig::default()
         };
         let mut certificates = BTreeMap::new();
         for route in self.0.proxy.routes().await? {
-            let policy = route.edge;
+            let mut policy = route.edge;
             if !policy.served_in(edge.region(), edge.country.as_deref()) {
                 continue;
             }
@@ -419,7 +419,14 @@ impl Edges {
                 .filter_map(|u| u.parse::<SocketAddr>().ok())
                 .map(|a| a.port())
                 .collect();
-            let here = self.0.cluster.get().map(|c| c.behind(&edge.name, &ports));
+            let mut here = self.0.cluster.get().map(|c| c.behind(&edge.name, &ports));
+            if route.access.people.is_some() {
+                // Who enters is asked here, at each request: the edge keeps
+                // nothing, and reaches no instance by itself.
+                here = None;
+                policy.cache = false;
+                policy.rules.clear();
+            }
             config.routes.push(EdgeRoute {
                 domain: route.domain,
                 app: route.app,

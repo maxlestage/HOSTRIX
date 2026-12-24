@@ -5,7 +5,7 @@ GitHub, it builds, deploys, routes, secures and watches them. This repository co
 platform in Rust, a Cargo workspace of small, single-responsibility crates and
 its binaries, and what is around it in
 [Rythme 4](https://github.com/maxlestage/Rythme): the site and the tools.
-Python and Go are accepted too
+Go, Python and Shell are accepted too
 ([which language for what](docs/ARCHITECTURE.md#languages)).
 
 Progress, phase by phase: [`ROADMAP.md`](ROADMAP.md).

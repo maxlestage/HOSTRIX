@@ -4242,6 +4242,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             balance: Default::default(),
             sticky: false,
             edge: Default::default(),
+            access: Default::default(),
         })
         .await
         .unwrap();
@@ -5745,6 +5746,7 @@ async fn what_answers_before_an_application_is_shown_and_emptied() {
                 block: vec!["203.0.113.0/24".into()],
                 ..EdgePolicy::default()
             },
+            access: Default::default(),
         })
         .await
         .unwrap();
@@ -11413,5 +11415,289 @@ mod identities {
         let actions = w.actions().await;
         assert!(actions.contains(&"access_rule.set".to_owned()));
         assert!(actions.contains(&"access_rule.delete".to_owned()));
+    }
+}
+
+mod doors {
+    use std::collections::HashMap;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    use hostrix_contracts::access::{AccessPolicy, People};
+    use hostrix_contracts::model::Route;
+    use hostrix_database::stores::NewApp;
+    use hostrix_oidc::issuer::Issuer;
+    use hostrix_proxy::HttpProxy;
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// An application that answers with the headers it received.
+    async fn told() -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut read = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !read.ends_with(b"\r\n\r\n") {
+                        if stream.read(&mut byte).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        read.push(byte[0]);
+                    }
+                    let head = "HTTP/1.1 200 OK\r\ncache-control: public, max-age=60\r\n";
+                    let head = format!(
+                        "{head}connection: close\r\ncontent-length: {}\r\n\r\n",
+                        read.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(&read).await;
+                });
+            }
+        });
+        addr
+    }
+
+    struct Got {
+        status: u16,
+        headers: HashMap<String, String>,
+        body: String,
+    }
+
+    impl Got {
+        /// The cookie given, as a browser sends it back.
+        fn cookie(&self) -> String {
+            let whole = &self.headers["set-cookie"];
+            whole.split(';').next().unwrap().to_owned()
+        }
+
+        /// What the application was told.
+        fn told(&self, name: &str) -> Option<String> {
+            self.body.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                (key.eq_ignore_ascii_case(name)).then(|| value.trim().to_owned())
+            })
+        }
+    }
+
+    async fn get(at: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Got {
+        let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
+        let mut asked =
+            format!("GET {path} HTTP/1.1\r\nhost: Shop.example.com:8080\r\nconnection: close\r\n");
+        for (name, value) in headers {
+            asked.push_str(&format!("{name}: {value}\r\n"));
+        }
+        asked.push_str("\r\n");
+        stream.write_all(asked.as_bytes()).await.unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).await.unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let mut lines = head.lines();
+        let status = lines.next().unwrap().split(' ').nth(1).unwrap();
+        Got {
+            status: status.parse().unwrap(),
+            headers: lines
+                .filter_map(|line| line.split_once(": "))
+                .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+                .collect(),
+            body: body.to_owned(),
+        }
+    }
+
+    const PAGE: (&str, &str) = ("accept", "text/html,*/*");
+
+    #[tokio::test]
+    async fn an_application_that_asks_is_entered_by_its_people() {
+        let (_dir, mut state, roles) = state_with_every_role().await;
+        let bearer = |role: Role| {
+            let found = roles.iter().find(|(r, _)| *r == role);
+            found.unwrap().1.clone()
+        };
+        let stores = state.stores.clone();
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+        let production = stores.environments().of_app(shop.id).await.unwrap()[0].id;
+        stores
+            .domains()
+            .add(production, "shop.example.com")
+            .await
+            .unwrap();
+        const HOME: &str = "https://hostrix.example.com";
+        let issuer = Issuer::new(&[4; 32], HOME, stores.clock().clone()).unwrap();
+        state.issuer = Some(Arc::new(issuer));
+
+        let proxy = HttpProxy::new();
+        let listener = hostrix_proxy::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let at = listener.local_addr().unwrap();
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let grace = Duration::from_secs(1);
+        tokio::spawn(proxy.clone().serve(listener, stopped, grace));
+        let route = |people: Option<People>| Route {
+            domain: "shop.example.com".into(),
+            app: shop.id,
+            upstreams: Vec::new(),
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+            edge: hostrix_contracts::edge::EdgePolicy {
+                cache: true,
+                ..Default::default()
+            },
+            access: AccessPolicy {
+                people,
+                public: people.map(|_| "/health".to_owned()).into_iter().collect(),
+                session_hours: None,
+            },
+        };
+        let instance = told().await.to_string();
+        let with = |people| Route {
+            upstreams: vec![instance.clone()],
+            ..route(people)
+        };
+        proxy.set_route(with(Some(People::Members))).await.unwrap();
+
+        // Until someone knows who enters, nobody does; what is public is.
+        assert_eq!(get(at, "/", &[PAGE]).await.status, 503);
+        assert_eq!(get(at, "/health", &[]).await.status, 200);
+        proxy.set_gate(Arc::new(crate::doors::Door::new(state.clone())));
+        let client = TestClient::new(app(state));
+
+        // A browser goes and signs in; what is not a page is told so.
+        assert_eq!(get(at, "/orders", &[]).await.status, 401);
+        let script = [PAGE, ("sec-fetch-mode", "cors")];
+        assert_eq!(get(at, "/orders", &script).await.status, 401);
+        let sent = get(at, "/orders?page=2", &[PAGE]).await;
+        assert_eq!(sent.status, 303);
+        let to = &sent.headers["location"];
+        let (open, ask) = to.split_once("&ask=").unwrap();
+        assert_eq!(
+            open,
+            format!("{HOME}/?open=http%3A%2F%2FShop.example.com%3A8080%2Forders%3Fpage%3D2")
+        );
+        let mine = sent.cookie();
+        assert_eq!(mine, format!("hostrix_ask={ask}"));
+        assert_eq!(sent.headers["cache-control"], "no-store");
+        // Another tab asks with the same number.
+        let tab = get(at, "/", &[PAGE, ("cookie", &mine)]).await;
+        assert!(tab.headers["location"].ends_with(ask));
+
+        // The dashboard, where someone is signed in.
+        let doors = async |auth: &str, url: &str, ask: &str| -> (u16, Value) {
+            let res = client
+                .post("/v1/doors")
+                .header("authorization", auth)
+                .json(&json!({ "url": url, "ask": ask }))
+                .await;
+            let status = res.status().into();
+            (status, serde_json::from_str(&res.text()).unwrap())
+        };
+        let viewer = stores.users().list().await.unwrap();
+        let viewer = viewer.iter().find(|u| u.role == Role::Viewer).unwrap();
+        let auth = bearer(Role::Viewer);
+        let here = "http://Shop.example.com:8080/orders?page=2";
+        let (status, way) = doors(&auth, here, ask).await;
+        assert_eq!(status, 201, "{way}");
+        for (url, status) in [
+            ("http://other.example.com/", 404),
+            ("javascript:alert(1)", 400),
+            ("ftp://shop.example.com/", 400),
+        ] {
+            assert_eq!(doors(&auth, url, ask).await.0, status, "{url}");
+        }
+        assert_eq!(doors(&auth, here, "x").await.0, 400);
+        let way = way["url"].as_str().unwrap();
+        let enter = way.strip_prefix("http://Shop.example.com:8080").unwrap();
+        // The link is of no use to another browser.
+        let other = "hostrix_ask=0123456789abcdef0123456789abcdef";
+        for cookies in [&[][..], &[("cookie", other)][..]] {
+            assert_eq!(get(at, enter, cookies).await.status, 400);
+        }
+        let back = get(at, enter, &[("cookie", &mine)]).await;
+        assert_eq!(
+            (back.status, &*back.headers["location"]),
+            (303, "/orders?page=2")
+        );
+        assert!(back.headers["set-cookie"].contains("HttpOnly; SameSite=Lax"));
+        let door = back.cookie();
+
+        // Inside: the application knows who, signed, and nothing it could
+        // come back with; what the visitor says of themselves is not told.
+        let cookies = format!("theme=dark; {mine}; {door}");
+        let headers = [
+            ("cookie", cookies.as_str()),
+            ("x-hostrix-email", "owner@example.com"),
+        ];
+        let inside = get(at, "/orders", &headers).await;
+        assert_eq!(inside.status, 200);
+        assert_eq!(inside.told("cookie").as_deref(), Some("theme=dark"));
+        assert_eq!(inside.told("x-hostrix-email").unwrap(), viewer.email);
+        let identity = inside.told("x-hostrix-identity").unwrap();
+        let keys: Value = client.get("/.well-known/jwks.json").await.json();
+        assert_eq!(keys["keys"][0]["crv"], "Ed25519");
+        let reader = Issuer::new(&[4; 32], HOME, stores.clock().clone()).unwrap();
+        assert_eq!(keys, reader.keys());
+        let said = reader
+            .read("http://shop.example.com:8080", &identity)
+            .unwrap();
+        assert_eq!(said["sub"], viewer.id.to_string());
+        assert_eq!(said["program"], false);
+        // What it answered is not given to the next one.
+        assert_eq!(get(at, "/orders", &[]).await.status, 401);
+        // Nobody says who they are where nobody asks.
+        let open = get(at, "/health", &headers).await;
+        assert_eq!((open.status, open.told("x-hostrix-email")), (200, None));
+
+        // Whoever may not see the application is told so.
+        let auth = bearer(Role::Guest);
+        let (_, way) = doors(&auth, here, ask).await;
+        let way = way["url"].as_str().unwrap();
+        let enter = way.strip_prefix("http://Shop.example.com:8080").unwrap();
+        let refused = get(at, enter, &[("cookie", &mine)]).await;
+        assert_eq!(refused.status, 403);
+        assert!(
+            refused.body.contains("ask whoever manages it"),
+            "{}",
+            refused.body
+        );
+        // Unless it is open to every account.
+        proxy.set_route(with(Some(People::SignedIn))).await.unwrap();
+        assert_eq!(get(at, enter, &[("cookie", &mine)]).await.status, 303);
+        proxy.set_route(with(Some(People::Members))).await.unwrap();
+
+        // A program shows its key, which stays here.
+        let made = hostrix_auth::Auth::new(stores.clone());
+        let key = made.create_token(viewer.id, "cron", None).await.unwrap();
+        let key = key.token.expose().clone();
+        let program = format!("Bearer {key}");
+        assert_eq!(
+            doors(&program, here, ask).await.0,
+            400,
+            "a program has a key"
+        );
+        let program = get(at, "/orders", &[("x-hostrix-token", &key)]).await;
+        assert_eq!(
+            (program.status, program.told("x-hostrix-token")),
+            (200, None)
+        );
+        assert_eq!(
+            program.told("x-hostrix-user").unwrap(),
+            viewer.id.to_string()
+        );
+        let wrong = get(at, "/orders", &[("x-hostrix-token", "hxt_x")]).await;
+        assert_eq!(wrong.status, 401);
+
+        // The session ended: the application is closed within seconds.
+        stores.sessions().revoke_all(viewer.id, None).await.unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while get(at, "/orders", &[("cookie", &door)]).await.status == 200 {
+            assert!(std::time::Instant::now() < until, "still in");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let out = get(at, "/orders", &[PAGE, ("cookie", &door)]).await;
+        assert_eq!(out.status, 303, "to sign in again");
     }
 }

@@ -956,7 +956,28 @@ impl Auth {
     /// there: what the rules of access refuse it stands in its
     /// [`barriers`](Principal::barriers). Refused when one refuses everything.
     pub async fn admit(&self, token: &str, from: Option<IpAddr>) -> HostrixResult<Principal> {
-        let mut who = self.authenticate(token).await?;
+        let who = self.authenticate(token).await?;
+        self.meets(who, from).await
+    }
+
+    /// [`admit`](Self::admit), for whoever proved elsewhere that they hold
+    /// the session `id`.
+    pub async fn admit_session(
+        &self,
+        id: SessionId,
+        from: Option<IpAddr>,
+    ) -> HostrixResult<Principal> {
+        let sessions = self.stores.sessions();
+        let session = sessions.get(id).await.map_err(|e| match e.kind() {
+            ErrorKind::NotFound => unauthenticated("this session does not exist"),
+            _ => e,
+        })?;
+        let who = self.of_session(session).await?;
+        self.meets(who, from).await
+    }
+
+    /// `who`, with what the rules of access refuse them.
+    async fn meets(&self, mut who: Principal, from: Option<IpAddr>) -> HostrixResult<Principal> {
         let context = rules::Context {
             user: &who.user,
             kind: rules::Kind::of(who.via, who.service),
@@ -1003,6 +1024,10 @@ impl Auth {
             .by_hash(&token_hash(token))
             .await?
             .ok_or_else(|| unauthenticated("this session does not exist"))?;
+        self.of_session(session).await
+    }
+
+    async fn of_session(&self, session: Session) -> HostrixResult<Principal> {
         let now = self.now();
         if session.revoked_at.is_some() {
             return Err(unauthenticated("this session was ended: sign in again"));

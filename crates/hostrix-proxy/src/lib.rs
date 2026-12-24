@@ -63,6 +63,9 @@ use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 use std::collections::HashMap;
 
+use hostrix_contracts::access::{
+    COOKIES, Gate, KEY_HEADER, SAID_HEADERS, Verdict, Visit, without_ours,
+};
 use hostrix_contracts::edge::{CacheCounts, Purge};
 use hostrix_contracts::model::{AppTraffic, LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
@@ -180,6 +183,8 @@ pub struct HttpProxy {
     asking: abuse::Asking,
     /// The connections of each address.
     holding: abuse::Holding,
+    /// Who knows who enters the applications that ask.
+    gate: Arc<std::sync::OnceLock<Arc<dyn Gate>>>,
     /// Whether it answers an edge, whose word is taken for the visitor.
     behind_edge: bool,
 }
@@ -363,6 +368,7 @@ impl HttpProxy {
             cache: cache::Cache::default(),
             asking: abuse::Asking::default(),
             holding: abuse::Holding::default(),
+            gate: Arc::default(),
             behind_edge: false,
         }
     }
@@ -539,6 +545,13 @@ impl HttpProxy {
         tracing::info!(?limits, "proxy limits reloaded");
     }
 
+    /// Asks `gate` who enters the applications that ask it; until then,
+    /// nobody enters them.
+    pub fn set_gate(&self, gate: Arc<dyn Gate>) {
+        // One is enough: the first stays.
+        let _ = self.gate.set(gate);
+    }
+
     /// The routes.
     pub fn table(&self) -> &Routes {
         &self.routes
@@ -643,6 +656,11 @@ impl HttpProxy {
             );
         }
 
+        let said = match self.enters(&entry, &request, &host, https, peer).await {
+            Ok(said) => said,
+            Err(answer) => return *answer,
+        };
+
         // From here the request is the application's to answer: counted.
         let app = entry.app_for(
             path_and_query
@@ -699,6 +717,7 @@ impl HttpProxy {
             app,
             https,
             kept: false,
+            said,
         };
         let mut response = self.answered(entry, request, asked).await;
         let took = started.elapsed();
@@ -728,6 +747,78 @@ impl HttpProxy {
             }
             .boxed()
         })
+    }
+
+    /// What the application of `entry` is told of who comes in; nothing when
+    /// it does not ask. Else, the answer to who does not.
+    async fn enters(
+        &self,
+        entry: &routes::Entry,
+        request: &Request<Body>,
+        host: &str,
+        https: bool,
+        peer: SocketAddr,
+    ) -> Result<Vec<(&'static str, String)>, Box<Response<Body>>> {
+        let policy = &entry.route.access;
+        let Some(people) = policy.asks(request.uri().path()) else {
+            return Ok(Vec::new());
+        };
+        let headers = request.headers();
+        let text = |name: HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
+        let mode = HeaderName::from_static("sec-fetch-mode");
+        let page_asked = request.method() == Method::GET
+            && upgrade_of(headers).is_none()
+            && text(header::ACCEPT).is_some_and(|accept| accept.contains("text/html"))
+            && text(mode).is_none_or(|mode| mode == "navigate");
+        let visit = Visit {
+            app: entry.route.app,
+            people,
+            session_secs: policy.session_secs(),
+            host: host.to_owned(),
+            https,
+            path_and_query: request
+                .uri()
+                .path_and_query()
+                .map_or("/", |p| p.as_str())
+                .to_owned(),
+            page: page_asked,
+            cookies: cookies_of(request),
+            key: text(HeaderName::from_static(KEY_HEADER)).map(str::to_owned),
+            from: peer.ip().to_canonical(),
+        };
+        let verdict = match self.gate.get() {
+            Some(gate) => gate.enter(visit).await,
+            // Closed rather than open, while it starts.
+            None => Verdict::Refuse {
+                status: 503,
+                why: "nobody can be let in yet: try again in a moment".to_owned(),
+            },
+        };
+        let mut response = match verdict {
+            Verdict::Enter(said) => return Ok(said),
+            Verdict::Go { to, cookie } => {
+                let mut response = page(StatusCode::SEE_OTHER, "sign in to HOSTRIX first");
+                if let Ok(to) = HeaderValue::from_str(&to) {
+                    response.headers_mut().insert(header::LOCATION, to);
+                }
+                if let Some(cookie) = cookie.and_then(|c| HeaderValue::from_str(&c).ok()) {
+                    response.headers_mut().insert(header::SET_COOKIE, cookie);
+                }
+                response
+            }
+            Verdict::Refuse { status, why } => page(
+                StatusCode::from_u16(status).unwrap_or(StatusCode::FORBIDDEN),
+                &why,
+            ),
+        };
+        for (name, value) in [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ] {
+            let value = HeaderValue::from_static(value);
+            response.headers_mut().insert(name, value);
+        }
+        Err(Box::new(response))
     }
 
     /// The answer to who asks too much of the application of `entry`, or
@@ -779,7 +870,8 @@ impl HttpProxy {
     ) -> Response<Body> {
         let policy = &entry.route.edge;
         let path = asked.path();
-        if !policy.cache || asked.app != entry.route.app {
+        // What one person gets is not kept for the others.
+        if !policy.cache || asked.app != entry.route.app || !asked.said.is_empty() {
             return self.asked(entry, request, asked).await;
         }
         let app = asked.app;
@@ -990,6 +1082,7 @@ impl HttpProxy {
             app,
             https,
             kept,
+            said,
         } = asked;
         // What is kept is for everybody: it says nothing of the instance.
         let sticky = entry.route.sticky && !kept;
@@ -1055,6 +1148,10 @@ impl HttpProxy {
             *attempt.uri_mut() = uri;
             *attempt.version_mut() = parts.version;
             *attempt.headers_mut() = parts.headers.clone();
+            // An edge leaves them to the server.
+            if upstream != ORIGIN {
+                introduce(attempt.headers_mut(), &said);
+            }
             let under_way = entry.track(&upstream);
             let started = std::time::Instant::now();
             match tokio::time::timeout(limits.upstream_timeout, self.client.request(attempt)).await
@@ -1410,6 +1507,38 @@ pub fn listen(addr: SocketAddr) -> std::io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
+/// Tells an application who came in, as `said`, in place of what the
+/// visitor says of it; the key and the cookies they came in with stay here.
+fn introduce(headers: &mut HeaderMap, said: &[(&'static str, String)]) {
+    for name in SAID_HEADERS.into_iter().chain([KEY_HEADER]) {
+        headers.remove(name);
+    }
+    for (name, value) in said {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            headers.insert(*name, value);
+        }
+    }
+    let ours = |value: &HeaderValue| {
+        let held = |name: &&str| value.to_str().is_ok_and(|v| v.contains(name));
+        COOKIES.iter().flatten().any(held)
+    };
+    if headers.get_all(header::COOKIE).iter().any(ours) {
+        let left: Vec<HeaderValue> = headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|value| match value.to_str() {
+                Ok(text) => HeaderValue::from_str(&without_ours(text)).ok(),
+                Err(_) => Some(value.clone()),
+            })
+            .filter(|value| !value.is_empty())
+            .collect();
+        headers.remove(header::COOKIE);
+        for value in left {
+            headers.append(header::COOKIE, value);
+        }
+    }
+}
+
 /// The `Cookie` headers of a request, together.
 fn cookies_of<B>(request: &Request<B>) -> String {
     request
@@ -1453,6 +1582,8 @@ struct Asked {
     https: bool,
     /// Whether its answer may be kept, for others.
     kept: bool,
+    /// What the application is told of who came in.
+    said: Vec<(&'static str, String)>,
 }
 
 impl Asked {

@@ -149,6 +149,9 @@ exists or not.
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
 | `POST /v1/auth/workload` | public |
+| `POST /v1/doors` | signed in |
+| `GET /.well-known/jwks.json` | public |
+| `GET /.well-known/openid-configuration` | public |
 | `POST /v1/auth/oidc/start` | public |
 | `POST /v1/auth/oidc/finish` | public |
 | `POST /v1/auth/sign-out` | signed in |

@@ -2944,6 +2944,13 @@ async fn run(
         _ => None,
     };
     api_state.proxy_proof = at_home.as_ref().map(|(_, proof, _)| proof.clone());
+    // Who comes in to the applications that ask it.
+    if let Some(url) = &api_state.public_url {
+        let seed = secrets.data_key("identities").await?;
+        let issuer = hostrix_oidc::issuer::Issuer::new(seed.expose(), url, clock.clone())?;
+        api_state.issuer = Some(Arc::new(issuer));
+    }
+    proxy.set_gate(Arc::new(hostrix_api::doors::Door::new(api_state.clone())));
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     if let Some((host, proof, certificates)) = at_home {

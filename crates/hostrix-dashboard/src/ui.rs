@@ -176,6 +176,9 @@ fn header(d: &mut Dashboard, ui: &mut egui::Ui) {
 fn sign_in(d: &mut Dashboard, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     ui.label(RichText::new(t("Sign in")).size(20.0).strong());
+    if let Some(why) = d.sent_by() {
+        ui.colored_label(amber(), why);
+    }
     if let Some(notice) = &d.notice {
         ui.colored_label(amber(), notice);
     }

@@ -93,6 +93,12 @@ pub struct ReleaseConfig {
         skip_serializing_if = "hostrix_contracts::edge::EdgePolicy::is_empty"
     )]
     pub edge: hostrix_contracts::edge::EdgePolicy,
+    /// Who may enter.
+    #[serde(
+        default,
+        skip_serializing_if = "hostrix_contracts::access::AccessPolicy::is_empty"
+    )]
+    pub access: hostrix_contracts::access::AccessPolicy,
     /// Where its instances run, in a cluster.
     #[serde(default)]
     pub placement: hostrix_contracts::model::Placement,
@@ -149,6 +155,7 @@ impl ReleaseConfig {
             strategy: plan.strategy,
             routing: plan.routing,
             edge: plan.edge.clone(),
+            access: plan.access.clone(),
             placement: plan.placement.clone(),
             canary: plan.canary.clone(),
             triggers: plan.triggers.clone(),

@@ -506,6 +506,10 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ]}),
     )
     .schema(
+        "Pass",
+        object(&["url"], json!({ "url": { "type": "string" } })),
+    )
+    .schema(
         "Exchanged",
         object(
             &["token", "expires_at"],
@@ -3533,6 +3537,43 @@ fn describe(method: &str, path: &str) -> Operation {
             "Exchanged",
         ))
         .response_json(401, "Not a program this account trusts", schema("Problem")),
+        ("POST", "/v1/doors") => missing(invalid(created(
+            op.summary("The way in to an application that asks who comes")
+                .description(
+                    "For the dashboard, where the proxy sends a browser it does not know: the \
+                     address answered brings it back to the application, signed in there. Good for \
+                     a minute, for the browser that asked. A program shows its key to the \
+                     application instead, in `x-hostrix-token`.",
+                )
+                .tag("identities")
+                .operation_id("openDoor")
+                .body(body(&["url", "ask"], json!({
+                    "url": { "type": "string", "description": "The address asked for." },
+                    "ask": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "The number of the browser that asks." }
+                }))),
+            "Where to go",
+            "Pass",
+        ))),
+        ("GET", "/.well-known/jwks.json") => ok(
+            op.summary("What checks who an application is told comes in")
+                .description(
+                    "The public key of the tokens in `x-hostrix-identity` (Ed25519), as any \
+                     OpenID Connect provider gives it.",
+                )
+                .tag("identities")
+                .operation_id("getSigningKeys"),
+            "The keys",
+            json!({ "type": "object", "required": ["keys"], "properties": { "keys": { "type": "array", "items": { "type": "object" } } } }),
+        )
+        .response_json(503, "No address of its own", schema("Problem")),
+        ("GET", "/.well-known/openid-configuration") => ok(
+            op.summary("Who signs them, and where its key is")
+                .tag("identities")
+                .operation_id("getIssuer"),
+            "The issuer",
+            json!({ "type": "object", "required": ["issuer", "jwks_uri"], "properties": { "issuer": { "type": "string" }, "jwks_uri": { "type": "string" } } }),
+        )
+        .response_json(503, "No address of its own", schema("Problem")),
         ("GET", "/v1/service-accounts") => ok(
             op.summary("The service accounts").tag("identities").operation_id("listServiceAccounts"),
             "The accounts, by name, with their keys and whom they trust",

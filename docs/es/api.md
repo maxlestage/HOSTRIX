@@ -154,6 +154,9 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/openapi.json` | público |
 | `POST /v1/auth/sign-in` | público |
 | `POST /v1/auth/workload` | público |
+| `POST /v1/doors` | con sesión |
+| `GET /.well-known/jwks.json` | público |
+| `GET /.well-known/openid-configuration` | público |
 | `POST /v1/auth/oidc/start` | público |
 | `POST /v1/auth/oidc/finish` | público |
 | `POST /v1/auth/sign-out` | con sesión |

@@ -68,6 +68,7 @@ impl HttpProxy {
             balance: Default::default(),
             sticky: false,
             edge: Default::default(),
+            access: Default::default(),
         };
         let mut homes = self
             .homes
@@ -141,6 +142,7 @@ impl HttpProxy {
             app: home.app,
             https: self.https,
             kept: false,
+            said: Vec::new(),
         };
         self.routed(&home.entry, request, asked).await
     }

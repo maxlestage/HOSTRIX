@@ -13,7 +13,8 @@ non cochée, dans l'ordre du fichier. Une ligne qui commence par `⏸` est mise 
 hors des tests, la documentation des fonctions publiques.
 
 **Langues :** le code nouveau est en **Rust**, en **Rythme 4** (la version de
-`.rythme-version`), en **Python** ou en **Go**, pour la plateforme comme pour ses outils.
+`.rythme-version`), en **Go**, en **Python** ou en **Shell**, pour la plateforme comme pour
+ses outils.
 Rust reste la langue des crates (`crates/`, `apps/`), Rythme 4 celle du site. Ce qui
 existe déjà n'est pas réécrit.
 
@@ -493,7 +494,7 @@ Objectif : une sécurité transversale.
 
 - [x] 44.1 IAM centralisé
 - [x] 44.2 Identités de services
-- [ ] 44.3 Zero Trust
+- [x] 44.3 Zero Trust
 - [x] 44.4 Autorisations contextuelles
 - [ ] 44.5 Gestion centralisée des clés
 - [ ] 44.6 Rotation des certificats

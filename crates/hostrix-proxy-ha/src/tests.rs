@@ -79,6 +79,7 @@ async fn routed(upstream: SocketAddr) -> HttpProxy {
             balance: Default::default(),
             sticky: false,
             edge: Default::default(),
+            access: Default::default(),
         })
         .await
         .unwrap();

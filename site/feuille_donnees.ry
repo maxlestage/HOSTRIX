@@ -423,7 +423,7 @@ versions = [
     ["44" "Global Security et Identity" [
       ["44.1" true false "IAM centralisé"]
       ["44.2" true false "Identités de services"]
-      ["44.3" false false "Zero Trust"]
+      ["44.3" true false "Zero Trust"]
       ["44.4" true false "Autorisations contextuelles"]
       ["44.5" false false "Gestion centralisée des clés"]
       ["44.6" false false "Rotation des certificats"]

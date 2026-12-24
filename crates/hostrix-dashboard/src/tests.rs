@@ -19,6 +19,8 @@ struct Fake {
     left: Mutex<Option<(String, String)>>,
     posted: Mutex<Option<[String; 4]>>,
     arrival: Mutex<Option<Arrival>>,
+    door: Mutex<Option<crate::Door>>,
+    gone: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -152,6 +154,15 @@ impl Platform for Fake {
 
     fn arrival(&self) -> Option<Arrival> {
         self.arrival.lock().unwrap().take()
+    }
+
+    fn door(&self) -> Option<crate::Door> {
+        self.door.lock().unwrap().clone()
+    }
+
+    fn door_open(&self, url: Option<&str>) {
+        *self.door.lock().unwrap() = None;
+        *self.gone.lock().unwrap() = url.map(str::to_owned);
     }
 
     fn page(&self, light: bool, lang: Lang) {
@@ -3451,4 +3462,56 @@ fn the_programs_and_the_rules_are_under_the_users() {
         serde_json::json!(["192.0.2.1", "192.0.2.2"])
     );
     assert_eq!(home["roles"], serde_json::json!(["admin"]));
+}
+
+#[test]
+fn whoever_came_from_an_application_goes_back_to_it() {
+    let ask = "0123456789abcdef0123456789abcdef";
+    let door = crate::Door {
+        url: "https://shop.example.com/orders?page=2".into(),
+        ask: ask.into(),
+    };
+    let ctx = egui::Context::default();
+    // Not signed in: told why, then sent back once they are.
+    let fake = server();
+    signed(&fake);
+    *fake.door.lock().unwrap() = Some(door.clone());
+    let mut d = Dashboard::new(fake.clone());
+    let why = "Sign in to open shop.example.com.";
+    assert_eq!(d.sent_by().as_deref(), Some(why));
+    d.form.email = "max@example.com".into();
+    d.form.password = "x".into();
+    let back = "https://shop.example.com/.hostrix/enter?pass=a.b.c";
+    fake.ok("/v1/doors", serde_json::json!({ "url": back }));
+    d.sign_in();
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert_eq!(fake.gone.lock().unwrap().as_deref(), Some(back));
+    let asked = fake.asked.lock().unwrap();
+    let call = asked.iter().find(|c| c.path == "/v1/doors").unwrap();
+    let body: serde_json::Value = serde_json::from_str(call.body.as_deref().unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({ "url": door.url, "ask": ask }));
+    drop(asked);
+
+    // Signed in already; the application is not there.
+    let fake = server();
+    fake.kept.lock().unwrap().replace("hxs_secret".into());
+    *fake.door.lock().unwrap() = Some(door);
+    fake.answer(
+        "/v1/doors",
+        Err(Failure {
+            status: 404,
+            message: r#"{"detail":"domain not found: shop.example.com"}"#.into(),
+        }),
+    );
+    let mut d = Dashboard::new(fake.clone());
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(fake.gone.lock().unwrap().is_none());
+    assert!(fake.door.lock().unwrap().is_none(), "not asked again");
+    assert!(
+        matches!(&d.said, Some((false, why)) if why.contains("not found")),
+        "{:?}",
+        d.said
+    );
 }

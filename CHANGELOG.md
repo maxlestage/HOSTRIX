@@ -18,6 +18,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - API tokens limited to a role, to an application, an environment, a project.
 - Rules of access (`hostrix access-rules`): from where, at which hours, with a second factor,
   from a session just opened. `hostrixd --suspend-access-rules` for whoever locked themselves out.
+- An application reserved to its people (`[access]` in `hostrix.toml`): the proxy asks at each
+  request who comes, sends them to sign in to HOSTRIX, and tells the application who it is,
+  signed. Programs show a key; what is said public stays open.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not
   answer. Each deployment empties it; `hostrix purge` does it by path, by tag or whole.

@@ -3517,7 +3517,8 @@ async fn a_healthy_canary_takes_the_traffic_step_by_step() {
 #[tokio::test]
 async fn what_was_kept_of_a_release_goes_with_it() {
     let manifest = canary_manifest(1, 1).replace("\"canary\"", "\"zero_downtime\"")
-        + "[edge]\ncache = true\n[[edge.rules]]\npath = \"/\"\nseconds = 3600\n";
+        + "[edge]\ncache = true\n[[edge.rules]]\npath = \"/\"\nseconds = 3600\n"
+        + "[access]\npeople = \"members\"\npublic = [\"/\"]\n";
     let (mut world, deployer, _, proxy, clients) = proxied_world(&manifest).await;
     let settled = async |version: &str| {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -3527,6 +3528,10 @@ async fn what_was_kept_of_a_release_goes_with_it() {
         assert_eq!(seen.keys().collect::<Vec<_>>(), [version], "{seen:?}");
     };
     settled("v1").await;
+    // Who enters goes with the release too.
+    let route = Proxy::routes(&proxy).await.unwrap().remove(0);
+    assert!(route.access.asks("/").is_none());
+    assert!(route.access.asks("/orders").is_some());
     let counts = proxy.cache_counts(world.app).await.unwrap().unwrap();
     assert!(counts.hits > 10 && counts.misses == 1, "{counts:?}");
     world.origin.commit("VERSION", "v2");

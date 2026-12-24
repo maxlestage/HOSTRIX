@@ -157,6 +157,9 @@ existe ou non.
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
 | `POST /v1/auth/workload` | public |
+| `POST /v1/doors` | connecté |
+| `GET /.well-known/jwks.json` | public |
+| `GET /.well-known/openid-configuration` | public |
 | `POST /v1/auth/oidc/start` | public |
 | `POST /v1/auth/oidc/finish` | public |
 | `POST /v1/auth/sign-out` | connecté |

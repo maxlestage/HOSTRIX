@@ -550,6 +550,7 @@ async fn an_edge_answers_near_the_visitors() {
         balance: Default::default(),
         sticky: false,
         edge: edge.clone(),
+        access: Default::default(),
     };
     let (shop, near, kept_here) = (AppId::new(), AppId::new(), AppId::new());
     edges

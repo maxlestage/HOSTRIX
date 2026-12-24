@@ -82,6 +82,7 @@ pub mod dashboard;
 pub mod databases;
 pub mod disks;
 pub mod domains;
+pub mod doors;
 pub mod edge;
 pub mod environments;
 pub mod events;
@@ -230,6 +231,13 @@ pub const ROUTES: &[RouteSpec] = &[
         .unaudited("it only gives the address to sign in at: `finish` is what signs in"),
     route("POST", "/v1/auth/oidc/finish", Access::Public),
     route("POST", "/v1/auth/workload", Access::Public),
+    route("POST", "/v1/doors", Access::Signed),
+    route("GET", "/.well-known/jwks.json", Access::Public),
+    route(
+        "GET",
+        "/.well-known/openid-configuration",
+        Access::Public,
+    ),
     route("POST", "/v1/auth/sign-out", Access::Signed),
     route("GET", "/v1/me", Access::Signed),
     route("POST", "/v1/me/totp/setup", Access::Signed)
@@ -1556,6 +1564,9 @@ pub struct ApiState {
     /// The provider people may sign in with.
     pub sign_on: Option<Arc<hostrix_oidc::SignOn>>,
     /// What checks the tokens of programs, once one comes.
+    /// What signs who enters the applications that ask it; none without an
+    /// address of its own.
+    pub issuer: Option<Arc<hostrix_oidc::issuer::Issuer>>,
     workloads: Arc<std::sync::OnceLock<hostrix_oidc::workload::Workloads>>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<hostrix_secrets::Vault>,
@@ -1652,6 +1663,7 @@ impl ApiState {
             github_link: None,
             webhook_secret: None,
             sign_on: None,
+            issuer: None,
             workloads: Arc::default(),
             secrets: None,
             domains: None,
@@ -2094,6 +2106,7 @@ pub fn app(state: ApiState) -> App {
     executions::routes(&mut app);
     repairs::routes(&mut app);
     identities::routes(&mut app);
+    doors::routes(&mut app);
     rules::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);

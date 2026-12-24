@@ -149,6 +149,9 @@ pub struct Plan {
     /// What is done before its instances.
     #[serde(default)]
     pub edge: hostrix_contracts::edge::EdgePolicy,
+    /// Who may enter.
+    #[serde(default)]
+    pub access: hostrix_contracts::access::AccessPolicy,
     /// Where its instances run, in a cluster.
     #[serde(default)]
     pub placement: hostrix_contracts::model::Placement,
@@ -405,6 +408,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         strategy: m.deploy.strategy.unwrap_or_default(),
         routing: m.routing,
         edge: edge_of(m),
+        access: m.access.clone(),
         placement: m.placement.clone(),
         triggers: m.triggers(),
         sleep_after_secs: m.run.sleep_after_secs,

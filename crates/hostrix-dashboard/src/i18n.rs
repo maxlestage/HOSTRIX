@@ -940,6 +940,11 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("security", "sécurité", "seguridad"),
     ("admin", "administrateur", "administrador"),
     ("Create", "Créer", "Crear"),
+    (
+        "Sign in to open {}.",
+        "Connectez-vous pour ouvrir {}.",
+        "Inicie sesión para abrir {}.",
+    ),
     ("Programs", "Programmes", "Programas"),
     (
         "A program acts by itself, with keys of its own: a CI, a script.",
