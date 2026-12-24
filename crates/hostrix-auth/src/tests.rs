@@ -926,3 +926,218 @@ async fn someone_without_an_account_joins_with_their_invitation() {
     );
     assert!(auth.invitation(&token).await.is_ok(), "it still waits");
 }
+
+#[tokio::test]
+async fn a_service_account_signs_with_keys_that_end_and_signs_in_nowhere() {
+    let (_dir, clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let services = auth.stores().services();
+    for wrong in ["", "CI", "-ci", "ci-", "c i", &"c".repeat(41)] {
+        let made = services.create(wrong, "", Role::Guest, None).await;
+        assert_eq!(made.unwrap_err().kind(), ErrorKind::InvalidInput, "{wrong}");
+    }
+    let (account, ci) = services
+        .create("ci", " Deploys. ", Role::Developer, Some(owner.id))
+        .await
+        .unwrap();
+    assert_eq!(account.description, "Deploys.");
+    let twice = services.create("ci", "", Role::Guest, None).await;
+    assert_eq!(twice.unwrap_err().kind(), ErrorKind::Conflict);
+
+    // No password is its own, and a provider that vouches for its address
+    // signs nobody in.
+    let tried = auth.sign_in(SignIn::new(&ci.email, "none")).await;
+    assert_eq!(tried.unwrap_err().kind(), ErrorKind::Unauthenticated);
+    let someone = identities::ProvenIdentity {
+        issuer: "https://idp.example.com".into(),
+        subject: "p1".into(),
+        email: Some(ci.email.clone()),
+    };
+    let tried = auth.sign_in_as(&someone, SignIn::new("", "")).await;
+    let why = tried.unwrap_err().to_string();
+    assert!(why.contains("service account"), "{why}");
+
+    let key = auth
+        .make_token(ci.id, "main", Some(hours(24)), services::Limits::default())
+        .await
+        .unwrap();
+    let who = auth.authenticate(key.token.expose()).await.unwrap();
+    assert!(who.service && who.user.id == ci.id);
+    let access = hostrix_permissions::Access::new(who.user.role, Vec::new()).less(who.barriers);
+    use hostrix_permissions::Permission;
+    assert!(access.somewhere(Permission::Deploy));
+    assert!(!access.somewhere(Permission::ManageOwnTokens));
+    clock.advance(hours(24));
+    assert!(auth.authenticate(key.token.expose()).await.is_err());
+
+    // Gone with everything it had.
+    let key = auth
+        .make_token(ci.id, "next", None, services::Limits::default())
+        .await
+        .unwrap();
+    services.delete(ci.id).await.unwrap();
+    assert!(auth.authenticate(key.token.expose()).await.is_err());
+    assert!(services.list().await.unwrap().is_empty());
+    services
+        .create("ci", "", Role::Guest, None)
+        .await
+        .expect("the name is free again");
+}
+
+#[tokio::test]
+async fn a_token_keeps_to_its_limits_even_once_the_thing_is_gone() {
+    use hostrix_permissions::{Access, Permission, Place, Scope};
+    let (_dir, clock, auth) = auth().await;
+    let owner = auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let new = hostrix_database::stores::NewApp::new;
+    let shop = auth.stores().apps().create(new("shop")).await.unwrap().id;
+    let blog = auth.stores().apps().create(new("blog")).await.unwrap().id;
+    let limits = services::Limits {
+        role: Some(Role::Developer),
+        on: Some(Scope::App(shop)),
+    };
+    let token = auth
+        .make_token(owner.id, "shop", None, limits)
+        .await
+        .unwrap();
+    let access = async || {
+        let who = auth.authenticate(token.token.expose()).await.unwrap();
+        Access::new(who.user.role, Vec::new()).less(who.barriers)
+    };
+    let held = access().await;
+    assert!(held.allows(Permission::Deploy, &Place::app(shop)));
+    assert!(!held.allows(Permission::Deploy, &Place::app(blog)));
+    assert!(!held.allows(Permission::DeleteApps, &Place::app(shop)));
+    auth.stores().apps().delete(shop).await.unwrap();
+    assert!(!access().await.allows(Permission::Deploy, &Place::app(blog)));
+
+    // A name taken leaves no limit without its token.
+    let taken = auth.make_token(owner.id, "shop", None, limits).await;
+    assert_eq!(taken.unwrap_err().kind(), ErrorKind::Conflict);
+
+    // Those revoked are forgotten after a while, those in use never.
+    let other = auth.create_token(owner.id, "other", None).await.unwrap();
+    auth.revoke_token(owner.id, other.record.id).await.unwrap();
+    let tokens = auth.stores().tokens();
+    assert_eq!(tokens.purge(auth.now()).await.unwrap(), 0);
+    clock.advance(hours(1));
+    assert_eq!(tokens.purge(auth.now()).await.unwrap(), 1);
+    assert_eq!(tokens.of_user(owner.id).await.unwrap().len(), 1);
+    assert!(tokens.limit(token.record.id).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_program_proved_elsewhere_gets_a_key_of_an_hour() {
+    let (_dir, clock, auth) = auth().await;
+    let (_, ci) = auth
+        .stores()
+        .services()
+        .create("ci", "", Role::Developer, None)
+        .await
+        .unwrap();
+    let issuer = "https://ci.example.com";
+    auth.trust(ci.id, issuer, "repo:acme/shop:*", "hostrix", None)
+        .await
+        .unwrap();
+    let again = auth
+        .trust(ci.id, issuer, "repo:acme/shop:*", "hostrix", None)
+        .await;
+    assert_eq!(again.unwrap_err().kind(), ErrorKind::Conflict);
+    assert!(auth.trusts_issuer("ci", issuer).await.unwrap());
+    assert!(!auth.trusts_issuer("ci", "https://b.example").await.unwrap());
+    assert!(!auth.trusts_issuer("nobody", issuer).await.unwrap());
+
+    let who = services::ProvenProgram {
+        issuer: issuer.into(),
+        subject: "repo:acme/shop:ref:refs/heads/main".into(),
+        audiences: vec!["hostrix".into()],
+    };
+    let key = auth.act_as("ci", &who, Some("203.0.113.9")).await.unwrap();
+    let signed = auth.authenticate(key.token.expose()).await.unwrap();
+    assert_eq!(signed.user.id, ci.id);
+    // Twice at once: two keys.
+    auth.act_as("ci", &who, None).await.unwrap();
+    clock.advance(hours(1));
+    assert!(auth.authenticate(key.token.expose()).await.is_err());
+
+    let refused = async |name: &str, who: &services::ProvenProgram| {
+        let refused = auth.act_as(name, who, None).await.unwrap_err();
+        assert_eq!(refused.to_string(), {
+            unauthenticated(services::NOT_TRUSTED).to_string()
+        });
+    };
+    refused("nobody", &who).await;
+    let mut other = who.clone();
+    other.subject = "repo:evil/shop:ref:refs/heads/main".into();
+    refused("ci", &other).await;
+    let mut other = who.clone();
+    other.audiences = vec!["cloud".into()];
+    refused("ci", &other).await;
+    let mut other = who;
+    other.issuer = "https://evil.example.com".into();
+    refused("ci", &other).await;
+    let written = actions(&auth).await;
+    let count = |name: &str| written.iter().filter(|a| *a == name).count();
+    assert_eq!(count("service.exchange"), 2);
+    assert_eq!(count("service.exchange_failed"), 4);
+}
+
+#[tokio::test]
+async fn the_rules_are_read_at_each_request_and_can_be_suspended() {
+    let (_dir, _clock, auth) = auth().await;
+    auth.bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = auth
+        .sign_in(SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = session.token.expose();
+    let home = Some("203.0.113.9".parse().unwrap());
+    let away = Some("198.51.100.7".parse().unwrap());
+    let rules = auth.stores().rules();
+    let set = async |name: &str, content: serde_json::Value| {
+        rules
+            .set(name, true, content.to_string(), None)
+            .await
+            .unwrap()
+    };
+    set(
+        "home",
+        serde_json::json!({ "name": "home", "networks": ["203.0.113.0/24"] }),
+    )
+    .await;
+    assert!(auth.admit(token, home).await.unwrap().barriers.is_empty());
+    let refused = auth.admit(token, away).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+    assert!(refused.to_string().contains("not from 198.51.100.7"));
+    // Still theirs, to sign out.
+    assert!(auth.authenticate(token).await.is_ok());
+
+    // On some things only: the rest goes on.
+    let fewer = serde_json::json!({
+        "name": "home", "networks": ["203.0.113.0/24"], "permissions": ["delete_apps"],
+    });
+    assert_eq!(set("home", fewer).await.id, 1, "in place of the first");
+    assert_eq!(auth.admit(token, away).await.unwrap().barriers.len(), 1);
+
+    // One not understood closes, until it is suspended.
+    set(
+        "later",
+        serde_json::json!({ "name": "later", "moon": "full" }),
+    )
+    .await;
+    let refused = auth.admit(token, home).await.unwrap_err();
+    assert!(refused.to_string().contains("not understood"), "{refused}");
+    assert_eq!(rules.suspend().await.unwrap(), 2);
+    assert_eq!(rules.suspend().await.unwrap(), 0);
+    assert!(auth.admit(token, away).await.unwrap().barriers.is_empty());
+    assert!(rules.remove("later").await.unwrap());
+    assert!(!rules.remove("later").await.unwrap());
+}

@@ -136,6 +136,11 @@ path = "/assets/*"
 seconds = 86400
 stale_seconds = 3600
 
+[access]                  # who may enter: see "Reserved to its people"
+people = "members"        # or "signed-in"; without it, everybody
+public = ["/health"]      # these paths stay open to everybody: "/hooks/*"
+session_hours = 12        # asked again after
+
 [env]                     # plain settings; secrets go in the dashboard
 RUST_LOG = "info"
 ```
@@ -295,6 +300,54 @@ flood that fills the link of the server: that is stopped by its provider.
 
 **Near the visitors.** With `nodes = true`, the [edges](servers.md#edges) of the
 cluster answer for it too.
+
+## Reserved to its people
+
+An internal tool, a preview, an administration: `[access]` in `hostrix.toml`
+reserves the application to those signed in to HOSTRIX. The proxy asks who comes
+at each request, from whatever network; the application has nothing to write.
+
+```toml
+[access]
+people = "members"        # who sees the application in HOSTRIX
+public = ["/health", "/hooks/*"]
+```
+
+- `members`: those whose role lets them see the application, given on the whole
+  server, its organization, its project or itself. `signed-in`: whoever has an
+  account.
+- **A person** is sent to the dashboard to sign in (password, second factor,
+  passkey or your identity provider), then back to the page they asked for. The
+  link back is good for a minute, for their browser only.
+- **A program** shows an API token, or the key of a
+  [service account](operations.md#programs-limited-tokens-rules-of-access), in the header
+  `X-Hostrix-Token`. `Authorization` stays that of the application.
+- A session closed, a token revoked, a role taken away or a rule of access: the
+  application is closed to them within seconds. A WebSocket already open stays
+  open until it ends.
+
+The application receives who came in, and nothing they could come back with:
+
+| Header | What it says |
+|---|---|
+| `X-Hostrix-User` | Their identifier |
+| `X-Hostrix-Email` | Their address |
+| `X-Hostrix-Identity` | The same, signed (a JWT of five minutes, Ed25519): its `aud` is the address of the application, its keys are at `/.well-known/jwks.json` of HOSTRIX |
+
+What a visitor writes in these headers is taken away first. An instance listens
+on an address other programs of the server may reach: one that must be sure of
+who comes checks the signature.
+
+What to know:
+
+- HOSTRIX needs its own address, in HTTPS (`[api] public_url`). Without it, the
+  application is closed to everybody but on its public paths.
+- What one person receives is never kept in the cache for another, and the
+  [edges](servers.md#edges) ask the server at each request.
+- `[access]` goes with each release: going back to one that had none opens the
+  application again.
+- The calls between applications by the internal network do not pass by the
+  proxy: `[network] between_apps` decides for them.
 
 ## What an instance receives
 

@@ -51,6 +51,34 @@ fn object(required: &[&str], properties: Value) -> Value {
 }
 
 /// The shared schemas.
+/// What a rule of access says.
+fn access_rule() -> Value {
+    json!({
+        "description": { "type": "string", "maxLength": 200 },
+        "enabled": { "type": "boolean", "default": true },
+        "roles": { "type": "array", "items": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] }, "description": "Those who have one of these roles on the installation." },
+        "users": { "type": "array", "items": { "type": "string" }, "description": "These users, by their address." },
+        "kinds": { "type": "array", "items": { "type": "string", "enum": ["session", "token", "service"] }, "description": "Requests of a person signed in, of an API token of theirs, of a service account." },
+        "permissions": { "type": "array", "items": { "type": "string" }, "description": "What is asked for." },
+        "on": { "oneOf": [schema("Thing"), { "type": "null" }], "description": "On what, and what is in it." },
+        "never": { "type": "boolean", "description": "Refused, whatever the request brings." },
+        "networks": { "type": "array", "items": { "type": "string" }, "description": "From one of these (`203.0.113.0/24`)." },
+        "hours": {
+            "type": ["object", "null"],
+            "description": "At these hours; `to` before `from` is of the next day.",
+            "required": ["from", "to"],
+            "properties": {
+                "days": { "type": "array", "items": { "type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } },
+                "from": { "type": "string", "examples": ["08:00"] },
+                "to": { "type": "string", "examples": ["19:00"] },
+                "zone": { "type": "string", "default": "UTC", "examples": ["Europe/Paris"] }
+            }
+        },
+        "two_factor": { "type": "boolean", "description": "By an account whose two-factor authentication is on." },
+        "session_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "From a session opened less than so many minutes ago." }
+    })
+}
+
 fn schemas(spec: OpenApi) -> OpenApi {
     let roles = json!({ "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] });
     spec.schema(
@@ -101,7 +129,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "User",
         object(
-            &["id", "email", "name", "role", "two_factor", "disabled", "created_at"],
+            &["id", "email", "name", "role", "two_factor", "disabled", "service", "created_at"],
             json!({
                 "id": id("usr"),
                 "email": { "type": "string" },
@@ -109,6 +137,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "role": roles,
                 "two_factor": { "type": "boolean", "description": "Whether two-factor authentication is on." },
                 "disabled": { "type": "boolean", "description": "Whether the user is locked out: they sign in no more." },
+                "service": { "type": "boolean", "description": "Whether it is a program: a service account." },
                 "created_at": date()
             }),
         ),
@@ -394,10 +423,72 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Thing",
+        json!({
+            "type": "object",
+            "description": "One thing, by its names: an organisation, a project with its organisation, an application, or an environment with its application.",
+            "properties": {
+                "organization": { "type": "string" },
+                "project": { "type": "string" },
+                "app": { "type": "string" },
+                "environment": { "type": "string" },
+                "gone": { "type": "boolean", "readOnly": true, "description": "It is not there any more." }
+            }
+        }),
+    )
+    .schema(
+        "ServiceAccount",
+        object(
+            &["id", "name", "email", "description", "role", "disabled", "created_at", "created_by", "last_used_at", "keys", "trusts"],
+            json!({
+                "id": id("usr"),
+                "name": { "type": "string" },
+                "email": { "type": "string", "description": "What roles are given to, as to a person." },
+                "description": { "type": "string" },
+                "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                "disabled": { "type": "boolean" },
+                "created_at": date(),
+                "created_by": { "type": ["string", "null"] },
+                "last_used_at": { "type": ["string", "null"], "format": "date-time" },
+                "keys": { "type": "array", "items": schema("Token"), "description": "Those still valid." },
+                "trusts": { "type": "array", "items": schema("Trust") }
+            }),
+        ),
+    )
+    .schema(
+        "Trust",
+        object(
+            &["id", "issuer", "subject", "audience", "created_at"],
+            json!({
+                "id": { "type": "integer" },
+                "issuer": { "type": "string", "description": "Who signs the tokens of the program." },
+                "subject": { "type": "string", "description": "The program, there; `*` stands for anything." },
+                "audience": { "type": "string", "description": "For whom its token is made." },
+                "created_at": date()
+            }),
+        ),
+    )
+    .schema(
+        "AccessRule",
+        object(
+            &["name", "description", "enabled", "roles", "users", "kinds", "permissions", "on", "never", "networks", "hours", "two_factor", "session_minutes", "created_at", "created_by", "updated_at"],
+            {
+                let mut fields = access_rule();
+                fields["name"] = json!({ "type": "string" });
+                fields["created_at"] = date();
+                fields["created_by"] = json!({ "type": ["string", "null"] });
+                fields["updated_at"] = date();
+                fields
+            },
+        ),
+    )
+    .schema(
         "Token",
         object(
-            &["id", "name", "prefix", "created_at", "last_used_at", "expires_at"],
+            &["id", "name", "prefix", "created_at", "last_used_at", "expires_at", "role", "on"],
             json!({
+                "role": { "type": ["string", "null"], "description": "The role it does not go beyond." },
+                "on": { "oneOf": [schema("Thing"), { "type": "null" }], "description": "The one thing it works on." },
                 "id": id("tok"),
                 "name": { "type": "string" },
                 "prefix": { "type": "string" },
@@ -413,6 +504,46 @@ fn schemas(spec: OpenApi) -> OpenApi {
             schema("Token"),
             object(&["token"], json!({ "token": { "type": "string", "description": "The token, shown only now." } }))
         ]}),
+    )
+    .schema(
+        "ServerKey",
+        object(
+            &["key", "id", "state", "since", "wraps", "rotates"],
+            json!({
+                "key": { "type": "string", "enum": ["secrets", "identities", "database", "backups"], "description": "What it protects." },
+                "id": { "type": "string", "description": "The start of its SHA-256." },
+                "state": { "type": "string", "enum": ["active", "retired"] },
+                "since": { "type": ["string", "null"], "format": "date-time", "description": "Since when it is in use, or was replaced." },
+                "wraps": { "type": ["integer", "null"], "description": "How many keys it protects." },
+                "rotates": { "type": "boolean", "description": "Whether it can be replaced here." }
+            }),
+        ),
+    )
+    .schema(
+        "RotatedKey",
+        object(
+            &["key", "id", "before", "wrapped"],
+            json!({
+                "key": { "type": "string", "enum": ["secrets", "identities"] },
+                "id": { "type": "string" },
+                "before": { "type": "string" },
+                "wrapped": { "type": "integer", "description": "How many keys were wrapped again." }
+            }),
+        ),
+    )
+    .schema(
+        "Pass",
+        object(&["url"], json!({ "url": { "type": "string" } })),
+    )
+    .schema(
+        "Exchanged",
+        object(
+            &["token", "expires_at"],
+            json!({
+                "token": { "type": "string", "description": "The key, shown only now." },
+                "expires_at": nullable_date()
+            }),
+        ),
     )
     .schema(
         "TotpSetup",
@@ -2777,6 +2908,8 @@ pub fn spec() -> OpenApi {
             .tag("system", "The state of the installation")
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
+            .tag("keys", "The keys of the server, and their replacement")
+            .tag("identities", "Service accounts, the programs they trust, and the rules of access")
             .tag("access", "Roles given on one application or environment")
             .tag("network", "What applications reach of each other on the internal network")
             .tag("organizations", "Organisations, their members, invitations, projects and quotas")
@@ -3393,9 +3526,15 @@ fn describe(method: &str, path: &str) -> Operation {
             op.summary("Makes an API token")
                 .tag("auth")
                 .operation_id("createToken")
+                .description(
+                    "It does what its user may, unless it is limited: to what a `role` may do, \
+                     to one thing (`on`), or both. One with limits makes no other.",
+                )
                 .body(body(&["name"], json!({
                     "name": { "type": "string", "maxLength": 80 },
-                    "valid_for_days": { "type": "integer", "minimum": 1 }
+                    "valid_for_days": { "type": "integer", "minimum": 1 },
+                    "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                    "on": schema("Thing")
                 }))),
             "The token, shown only now",
             "CreatedToken",
@@ -3407,6 +3546,238 @@ fn describe(method: &str, path: &str) -> Operation {
                 .operation_id("revokeToken")
                 .path_param("id", "The token", id("tok"))
                 .response(204, "Revoked"),
+        ),
+        ("POST", "/v1/auth/workload") => invalid(created(
+            op.summary("A key of an hour, for a program that proves who it is")
+                .description(
+                    "The program sends the token its CI or its cloud signed (OpenID Connect), and \
+                     names the service account that trusts it. The answer is the same whether the \
+                     account does not exist or trusts someone else.",
+                )
+                .tag("identities")
+                .operation_id("exchangeWorkload")
+                .body(body(&["service_account", "token"], json!({
+                    "service_account": { "type": "string" },
+                    "token": { "type": "string" }
+                }))),
+            "The key, shown only now",
+            "Exchanged",
+        ))
+        .response_json(401, "Not a program this account trusts", schema("Problem")),
+        ("POST", "/v1/doors") => missing(invalid(created(
+            op.summary("The way in to an application that asks who comes")
+                .description(
+                    "For the dashboard, where the proxy sends a browser it does not know: the \
+                     address answered brings it back to the application, signed in there. Good for \
+                     a minute, for the browser that asked. A program shows its key to the \
+                     application instead, in `x-hostrix-token`.",
+                )
+                .tag("identities")
+                .operation_id("openDoor")
+                .body(body(&["url", "ask"], json!({
+                    "url": { "type": "string", "description": "The address asked for." },
+                    "ask": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "The number of the browser that asks." }
+                }))),
+            "Where to go",
+            "Pass",
+        ))),
+        ("GET", "/.well-known/jwks.json") => ok(
+            op.summary("What checks who an application is told comes in")
+                .description(
+                    "The public key of the tokens in `x-hostrix-identity` (Ed25519), as any \
+                     OpenID Connect provider gives it.",
+                )
+                .tag("identities")
+                .operation_id("getSigningKeys"),
+            "The keys",
+            json!({ "type": "object", "required": ["keys"], "properties": { "keys": { "type": "array", "items": { "type": "object" } } } }),
+        )
+        .response_json(503, "No address of its own", schema("Problem")),
+        ("GET", "/.well-known/openid-configuration") => ok(
+            op.summary("Who signs them, and where its key is")
+                .tag("identities")
+                .operation_id("getIssuer"),
+            "The issuer",
+            json!({ "type": "object", "required": ["issuer", "jwks_uri"], "properties": { "issuer": { "type": "string" }, "jwks_uri": { "type": "string" } } }),
+        )
+        .response_json(503, "No address of its own", schema("Problem")),
+        ("GET", "/v1/service-accounts") => ok(
+            op.summary("The service accounts").tag("identities").operation_id("listServiceAccounts"),
+            "The accounts, by name, with their keys and whom they trust",
+            list_of("ServiceAccount"),
+        ),
+        ("POST", "/v1/service-accounts") => invalid(created(
+            op.summary("Makes a service account")
+                .description(
+                    "A program that acts by itself: no password, no sign-in. Without a `role`, it \
+                     may do nothing until roles are given to it on an application, a project or an \
+                     organisation.",
+                )
+                .tag("identities")
+                .operation_id("createServiceAccount")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 40 },
+                    "description": { "type": "string", "maxLength": 200 },
+                    "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] }
+                }))),
+            "The account",
+            "ServiceAccount",
+        ))
+        .response_json(409, "This name is taken", schema("Problem")),
+        ("GET", "/v1/service-accounts/:name") => missing(ok(
+            op.summary("A service account")
+                .tag("identities")
+                .operation_id("getServiceAccount")
+                .path_param("name", "The account", json!({ "type": "string" })),
+            "The account",
+            schema("ServiceAccount"),
+        )),
+        ("PATCH", "/v1/service-accounts/:name") => missing(invalid(ok(
+            op.summary("Changes a service account")
+                .description("Disabled, its keys sign nothing until it is enabled again.")
+                .tag("identities")
+                .operation_id("changeServiceAccount")
+                .path_param("name", "The account", json!({ "type": "string" }))
+                .body(body(&[], json!({
+                    "description": { "type": "string", "maxLength": 200 },
+                    "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                    "disabled": { "type": "boolean" }
+                }))),
+            "The account",
+            schema("ServiceAccount"),
+        ))),
+        ("DELETE", "/v1/service-accounts/:name") => missing(
+            op.summary("Deletes a service account")
+                .description("With its keys, whom it trusts and the roles it was given.")
+                .tag("identities")
+                .operation_id("deleteServiceAccount")
+                .path_param("name", "The account", json!({ "type": "string" }))
+                .response(204, "Deleted"),
+        ),
+        ("POST", "/v1/service-accounts/:name/keys") => missing(invalid(created(
+            op.summary("Makes a key of a service account")
+                .description(
+                    "It always ends: after 90 days unless told, 365 at most. To replace one, make \
+                     the next before revoking it: both work meanwhile.",
+                )
+                .tag("identities")
+                .operation_id("createServiceKey")
+                .path_param("name", "The account", json!({ "type": "string" }))
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "maxLength": 80 },
+                    "valid_for_days": { "type": "integer", "minimum": 1, "maximum": 365 },
+                    "role": { "type": "string", "enum": ["guest", "viewer", "billing", "developer", "operator", "security", "admin", "owner"] },
+                    "on": schema("Thing")
+                }))),
+            "The key, shown only now",
+            "CreatedToken",
+        )))
+        .response_json(409, "It has a key of this name", schema("Problem")),
+        ("DELETE", "/v1/service-accounts/:name/keys/:id") => missing(
+            op.summary("Revokes a key of a service account")
+                .tag("identities")
+                .operation_id("revokeServiceKey")
+                .path_param("name", "The account", json!({ "type": "string" }))
+                .path_param("id", "The key", id("tok"))
+                .response(204, "Revoked"),
+        ),
+        ("POST", "/v1/service-accounts/:name/trusts") => missing(invalid(created(
+            op.summary("Lets a program act as a service account without a key")
+                .description(
+                    "Whoever `issuer` says is `subject`, in a token made for `audience` (`hostrix` \
+                     unless told). For GitHub Actions: `https://token.actions.githubusercontent.com` \
+                     and `repo:acme/shop:ref:refs/heads/main`.",
+                )
+                .tag("identities")
+                .operation_id("createTrust")
+                .path_param("name", "The account", json!({ "type": "string" }))
+                .body(body(&["issuer", "subject"], json!({
+                    "issuer": { "type": "string" },
+                    "subject": { "type": "string" },
+                    "audience": { "type": "string" }
+                }))),
+            "Whom it trusts",
+            "Trust",
+        )))
+        .response_json(409, "It trusts them already", schema("Problem")),
+        ("DELETE", "/v1/service-accounts/:name/trusts/:id") => missing(
+            op.summary("No longer trusts a program")
+                .description("The keys it was given in exchange end within the hour.")
+                .tag("identities")
+                .operation_id("deleteTrust")
+                .path_param("name", "The account", json!({ "type": "string" }))
+                .path_param("id", "The trust", json!({ "type": "integer" }))
+                .response(204, "Done"),
+        ),
+        ("GET", "/v1/keys") => ok(
+            op.summary("The keys of the server")
+                .description(
+                    "Each one by its fingerprint, never by its value: `secrets` (the master key, \
+                     and those it replaced), `identities` (what signs who enters the applications), \
+                     `database` and `backups` (made once).",
+                )
+                .tag("keys")
+                .operation_id("listKeys"),
+            "The keys",
+            list_of("ServerKey"),
+        ),
+        ("POST", "/v1/keys/rotate") => invalid(ok(
+            op.summary("Replaces a key")
+                .description(
+                    "`secrets`: a new master key, every key it protects wrapped again; nothing \
+                     stops, no value changes, and the one before is kept for the backups made with \
+                     it. `identities`: a new pair of keys; whoever is inside a protected \
+                     application signs in to it again.",
+                )
+                .tag("keys")
+                .operation_id("rotateKey")
+                .body(body(&["key"], json!({
+                    "key": { "type": "string", "enum": ["secrets", "identities"] }
+                }))),
+            "It is replaced",
+            schema("RotatedKey"),
+        ))
+        .response_json(503, "This server keeps none", schema("Problem")),
+        ("DELETE", "/v1/keys/retired") => ok(
+            op.summary("Forgets the master keys replaced")
+                .description(
+                    "At once, rather than after `[keys] keep_retired_days`: when one leaked. The \
+                     secrets of a backup made with one of them open no more.",
+                )
+                .tag("keys")
+                .operation_id("forgetRetiredKeys"),
+            "Those forgotten",
+            object(&["forgotten"], json!({ "forgotten": { "type": "array", "items": { "type": "string" } } })),
+        )
+        .response_json(503, "This server keeps none", schema("Problem")),
+        ("GET", "/v1/access-rules") => ok(
+            op.summary("The rules of access").tag("identities").operation_id("listAccessRules"),
+            "The rules, by name",
+            list_of("AccessRule"),
+        ),
+        ("PUT", "/v1/access-rules/:name") => missing(invalid(ok(
+            op.summary("Writes a rule of access")
+                .description(
+                    "What is asked of a request beside a role: from these networks, at these hours, \
+                     with a second factor, from a session opened a short while ago. Each part left \
+                     out takes everything. A rule only refuses; every one that is about a request \
+                     must be met. One about the owners (one that names no role is) is written by an \
+                     owner, and one that would refuse whoever writes it to change it back is not \
+                     taken.",
+                )
+                .tag("identities")
+                .operation_id("setAccessRule")
+                .path_param("name", "Its name", json!({ "type": "string" }))
+                .body(body(&[], access_rule())),
+            "The rule",
+            schema("AccessRule"),
+        ))),
+        ("DELETE", "/v1/access-rules/:name") => missing(
+            op.summary("Removes a rule of access")
+                .tag("identities")
+                .operation_id("deleteAccessRule")
+                .path_param("name", "Its name", json!({ "type": "string" }))
+                .response(204, "Removed"),
         ),
         ("GET", "/v1/users") => ok(
             op.summary("Every user").tag("users").operation_id("listUsers"),

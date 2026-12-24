@@ -63,7 +63,7 @@ pub use audit::{AuditCopy, Copied, SetAside};
 pub use checks::{FreeSpace, Outcome};
 pub use copies::{Copies, CopiesOf, CopyAt, CopyPlan, Doing, Restore};
 pub use crypt::BackupKey;
-pub use keys::{KEY_FILES, KEYS_SUFFIX};
+pub use keys::{KEY_FILES, KEYS_SUFFIX, is_key_file};
 pub use manifest::{MANIFEST, Manifest};
 pub use recovery::{Objectives, Recovery};
 pub use retention::Retention;
@@ -441,9 +441,14 @@ impl Backups {
         let keys = match &self.sealed_keys {
             Some((passphrase, secrets)) => {
                 let mut files = std::collections::BTreeMap::new();
-                for file in KEY_FILES {
-                    if let Ok(content) = tokio::fs::read(secrets.join(file)).await {
-                        files.insert(file.to_owned(), content);
+                if let Ok(mut dir) = tokio::fs::read_dir(secrets).await {
+                    while let Some(entry) = dir.next_entry().await? {
+                        let file = entry.file_name().to_string_lossy().into_owned();
+                        if is_key_file(&file)
+                            && let Ok(content) = tokio::fs::read(entry.path()).await
+                        {
+                            files.insert(file, content);
+                        }
                     }
                 }
                 let sealed_keys = keys::seal(passphrase.expose(), &files)?;

@@ -394,7 +394,7 @@ struct WantedEntrance {
 }
 
 /// An address, or several (`203.0.113.0/24`).
-fn range(text: &str) -> HostrixResult<ipnet::IpNet> {
+pub(crate) fn range(text: &str) -> HostrixResult<ipnet::IpNet> {
     let alone = text.parse::<std::net::IpAddr>().map(ipnet::IpNet::from);
     let range = text.parse::<ipnet::IpNet>().ok().or(alone.ok());
     range.ok_or_else(|| HostrixError::invalid(format!("`{text}` is not addresses")))

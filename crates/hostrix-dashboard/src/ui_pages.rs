@@ -452,7 +452,8 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
     if !loading(ui, &d.users)
         && let Load::Loaded(list) = &d.users
     {
-        for user in list {
+        // The programs are below.
+        for user in list.iter().filter(|user| !user.service) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&user.name).strong());
                 ui.label(RichText::new(&user.email).color(muted()));
@@ -501,4 +502,5 @@ pub(crate) fn users(d: &mut Dashboard, ui: &mut egui::Ui) {
     {
         d.create_user();
     }
+    crate::identities::section(d, ui);
 }

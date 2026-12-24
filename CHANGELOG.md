@@ -13,6 +13,18 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- Programs have accounts of their own (`hostrix service-accounts`): keys that always end,
+  or none at all, for a CI that proves who it is (`hostrix exchange`, GitHub Actions, GitLab…).
+- API tokens limited to a role, to an application, an environment, a project.
+- Rules of access (`hostrix access-rules`): from where, at which hours, with a second factor,
+  from a session just opened. `hostrixd --suspend-access-rules` for whoever locked themselves out.
+- An application reserved to its people (`[access]` in `hostrix.toml`): the proxy asks at each
+  request who comes, sends them to sign in to HOSTRIX, and tells the application who it is,
+  signed. Programs show a key; what is said public stays open.
+- The keys of the server (`hostrix keys`): what each protects and how old it is; the master
+  key of the secrets replaced without stopping anything, by itself if asked (`[keys]`), the one
+  before kept for the backups made with it.
+- MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not
   answer. Each deployment empties it; `hostrix purge` does it by path, by tag or whole.

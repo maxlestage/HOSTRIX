@@ -11,6 +11,7 @@
 //! Plane and the Data Plane ([`node`]). A crate imports both with
 //! `use hostrix_contracts::prelude::*;`.
 
+pub mod access;
 pub mod activity;
 pub mod cloud;
 #[cfg(feature = "db")]

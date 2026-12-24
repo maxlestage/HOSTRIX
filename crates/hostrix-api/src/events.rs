@@ -188,13 +188,22 @@ async fn events(req: Request) -> Result<Response, ApiError> {
     }))
 }
 
+/// The credential a socket was opened with, and from where: both are looked
+/// at again as long as it is open.
+#[derive(Debug)]
+pub(crate) struct Held {
+    token: String,
+    from: Option<std::net::IpAddr>,
+}
+
 /// Who opens a socket, and the credential they hold: the one of
 /// `Authorization: Bearer`, or the one `ticket` stands for.
 pub(crate) async fn opener(
     req: &Request,
     ticket: Option<&str>,
-) -> Result<(String, Caller), ApiError> {
+) -> Result<(Held, Caller), ApiError> {
     let state = state(req);
+    let from = crate::client_address(req);
     let (token, who) = match ticket {
         Some(ticket) => {
             let token = state
@@ -205,13 +214,13 @@ pub(crate) async fn opener(
                         "this ticket is unknown, used or expired".into(),
                     ))
                 })?;
-            let who = state.auth.authenticate(&token).await?;
+            let who = state.auth.admit(&token, from).await?;
             (token, who)
         }
         None => (crate::auth::bearer(req)?.to_string(), principal(req).await?),
     };
-    let access = access_of(state, &who.user).await?;
-    Ok((token, Caller { who, access }))
+    let access = access_of(state, &who).await?;
+    Ok((Held { token, from }, Caller { who, access }))
 }
 
 /// Refuses a socket opened by a page that is not the dashboard's.
@@ -224,11 +233,11 @@ pub(crate) fn from_our_pages(req: &Request) -> Result<(), ApiError> {
     )))
 }
 
-/// What the credential `token` allows now; `None` once it gives nothing
+/// What the credential `held` allows now; `None` once it gives nothing
 /// (a session that ended, an account disabled).
-pub(crate) async fn still(state: &ApiState, token: &str) -> Option<Access> {
-    let who = state.auth.authenticate(token).await.ok()?;
-    access_of(state, &who.user).await.ok()
+pub(crate) async fn still(state: &ApiState, held: &Held) -> Option<Access> {
+    let who = state.auth.admit(&held.token, held.from).await.ok()?;
+    access_of(state, &who).await.ok()
 }
 
 pub(crate) async fn send(socket: &mut WebSocket, value: &impl Serialize) -> bool {
@@ -246,7 +255,7 @@ fn shown(access: &Access, event: &Event) -> bool {
 
 async fn stream(
     state: &'static ApiState,
-    token: String,
+    token: Held,
     mut access: Access,
     filter: Filter,
     replay: bool,

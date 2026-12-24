@@ -30,6 +30,7 @@ mod databases;
 mod disks;
 mod edge;
 mod executions;
+mod identities;
 mod machines;
 mod networks;
 mod plugins;
@@ -273,6 +274,43 @@ enum Command {
     Restart {
         /// The application.
         app: String,
+    },
+    /// Your API tokens: those there are; makes one, limited if you say so;
+    /// revokes one.
+    Tokens {
+        #[command(subcommand)]
+        action: Option<identities::Tokens>,
+    },
+    /// The programs that act by themselves: their keys, and those that need
+    /// none.
+    ServiceAccounts {
+        #[command(subcommand)]
+        action: Option<identities::Accounts>,
+    },
+    /// The keys of the server: what each protects, how old it is, and their
+    /// replacement.
+    Keys {
+        #[command(subcommand)]
+        action: Option<identities::Keys>,
+    },
+    /// What is asked of a request beside a role: from where, at which hours,
+    /// with a second factor.
+    AccessRules {
+        #[command(subcommand)]
+        action: Option<identities::Rules>,
+    },
+    /// Writes a key of an hour for this program, whose CI or cloud says who
+    /// it is: nothing secret is kept there.
+    ///
+    /// The proof is read from HOSTRIX_ID_TOKEN, or asked of GitHub Actions;
+    /// the server is the one of HOSTRIX_API_URL.
+    /// `export HOSTRIX_API_TOKEN=$(hostrix exchange ci)`.
+    Exchange {
+        /// The service account that trusts this program.
+        account: String,
+        /// For whom the proof is made, as the account says.
+        #[arg(long, default_value = "hostrix")]
+        audience: String,
     },
     /// What answers before the instances of an application: its cache, its
     /// limits, its edges.
@@ -761,6 +799,20 @@ impl Session {
         Ok(name)
     }
 
+    /// The server the command goes to, before anyone is signed in to it.
+    fn server(&self) -> Result<Client, Failure> {
+        let url = std::env::var("HOSTRIX_API_URL").unwrap_or_default();
+        if self.asked.is_none() && !url.is_empty() {
+            return Ok(Client::new(&url)?);
+        }
+        let server = &self.servers.servers[self.chosen()?];
+        Ok(if server.insecure {
+            Client::insecure(&server.url)?
+        } else {
+            Client::new(&server.url)?
+        })
+    }
+
     /// The client of the server the command goes to: the one of the
     /// environment (`HOSTRIX_API_URL`, `HOSTRIX_API_TOKEN`) unless one is named.
     fn client(&self) -> Result<Client, Failure> {
@@ -771,13 +823,8 @@ impl Session {
         {
             return Ok(Client::new(&url)?.with_token(token));
         }
-        let server = &self.servers.servers[self.chosen()?];
-        let client = if server.insecure {
-            Client::insecure(&server.url)?
-        } else {
-            Client::new(&server.url)?
-        };
-        Ok(client.with_token(&server.token))
+        let token = &self.servers.servers[self.chosen()?].token;
+        Ok(self.server()?.with_token(token))
     }
 
     fn save(&self) -> Done {
@@ -867,6 +914,9 @@ async fn run(cli: Cli) -> Done {
             session.save()?;
             eprintln!("hostrix: the next commands go to `{name}`");
             Ok(())
+        }
+        Command::Exchange { account, audience } => {
+            identities::exchange(&session.server()?, &session.out, &account, &audience).await
         }
         command => served(&session, command).await,
     }
@@ -1057,7 +1107,12 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Use { .. }
         | Command::Plugin { .. }
         | Command::Service { .. }
+        | Command::Exchange { .. }
         | Command::Completions { .. } => Ok(()),
+        Command::Tokens { action } => identities::tokens(&hostrix, out, action).await,
+        Command::ServiceAccounts { action } => identities::accounts(&hostrix, out, action).await,
+        Command::Keys { action } => identities::server_keys(&hostrix, out, action).await,
+        Command::AccessRules { action } => identities::rules(&hostrix, out, action).await,
         Command::Whoami => out.show(&hostrix.me().await?, |me| {
             format!(
                 "{} <{}>, {} (by {})\n",

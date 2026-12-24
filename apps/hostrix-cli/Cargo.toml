@@ -34,6 +34,7 @@ toml = { workspace = true }
 [dev-dependencies]
 hostrix-testkit = { workspace = true }
 hostrix-api = { workspace = true }
+hostrix-auth = { workspace = true }
 hostrix-backup = { workspace = true }
 hostrix-contracts = { workspace = true }
 hostrix-database = { workspace = true }

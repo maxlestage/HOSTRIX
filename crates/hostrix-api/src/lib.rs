@@ -82,13 +82,16 @@ pub mod dashboard;
 pub mod databases;
 pub mod disks;
 pub mod domains;
+pub mod doors;
 pub mod edge;
 pub mod environments;
 pub mod events;
 pub mod executions;
 pub mod github;
+pub mod identities;
 pub mod incidents;
 pub mod inventory;
+pub mod keys;
 pub mod live;
 pub mod logs;
 pub mod machines;
@@ -107,6 +110,7 @@ pub mod recovery;
 pub mod regions;
 pub mod repairs;
 pub mod reports;
+pub mod rules;
 pub mod secrets;
 pub mod status;
 pub mod templates;
@@ -227,6 +231,14 @@ pub const ROUTES: &[RouteSpec] = &[
     route("POST", "/v1/auth/oidc/start", Access::Public)
         .unaudited("it only gives the address to sign in at: `finish` is what signs in"),
     route("POST", "/v1/auth/oidc/finish", Access::Public),
+    route("POST", "/v1/auth/workload", Access::Public),
+    route("POST", "/v1/doors", Access::Signed),
+    route("GET", "/.well-known/jwks.json", Access::Public),
+    route(
+        "GET",
+        "/.well-known/openid-configuration",
+        Access::Public,
+    ),
     route("POST", "/v1/auth/sign-out", Access::Signed),
     route("GET", "/v1/me", Access::Signed),
     route("POST", "/v1/me/totp/setup", Access::Signed)
@@ -282,6 +294,69 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/users/:id/lock",
         Access::Needs(Permission::LockUsers),
     ),
+    route(
+        "GET",
+        "/v1/service-accounts",
+        Access::Needs(Permission::ViewUsers),
+    ),
+    route(
+        "POST",
+        "/v1/service-accounts",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "GET",
+        "/v1/service-accounts/:name",
+        Access::Needs(Permission::ViewUsers),
+    ),
+    route(
+        "PATCH",
+        "/v1/service-accounts/:name",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "DELETE",
+        "/v1/service-accounts/:name",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "POST",
+        "/v1/service-accounts/:name/keys",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "DELETE",
+        "/v1/service-accounts/:name/keys/:id",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "POST",
+        "/v1/service-accounts/:name/trusts",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "DELETE",
+        "/v1/service-accounts/:name/trusts/:id",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "GET",
+        "/v1/access-rules",
+        Access::Needs(Permission::ViewUsers),
+    ),
+    route(
+        "PUT",
+        "/v1/access-rules/:name",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route(
+        "DELETE",
+        "/v1/access-rules/:name",
+        Access::Needs(Permission::ManageUsers),
+    ),
+    route("GET", "/v1/keys", Access::Needs(Permission::ViewAudit)),
+    route("POST", "/v1/keys/rotate", Access::Needs(Permission::ManageSettings)),
+    route("DELETE", "/v1/keys/retired", Access::Needs(Permission::ManageSettings)),
     route("GET", "/v1/audit", Access::Needs(Permission::ViewAudit)),
     route(
         "GET",
@@ -1492,6 +1567,13 @@ pub struct ApiState {
     pub webhook_secret: Option<Secret<String>>,
     /// The provider people may sign in with.
     pub sign_on: Option<Arc<hostrix_oidc::SignOn>>,
+    /// What checks the tokens of programs, once one comes.
+    /// What signs who enters the applications that ask it; none without an
+    /// address of its own.
+    pub issuer: Option<Arc<hostrix_oidc::issuer::Issuer>>,
+    /// Where the files of the keys are (`secrets/`), to list them.
+    pub key_files: Option<std::path::PathBuf>,
+    workloads: Arc<std::sync::OnceLock<hostrix_oidc::workload::Workloads>>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<hostrix_secrets::Vault>,
     /// The domains: verified by DNS, automatic sub-domains.
@@ -1557,6 +1639,18 @@ pub struct ApiState {
 }
 
 impl ApiState {
+    /// What checks the tokens of programs.
+    pub(crate) fn workloads(&self) -> HostrixResult<&hostrix_oidc::workload::Workloads> {
+        if self.workloads.get().is_none() {
+            let clock = self.stores.clock().clone();
+            let made = hostrix_oidc::workload::Workloads::new(clock)?;
+            // Two at once make the same.
+            let _ = self.workloads.set(made);
+        }
+        let made = self.workloads.get();
+        made.ok_or_else(|| HostrixError::other("what checks the programs is not there"))
+    }
+
     /// The state over `stores`, started now.
     pub fn new(stores: Stores) -> Self {
         let started_at = stores.now();
@@ -1575,6 +1669,9 @@ impl ApiState {
             github_link: None,
             webhook_secret: None,
             sign_on: None,
+            issuer: None,
+            key_files: None,
+            workloads: Arc::default(),
             secrets: None,
             domains: None,
             storage: None,
@@ -1680,10 +1777,12 @@ pub type ApiResult<T> = Result<Json<T>, ApiError>;
 /// The client address, as the shield resolved it: behind a trusted proxy,
 /// the one the proxy forwarded.
 pub(crate) fn client_ip(req: &Request) -> Option<String> {
-    req.get::<ClientIp>()
-        .map(|ip| ip.0)
-        .or_else(|| req.ip())
-        .map(|ip| ip.to_string())
+    client_address(req).map(|ip| ip.to_string())
+}
+
+/// [`client_ip`], as an address.
+pub(crate) fn client_address(req: &Request) -> Option<std::net::IpAddr> {
+    req.get::<ClientIp>().map(|ip| ip.0).or_else(|| req.ip())
 }
 
 /// Writes an entry of the audit log with the client address. A failure is
@@ -2013,6 +2112,10 @@ pub fn app(state: ApiState) -> App {
     incidents::routes(&mut app);
     executions::routes(&mut app);
     repairs::routes(&mut app);
+    identities::routes(&mut app);
+    doors::routes(&mut app);
+    keys::routes(&mut app);
+    rules::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);
     events::routes(&mut app);

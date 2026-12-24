@@ -178,6 +178,7 @@ fn route(domain: &str, upstreams: &[SocketAddr]) -> Route {
         balance: Default::default(),
         sticky: false,
         edge: Default::default(),
+        access: Default::default(),
     }
 }
 

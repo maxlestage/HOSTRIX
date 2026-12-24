@@ -141,6 +141,11 @@ struct Cli {
     /// is still asked, the sessions end. hostrixd must be stopped.
     #[arg(long, value_name = "EMAIL")]
     reset_two_factor: Option<String>,
+    /// Suspends every rule of access, then exits: for whoever locked
+    /// themselves out with one. They stay written, and are enabled again one
+    /// by one. hostrixd must be stopped.
+    #[arg(long)]
+    suspend_access_rules: bool,
     /// Examines the server and says what is wrong, then exits: the
     /// configuration, who may read what, the ports, systemd, Docker, the
     /// disk, the database, the certificates, the backups, the plugins, the
@@ -258,6 +263,9 @@ fn main() -> ExitCode {
     }
     if let Some(email) = &cli.reset_two_factor {
         return reset_two_factor(&config, email);
+    }
+    if cli.suspend_access_rules {
+        return suspend_access_rules(&config);
     }
     // Allowed by an owner before hostrixd stopped for it. It is not tried
     // twice: refused, hostrixd starts on the database as it is.
@@ -525,8 +533,12 @@ fn create_owner(config: &HostrixConfig, email: &str, name: &str) -> ExitCode {
     }
 }
 
-/// `--reset-two-factor EMAIL`: whoever is root on the server vouches for them.
-fn reset_two_factor(config: &HostrixConfig, email: &str) -> ExitCode {
+/// Does `work` on the database of a server that is stopped, and says what
+/// was done.
+fn offline<F>(config: &HostrixConfig, work: impl FnOnce(Stores) -> F) -> ExitCode
+where
+    F: std::future::Future<Output = HostrixResult<String>>,
+{
     let done = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -536,22 +548,14 @@ fn reset_two_factor(config: &HostrixConfig, email: &str) -> ExitCode {
                 let database = Arc::new(Database::open(database_options(config))?);
                 hostrix_database::migrations::migrate(&database).await?;
                 let stores = Stores::new(Arc::clone(&database), Arc::new(SystemClock));
-                let user = stores.users().by_email(email).await?;
-                hostrix_auth::Auth::new(stores)
-                    .reset_totp(
-                        user.id,
-                        hostrix_database::audit::Actor::System("hostrixd".into()),
-                    )
-                    .await?;
-                database.close()
+                let said = work(stores).await?;
+                database.close()?;
+                Ok(said)
             })
         });
     match done {
-        Ok(()) => {
-            println!(
-                "hostrixd: two-factor authentication is off for {email}; sign in with the \
-                 password, then turn it on again"
-            );
+        Ok(said) => {
+            println!("hostrixd: {said}");
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -559,6 +563,39 @@ fn reset_two_factor(config: &HostrixConfig, email: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--reset-two-factor EMAIL`: whoever is root on the server vouches for them.
+fn reset_two_factor(config: &HostrixConfig, email: &str) -> ExitCode {
+    offline(config, async |stores| {
+        let user = stores.users().by_email(email).await?;
+        let root = hostrix_database::audit::Actor::System("hostrixd".into());
+        hostrix_auth::Auth::new(stores)
+            .reset_totp(user.id, root)
+            .await?;
+        Ok(format!(
+            "two-factor authentication is off for {email}; sign in with the password, then turn \
+             it on again"
+        ))
+    })
+}
+
+/// `--suspend-access-rules`: whoever is root on the server opens the door
+/// one of them shut.
+fn suspend_access_rules(config: &HostrixConfig) -> ExitCode {
+    offline(config, async |stores| {
+        let stopped = stores.rules().suspend().await?;
+        if stopped == 0 {
+            return Ok("no rule of access was in force".to_owned());
+        }
+        let root = hostrix_database::audit::Actor::System("hostrixd".into());
+        let entry = hostrix_database::audit::NewEntry::new(root, "access_rule.suspend")
+            .details(serde_json::json!({ "rules": stopped }));
+        stores.audit().record(entry).await?;
+        Ok(format!(
+            "{stopped} rule(s) of access suspended; put them right, then enable them again"
+        ))
+    })
 }
 
 /// How to open the database, from the configuration.
@@ -715,6 +752,11 @@ impl hostrix_scheduler::Job for Cleanup {
             .sessions()
             .purge(now - chrono::Duration::days(1))
             .await?;
+        let tokens = self
+            .stores
+            .tokens()
+            .purge(now - chrono::Duration::days(1))
+            .await?;
         let devices = self
             .stores
             .devices()
@@ -735,6 +777,7 @@ impl hostrix_scheduler::Job for Cleanup {
         tracing::info!(
             deliveries,
             sessions,
+            tokens,
             devices,
             incidents,
             invitations,
@@ -742,6 +785,49 @@ impl hostrix_scheduler::Job for Cleanup {
             repositories = repositories.removed.len(),
             "cleanup done"
         );
+        Ok(())
+    }
+}
+
+/// When the age of the keys is looked at: every night.
+const KEYS_SCHEDULE: &str = "47 3 * * *";
+
+/// Replaces the master key of the secrets once it is old, and forgets those
+/// it replaced once no backup needs them, as `[keys]` says.
+struct KeyCare {
+    stores: Stores,
+    vault: hostrix_secrets::Vault,
+    settings: hostrix_config::KeysSettings,
+}
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for KeyCare {
+    async fn run(&self) -> HostrixResult<()> {
+        use hostrix_database::audit::{Actor, NewEntry};
+
+        let now = self.stores.now();
+        let days = |days: u32| now - chrono::Duration::days(i64::from(days));
+        let note = async |action: &str, details: serde_json::Value| {
+            let entry = NewEntry::new(Actor::System("keys".into()), action)
+                .target("secrets")
+                .details(details);
+            self.stores.audit().record(entry).await
+        };
+        let every = self.settings.rotate_secrets_days;
+        let active = self.vault.master_keys().await?;
+        let active = active.into_iter().find(|key| key.active);
+        if every > 0 && active.is_some_and(|key| key.since < days(every)) {
+            let done = self.vault.rotate_master_key(None).await?;
+            let said = serde_json::json!({
+                "id": done.id, "before": done.before, "wrapped": done.wrapped,
+            });
+            note("key.rotate", said).await?;
+        }
+        let before = days(self.settings.keep_retired_days);
+        let ids = self.vault.forget_retired(Some(before)).await?;
+        if !ids.is_empty() {
+            note("key.forget", serde_json::json!({ "ids": ids })).await?;
+        }
         Ok(())
     }
 }
@@ -1612,7 +1698,7 @@ fn backup_command(
             let secrets = config.paths.secrets();
             std::fs::create_dir_all(&secrets)?;
             for (file, content) in &keys {
-                if hostrix_backup::KEY_FILES.contains(&file.as_str())
+                if hostrix_backup::is_key_file(file)
                     && !secrets.join(file).exists()
                 {
                     write_private(&secrets.join(file), content)?;
@@ -2208,6 +2294,7 @@ async fn run(
     api_state.quorum = leader.as_ref().map(quorum::Leader::leading);
     api_state.runtimes = Some(runtimes(&config)?);
     api_state.engine = Some(capabilities);
+    api_state.key_files = Some(config.paths.secrets());
     api_state.audit_copy = Some(audit_archive.clone());
     api_state.public_url = config.api.public_url.clone();
     api_state.rate_limit = (
@@ -2245,6 +2332,21 @@ async fn run(
         hostrix_secrets::Keyring::open(&config.paths.data_dir.join("secrets"))?,
     )
     .masking(masks.clone());
+    // A replacement of the master key that a stop interrupted, or what a
+    // backup brought back.
+    match secrets.settle().await? {
+        0 => {}
+        wrapped => tracing::info!(wrapped, "wrapped again with the master key of now"),
+    }
+    scheduler.add(
+        "keys",
+        KEYS_SCHEDULE,
+        KeyCare {
+            stores: stores.clone(),
+            vault: secrets.clone(),
+            settings: config.keys.clone(),
+        },
+    )?;
     // Instances may run already, started before this server was.
     match secrets.mask_what_runs().await {
         Ok(hidden) => tracing::debug!(hidden, "the secrets given are hidden in the logs"),
@@ -2901,6 +3003,12 @@ async fn run(
         _ => None,
     };
     api_state.proxy_proof = at_home.as_ref().map(|(_, proof, _)| proof.clone());
+    // Who comes in to the applications that ask it.
+    if let Some(url) = &api_state.public_url {
+        let issuer = hostrix_api::keys::issuer(&secrets, url, clock.clone()).await?;
+        api_state.issuer = Some(Arc::new(issuer));
+    }
+    proxy.set_gate(Arc::new(hostrix_api::doors::Door::new(api_state.clone())));
     let server = hostrix_api::bind(hostrix_api::app(api_state), config.api.listen).await?;
     let api_addr = server.local_addr();
     if let Some((host, proof, certificates)) = at_home {

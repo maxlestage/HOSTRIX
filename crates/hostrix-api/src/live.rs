@@ -155,7 +155,7 @@ fn start(
 #[allow(clippy::too_many_arguments)]
 async fn follow_logs(
     state: &'static ApiState,
-    token: String,
+    token: crate::events::Held,
     app: AppId,
     store: LogStore,
     wanted: Wanted,
@@ -214,7 +214,7 @@ async fn follow_logs(
 /// (which must still exist), on the whole server otherwise.
 async fn still_allowed(
     state: &ApiState,
-    token: &str,
+    token: &crate::events::Held,
     permission: Permission,
     app: Option<AppId>,
 ) -> bool {
@@ -292,7 +292,7 @@ async fn send_new<T: serde::Serialize>(
 
 async fn follow_measures(
     state: &'static ApiState,
-    token: String,
+    token: crate::events::Held,
     metrics: Arc<Metrics>,
     app: Option<AppId>,
     mut socket: WebSocket,

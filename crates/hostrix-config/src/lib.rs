@@ -103,6 +103,8 @@ pub struct HostrixConfig {
     pub autoscaling: AutoscalingSettings,
     /// What HOSTRIX repairs by itself, asks a person, or only alerts for.
     pub healing: HealingSettings,
+    /// How long the keys of the server serve.
+    pub keys: KeysSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -1529,6 +1531,27 @@ impl Default for AutoscalingSettings {
     }
 }
 
+/// How long the keys of the server serve.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KeysSettings {
+    /// The master key of the secrets is replaced once it is so many days
+    /// old; 0: only when it is asked.
+    pub rotate_secrets_days: u32,
+    /// How many days a master key replaced is kept, for the backups made
+    /// with it.
+    pub keep_retired_days: u32,
+}
+
+impl Default for KeysSettings {
+    fn default() -> Self {
+        Self {
+            rotate_secrets_days: 0,
+            keep_retired_days: 400,
+        }
+    }
+}
+
 /// What HOSTRIX does about what goes wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2393,6 +2416,9 @@ impl HostrixConfig {
                 "deployments.native_isolation ({:?}) is process or systemd",
                 self.deployments.native_isolation
             ));
+        }
+        if self.keys.keep_retired_days == 0 {
+            out.push("keys.keep_retired_days must be at least 1".into());
         }
         if self.healing.answer_hours == 0 {
             out.push("healing.answer_hours must be at least 1".into());

@@ -23,6 +23,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 pub mod backups;
 pub mod buckets;
@@ -33,6 +34,7 @@ pub mod edge;
 pub mod executions;
 pub mod github;
 pub mod i18n;
+pub mod identities;
 pub mod machines;
 pub mod model;
 mod more;
@@ -176,6 +178,14 @@ pub trait Platform: Send + Sync {
     fn arrival(&self) -> Option<Arrival> {
         None
     }
+    /// The application someone came from, to sign in: the tab keeps it
+    /// until [`door_open`](Self::door_open), the address does not.
+    fn door(&self) -> Option<Door> {
+        None
+    }
+    /// The way back to it is known: it is forgotten, and the page left for
+    /// `url`, when there is one.
+    fn door_open(&self, _url: Option<&str>) {}
     /// The page around the drawing follows: light or dark, in `lang`.
     fn page(&self, _light: bool, _lang: Lang) {}
 }
@@ -189,6 +199,15 @@ pub struct Arrival {
     pub state: String,
     /// The `code` of the address; none when nobody signed in there.
     pub code: Option<String>,
+}
+
+/// An application that asks who comes in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Door {
+    /// The address asked for there.
+    pub url: String,
+    /// The number of the browser that asked.
+    pub ask: String,
 }
 
 /// Something loaded from the API.
@@ -313,6 +332,15 @@ pub(crate) enum Key {
     BackupAsked(String, bool),
     Users,
     UserCreated,
+    /// The programs that act by themselves.
+    Programs,
+    /// A key of one of them.
+    ProgramGiven,
+    /// The rules of access.
+    Rules,
+    IdentityChanged,
+    /// The keys of the server.
+    ServerKeys,
     Nodes,
     NodeChanged,
     Regions,
@@ -447,6 +475,8 @@ enum Message {
     App(String, Answer),
     Deployments(String, Answer),
     Ticket(Answer),
+    /// The way back to an application.
+    Door(Answer),
     Live(Live),
 }
 
@@ -455,6 +485,8 @@ pub struct Dashboard {
     platform: Arc<dyn Platform>,
     inbox: Arc<Mutex<Vec<Message>>>,
     token: Option<String>,
+    /// The application someone came from, and goes back to.
+    door: Option<Door>,
     /// What `/v1/info` says.
     pub info: Load<Info>,
     /// Who is signed in.
@@ -498,6 +530,8 @@ pub struct Dashboard {
     pub recovery: Load<backups::Recovery>,
     /// What answers before the instances of the application shown.
     pub app_edge: Load<edge::AppEdge>,
+    /// The programs that act by themselves, and the rules of access.
+    pub identities: identities::Identities,
     /// The machines that answer the visitors near them.
     pub edges: Vec<edge::Edge>,
     /// What calls the application shown by itself.
@@ -655,6 +689,7 @@ impl Dashboard {
                 Load::NotAsked
             },
             token,
+            door: None,
             info: Load::NotAsked,
             form: SignInForm::default(),
             notice: None,
@@ -676,6 +711,7 @@ impl Dashboard {
             backups: Load::NotAsked,
             recovery: Load::NotAsked,
             app_edge: Load::NotAsked,
+            identities: identities::Identities::default(),
             edges: Vec::new(),
             triggers: Load::NotAsked,
             executions: Load::NotAsked,
@@ -695,6 +731,8 @@ impl Dashboard {
             },
             said: None,
         };
+        dashboard.door = dashboard.platform.door();
+        dashboard.knock();
         dashboard.arrive();
         dashboard
     }
@@ -824,6 +862,43 @@ impl Dashboard {
         );
     }
 
+    /// Asks the way back to the application someone came from, once they
+    /// are signed in.
+    fn knock(&mut self) {
+        let Some(door) = &self.door else { return };
+        if self.token.is_some() {
+            let body = serde_json::to_string(door).ok();
+            self.send("POST", "/v1/doors".into(), body, Message::Door);
+        }
+    }
+
+    /// Why one is asked to sign in, when an application asks it.
+    pub(crate) fn sent_by(&self) -> Option<String> {
+        let (_, rest) = self.door.as_ref()?.url.split_once("://")?;
+        let host = rest.split(['/', '?']).next().unwrap_or_default();
+        Some(i18n::fill(i18n::t("Sign in to open {}."), &[host]))
+    }
+
+    fn go_back(&mut self, answer: &Answer) {
+        #[derive(Deserialize)]
+        struct Way {
+            url: String,
+        }
+        // Signed in again, it is asked again.
+        if self.expired(answer) {
+            return self.knock();
+        }
+        self.door = None;
+        match parse::<Way>(answer) {
+            Load::Loaded(way) => self.platform.door_open(Some(&way.url)),
+            Load::Failed(why) => {
+                self.platform.door_open(None);
+                self.said = Some((false, why));
+            }
+            _ => {}
+        }
+    }
+
     /// Closes the session, here and on the server.
     pub fn sign_out(&mut self) {
         if self.token.is_some() {
@@ -912,6 +987,7 @@ impl Dashboard {
             Screen::Users => {
                 self.users = Load::Loading;
                 self.ask(Key::Users, "GET", "/v1/users".into(), None);
+                self.ask_identities();
             }
             Screen::Nodes => {
                 self.said = None;
@@ -1057,6 +1133,7 @@ impl Dashboard {
                     self.live_with(&answer);
                 }
             }
+            Message::Door(answer) => self.go_back(&answer),
             Message::Live(Live::Opened) => self.live_state = LiveState::On,
             Message::Live(Live::Closed) => {
                 self.live_state = LiveState::Closed(self.platform.now());
@@ -1083,6 +1160,7 @@ impl Dashboard {
                     self.notice = None;
                     self.open(Screen::Overview);
                     self.open_live();
+                    self.knock();
                 }
                 Err(e) => {
                     self.form.error = Some(i18n::fill(

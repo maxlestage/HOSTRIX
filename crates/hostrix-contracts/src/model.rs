@@ -322,6 +322,9 @@ pub struct Route {
     /// What is done before the upstreams: the cache, the limits, the edges.
     #[serde(default, skip_serializing_if = "crate::edge::EdgePolicy::is_empty")]
     pub edge: crate::edge::EdgePolicy,
+    /// Who may enter.
+    #[serde(default, skip_serializing_if = "crate::access::AccessPolicy::is_empty")]
+    pub access: crate::access::AccessPolicy,
 }
 
 /// How a canary release takes the traffic: a share first, watched, then

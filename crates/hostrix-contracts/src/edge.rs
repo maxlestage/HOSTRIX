@@ -92,7 +92,7 @@ pub struct RateLimit {
 
 /// Whether `path` is what `pattern` says: itself, or what starts so when it
 /// ends with `*`.
-fn matches(pattern: &str, path: &str) -> bool {
+pub(crate) fn matches(pattern: &str, path: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(start) => path.starts_with(start),
         None => path == pattern,

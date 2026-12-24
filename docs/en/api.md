@@ -34,6 +34,11 @@ With a provider (`sign_in_with` of `GET /v1/info` names it), from a browser:
 back to the dashboard with `state` and `code`; `POST /v1/auth/oidc/finish` takes
 `{ticket, state, authorization_code}` and answers the same.
 
+A program has an account of its own (`POST /v1/service-accounts`) with its
+keys, or none: `POST /v1/auth/workload` with `{"service_account":"ci",
+"token":"…"}`, the token its CI signed, answers a key of an hour. See
+[Programs](operations.md#programs-limited-tokens-rules-of-access).
+
 ## Versions
 
 The API is served twice, side by side: `/v1/…`, and `/api/v2/…`, which
@@ -143,6 +148,10 @@ exists or not.
 | `GET /v1/info` | public |
 | `GET /v1/openapi.json` | public |
 | `POST /v1/auth/sign-in` | public |
+| `POST /v1/auth/workload` | public |
+| `POST /v1/doors` | signed in |
+| `GET /.well-known/jwks.json` | public |
+| `GET /.well-known/openid-configuration` | public |
 | `POST /v1/auth/oidc/start` | public |
 | `POST /v1/auth/oidc/finish` | public |
 | `POST /v1/auth/sign-out` | signed in |
@@ -160,6 +169,21 @@ exists or not.
 | `GET /v1/tokens` | manage_own_tokens |
 | `POST /v1/tokens` | manage_own_tokens |
 | `DELETE /v1/tokens/:id` | manage_own_tokens |
+| `GET /v1/service-accounts` | view_users |
+| `POST /v1/service-accounts` | manage_users |
+| `GET /v1/service-accounts/:name` | view_users |
+| `PATCH /v1/service-accounts/:name` | manage_users |
+| `DELETE /v1/service-accounts/:name` | manage_users |
+| `POST /v1/service-accounts/:name/keys` | manage_users |
+| `DELETE /v1/service-accounts/:name/keys/:id` | manage_users |
+| `POST /v1/service-accounts/:name/trusts` | manage_users |
+| `DELETE /v1/service-accounts/:name/trusts/:id` | manage_users |
+| `GET /v1/access-rules` | view_users |
+| `PUT /v1/access-rules/:name` | manage_users |
+| `DELETE /v1/access-rules/:name` | manage_users |
+| `GET /v1/keys` | view_audit |
+| `POST /v1/keys/rotate` | manage_settings |
+| `DELETE /v1/keys/retired` | manage_settings |
 | `GET /v1/users` | view_users |
 | `POST /v1/users` | manage_users |
 | `PATCH /v1/users/:id` | manage_users |

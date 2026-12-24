@@ -366,6 +366,15 @@ written here.**
 | `disk`, `memory`, `corruption` | `ask` |
 | `cpu`, `node` | `off` |
 
+## `[keys]`
+
+How long the [keys of the server](operations.md#the-keys-of-the-server) serve.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `rotate_secrets_days` | `0` | The master key of the secrets is replaced once it is so many days old; `0`: only when it is asked |
+| `keep_retired_days` | `400` | How long one that was replaced is kept, for the backups made with it |
+
 ## `[log]`
 
 | Key | Default | Meaning |

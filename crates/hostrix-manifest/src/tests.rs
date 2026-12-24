@@ -491,6 +491,23 @@ fn what_is_done_before_the_instances_is_checked() {
 }
 
 #[test]
+fn who_enters_is_checked() {
+    let manifest = Manifest::parse(
+        "[access]\npeople = \"members\"\npublic = [\"/health\", \"/hooks/*\"]\nsession_hours = 8\n",
+    )
+    .unwrap();
+    assert!(manifest.access.asks("/orders").is_some());
+    assert!(manifest.access.asks("/hooks/pay").is_none());
+    let error = Manifest::parse("[access]\npublic = [\"health\"]\nsession_hours = 0\n")
+        .unwrap_err()
+        .to_string();
+    for said in ["say who enters", "is not a path", "between 1 and"] {
+        assert!(error.contains(said), "{error}");
+    }
+    assert!(Manifest::parse("[access]\npeople = \"everybody\"\n").is_err());
+}
+
+#[test]
 fn a_canary_is_checked_before_it_is_deployed() {
     let manifest =
         Manifest::parse("[canary]\ninitial_percent = 5\nsteps = [20, 60]\nmax_p95_ms = 500\n")

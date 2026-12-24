@@ -125,6 +125,16 @@ impl Stores {
         installations::InstallationStore(self)
     }
 
+    /// The programs that act by themselves, and whom they trust.
+    pub fn services(&self) -> services::ServiceStore<'_> {
+        services::ServiceStore(self)
+    }
+
+    /// The rules of access.
+    pub fn rules(&self) -> services::RuleStore<'_> {
+        services::RuleStore(self)
+    }
+
     /// Which application may reach which on the internal network.
     pub fn links(&self) -> AppLinkStore<'_> {
         AppLinkStore(self)
@@ -2572,6 +2582,51 @@ impl TokenStore<'_> {
         token.insert(self.0.db()).await.map_err(db_error)
     }
 
+    /// Records a new token that does not go beyond `limit`, which is written
+    /// first: the token is never there without it.
+    pub async fn create_limited(
+        &self,
+        token: &ApiToken,
+        mut limit: TokenLimit,
+    ) -> HostrixResult<()> {
+        limit.token = token.id;
+        limit.insert(self.0.db()).await.map_err(db_error)?;
+        let made = self.create(token).await;
+        if made.is_err() {
+            TokenLimit::delete_by_key(self.0.db(), token.id)
+                .await
+                .map_err(db_error)?;
+        }
+        made
+    }
+
+    /// What a token does not go beyond.
+    pub async fn limit(&self, id: ApiTokenId) -> HostrixResult<Option<TokenLimit>> {
+        TokenLimit::find(self.0.db(), id).await.map_err(db_error)
+    }
+
+    /// Forgets the tokens that expired, or were revoked, before; returns how
+    /// many.
+    pub async fn purge(&self, before: DateTime<Utc>) -> HostrixResult<u64> {
+        let mut forgotten = 0;
+        for over in [
+            ApiToken::EXPIRES_AT.lt(before),
+            ApiToken::REVOKED_AT.lt(before),
+        ] {
+            let query = ApiToken::query().filter(over);
+            for token in query.all(self.0.db()).await.map_err(db_error)? {
+                ApiToken::delete_by_key(self.0.db(), token.id)
+                    .await
+                    .map_err(db_error)?;
+                TokenLimit::delete_by_key(self.0.db(), token.id)
+                    .await
+                    .map_err(db_error)?;
+                forgotten += 1;
+            }
+        }
+        Ok(forgotten)
+    }
+
     /// The token of a hash, revoked or not.
     pub async fn by_hash(&self, token_hash: &str) -> HostrixResult<Option<ApiToken>> {
         ApiToken::query()
@@ -3144,6 +3199,7 @@ mod links;
 pub mod objects;
 mod organizations;
 mod resources;
+pub mod services;
 mod usage;
 pub use backups::{AppBackupStore, Held, note_point};
 pub use links::AppLinkStore;

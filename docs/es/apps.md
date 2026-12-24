@@ -140,6 +140,11 @@ path = "/assets/*"
 seconds = 86400
 stale_seconds = 3600
 
+[access]                  # quién puede entrar: vea «Reservada a los suyos»
+people = "members"        # o "signed-in"; sin ella, todo el mundo
+public = ["/health"]      # estas rutas siguen abiertas a todos: "/hooks/*"
+session_hours = 12        # se vuelve a pedir después
+
 [env]                     # ajustes en claro; los secretos van en el panel
 RUST_LOG = "info"
 ```
@@ -303,6 +308,55 @@ una inundación que llena el enlace del servidor: esa la para el proveedor.
 
 **Cerca de los visitantes.** Con `nodes = true`, los [bordes](servers.md#bordes)
 del clúster también responden por ella.
+
+## Reservada a los suyos
+
+Una herramienta interna, una vista previa, una administración: `[access]` en
+`hostrix.toml` reserva la aplicación a quienes han iniciado sesión en HOSTRIX. El
+proxy pregunta quién viene en cada petición, desde cualquier red; la aplicación no
+tiene nada que escribir.
+
+```toml
+[access]
+people = "members"        # quien ve la aplicación en HOSTRIX
+public = ["/health", "/hooks/*"]
+```
+
+- `members`: aquellos cuyo rol les deja ver la aplicación, dado en todo el
+  servidor, su organización, su proyecto o ella misma. `signed-in`: quien tenga
+  una cuenta.
+- **Una persona** va al panel a iniciar sesión (contraseña, segundo factor, clave
+  de acceso o su proveedor de identidad) y vuelve a la página que pidió. El enlace
+  de vuelta vale un minuto, solo para su navegador.
+- **Un programa** muestra un token de API, o la clave de una
+  [cuenta de servicio](operations.md#programas-tokens-limitados-reglas-de-acceso), en la cabecera
+  `X-Hostrix-Token`. `Authorization` queda para la aplicación.
+- Una sesión cerrada, un token revocado, un rol retirado o una regla de acceso: la
+  aplicación se les cierra en unos segundos. Un WebSocket ya abierto sigue abierto
+  hasta que termina.
+
+La aplicación recibe quién entró, y nada con lo que volver en su lugar:
+
+| Cabecera | Lo que dice |
+|---|---|
+| `X-Hostrix-User` | Su identificador |
+| `X-Hostrix-Email` | Su dirección |
+| `X-Hostrix-Identity` | Lo mismo, firmado (un JWT de cinco minutos, Ed25519): su `aud` es la dirección de la aplicación, sus claves están en `/.well-known/jwks.json` de HOSTRIX |
+
+Lo que un visitante escribe en estas cabeceras se retira antes. Una instancia
+escucha en una dirección que otros programas del servidor pueden alcanzar: la que
+deba estar segura de quién viene comprueba la firma.
+
+Lo que hay que saber:
+
+- HOSTRIX necesita su propia dirección, en HTTPS (`[api] public_url`). Sin ella, la
+  aplicación está cerrada a todos, salvo en sus rutas públicas.
+- Lo que recibe una persona nunca se guarda en la caché para otra, y los
+  [bordes](servers.md#bordes) preguntan al servidor en cada petición.
+- `[access]` va con cada versión: volver a una que no la tenía abre de nuevo la
+  aplicación.
+- Las llamadas entre aplicaciones por la red interna no pasan por el proxy:
+  `[network] between_apps` decide por ellas.
 
 ## Lo que recibe una instancia
 

@@ -1866,3 +1866,87 @@ pub struct AppEdition {
     /// When they were first used.
     pub created_at: DateTime<Utc>,
 }
+
+/// What an API token may not go beyond. Without one, it does what its user
+/// may.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "token_limits")]
+pub struct TokenLimit {
+    /// The token.
+    #[memoire(primary_key)]
+    pub token: ApiTokenId,
+    /// The role it does not go beyond.
+    pub role: Option<Role>,
+    /// The kind of the one thing it works on (see [`scope`]).
+    pub scope: Option<String>,
+    /// The identifier of that thing. Once it is gone, the token does
+    /// nothing.
+    pub target: Option<String>,
+    /// The application it is, or belongs to.
+    pub app: Option<AppId>,
+}
+
+/// What a user that is a program is: it has no password, and signs in
+/// nowhere.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "service_accounts")]
+pub struct ServiceAccount {
+    /// The user it acts as.
+    #[memoire(primary_key)]
+    pub user: UserId,
+    /// Its name (`ci`).
+    #[memoire(unique)]
+    pub name: String,
+    /// What it is for.
+    pub description: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+}
+
+/// Whom a service account trusts to act as it, without a key: whoever holds
+/// a token `issuer` signed for `audience`, about a `subject`.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "service_trusts")]
+pub struct ServiceTrust {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The service account.
+    #[memoire(index)]
+    pub user: UserId,
+    /// Who signs (`https://token.actions.githubusercontent.com`).
+    pub issuer: String,
+    /// About whom; `*` stands for anything.
+    pub subject: String,
+    /// For whom the token was made.
+    pub audience: String,
+    /// When it was given.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+}
+
+/// A rule of access: what more is asked than a role (`hostrix-auth` reads
+/// it).
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "access_rules")]
+pub struct AccessRuleRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// Its name.
+    #[memoire(unique)]
+    pub name: String,
+    /// Whether it counts.
+    pub enabled: bool,
+    /// What it says, in JSON.
+    pub content: String,
+    /// When it was made.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+    /// When it was last changed.
+    pub updated_at: DateTime<Utc>,
+}

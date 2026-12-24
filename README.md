@@ -3,9 +3,8 @@
 HOSTRIX turns one Linux server into a platform for your applications: push to
 GitHub, it builds, deploys, routes, secures and watches them. This repository contains the
 platform in Rust, a Cargo workspace of small, single-responsibility crates and
-its binaries, and what is around it in
-[Rythme 4](https://github.com/maxlestage/Rythme): the site and the tools.
-Python and Go are accepted too
+its binaries, and in [Rythme 4](https://github.com/maxlestage/Rythme): the site,
+the tools, and parts of the platform. Go, Python and Shell are accepted too
 ([which language for what](docs/ARCHITECTURE.md#languages)).
 
 Progress, phase by phase: [`ROADMAP.md`](ROADMAP.md).

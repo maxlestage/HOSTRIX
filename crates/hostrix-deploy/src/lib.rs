@@ -51,6 +51,7 @@ use hostrix_artifacts::ArtifactStore;
 use hostrix_build::{BuildLog, BuildStatus, Cancel, CommandStep, Pipeline, StepContext};
 use hostrix_buildpacks::{Toolbox, build_env, pipeline};
 use hostrix_container::{ContainerEngine, image};
+use hostrix_contracts::access::AccessPolicy;
 use hostrix_contracts::cloud::{
     LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
 };
@@ -139,6 +140,7 @@ fn static_server(output: Option<&str>) -> String {
 struct Front {
     routing: Routing,
     edge: EdgePolicy,
+    access: AccessPolicy,
 }
 
 impl Front {
@@ -146,6 +148,7 @@ impl Front {
         Front {
             routing: release.routing,
             edge: release.edge.clone(),
+            access: release.access.clone(),
         }
     }
 }
@@ -1907,6 +1910,7 @@ impl Deployer {
                 balance: front.routing.balance,
                 sticky: front.routing.sticky,
                 edge: front.edge.clone(),
+                access: front.access.clone(),
             });
         }
         Ok(routes)

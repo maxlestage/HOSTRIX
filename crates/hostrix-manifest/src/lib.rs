@@ -124,6 +124,10 @@ pub struct Manifest {
     /// for how many requests an address makes, `block` for the networks
     /// refused, `nodes = true` for the edges to answer for it.
     pub edge: hostrix_contracts::edge::EdgePolicy,
+    /// Who may enter: `people = "members"` for those who see the
+    /// application in HOSTRIX, `"signed-in"` for whoever has an account;
+    /// `public` for the paths everybody reaches.
+    pub access: hostrix_contracts::access::AccessPolicy,
     /// Where its instances run, in a cluster: `nodes = true` for the nodes
     /// (the server of hostrixd when none can), `labels = { zone = "a" }`
     /// for those that have these labels only.
@@ -379,6 +383,7 @@ impl Manifest {
         }
         out.extend(self.triggers().problems());
         out.extend(self.edge.problems());
+        out.extend(self.access.problems());
         for trigger in &self.triggers {
             if let Some(schedule) = &trigger.schedule
                 && let Err(error) = Schedule::parse(schedule)

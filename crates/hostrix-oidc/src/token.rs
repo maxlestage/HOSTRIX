@@ -167,7 +167,46 @@ impl Keys {
     }
 }
 
+/// The issuer `token` says it has, whoever wrote it.
+pub(crate) fn unverified_issuer(token: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Issuer {
+        iss: String,
+    }
+    if token.len() > MAX_TOKEN {
+        return None;
+    }
+    let claims = decoded(token.split('.').nth(1)?)?;
+    serde_json::from_slice::<Issuer>(&claims)
+        .ok()
+        .map(|claims| claims.iss)
+}
+
 impl Claims {
+    /// For whom they are.
+    pub(crate) fn audiences(&self) -> Vec<String> {
+        match &self.aud {
+            Audience::One(one) => vec![one.clone()],
+            Audience::Several(all) => all.clone(),
+        }
+    }
+
+    /// Checks that they are of `issuer`, of someone, and current at `now`.
+    pub(crate) fn check_dates(&self, issuer: &str, now: i64) -> HostrixResult<()> {
+        let wrong = if self.iss != issuer {
+            "is of another issuer"
+        } else if self.exp <= now.saturating_sub(LEEWAY) {
+            "is over: are the clocks right?"
+        } else if self.iat > now.saturating_add(LEEWAY) {
+            "is of later: are the clocks right?"
+        } else if self.sub.is_empty() || self.sub.len() > 255 {
+            "does not say who"
+        } else {
+            return Ok(());
+        };
+        Err(refused(format!("the ID token {wrong}")))
+    }
+
     /// Checks that they are of `issuer`, for `client`, for the sign-in of
     /// `nonce`, and current at `now`.
     pub(crate) fn check(
@@ -184,18 +223,11 @@ impl Claims {
                     && (all.len() == 1 || self.azp.as_deref() == Some(client))
             }
         } && self.azp.as_deref().is_none_or(|azp| azp == client);
-        let wrong = if self.iss != issuer {
-            "is of another issuer"
-        } else if !ours {
+        self.check_dates(issuer, now)?;
+        let wrong = if !ours {
             "is for another client"
         } else if self.nonce.as_deref() != Some(nonce) {
             "is of another sign-in"
-        } else if self.exp <= now.saturating_sub(LEEWAY) {
-            "is over: are the clocks right?"
-        } else if self.iat > now.saturating_add(LEEWAY) {
-            "is of later: are the clocks right?"
-        } else if self.sub.is_empty() || self.sub.len() > 255 {
-            "does not say who"
         } else {
             return Ok(());
         };

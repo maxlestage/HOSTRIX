@@ -228,6 +228,8 @@ impl Edge {
                     balance: Default::default(),
                     sticky: false,
                     edge: route.policy.clone(),
+                    // Asked at the server, which is all it reaches then.
+                    access: Default::default(),
                 },
             );
         }

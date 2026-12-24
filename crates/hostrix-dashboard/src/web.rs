@@ -13,6 +13,7 @@ use crate::{Answer, Arrival, Call, Dashboard, Done, Failure, Live, OnLive, Platf
 const TOKEN_KEY: &str = "hostrix-session";
 /// Where the ticket of a sign-in with the provider waits for its way back.
 const TICKET_KEY: &str = "hostrix-ticket";
+const DOOR_KEY: &str = "hostrix-door";
 const DEVICE_KEY: &str = "hostrix-device";
 
 /// The browser.
@@ -245,6 +246,34 @@ impl Platform for Browser {
             state,
             code: query.get("code"),
         })
+    }
+
+    fn door(&self) -> Option<crate::Door> {
+        let window = web_sys::window()?;
+        let location = window.location();
+        let query = web_sys::UrlSearchParams::new_with_str(&location.search().ok()?).ok()?;
+        let storage = storage()?;
+        if let (Some(url), Some(ask)) = (query.get("open"), query.get("ask")) {
+            let door = serde_json::to_string(&crate::Door { url, ask }).ok()?;
+            let _ = storage.set_item(DOOR_KEY, &door);
+            let path = location.pathname().ok()?;
+            let history = window.history().ok()?;
+            let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&path));
+        }
+        serde_json::from_str(&storage.get_item(DOOR_KEY).ok()??).ok()
+    }
+
+    fn door_open(&self, url: Option<&str>) {
+        if let Some(storage) = storage() {
+            let _ = storage.remove_item(DOOR_KEY);
+        }
+        // An address of the web, never a script.
+        if let Some(url) =
+            url.filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+            && let Some(window) = web_sys::window()
+        {
+            let _ = window.location().assign(url);
+        }
     }
 
     fn page(&self, light: bool, lang: crate::Lang) {

@@ -20,11 +20,14 @@
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, AuditEntry, AuditHead, AuditQuery, NewEntry};
 use hostrix_database::models::Role;
-use hostrix_permissions::{Permission, Place, check_lock, check_user_change, permissions_of};
+use hostrix_permissions::{Permission, Place, permissions_of};
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{GivenView, UserView, body, caller, given_views, require, session_principal};
+use crate::auth::{
+    Caller, GivenView, UserView, body, caller, given_views, require, require_role,
+    session_principal,
+};
 use crate::{ApiError, state};
 
 async fn list_users(req: Request) -> Result<Json<Vec<UserView>>, ApiError> {
@@ -43,9 +46,9 @@ struct NewUserBody {
 }
 
 async fn create_user(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageUsers).await?;
+    let Caller { who, access } = require_role(&req, Permission::ManageUsers).await?;
     let input: NewUserBody = body(&req).await?;
-    check_user_change(who.user.role, input.role, input.role)?;
+    access.check_user_change(input.role, input.role)?;
     let state = state(&req);
     let user = state
         .auth
@@ -71,7 +74,7 @@ struct ChangeUserBody {
 }
 
 async fn change_user(req: Request) -> Result<Json<UserView>, ApiError> {
-    let who = require(&req, Permission::ManageUsers).await?;
+    let Caller { who, access } = require_role(&req, Permission::ManageUsers).await?;
     let id: UserId = req.param("id").unwrap_or_default().parse().map_err(|_| {
         ApiError(HostrixError::not_found(
             "user",
@@ -82,7 +85,12 @@ async fn change_user(req: Request) -> Result<Json<UserView>, ApiError> {
     let stores = &state(&req).stores;
     let mut user = stores.users().get(id).await?;
     let to = input.role.unwrap_or(user.role);
-    check_user_change(who.user.role, user.role, to)?;
+    access.check_user_change(user.role, to)?;
+    if to == Role::Owner && hostrix_auth::services::is_service(&user) {
+        return Err(ApiError(HostrixError::invalid(
+            "a service account does not own the installation",
+        )));
+    }
     if id == who.user.id && input.disabled == Some(true) {
         return Err(ApiError(HostrixError::invalid(
             "you cannot disable your own account",
@@ -118,7 +126,7 @@ async fn change_user(req: Request) -> Result<Json<UserView>, ApiError> {
 }
 
 async fn reset_totp(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageUsers).await?;
+    let Caller { who, access } = require_role(&req, Permission::ManageUsers).await?;
     // A token that leaked does not take the second factor of anyone away.
     session_principal(&req).await?;
     let given = req.param("id").unwrap_or_default();
@@ -127,7 +135,7 @@ async fn reset_totp(req: Request) -> Result<Response, ApiError> {
         .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
     let state = state(&req);
     let user = state.stores.users().get(id).await?;
-    check_user_change(who.user.role, user.role, user.role)?;
+    access.check_user_change(user.role, user.role)?;
     if id == who.user.id {
         return Err(ApiError(HostrixError::invalid(
             "your own is turned off with POST /v1/me/totp/disable, with your password and a code",
@@ -138,14 +146,14 @@ async fn reset_totp(req: Request) -> Result<Response, ApiError> {
 }
 
 async fn unlink_identity(req: Request) -> Result<Response, ApiError> {
-    let who = require(&req, Permission::ManageUsers).await?;
+    let Caller { who, access } = require_role(&req, Permission::ManageUsers).await?;
     let given = req.param("id").unwrap_or_default();
     let id: UserId = given
         .parse()
         .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
     let state = state(&req);
     let user = state.stores.users().get(id).await?;
-    check_user_change(who.user.role, user.role, user.role)?;
+    access.check_user_change(user.role, user.role)?;
     state
         .auth
         .unlink_identity(id, Actor::User(who.user.id))
@@ -180,14 +188,14 @@ async fn user_access(req: Request) -> Result<Json<UserAccess>, ApiError> {
 }
 
 async fn lock_user(req: Request) -> Result<Json<UserView>, ApiError> {
-    let who = require(&req, Permission::LockUsers).await?;
+    let Caller { who, access } = require_role(&req, Permission::LockUsers).await?;
     let given = req.param("id").unwrap_or_default();
     let id: UserId = given
         .parse()
         .map_err(|_| ApiError(HostrixError::not_found("user", given)))?;
     let stores = &state(&req).stores;
     let mut user = stores.users().get(id).await?;
-    check_lock(who.user.role, user.role)?;
+    access.check_lock(user.role)?;
     if id == who.user.id {
         return Err(ApiError(HostrixError::invalid(
             "you cannot lock yourself out",

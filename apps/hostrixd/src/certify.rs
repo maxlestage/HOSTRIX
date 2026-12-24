@@ -256,6 +256,7 @@ mod tests {
                 balance: Default::default(),
                 sticky: false,
                 edge: Default::default(),
+                access: Default::default(),
             })
             .await
             .unwrap();

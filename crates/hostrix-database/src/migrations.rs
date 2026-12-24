@@ -27,15 +27,15 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    ApiToken, App, AppBackup, AppEdition, AppLink, AppProject, AppUsage, AutoscalePolicy,
-    BackupCheck, BackupPolicy, Build, BuildFingerprint, ClusterEvent, ClusterOrder, ClusterRecord,
-    DataKey, Deployment, Device, Domain, Environment, EnvironmentSettings, Execution, GrantRecord,
-    IncidentRecord, Installation, InstancePeak, Invitation, NeedDecision, NodeMachine, NodeRecord,
-    NodeSettings, ObjectKey, OperationRecord, Organization, Preview, Project, ProposalRecord,
-    Quarantine, RecoveryCode, RecoveryObjective, RecoveryPoint, Release, RepairRecord,
-    ResourceRecord, ScaleBounds, SecretEvent, SecretGiven, SecretRecord, SecretUse, Session,
-    SessionDevice, StoredObject, StrategyChoice, User, UserIdentity, VolumeHome, VolumeRestore,
-    WebhookDelivery,
+    AccessRuleRecord, ApiToken, App, AppBackup, AppEdition, AppLink, AppProject, AppUsage,
+    AutoscalePolicy, BackupCheck, BackupPolicy, Build, BuildFingerprint, ClusterEvent,
+    ClusterOrder, ClusterRecord, DataKey, Deployment, Device, Domain, Environment,
+    EnvironmentSettings, Execution, GrantRecord, IncidentRecord, Installation, InstancePeak,
+    Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
+    Organization, Preview, Project, ProposalRecord, Quarantine, RecoveryCode, RecoveryObjective,
+    RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven,
+    SecretRecord, SecretUse, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
+    StrategyChoice, TokenLimit, User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -212,6 +212,11 @@ pub fn changes() -> Vec<Change> {
         Change::expand(36, "installations")
             .create_table::<Installation>()
             .create_table::<AppEdition>(),
+        Change::expand(37, "service_accounts_and_access_rules")
+            .create_table::<TokenLimit>()
+            .create_table::<ServiceAccount>()
+            .create_table::<ServiceTrust>()
+            .create_table::<AccessRuleRecord>(),
     ]
 }
 

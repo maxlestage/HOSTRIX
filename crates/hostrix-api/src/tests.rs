@@ -1920,7 +1920,7 @@ mod documented {
         let user = serde_json::json!({ "$ref": "#/components/schemas/User" });
         let good = serde_json::json!({
             "id": "usr_1", "email": "a@b.c", "name": "A", "two_factor": false, "disabled": false, "role": "admin",
-            "created_at": "2026-01-01T00:00:00Z"
+            "service": false, "created_at": "2026-01-01T00:00:00Z"
         });
         assert!(validate(&doc, &user, &good, "body").is_ok());
         let mut missing = good.clone();
@@ -4242,6 +4242,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             balance: Default::default(),
             sticky: false,
             edge: Default::default(),
+            access: Default::default(),
         })
         .await
         .unwrap();
@@ -5745,6 +5746,7 @@ async fn what_answers_before_an_application_is_shown_and_emptied() {
                 block: vec!["203.0.113.0/24".into()],
                 ..EdgePolicy::default()
             },
+            access: Default::default(),
         })
         .await
         .unwrap();
@@ -11056,4 +11058,738 @@ async fn an_application_is_called_without_a_visitor() {
     assert_eq!(change(id, "stop", &dev).await.status(), 400);
     let nobody = ExecutionId::new().to_string();
     assert_eq!(change(&nobody, "retry", &dev).await.status(), 404);
+}
+
+mod identities {
+    use hostrix_database::audit::AuditQuery;
+    use hostrix_oidc::testing::Provider;
+    use serde_json::json;
+
+    use super::*;
+
+    struct World {
+        _dir: tempfile::TempDir,
+        stores: Stores,
+        client: TestClient,
+        roles: Vec<(Role, String)>,
+    }
+
+    impl World {
+        async fn new() -> World {
+            let (dir, mut state, roles) = state_with_every_role().await;
+            state.trust_proxy = true;
+            World {
+                _dir: dir,
+                stores: state.stores.clone(),
+                client: TestClient::new(app(state)),
+                roles,
+            }
+        }
+
+        fn of(&self, role: Role) -> String {
+            let found = self.roles.iter().find(|(r, _)| *r == role);
+            found.unwrap().1.clone()
+        }
+
+        async fn ask(&self, auth: &str, what: &str, body: Value) -> (u16, Value) {
+            self.ask_from(auth, what, body, "203.0.113.9").await
+        }
+
+        async fn ask_from(&self, auth: &str, what: &str, body: Value, from: &str) -> (u16, Value) {
+            let (method, path) = what.split_once(' ').unwrap();
+            let request = match method {
+                "GET" => self.client.get(path),
+                "POST" => self.client.post(path),
+                "PUT" => self.client.put(path),
+                "PATCH" => self.client.patch(path),
+                _ => self.client.delete(path),
+            };
+            let request = request
+                .header("authorization", auth)
+                .header("x-forwarded-for", from);
+            let request = match body {
+                Value::Null => request,
+                body => request.json(&body),
+            };
+            let res = request.await;
+            let text = res.text();
+            (
+                res.status().into(),
+                serde_json::from_str(&text).unwrap_or(Value::Null),
+            )
+        }
+
+        async fn actions(&self) -> Vec<String> {
+            let log = self.stores.audit();
+            let entries = log.list(&AuditQuery::default()).await.unwrap();
+            entries.into_iter().map(|e| e.action).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_account_deploys_where_it_was_let_and_nowhere_else() {
+        let w = World::new().await;
+        let admin = w.of(Role::Admin);
+        for name in ["shop", "blog"] {
+            let (status, _) = w
+                .ask(&admin, "POST /v1/apps", json!({ "name": name }))
+                .await;
+            assert_eq!(status, 201);
+        }
+        const ALL: &str = "POST /v1/service-accounts";
+        let (status, made) = w
+            .ask(
+                &admin,
+                ALL,
+                json!({ "name": "ci", "description": "The CI" }),
+            )
+            .await;
+        assert_eq!((status, &made["role"]), (201, &json!("guest")), "{made}");
+        let email = made["email"].as_str().unwrap().to_owned();
+        for (body, status) in [
+            (json!({ "name": "ci" }), 409),
+            (json!({ "name": "C I" }), 400),
+            (json!({ "name": "boss", "role": "owner" }), 400),
+        ] {
+            assert_eq!(w.ask(&w.of(Role::Owner), ALL, body).await.0, status);
+        }
+        // Its address is nobody else's.
+        let person = json!({
+            "email": email, "name": "X", "role": "viewer", "password": PASSWORD,
+        });
+        assert_eq!(w.ask(&admin, "POST /v1/users", person).await.0, 400);
+
+        let give = format!("PUT /v1/apps/shop/access/{email}");
+        let role = json!({ "role": "developer" });
+        assert_eq!(w.ask(&admin, &give, role).await.0, 200);
+        const KEYS: &str = "POST /v1/service-accounts/ci/keys";
+        let long = json!({ "name": "main", "valid_for_days": 366 });
+        assert_eq!(w.ask(&admin, KEYS, long).await.0, 400);
+        let (status, key) = w.ask(&admin, KEYS, json!({ "name": "main" })).await;
+        assert_eq!(status, 201, "{key}");
+        assert_eq!(key["expires_at"], "2026-04-01T00:00:00Z", "90 days");
+        let ci = format!("Bearer {}", key["token"].as_str().unwrap());
+
+        let (_, me) = w.ask(&ci, "GET /v1/me", Value::Null).await;
+        assert_eq!(me["user"]["service"], true, "{me}");
+        let (_, apps) = w.ask(&ci, "GET /v1/apps", Value::Null).await;
+        assert_eq!(apps.as_array().unwrap().len(), 1, "{apps}");
+        assert_eq!(w.ask(&ci, "GET /v1/apps/blog", Value::Null).await.0, 403);
+        // It makes no key that would outlive its own.
+        let (status, no) = w
+            .ask(&ci, "POST /v1/tokens", json!({ "name": "more" }))
+            .await;
+        assert_eq!(status, 403);
+        assert!(no["detail"].as_str().unwrap().contains("whoever manages"));
+
+        // Its key, then the account, stopped.
+        let one = "PATCH /v1/service-accounts/ci";
+        let (_, off) = w.ask(&admin, one, json!({ "disabled": true })).await;
+        assert_eq!(off["disabled"], true, "{off}");
+        assert_eq!(w.ask(&ci, "GET /v1/me", Value::Null).await.0, 401);
+        w.ask(&admin, one, json!({ "disabled": false })).await;
+        assert_eq!(w.ask(&ci, "GET /v1/me", Value::Null).await.0, 200);
+        let revoke = format!(
+            "DELETE /v1/service-accounts/ci/keys/{}",
+            key["id"].as_str().unwrap()
+        );
+        assert_eq!(w.ask(&admin, &revoke, Value::Null).await.0, 204);
+        assert_eq!(w.ask(&ci, "GET /v1/me", Value::Null).await.0, 401);
+        let delete = "DELETE /v1/service-accounts/ci";
+        let dev = w.of(Role::Developer);
+        assert_eq!(w.ask(&dev, delete, Value::Null).await.0, 403);
+        assert_eq!(w.ask(&admin, delete, Value::Null).await.0, 204);
+        let (_, access) = w.ask(&admin, "GET /v1/apps/shop/access", Value::Null).await;
+        assert_eq!(access, json!([]));
+        let actions = w.actions().await;
+        for action in [
+            "service.create",
+            "service.key_create",
+            "service.update",
+            "service.key_revoke",
+            "service.delete",
+        ] {
+            assert!(actions.iter().any(|a| a == action), "{action}: {actions:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_is_kept_to_a_role_and_to_one_thing() {
+        let w = World::new().await;
+        let owner = w.of(Role::Owner);
+        for name in ["shop", "blog"] {
+            w.ask(&owner, "POST /v1/apps", json!({ "name": name }))
+                .await;
+        }
+        let limited = json!({
+            "name": "phone", "role": "developer",
+            "on": { "app": "shop", "environment": "production" },
+        });
+        let (status, made) = w.ask(&owner, "POST /v1/tokens", limited).await;
+        assert_eq!(status, 201, "{made}");
+        assert_eq!(made["on"]["environment"], "production");
+        for wrong in [
+            json!({ "name": "x", "on": {} }),
+            json!({ "name": "x", "on": { "project": "web" } }),
+            json!({ "name": "x", "on": { "app": "shop", "organization": "acme" } }),
+        ] {
+            assert_eq!(w.ask(&owner, "POST /v1/tokens", wrong).await.0, 400);
+        }
+        let phone = format!("Bearer {}", made["token"].as_str().unwrap());
+        let (_, me) = w.ask(&phone, "GET /v1/me", Value::Null).await;
+        assert_eq!(me["permissions"], json!([]), "{me}");
+        assert_eq!(w.ask(&phone, "GET /v1/apps/shop", Value::Null).await.0, 200);
+        for refused in [
+            "GET /v1/apps/blog",
+            "GET /v1/users",
+            "DELETE /v1/apps/shop",
+            "GET /v1/tokens",
+        ] {
+            let (status, said) = w.ask(&phone, refused, Value::Null).await;
+            assert_eq!(status, 403, "{refused}: {said}");
+        }
+        // An admin of a token does not make an owner, though its user may.
+        let (_, made) = w
+            .ask(
+                &owner,
+                "POST /v1/tokens",
+                json!({ "name": "admin", "role": "admin" }),
+            )
+            .await;
+        let admin = format!("Bearer {}", made["token"].as_str().unwrap());
+        let boss = |role: &str| json!({ "email": "b@example.com", "name": "B", "role": role, "password": PASSWORD });
+        let users = "POST /v1/users";
+        assert_eq!(w.ask(&admin, users, boss("owner")).await.0, 403);
+        assert_eq!(w.ask(&admin, users, boss("admin")).await.0, 201);
+        // The thing is gone: the token says so, and does nothing.
+        let delete = "DELETE /v1/apps/shop?confirm=shop";
+        assert_eq!(w.ask(&owner, delete, Value::Null).await.0, 204);
+        let (_, tokens) = w.ask(&owner, "GET /v1/tokens", Value::Null).await;
+        let mut phone = tokens.as_array().unwrap().iter();
+        let phone = phone.find(|t| t["name"] == "phone").unwrap();
+        assert_eq!(phone["on"], json!({ "gone": true }));
+    }
+
+    #[tokio::test]
+    async fn a_program_gets_a_key_for_what_its_ci_signed() {
+        let w = World::new().await;
+        let admin = w.of(Role::Admin);
+        let provider = Provider::start().await;
+        w.ask(
+            &admin,
+            "POST /v1/service-accounts",
+            json!({ "name": "ci", "role": "developer" }),
+        )
+        .await;
+        const TRUSTS: &str = "POST /v1/service-accounts/ci/trusts";
+        let (status, trust) = w
+            .ask(
+                &admin,
+                TRUSTS,
+                json!({ "issuer": provider.issuer, "subject": "repo:acme/shop:*" }),
+            )
+            .await;
+        assert_eq!((status, &trust["audience"]), (201, &json!("hostrix")));
+        for (issuer, subject) in [
+            ("http://ci.example.com", "repo:acme/shop"),
+            ("https://ci.example.com", "*"),
+        ] {
+            let body = json!({ "issuer": issuer, "subject": subject });
+            assert_eq!(w.ask(&admin, TRUSTS, body).await.0, 400, "{issuer}");
+        }
+
+        // The clock of the tests stands at the start of 2026.
+        let now = w.stores.now().timestamp();
+        let signed = |subject: &str| {
+            provider.said.lock().unwrap().key.sign(&json!({
+                "iss": provider.issuer, "sub": subject, "aud": "hostrix",
+                "iat": now, "exp": now + 300,
+            }))
+        };
+        const EXCHANGE: &str = "POST /v1/auth/workload";
+        let ask = async |account: &str, token: String| {
+            let body = json!({ "service_account": account, "token": token });
+            w.ask("", EXCHANGE, body).await
+        };
+        let main = "repo:acme/shop:ref:refs/heads/main";
+        let (status, given) = ask("ci", signed(main)).await;
+        assert_eq!(status, 201, "{given}");
+        assert_eq!(given["expires_at"], "2026-01-01T01:00:00Z");
+        let ci = format!("Bearer {}", given["token"].as_str().unwrap());
+        assert_eq!(w.ask(&ci, "GET /v1/apps", Value::Null).await.0, 200);
+
+        let (status, refused) = ask("ci", signed("repo:evil/shop:ref:x")).await;
+        assert_eq!(status, 401);
+        assert_eq!(
+            ask("nobody", signed(main)).await.1["detail"],
+            refused["detail"]
+        );
+        // Nothing is read from an issuer nobody trusts.
+        let other = Provider::start().await;
+        let claims = json!({
+            "iss": other.issuer, "sub": main, "aud": "hostrix", "iat": now, "exp": now + 300,
+        });
+        let foreign = other.said.lock().unwrap().key.sign(&claims);
+        assert_eq!(ask("ci", foreign).await.0, 401);
+        assert!(other.said.lock().unwrap().asked.is_empty());
+        // Signed by someone else in the name of the one trusted.
+        let mut forged = claims;
+        forged["iss"] = json!(provider.issuer);
+        let forged = other.said.lock().unwrap().key.sign(&forged);
+        assert_eq!(ask("ci", forged).await.0, 401);
+        assert_eq!(ask("ci", "nonsense".into()).await.0, 400);
+
+        let drop = format!("DELETE /v1/service-accounts/ci/trusts/{}", trust["id"]);
+        assert_eq!(w.ask(&admin, &drop, Value::Null).await.0, 204);
+        assert_eq!(ask("ci", signed(main)).await.0, 401);
+    }
+
+    #[tokio::test]
+    async fn a_rule_asks_more_than_a_role_and_shuts_nobody_out_by_mistake() {
+        let w = World::new().await;
+        let (owner, admin) = (w.of(Role::Owner), w.of(Role::Admin));
+        w.ask(&admin, "POST /v1/apps", json!({ "name": "shop" }))
+            .await;
+        const HERE: &str = "203.0.113.9";
+        const AWAY: &str = "198.51.100.7";
+        // About the owners: written by one.
+        let office = json!({
+            "permissions": ["delete_apps"], "networks": ["203.0.113.0/24"],
+            "on": { "app": "shop" },
+        });
+        let put = "PUT /v1/access-rules/office";
+        assert_eq!(w.ask(&admin, put, office.clone()).await.0, 403);
+        let (status, rule) = w.ask(&owner, put, office).await;
+        assert_eq!(status, 200, "{rule}");
+        assert_eq!(rule["on"], json!({ "app": "shop" }));
+        assert_eq!(rule["networks"], json!(["203.0.113.0/24"]));
+
+        let delete = "DELETE /v1/apps/shop?confirm=shop";
+        let (status, refused) = w.ask_from(&admin, delete, Value::Null, AWAY).await;
+        assert_eq!(status, 403);
+        let why = refused["detail"].as_str().unwrap();
+        assert!(why.contains("`office`: not from 198.51.100.7"), "{why}");
+        // The rest goes on from there.
+        let see = "GET /v1/apps/shop";
+        assert_eq!(w.ask_from(&admin, see, Value::Null, AWAY).await.0, 200);
+
+        // An admin may, about whom they manage.
+        let developers = json!({ "roles": ["developer"], "two_factor": true });
+        let put = "PUT /v1/access-rules/second-factor";
+        assert_eq!(w.ask(&admin, put, developers).await.0, 200);
+        let dev = w.of(Role::Developer);
+        let (status, refused) = w.ask(&dev, "GET /v1/me", Value::Null).await;
+        assert_eq!(status, 403, "{refused}");
+        // Whatever is refused, they sign out.
+        assert_eq!(
+            w.ask(&dev, "POST /v1/auth/sign-out", Value::Null).await.0,
+            204
+        );
+
+        // One that would keep its writer out is not taken, from anywhere
+        // else it is.
+        let shut = json!({ "networks": ["192.0.2.0/24"] });
+        let (status, refused) = w
+            .ask_from(&owner, "PUT /v1/access-rules/shut", shut, HERE)
+            .await;
+        assert_eq!(status, 400);
+        let why = refused["detail"].as_str().unwrap();
+        assert!(why.contains("refuse you to change it back"), "{why}");
+        for wrong in [
+            json!({}),
+            json!({ "networks": ["home"] }),
+            json!({ "never": true, "users": ["nobody@example.com"] }),
+            json!({ "hours": { "from": "08:00", "to": "19:00", "zone": "Nowhere" } }),
+        ] {
+            let status = w.ask(&owner, "PUT /v1/access-rules/x", wrong).await.0;
+            assert!([400, 404].contains(&status), "{status}");
+        }
+
+        let (_, rules) = w.ask(&admin, "GET /v1/access-rules", Value::Null).await;
+        assert_eq!(rules.as_array().unwrap().len(), 2, "{rules}");
+        let drop = "DELETE /v1/access-rules/office";
+        assert_eq!(w.ask(&admin, drop, Value::Null).await.0, 403);
+        assert_eq!(w.ask(&owner, drop, Value::Null).await.0, 204);
+        assert_eq!(w.ask(&owner, drop, Value::Null).await.0, 404);
+        assert_eq!(w.ask_from(&admin, delete, Value::Null, AWAY).await.0, 204);
+        let actions = w.actions().await;
+        assert!(actions.contains(&"access_rule.set".to_owned()));
+        assert!(actions.contains(&"access_rule.delete".to_owned()));
+    }
+}
+
+mod doors {
+    use std::collections::HashMap;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    use hostrix_contracts::access::{AccessPolicy, People};
+    use hostrix_contracts::model::Route;
+    use hostrix_database::stores::NewApp;
+    use hostrix_oidc::issuer::Issuer;
+    use hostrix_proxy::HttpProxy;
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// An application that answers with the headers it received.
+    async fn told() -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut read = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !read.ends_with(b"\r\n\r\n") {
+                        if stream.read(&mut byte).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        read.push(byte[0]);
+                    }
+                    let head = "HTTP/1.1 200 OK\r\ncache-control: public, max-age=60\r\n";
+                    let head = format!(
+                        "{head}connection: close\r\ncontent-length: {}\r\n\r\n",
+                        read.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(&read).await;
+                });
+            }
+        });
+        addr
+    }
+
+    struct Got {
+        status: u16,
+        headers: HashMap<String, String>,
+        body: String,
+    }
+
+    impl Got {
+        /// The cookie given, as a browser sends it back.
+        fn cookie(&self) -> String {
+            let whole = &self.headers["set-cookie"];
+            whole.split(';').next().unwrap().to_owned()
+        }
+
+        /// What the application was told.
+        fn told(&self, name: &str) -> Option<String> {
+            self.body.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                (key.eq_ignore_ascii_case(name)).then(|| value.trim().to_owned())
+            })
+        }
+    }
+
+    async fn get(at: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Got {
+        let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
+        let mut asked =
+            format!("GET {path} HTTP/1.1\r\nhost: Shop.example.com:8080\r\nconnection: close\r\n");
+        for (name, value) in headers {
+            asked.push_str(&format!("{name}: {value}\r\n"));
+        }
+        asked.push_str("\r\n");
+        stream.write_all(asked.as_bytes()).await.unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).await.unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let mut lines = head.lines();
+        let status = lines.next().unwrap().split(' ').nth(1).unwrap();
+        Got {
+            status: status.parse().unwrap(),
+            headers: lines
+                .filter_map(|line| line.split_once(": "))
+                .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+                .collect(),
+            body: body.to_owned(),
+        }
+    }
+
+    const PAGE: (&str, &str) = ("accept", "text/html,*/*");
+
+    #[tokio::test]
+    async fn an_application_that_asks_is_entered_by_its_people() {
+        let (_dir, mut state, roles) = state_with_every_role().await;
+        let bearer = |role: Role| {
+            let found = roles.iter().find(|(r, _)| *r == role);
+            found.unwrap().1.clone()
+        };
+        let stores = state.stores.clone();
+        let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+        let production = stores.environments().of_app(shop.id).await.unwrap()[0].id;
+        stores
+            .domains()
+            .add(production, "shop.example.com")
+            .await
+            .unwrap();
+        const HOME: &str = "https://hostrix.example.com";
+        let issuer = Issuer::new(&[4; 32], HOME, stores.clock().clone()).unwrap();
+        state.issuer = Some(Arc::new(issuer));
+
+        let proxy = HttpProxy::new();
+        let listener = hostrix_proxy::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let at = listener.local_addr().unwrap();
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let grace = Duration::from_secs(1);
+        tokio::spawn(proxy.clone().serve(listener, stopped, grace));
+        let route = |people: Option<People>| Route {
+            domain: "shop.example.com".into(),
+            app: shop.id,
+            upstreams: Vec::new(),
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+            edge: hostrix_contracts::edge::EdgePolicy {
+                cache: true,
+                ..Default::default()
+            },
+            access: AccessPolicy {
+                people,
+                public: people.map(|_| "/health".to_owned()).into_iter().collect(),
+                session_hours: None,
+            },
+        };
+        let instance = told().await.to_string();
+        let with = |people| Route {
+            upstreams: vec![instance.clone()],
+            ..route(people)
+        };
+        proxy.set_route(with(Some(People::Members))).await.unwrap();
+
+        // Until someone knows who enters, nobody does; what is public is.
+        assert_eq!(get(at, "/", &[PAGE]).await.status, 503);
+        assert_eq!(get(at, "/health", &[]).await.status, 200);
+        proxy.set_gate(Arc::new(crate::doors::Door::new(state.clone())));
+        let client = TestClient::new(app(state));
+
+        // A browser goes and signs in; what is not a page is told so.
+        assert_eq!(get(at, "/orders", &[]).await.status, 401);
+        let script = [PAGE, ("sec-fetch-mode", "cors")];
+        assert_eq!(get(at, "/orders", &script).await.status, 401);
+        let sent = get(at, "/orders?page=2", &[PAGE]).await;
+        assert_eq!(sent.status, 303);
+        let to = &sent.headers["location"];
+        let (open, ask) = to.split_once("&ask=").unwrap();
+        assert_eq!(
+            open,
+            format!("{HOME}/?open=http%3A%2F%2FShop.example.com%3A8080%2Forders%3Fpage%3D2")
+        );
+        let mine = sent.cookie();
+        assert_eq!(mine, format!("hostrix_ask={ask}"));
+        assert_eq!(sent.headers["cache-control"], "no-store");
+        // Another tab asks with the same number.
+        let tab = get(at, "/", &[PAGE, ("cookie", &mine)]).await;
+        assert!(tab.headers["location"].ends_with(ask));
+
+        // The dashboard, where someone is signed in.
+        let doors = async |auth: &str, url: &str, ask: &str| -> (u16, Value) {
+            let res = client
+                .post("/v1/doors")
+                .header("authorization", auth)
+                .json(&json!({ "url": url, "ask": ask }))
+                .await;
+            let status = res.status().into();
+            (status, serde_json::from_str(&res.text()).unwrap())
+        };
+        let viewer = stores.users().list().await.unwrap();
+        let viewer = viewer.iter().find(|u| u.role == Role::Viewer).unwrap();
+        let auth = bearer(Role::Viewer);
+        let here = "http://Shop.example.com:8080/orders?page=2";
+        let (status, way) = doors(&auth, here, ask).await;
+        assert_eq!(status, 201, "{way}");
+        for (url, status) in [
+            ("http://other.example.com/", 404),
+            ("javascript:alert(1)", 400),
+            ("ftp://shop.example.com/", 400),
+        ] {
+            assert_eq!(doors(&auth, url, ask).await.0, status, "{url}");
+        }
+        assert_eq!(doors(&auth, here, "x").await.0, 400);
+        let way = way["url"].as_str().unwrap();
+        let enter = way.strip_prefix("http://Shop.example.com:8080").unwrap();
+        // The link is of no use to another browser.
+        let other = "hostrix_ask=0123456789abcdef0123456789abcdef";
+        for cookies in [&[][..], &[("cookie", other)][..]] {
+            assert_eq!(get(at, enter, cookies).await.status, 400);
+        }
+        let back = get(at, enter, &[("cookie", &mine)]).await;
+        assert_eq!(
+            (back.status, &*back.headers["location"]),
+            (303, "/orders?page=2")
+        );
+        assert!(back.headers["set-cookie"].contains("HttpOnly; SameSite=Lax"));
+        let door = back.cookie();
+
+        // Inside: the application knows who, signed, and nothing it could
+        // come back with; what the visitor says of themselves is not told.
+        let cookies = format!("theme=dark; {mine}; {door}");
+        let headers = [
+            ("cookie", cookies.as_str()),
+            ("x-hostrix-email", "owner@example.com"),
+        ];
+        let inside = get(at, "/orders", &headers).await;
+        assert_eq!(inside.status, 200);
+        assert_eq!(inside.told("cookie").as_deref(), Some("theme=dark"));
+        assert_eq!(inside.told("x-hostrix-email").unwrap(), viewer.email);
+        let identity = inside.told("x-hostrix-identity").unwrap();
+        let keys: Value = client.get("/.well-known/jwks.json").await.json();
+        assert_eq!(keys["keys"][0]["crv"], "Ed25519");
+        let reader = Issuer::new(&[4; 32], HOME, stores.clock().clone()).unwrap();
+        assert_eq!(keys, reader.keys());
+        let said = reader
+            .read("http://shop.example.com:8080", &identity)
+            .unwrap();
+        assert_eq!(said["sub"], viewer.id.to_string());
+        assert_eq!(said["program"], false);
+        // What it answered is not given to the next one.
+        assert_eq!(get(at, "/orders", &[]).await.status, 401);
+        // Nobody says who they are where nobody asks.
+        let open = get(at, "/health", &headers).await;
+        assert_eq!((open.status, open.told("x-hostrix-email")), (200, None));
+
+        // Whoever may not see the application is told so.
+        let auth = bearer(Role::Guest);
+        let (_, way) = doors(&auth, here, ask).await;
+        let way = way["url"].as_str().unwrap();
+        let enter = way.strip_prefix("http://Shop.example.com:8080").unwrap();
+        let refused = get(at, enter, &[("cookie", &mine)]).await;
+        assert_eq!(refused.status, 403);
+        assert!(
+            refused.body.contains("ask whoever manages it"),
+            "{}",
+            refused.body
+        );
+        // Unless it is open to every account.
+        proxy.set_route(with(Some(People::SignedIn))).await.unwrap();
+        assert_eq!(get(at, enter, &[("cookie", &mine)]).await.status, 303);
+        proxy.set_route(with(Some(People::Members))).await.unwrap();
+
+        // A program shows its key, which stays here.
+        let made = hostrix_auth::Auth::new(stores.clone());
+        let key = made.create_token(viewer.id, "cron", None).await.unwrap();
+        let key = key.token.expose().clone();
+        let program = format!("Bearer {key}");
+        assert_eq!(
+            doors(&program, here, ask).await.0,
+            400,
+            "a program has a key"
+        );
+        let program = get(at, "/orders", &[("x-hostrix-token", &key)]).await;
+        assert_eq!(
+            (program.status, program.told("x-hostrix-token")),
+            (200, None)
+        );
+        assert_eq!(
+            program.told("x-hostrix-user").unwrap(),
+            viewer.id.to_string()
+        );
+        let wrong = get(at, "/orders", &[("x-hostrix-token", "hxt_x")]).await;
+        assert_eq!(wrong.status, 401);
+
+        // The session ended: the application is closed within seconds.
+        stores.sessions().revoke_all(viewer.id, None).await.unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while get(at, "/orders", &[("cookie", &door)]).await.status == 200 {
+            assert!(std::time::Instant::now() < until, "still in");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let out = get(at, "/orders", &[PAGE, ("cookie", &door)]).await;
+        assert_eq!(out.status, 303, "to sign in again");
+    }
+}
+
+#[tokio::test]
+async fn the_keys_of_the_server_are_listed_and_replaced() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_secrets::{Keyring, Vault};
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let secrets = dir.path().join("secrets");
+    let vault = Vault::new(state.stores.clone(), Keyring::open(&secrets).unwrap());
+    vault.settle().await.unwrap();
+    std::fs::write(secrets.join("database.key"), "ab".repeat(32) + "\n").unwrap();
+    let shop = state.stores.apps().create(NewApp::new("shop")).await;
+    let shop = shop.unwrap().id;
+    let value = hostrix_core::secret::Secret::new("v1".to_owned());
+    vault.set(shop, "TOKEN", &value, None).await.unwrap();
+    let clock = state.stores.clock().clone();
+    let issuer = keys::issuer(&vault, "https://hostrix.example.com", clock);
+    let issuer = Arc::new(issuer.await.unwrap());
+    state.issuer = Some(Arc::clone(&issuer));
+    state.secrets = Some(vault.clone());
+    state.key_files = Some(secrets);
+    let client = TestClient::new(app(state));
+
+    let list = async || -> Value {
+        let auth = of(Role::Security);
+        let res = client.get("/v1/keys").header("authorization", &auth).await;
+        assert_eq!(res.status(), 200);
+        assert!(!res.text().contains(&"ab".repeat(32)));
+        serde_json::from_str(&res.text()).unwrap()
+    };
+    let rotate = async |role: Role, key: &str| -> (u16, Value) {
+        let res = client
+            .post("/v1/keys/rotate")
+            .header("authorization", &of(role))
+            .json(&serde_json::json!({ "key": key }))
+            .await;
+        (
+            res.status().into(),
+            serde_json::from_str(&res.text()).unwrap(),
+        )
+    };
+    let before = list().await;
+    let seen = |keys: &Value| -> Vec<(String, String)> {
+        let keys = keys.as_array().unwrap().iter();
+        keys.map(|k| {
+            (
+                k["key"].as_str().unwrap().into(),
+                k["state"].as_str().unwrap().into(),
+            )
+        })
+        .collect()
+    };
+    let pair = |key: &str, state: &str| (key.to_owned(), state.to_owned());
+    let rest = [pair("identities", "active"), pair("database", "active")];
+    assert_eq!(
+        seen(&before),
+        [&[pair("secrets", "active")][..], &rest].concat()
+    );
+    // The secret, and the key of the identities.
+    assert_eq!(before[0]["wraps"], 2);
+    assert_eq!(before[2]["rotates"], false);
+
+    // Whoever reads them does not replace them.
+    assert_eq!(rotate(Role::Security, "secrets").await.0, 403);
+    assert_eq!(rotate(Role::Owner, "database").await.0, 400);
+    let (status, done) = rotate(Role::Owner, "secrets").await;
+    assert_eq!((status, &done["wrapped"]), (200, &serde_json::json!(2)));
+    assert_eq!(done["before"], before[0]["id"]);
+    assert_eq!(vault.get(shop, "TOKEN").await.unwrap().expose(), "v1");
+    let after = list().await;
+    let first = [pair("secrets", "active"), pair("secrets", "retired")];
+    assert_eq!(seen(&after), [&first[..], &rest].concat());
+    assert_eq!(after[0]["id"], done["id"]);
+
+    // Signed with another key at once, here and for who starts again.
+    let signed = issuer.sign("shop", std::time::Duration::from_secs(60), Value::Null);
+    let (status, done) = rotate(Role::Owner, "identities").await;
+    assert_eq!((status, done["id"].as_str().unwrap()), (200, &*issuer.id()));
+    assert!(issuer.read("shop", &signed).is_err());
+    let clock = Arc::new(ManualClock::default());
+    let again = keys::issuer(&vault, issuer.url(), clock).await.unwrap();
+    assert_eq!(again.id(), issuer.id());
+
+    let res = client
+        .delete("/v1/keys/retired")
+        .header("authorization", &of(Role::Owner))
+        .await;
+    let gone: Value = res.json();
+    assert_eq!(gone["forgotten"], serde_json::json!([before[0]["id"]]));
+    assert_eq!(seen(&list().await).len(), 3);
 }

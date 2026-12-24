@@ -1389,3 +1389,194 @@ async fn a_service_is_published_then_installed_from_a_terminal() {
     let left = run(&["services"]).await.out;
     assert!(left.contains("ntfy"), "{left}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_has_an_account_and_rules_ask_more_than_a_role() {
+    let served = served().await;
+    let owner = served.stores.users().by_email("owner@example.com").await;
+    let auth = hostrix_auth::Auth::new(served.stores.clone());
+    let made = auth.create_token(owner.unwrap().id, "test", None).await;
+    let token = made.unwrap().token.expose().clone();
+    let run = |args: &[&str], envs: &[(&str, &str)]| {
+        let mut command = Command::new(BIN);
+        command
+            .env_clear()
+            .env("HOME", served.dir.path())
+            .env("HOSTRIX_API_URL", &served.address)
+            .env("HOSTRIX_API_TOKEN", &token)
+            .envs(envs.iter().copied())
+            .args(args);
+        async move {
+            let output = tokio::task::spawn_blocking(move || command.output().unwrap());
+            let output = output.await.unwrap();
+            (
+                output.status.code().unwrap(),
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            )
+        }
+    };
+    macro_rules! ok {
+        ($($arg:expr),*) => {{
+            let (code, out, err) = run(&[$($arg),*], &[]).await;
+            assert_eq!(code, 0, "{err}");
+            out
+        }};
+    }
+    ok!("create", "shop");
+    assert!(ok!("service-accounts").starts_with("No service account"));
+    let made = ok!(
+        "service-accounts",
+        "create",
+        "ci",
+        "--description",
+        "The CI"
+    );
+    assert!(made.contains("ci@services.hostrix.internal"), "{made}");
+    let key = ok!(
+        "service-accounts",
+        "add-key",
+        "ci",
+        "main",
+        "--days",
+        "30",
+        "--role",
+        "developer",
+        "--app",
+        "shop",
+        "--env",
+        "production"
+    );
+    let key = key.trim();
+    let shown = ok!("service-accounts", "show", "ci");
+    assert!(shown.contains("developer on shop/production"), "{shown}");
+    let (code, out, _) = run(&["whoami"], &[("HOSTRIX_API_TOKEN", key)]).await;
+    assert_eq!(code, 0);
+    assert!(out.contains("ci@services"), "{out}");
+    let list = ok!("service-accounts");
+    assert!(list.lines().nth(1).unwrap().starts_with("ci "), "{list}");
+    let (code, ..) = run(&["service-accounts", "set", "ci"], &[]).await;
+    assert_eq!(code, 2, "nothing to change");
+    ok!("service-accounts", "set", "ci", "--disabled", "true");
+    let (code, ..) = run(&["whoami"], &[("HOSTRIX_API_TOKEN", key)]).await;
+    assert_eq!(code, 3);
+
+    let trusted = ok!("service-accounts", "trust", "ci", "--github", "acme/shop");
+    assert!(
+        trusted.contains("repo:acme/shop:ref:refs/heads/main"),
+        "{trusted}"
+    );
+    let (code, ..) = run(&["service-accounts", "trust", "ci"], &[]).await;
+    assert_eq!(code, 2, "whom?");
+    let (code, _, err) = run(&["exchange", "ci"], &[]).await;
+    assert_eq!(code, 2);
+    assert!(err.contains("HOSTRIX_ID_TOKEN"), "{err}");
+    let (code, _, err) = run(&["exchange", "ci"], &[("HOSTRIX_ID_TOKEN", "a.b.c")]).await;
+    assert_eq!(code, 5, "{err}");
+    let shown = ok!("service-accounts", "show", "ci", "--json");
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    let trust = shown["trusts"][0]["id"].to_string();
+    ok!("service-accounts", "distrust", "ci", &trust);
+    let (code, ..) = run(&["service-accounts", "delete", "ci", "--confirm", "c"], &[]).await;
+    assert_eq!(code, 2);
+    ok!("service-accounts", "delete", "ci", "--confirm", "ci");
+
+    assert!(ok!("access-rules").starts_with("No rule"));
+    let rule = ok!(
+        "access-rules",
+        "set",
+        "office",
+        "--of",
+        "developer",
+        "--to-do",
+        "delete_apps",
+        "--network",
+        "203.0.113.0/24",
+        "--from",
+        "08:00",
+        "--to",
+        "19:00",
+        "--days",
+        "mon,tue",
+        "--zone",
+        "Europe/Paris"
+    );
+    assert_eq!(
+        rule,
+        "office: developer, delete_apps: from 203.0.113.0/24, mon|tue 08:00-19:00 Europe/Paris\n"
+    );
+    assert_eq!(
+        ok!("access-rules", "enable", "office", "--off"),
+        "office is off\n"
+    );
+    let whole = ok!("access-rules", "--json");
+    let whole: Value = serde_json::from_str(&whole).unwrap();
+    assert_eq!(whole[0]["enabled"], false);
+    let file = served.dir.path().join("rule.json");
+    std::fs::write(&file, r#"{ "roles": ["viewer"], "two_factor": true }"#).unwrap();
+    let file = file.to_str().unwrap();
+    let rule = ok!("access-rules", "set", "second", "--file", file);
+    assert_eq!(rule, "second: viewer: two-factor\n");
+    let mine = "would refuse you to change it back";
+    let (code, _, err) = run(&["access-rules", "set", "me", "--never"], &[]).await;
+    assert_eq!(code, 5);
+    assert!(err.contains(mine), "{err}");
+    ok!("access-rules", "delete", "office");
+
+    let made = ok!(
+        "tokens", "create", "phone", "--role", "viewer", "--days", "7"
+    );
+    let (_, out, _) = run(&["whoami"], &[("HOSTRIX_API_TOKEN", made.trim())]).await;
+    assert!(out.contains("owner@example.com"), "{out}");
+    let list: Value = serde_json::from_str(&ok!("tokens", "--json")).unwrap();
+    let phone = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "phone");
+    ok!("tokens", "revoke", phone.unwrap()["id"].as_str().unwrap());
+    let (code, ..) = run(&["whoami"], &[("HOSTRIX_API_TOKEN", made.trim())]).await;
+    assert_eq!(code, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keys_of_the_server_are_replaced() {
+    let served = served_with(|dir, mut state| async move {
+        let keyring = hostrix_secrets::Keyring::open(&dir.join("vault")).unwrap();
+        let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+        vault.settle().await.unwrap();
+        state.secrets = Some(vault);
+        state
+    })
+    .await;
+    let owner = served.stores.users().by_email("owner@example.com").await;
+    let auth = hostrix_auth::Auth::new(served.stores.clone());
+    let made = auth.create_token(owner.unwrap().id, "test", None).await;
+    let token = made.unwrap().token.expose().clone();
+    let run = async |args: &[&str]| {
+        let mut command = Command::new(BIN);
+        command
+            .env_clear()
+            .env("HOME", served.dir.path())
+            .env("HOSTRIX_API_URL", &served.address)
+            .env("HOSTRIX_API_TOKEN", &token)
+            .args(args);
+        let output = tokio::task::spawn_blocking(move || command.output().unwrap());
+        let output = output.await.unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        (output.status.success(), text)
+    };
+    let (_, first) = run(&["keys"]).await;
+    assert!(
+        first.contains("secrets") && first.contains("active"),
+        "{first}"
+    );
+    let (done, said) = run(&["keys", "rotate", "secrets"]).await;
+    assert!(done && said.contains("takes the place of"), "{said}");
+    assert!(run(&["keys"]).await.1.contains("retired"));
+    assert!(!run(&["keys", "rotate", "database"]).await.0);
+    assert!(!run(&["keys", "forget"]).await.0, "without --yes");
+    let (done, said) = run(&["keys", "forget", "--yes"]).await;
+    assert!(done && said.starts_with("1 forgotten"), "{said}");
+    assert!(!run(&["keys"]).await.1.contains("retired"));
+}

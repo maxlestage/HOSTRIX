@@ -31,6 +31,16 @@ pub const KEY_FILES: [&str; 4] = [
     "master.key",
 ];
 
+/// Whether `name` is a file of `secrets/` a new server needs: one of
+/// [`KEY_FILES`], or a master key replaced (`retired-<id>.key`).
+pub fn is_key_file(name: &str) -> bool {
+    let retired = || name.strip_prefix("retired-")?.strip_suffix(".key");
+    KEY_FILES.contains(&name)
+        || retired().is_some_and(|id| {
+            (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+}
+
 #[derive(Serialize, Deserialize)]
 struct Sealed {
     /// The files, by name, as hexadecimal.

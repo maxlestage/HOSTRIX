@@ -449,6 +449,13 @@ answer_hours = 24
 # within_secs = 86400    # …within this time
 # wait_secs = 3600       # between two tries, doubled each time
 
+[keys]
+# The master key of the secrets is replaced once it is so many days old
+# (nothing stops, no value changes); 0: only when it is asked.
+rotate_secrets_days = 0
+# How long one that was replaced is kept, for the backups made with it.
+keep_retired_days = 400
+
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".
 level = "info"

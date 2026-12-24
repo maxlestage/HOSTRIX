@@ -106,7 +106,7 @@ fn the_keyring_is_kept_in_private_files() {
     assert_eq!(rewrapped.key_id, keyring.active().id());
     assert_eq!(rewrapped.ciphertext, sealed.ciphertext);
 
-    keyring.forget_retired().unwrap();
+    keyring.forget_retired(|_| true).unwrap();
     let last = Keyring::open(&keys).unwrap();
     assert!(last.open_secret(app, "A", 1, &sealed).is_err());
     assert_eq!(
@@ -256,7 +256,9 @@ async fn rotating_the_master_key_wraps_again_without_touching_values() {
 
     let given = MasterKey::generate().unwrap();
     let new_id = given.id().to_string();
-    assert_eq!(vault.rotate_master_key(Some(given)).await.unwrap(), 3);
+    let rotated = vault.rotate_master_key(Some(given)).await.unwrap();
+    assert_eq!((rotated.wrapped, &rotated.id), (3, &new_id));
+    assert_eq!(rotated.before, old_key);
 
     let after = stores.secrets().all().await.unwrap();
     for record in &after {
@@ -268,19 +270,70 @@ async fn rotating_the_master_key_wraps_again_without_touching_values() {
     assert_eq!(vault.get(api, "A").await.unwrap().expose(), "two");
     assert_eq!(vault.get(web, "B").await.unwrap().expose(), "three");
 
-    // A restart finds the new key, and the old one is gone.
+    // A restart finds the new key; the old one still opens a backup.
+    let on_disk = || {
+        let files = std::fs::read_dir(&keys).unwrap();
+        files
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("retired-")
+            })
+            .count()
+    };
+    assert_eq!(on_disk(), 1);
+    for record in before {
+        stores.secrets().update(record).await.unwrap();
+    }
     let restarted = Vault::new(stores.clone(), Keyring::open(&keys).unwrap());
     assert_eq!(restarted.get(api, "A").await.unwrap().expose(), "two");
-    assert!(
-        !std::fs::read_dir(&keys)
-            .unwrap()
-            .any(|e| { e.unwrap().file_name().to_string_lossy().contains(&old_key) })
-    );
+    // What came back is wrapped with the key of now, at the start.
+    assert_eq!(restarted.settle().await.unwrap(), 3);
+    assert_eq!(restarted.settle().await.unwrap(), 0);
+    let known = restarted.master_keys().await.unwrap();
+    let seen: Vec<_> = known.iter().map(|k| (&*k.id, k.active, k.wraps)).collect();
+    assert_eq!(seen, [(&*new_id, true, 3), (&*old_key, false, 0)]);
+
+    // Forgotten when it is asked, or once it is old enough.
+    let now = stores.now();
+    let none = restarted.forget_retired(Some(now - chrono::Duration::days(1)));
+    assert!(none.await.unwrap().is_empty());
+    assert_eq!(restarted.forget_retired(None).await.unwrap(), [old_key]);
+    assert_eq!(on_disk(), 0);
 
     // Rotating again with nothing to do.
-    assert_eq!(restarted.rotate_master_key(None).await.unwrap(), 3);
-    assert_eq!(restarted.rotate_master_key(None).await.unwrap(), 3);
+    let again = restarted.rotate_master_key(None).await.unwrap();
+    assert_eq!((again.wrapped, again.before), (3, new_id));
     assert_eq!(restarted.get(web, "B").await.unwrap().expose(), "three");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_while_the_master_key_turns_is_not_lost() {
+    let (dir, stores, api, _) = world().await;
+    let vault = Vault::new(stores, Keyring::open(&dir.path().join("secrets")).unwrap());
+    let writer = tokio::spawn({
+        let vault = vault.clone();
+        async move {
+            for n in 0..60 {
+                let value = secret(&n.to_string());
+                vault
+                    .set(api, &format!("N{n}"), &value, None)
+                    .await
+                    .unwrap();
+                vault.data_key(&format!("key {n}")).await.unwrap();
+            }
+        }
+    });
+    while !writer.is_finished() {
+        vault.rotate_master_key(None).await.unwrap();
+        vault.forget_retired(None).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    writer.await.unwrap();
+    for n in 0..60 {
+        let value = vault.get(api, &format!("N{n}")).await.unwrap();
+        assert_eq!(value.expose(), &n.to_string());
+        vault.data_key(&format!("key {n}")).await.unwrap();
+    }
 }
 
 #[test]
@@ -552,7 +605,7 @@ async fn a_revoked_version_is_erased_and_given_to_nothing() {
     assert!(listed.iter().any(|s| s.name == "OTHER" && !s.revoked));
 
     // The master key rotates over what is left.
-    assert_eq!(vault.rotate_master_key(None).await.unwrap(), 1);
+    assert_eq!(vault.rotate_master_key(None).await.unwrap().wrapped, 1);
 
     // Set again, it is given again, under a number never used.
     let version = vault.set(api, "TOKEN", &secret("tok-fourth-4"), None).await;

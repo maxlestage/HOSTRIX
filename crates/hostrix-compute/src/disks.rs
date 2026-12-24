@@ -61,6 +61,9 @@ impl Slotted {
     }
 }
 
+/// Has a device say each of its answers, as the end of its description.
+pub(super) const EVERY_ANSWER: &str = ",event_idx=off";
+
 fn bus(slot: usize) -> String {
     format!("slot{slot}")
 }
@@ -80,6 +83,8 @@ pub(super) fn words(volumes: &[Slotted], microvm: bool) -> Vec<String> {
         let mut device = volume.plug();
         if microvm {
             device["driver"] = "virtio-blk-device".into();
+            // As `EVERY_ANSWER`.
+            device["event_idx"] = false.into();
             device.as_object_mut().and_then(|all| all.remove("bus"));
         }
         words.extend(["-blockdev".to_owned(), volume.drive().to_string()]);

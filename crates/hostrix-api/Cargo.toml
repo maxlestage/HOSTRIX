@@ -9,6 +9,7 @@ publish.workspace = true
 description = "HOSTRIX HTTP API: Paquets server, uniform JSON errors, versioned routes"
 
 [dependencies]
+async-trait = { workspace = true }
 getrandom = { workspace = true }
 sha2 = { workspace = true }
 hostrix-compute = { workspace = true }
@@ -59,7 +60,6 @@ hostrix-oidc = { workspace = true, features = ["testing"] }
 hostrix-plugin-protocol = { workspace = true }
 hostrix-plugins = { workspace = true, features = ["testing"] }
 hostrix-snapshot = { workspace = true }
-async-trait = { workspace = true }
 hostrix-config = { workspace = true }
 hostrix-runtime = { workspace = true }
 hostrix-github = { workspace = true, features = ["testing"] }
