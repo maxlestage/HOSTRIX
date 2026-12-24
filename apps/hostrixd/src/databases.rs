@@ -48,6 +48,7 @@ pub fn databases(
         hosts: BTreeMap::from([(host, server)]),
         vault: vault.clone(),
         network,
+        keep_days: wanted.keep_days,
         events,
         clock,
     })))

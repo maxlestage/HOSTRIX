@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use common::World;
-use hostrix_contracts::cloud::{Capacity, DatabaseUse, Engine, ResourceState};
+use hostrix_contracts::cloud::{Capacity, CopySource as _, DatabaseUse, Engine, ResourceState};
 use hostrix_contracts::prelude::*;
 use hostrix_databases::simulated::SimulatedServer;
 use hostrix_databases::{Ask, NewDatabase};
@@ -242,4 +242,68 @@ async fn only_those_it_was_given_to_reach_it() {
     world.ask(id, Ask::TakeBack(shop)).await.unwrap();
     world.databases.settle().await.unwrap();
     assert!(!network.reaches(shop, as_app));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_database_is_backed_up_and_put_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server();
+    let world = world(&dir, &server).await;
+    let id = world.make("shop-db", Engine::Mysql).await;
+    // Nothing to go back to before it is there.
+    assert!(world.ask(id, Ask::Restore(None)).await.is_err());
+    world.databases.settle().await.unwrap();
+    world.databases.back_up().await;
+    let kept = async || {
+        let (one, _) = world.get(id).await;
+        world.databases.backups(&one).await.unwrap()
+    };
+    let first = kept().await.bases.len();
+    assert!(first >= 1);
+    world.ask(id, Ask::BackUp).await.unwrap();
+    world.databases.back_up().await;
+    world.databases.back_up().await;
+    assert_eq!(kept().await.bases.len(), first + 1, "once each time asked");
+
+    let now = chrono::Utc::now();
+    let day = chrono::Duration::days(1);
+    for never in [now - day, now + day] {
+        let refused = world.ask(id, Ask::Restore(Some(never))).await.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Conflict);
+    }
+    world.ask(id, Ask::Restore(Some(now))).await.unwrap();
+    world.databases.settle().await.unwrap();
+    world.databases.settle().await.unwrap();
+    assert_eq!(server.restored(id), [Some(now)], "once");
+    let (one, spec) = world.get(id).await;
+    assert_eq!((one.state, spec.seen.ready), (ResourceState::Active, true));
+    let restored = spec.seen.restored.unwrap();
+    assert_eq!((restored.to, restored.error), (Some(now), None));
+    let said = world.alerts.take();
+    assert!(said.iter().any(|s| s.contains("is again as it was")));
+
+    // Lost with its server, it comes back from its copy elsewhere.
+    let copy = tempfile::tempdir().unwrap();
+    assert_eq!(world.databases.to_copy().await.unwrap().len(), 1);
+    world.databases.take(&one, copy.path()).await.unwrap();
+    server.lose(id);
+    world.databases.settle().await.unwrap();
+    let (one, _) = world.get(id).await;
+    assert_eq!(one.state, ResourceState::Failed);
+    world.databases.put_back(&one, copy.path()).await.unwrap();
+    world.databases.settle().await.unwrap();
+    let (one, spec) = world.get(id).await;
+    assert_eq!((one.state, spec.seen.ready), (ResourceState::Active, true));
+
+    // What is not backed up is said once, and once it is again.
+    world.alerts.take();
+    server.away(Some("no room left"));
+    world.databases.back_up().await;
+    world.databases.back_up().await;
+    let why = world.get(id).await.1.seen.unsaved.unwrap();
+    assert!(why.contains("no room left"));
+    server.away(None);
+    world.databases.back_up().await;
+    assert_eq!(world.get(id).await.1.seen.unsaved, None);
+    assert_eq!(world.alerts.take().len(), 2);
 }

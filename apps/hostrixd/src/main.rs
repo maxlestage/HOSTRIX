@@ -2187,20 +2187,6 @@ async fn run(
             objects,
             url: config.objects.url(),
         });
-    // Their copies elsewhere, and those of the disks.
-    let copies = copies::copies(
-        &config,
-        api_state.compute.as_ref(),
-        buckets.as_ref(),
-        |place| destination(&config, place),
-        events.clone(),
-        Arc::clone(&clock),
-    )?;
-    if let Some(copies) = copies.clone() {
-        tracing::info!(to = ?copies.places(), "the disks and the buckets are copied there");
-        tokio::spawn(copies.run(stopped.clone()));
-    }
-    api_state.copies = copies.clone();
     // Where the builds and the plugins are limited.
     let cgroups = cgroups();
     // The external plugins. Without what isolates them none runs, and
@@ -2501,6 +2487,21 @@ async fn run(
         tokio::spawn(databases.run(stopped.clone()));
     }
     api_state.databases = databases;
+    // The copies elsewhere of the disks, the buckets and the databases.
+    let copies = copies::copies(
+        &config,
+        api_state.compute.as_ref(),
+        buckets.as_ref(),
+        api_state.databases.as_ref(),
+        |place| destination(&config, place),
+        events.clone(),
+        Arc::clone(&clock),
+    )?;
+    if let Some(copies) = copies.clone() {
+        tracing::info!(to = ?copies.places(), "the disks, the buckets and the databases are copied there");
+        tokio::spawn(copies.run(stopped.clone()));
+    }
+    api_state.copies = copies.clone();
     // Automatic scaling, as the policies say, on what the metrics measure.
     if let Some(metrics) = &metrics
         && config.autoscaling.enabled

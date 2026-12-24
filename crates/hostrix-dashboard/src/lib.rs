@@ -327,6 +327,8 @@ pub(crate) enum Key {
     Databases(String),
     /// Of that database.
     DatabaseUsage(String),
+    /// What a database can be put back from.
+    DatabaseBackups(String),
     /// Of that database.
     DatabaseAddress(String),
     DatabaseChanged,

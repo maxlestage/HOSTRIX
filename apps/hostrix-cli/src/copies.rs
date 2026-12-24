@@ -20,7 +20,8 @@ pub struct Copies {
 
 #[derive(Debug, Subcommand)]
 enum Action {
-    /// Each copy there is of a machine, of a disk or of a bucket.
+    /// Each copy there is of a machine, of a disk, of a bucket or of a
+    /// database.
     Show {
         /// Its name, or its identifier.
         name: String,
@@ -31,7 +32,7 @@ enum Action {
         name: String,
     },
     /// Puts a copy back. What a disk holds since is lost; in a bucket, only
-    /// what is missing comes back.
+    /// what is missing comes back; a database is as it was then.
     Restore {
         /// Its name, or its identifier.
         name: String,
@@ -39,7 +40,8 @@ enum Action {
         /// it.
         #[arg(long, value_name = "DATE")]
         at: Option<String>,
-        /// The disk apart it goes into, rather than back where it was.
+        /// The disk apart, or for a database the other one of the same name
+        /// and engine, it goes into, rather than back where it was.
         #[arg(long, value_name = "DISK")]
         into: Option<String>,
         /// The name of what is written over: nothing is without it.

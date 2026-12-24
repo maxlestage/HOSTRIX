@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::World;
 use hostrix_container::{ContainerEngine, DOCKER_SOCKET, DockerEngine, Ran};
-use hostrix_contracts::cloud::{Capacity, Engine, ResourceId, ResourceState};
+use hostrix_contracts::cloud::{Capacity, CopySource as _, Engine, ResourceId, ResourceState};
 use hostrix_databases::Ask;
 use hostrix_databases::server::{Server, ServerSettings};
 
@@ -182,6 +182,9 @@ async fn lives(engine: Engine, docker: &Arc<DockerEngine>) {
         "{said:?}"
     );
 
+    let folder = dir.path().join("databases").join(id.to_string());
+    goes_back(&world, docker, id, engine, &other, &folder).await;
+
     world.ask(id, Ask::TakeBack(shop)).await.unwrap();
     settled(&world, id).await;
     world.ask(id, Ask::Remove).await.unwrap();
@@ -190,6 +193,177 @@ async fn lives(engine: Engine, docker: &Arc<DockerEngine>) {
     let left = std::fs::read_dir(dir.path().join("databases")).unwrap();
     assert_eq!(left.count(), 0);
     println!("{engine}: gone");
+}
+
+/// It is what it was at an instant, then at a later one, then last.
+async fn goes_back(
+    world: &World,
+    docker: &DockerEngine,
+    id: ResourceId,
+    engine: Engine,
+    address: &str,
+    folder: &Path,
+) {
+    let write = async |fruit: &str| {
+        let what = match engine {
+            Engine::Valkey | Engine::Redis => format!("SADD basket {fruit}\n"),
+            // A table of its own, and one named whole.
+            Engine::Postgresql => {
+                format!("CREATE TABLE {fruit} (a int); INSERT INTO t VALUES ('{fruit}');\n")
+            }
+            _ => {
+                format!("CREATE TABLE my_shop.{fruit} (a int); INSERT INTO t VALUES ('{fruit}');\n")
+            }
+        };
+        let ran = speak(docker, id, engine, address, &what).await;
+        assert_eq!(ran.code, 0, "{ran:?}");
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        chrono::Utc::now() - chrono::Duration::seconds(1)
+    };
+    let has = async || {
+        let read = match engine {
+            Engine::Valkey | Engine::Redis => "SMEMBERS basket\n",
+            _ => "SELECT fruit FROM t;\n",
+        };
+        let ran = speak(docker, id, engine, address, read).await;
+        assert_eq!(ran.code, 0, "{ran:?}");
+        let said = String::from_utf8_lossy(&ran.out).into_owned();
+        let all = ["cherry", "plum", "pear", "fig"].into_iter();
+        all.filter(|fruit| said.contains(fruit)).collect::<Vec<_>>()
+    };
+    let back = async |to| {
+        world.ask(id, Ask::Restore(to)).await.unwrap();
+        settled(world, id).await;
+        let (_, spec) = world.get(id).await;
+        let restored = spec.seen.restored.unwrap();
+        assert_eq!((restored.to, restored.error), (to, None));
+    };
+    let save = async || {
+        for _ in 0..100 {
+            world.databases.back_up().await;
+            let (one, spec) = world.get(id).await;
+            let kept = world.databases.backups(&one).await.unwrap();
+            let last = kept.spans.last().is_some_and(|span| span.to.is_none());
+            if last && spec.backups == spec.seen.backups {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let (_, spec) = world.get(id).await;
+        assert_eq!(spec.seen.unsaved, None);
+    };
+
+    write("cherry").await;
+    save().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let first = chrono::Utc::now();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let second = write("plum").await;
+    // Another base in between: what is before it is there still.
+    world.ask(id, Ask::BackUp).await.unwrap();
+    save().await;
+    write("pear").await;
+    let (one, _) = world.get(id).await;
+    let kept = world.databases.backups(&one).await.unwrap();
+    println!("{engine}: {kept:?}");
+    assert_eq!((kept.bases.len(), kept.spans.len()), (2, 1));
+
+    back(Some(second)).await;
+    assert_eq!(has().await, ["cherry", "plum"]);
+    back(Some(first)).await;
+    assert_eq!(has().await, ["cherry"]);
+    println!("{engine}: as it was");
+    // It goes on from there, on another line.
+    save().await;
+    write("fig").await;
+    assert_eq!(has().await, ["cherry", "fig"]);
+    back(None).await;
+    assert_eq!(has().await, ["cherry", "fig"]);
+    // What it was before all that is there too.
+    let (one, _) = world.get(id).await;
+    let kept = world.databases.backups(&one).await.unwrap();
+    let last = kept.spans[0].to.unwrap();
+    back(Some(last)).await;
+    assert_eq!(has().await, ["cherry", "plum", "pear"]);
+    // Before it was made: refused.
+    let never = Ask::Restore(Some(first - chrono::Duration::days(1)));
+    assert!(world.ask(id, never).await.is_err());
+    println!("{engine}: goes back and forth");
+
+    // Copied elsewhere, it comes back once its server lost it.
+    let copy = folder.with_extension("copy");
+    std::fs::create_dir(&copy).unwrap();
+    let (one, _) = world.get(id).await;
+    save().await;
+    write("fig").await;
+    let copied = world.databases.take(&one, &copy).await.unwrap();
+    println!("{engine}: {} files", copied.len());
+    for file in copied {
+        let to = copy.join(&file.name);
+        if file.path != to {
+            std::fs::copy(file.path, to).unwrap();
+        }
+    }
+    docker_kill(&format!("hostrix-db-{}", id.as_uuid().simple()));
+    std::fs::remove_dir_all(folder).unwrap();
+    for _ in 0..20 {
+        world.databases.settle().await.unwrap();
+        if world.get(id).await.0.state == ResourceState::Failed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let (one, _) = world.get(id).await;
+    assert_eq!(one.state, ResourceState::Failed);
+    world.databases.put_back(&one, &copy).await.unwrap();
+    settled(world, id).await;
+    assert_eq!(has().await, ["cherry", "plum", "pear", "fig"]);
+    // With all it could go back to.
+    back(Some(second)).await;
+    assert_eq!(has().await, ["cherry", "plum"]);
+    std::fs::remove_dir_all(copy).unwrap();
+    println!("{engine}: comes back from its copy");
+    save().await;
+
+    // Its backups damaged: it stays what it is, and says why.
+    for file in files(&folder.join("archive"), "/bases/") {
+        std::fs::write(file, "damaged").unwrap();
+    }
+    world.ask(id, Ask::Restore(None)).await.unwrap();
+    settled(world, id).await;
+    let error = world.get(id).await.1.seen.restored.unwrap().error;
+    println!("{engine}: {error:?}");
+    assert!(error.is_some());
+    assert_eq!(has().await, ["cherry", "plum"]);
+
+    // HOSTRIX stopped in the middle: it is what it was before.
+    world.ask(id, Ask::Stop).await.unwrap();
+    world.databases.settle().await.unwrap();
+    let about = folder.join("about.json");
+    let text = std::fs::read_to_string(&about).unwrap();
+    assert!(text.contains("\"restoring\": null"));
+    let text = text.replace("\"restoring\": null", "\"restoring\": 99");
+    std::fs::write(about, text).unwrap();
+    std::fs::rename(folder.join("data"), folder.join("before")).unwrap();
+    std::fs::create_dir(folder.join("data")).unwrap();
+    world.ask(id, Ask::Start).await.unwrap();
+    settled(world, id).await;
+    assert_eq!(has().await, ["cherry", "plum"]);
+    assert!(!folder.join("before").exists());
+}
+
+/// The files under `dir` whose path has `part`.
+fn files(dir: &Path, part: &str) -> Vec<std::path::PathBuf> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all.extend(files(&path, part));
+        } else if path.to_str().unwrap().contains(part) {
+            all.push(path);
+        }
+    }
+    all
 }
 
 fn docker_kill(name: &str) {

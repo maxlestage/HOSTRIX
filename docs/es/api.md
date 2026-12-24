@@ -327,6 +327,9 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/organizations/:org/databases/:database/password` | manage_secrets |
 | `POST /v1/organizations/:org/databases/:database/address` | manage_secrets |
 | `GET /v1/organizations/:org/databases/:database/usage` | view_apps |
+| `GET /v1/organizations/:org/databases/:database/backups` | view_apps |
+| `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
+| `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
 | `GET /v1/organizations/:org/disks` | view_apps |
 | `POST /v1/organizations/:org/disks` | manage_apps |
 | `GET /v1/organizations/:org/disks/:disk` | view_apps |

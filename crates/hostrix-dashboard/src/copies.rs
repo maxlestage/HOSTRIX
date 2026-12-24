@@ -17,7 +17,7 @@ const AGAIN: f64 = 3.0;
 pub struct CopiesOf {
     /// Its identifier.
     pub id: String,
-    /// `machine`, `disk` or `bucket`.
+    /// `machine`, `disk`, `bucket` or `database`.
     pub kind: String,
     /// Its name.
     pub name: String,
@@ -226,6 +226,9 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, of: &CopiesOf) {
     }
     let (text, color) = if of.kind == "bucket" {
         let text = t("What is missing comes back; what is there stays as it is.");
+        (text, muted())
+    } else if of.kind == "database" {
+        let text = t("It is as it was then. What it holds now can be gone back to as well.");
         (text, muted())
     } else {
         let text = t(

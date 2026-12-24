@@ -356,7 +356,7 @@ versions = [
       ["39.4" true false "Redis"]
       ["39.5" true false "Isolation par organisation"]
       ["39.6" true false "Réseau privé et authentification ; l'application reçoit son adresse comme secret"]
-      ["39.7" false false "Sauvegardes et restaurations, à un instant précis"]
+      ["39.7" true false "Sauvegardes et restaurations, à un instant précis"]
       ["39.8" false false "Réplication"]
       ["39.9" false false "Haute disponibilité"]
       ["39.10" false false "Mise à jour contrôlée"]

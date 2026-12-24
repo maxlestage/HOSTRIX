@@ -1,4 +1,4 @@
-//! The copies of the disks and of the buckets (`[copies]`), on destinations
+//! The copies of the disks, of the buckets and of the databases (`[copies]`), on destinations
 //! of the backups.
 
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use hostrix_contracts::cloud::CopySource;
 use hostrix_contracts::events::EventSink;
 use hostrix_contracts::prelude::*;
 use hostrix_core::clock::Clock;
+use hostrix_databases::Databases;
 use hostrix_objects::Objects;
 
 /// The same destination, beside the backups: never listed with them.
@@ -30,6 +31,7 @@ pub fn copies(
     config: &HostrixConfig,
     compute: Option<&Compute>,
     buckets: Option<&Objects>,
+    databases: Option<&Databases>,
     build: impl Fn(&DestinationSettings) -> HostrixResult<Arc<dyn BackupTarget>>,
     events: Arc<dyn EventSink>,
     clock: Arc<dyn Clock>,
@@ -38,11 +40,14 @@ pub fn copies(
     let mut sources: Vec<Arc<dyn CopySource>> = Vec::new();
     sources.extend(compute.map(|all| Arc::new(all.clone()) as _));
     sources.extend(buckets.map(|all| Arc::new(all.clone()) as _));
+    sources.extend(databases.map(|all| Arc::new(all.clone()) as _));
     if sources.is_empty() {
         return Ok(None);
     }
     if wanted.to.is_empty() {
-        tracing::warn!("the disks and the buckets are on this server only: [copies] to says where");
+        tracing::warn!(
+            "the disks, the buckets and the databases are on this server only: [copies] to says where"
+        );
         return Ok(None);
     }
     let all = config.backups.every_destination().into_iter();

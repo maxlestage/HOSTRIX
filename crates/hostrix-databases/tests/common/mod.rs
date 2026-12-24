@@ -70,6 +70,7 @@ impl World {
             hosts: BTreeMap::from([("server".to_owned(), host)]),
             vault: vault.clone(),
             network,
+            keep_days: 7,
             events: Arc::clone(&alerts) as Arc<dyn EventSink>,
             clock,
         });

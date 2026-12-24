@@ -280,6 +280,7 @@ Les bases de données des applications : [Bases de données](storage.md#bases-de
 | `cpus` | `2` | Les processeurs qu'elles ont, toutes ensemble |
 | `memory_mib` | `2048` | Leur mémoire, toutes ensemble |
 | `disk_mib` | `20480` | Leur disque, toutes ensemble |
+| `keep_days` | `7` | Pendant combien de jours chacune peut redevenir [ce qu'elle était à n'importe quelle seconde](storage.md#comme-elle-était-à-nimporte-quelle-seconde), 365 au plus |
 | `port_start`, `port_end` | `43000`, `43099` | Les ports de la boucle locale où elles écoutent, un pour chacune |
 
 ## `[objects]`
@@ -301,7 +302,7 @@ Les disques des machines virtuelles, les disques à part et les buckets, copiés
 | Clé | Par défaut | Signification |
 | --- | --- | --- |
 | `to` | aucune | Les destinations de `[backups]` où elles vont, par leur nom (`folder`, `bucket`, ou les vôtres) ; vide : rien n'est copié |
-| `buckets_every_minutes` | `15` | Après combien de minutes un bucket est regardé de nouveau |
+| `buckets_every_minutes` | `15` | Après combien de minutes un bucket ou une base est regardé de nouveau |
 | `disks_every_hours` | `24` | Après combien d'heures un disque l'est |
 | `keep`, `keep_daily`, `keep_weekly` | `3`, `7`, `4` | Celles gardées de chacun : les plus récentes, puis la dernière de chaque jour, de chaque semaine |
 | `keep_removed_days` | `30` | Pendant combien de jours celles de ce qui a été supprimé sont gardées |

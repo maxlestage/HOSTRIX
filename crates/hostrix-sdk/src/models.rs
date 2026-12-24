@@ -1314,6 +1314,54 @@ pub struct ManagedDatabase {
     pub note: Option<String>,
     /// The applications it is given to.
     pub apps: Vec<DatabaseGiven>,
+    /// Why its last backup was not made.
+    #[serde(default)]
+    pub unsaved: Option<String>,
+    /// The last time it was put back, or was to be.
+    #[serde(default)]
+    pub restored: Option<DatabaseRestored>,
+}
+
+/// How a database being put back went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseRestored {
+    /// As it was then; none: as it was last kept.
+    pub to: Option<DateTime<Utc>>,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Why it was not: it is as it was before.
+    pub error: Option<String>,
+}
+
+/// `GET /v1/organizations/:org/databases/:database/backups`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseBackups {
+    /// When it can go back to, the oldest first: any second of each.
+    pub spans: Vec<DatabaseSpan>,
+    /// Its whole copies, the oldest first.
+    pub bases: Vec<DatabaseBase>,
+    /// What all of it takes on the disk.
+    pub bytes: u64,
+}
+
+/// A time a database is kept as it was in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSpan {
+    /// From when.
+    pub from: DateTime<Utc>,
+    /// Until when; none: until now.
+    pub to: Option<DateTime<Utc>>,
+}
+
+/// A whole copy of a database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseBase {
+    /// When it was made.
+    pub at: DateTime<Utc>,
+    /// The version that made it.
+    pub version: String,
+    /// What it takes on the disk.
+    pub bytes: u64,
 }
 
 /// An application a database is given to.

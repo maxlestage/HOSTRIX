@@ -117,6 +117,39 @@ pub fn fill(template: &str, values: &[&str]) -> String {
 
 /// The texts of the interface: English, French, Spanish.
 pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
+    (
+        "It is as it was then. What it holds now can be gone back to as well.",
+        "Elle est comme elle était alors. On peut aussi revenir à ce qu'elle contient maintenant.",
+        "Está como estaba entonces. También se puede volver a lo que contiene ahora.",
+    ),
+    (
+        "It can go back to any second (UTC):",
+        "Elle peut revenir à n'importe quelle seconde (UTC) :",
+        "Puede volver a cualquier segundo (UTC):",
+    ),
+    ("now", "maintenant", "ahora"),
+    ("from {} to {}", "de {} à {}", "de {} a {}"),
+    (
+        "When, like 2026-12-24 03:15; nothing: as it was last kept",
+        "Quand, comme 2026-12-24 03:15 ; rien : comme elle a été gardée en dernier",
+        "Cuándo, como 2026-12-24 03:15; nada: como se guardó por última vez",
+    ),
+    (
+        "It is not backed up: {}",
+        "Elle n'est pas sauvegardée : {}",
+        "No tiene copia de seguridad: {}",
+    ),
+    (
+        "It could not be put back: {} (UTC)",
+        "Elle n'a pas pu revenir en arrière : {} (UTC)",
+        "No pudo volver atrás: {} (UTC)",
+    ),
+    (
+        "Back it up now",
+        "La sauvegarder maintenant",
+        "Guardarla ahora",
+    ),
+    ("Go back to…", "Revenir à…", "Volver a…"),
     ("no window", "aucune fenêtre", "ninguna ventana"),
     (
         "the request cannot be made",

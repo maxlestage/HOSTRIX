@@ -44,6 +44,33 @@ hostrix databases show shop-db                           # ce qu'elle prend
 - Pour une personne, `hostrix databases address shop-db` donne une adresse qui marche depuis le
   serveur ; depuis votre ordinateur, par `ssh -L`. C'est écrit dans le journal d'audit.
 
+### Comme elle était à n'importe quelle seconde
+
+Chaque base est copiée en entier tous les jours, en marche, et tout ce qu'elle écrit est gardé
+au fur et à mesure. Elle peut redevenir ce qu'elle était à n'importe quelle seconde des sept
+derniers jours (`[databases] keep_days`) :
+
+```bash
+hostrix databases backups shop-db                                          # depuis quand
+hostrix databases restore shop-db --at "2026-12-24 03:15" --confirm shop-db   # UTC
+hostrix databases restore shop-db --confirm shop-db                        # comme gardée en dernier
+hostrix databases backup shop-db                                           # une copie entière de plus
+```
+
+- **Elle est ce qu'elle était à la fin de cette seconde**, sur son serveur, pour les applications
+  qui l'ont : même adresse, même mot de passe. Elle s'arrête pendant ce temps, de quelques
+  secondes à la durée de relecture de ses données.
+- **On peut aller et revenir** : ce qu'elle contenait avant de revenir en arrière est gardé aussi,
+  aussi longtemps.
+- **Essayer ne fait rien perdre** : si le retour échoue, la base reste comme elle était, et la
+  raison est dite.
+- **Sur le même serveur** : cela répare une erreur, pas un disque perdu. Pour cela, nommez une
+  destination dans [`[copies]`](#copies-ailleurs) : les bases y vont avec tout ce à quoi elles
+  peuvent revenir.
+- Cela prend de la place en plus de la taille de la base : `hostrix databases backups` dit combien.
+- Avec Valkey et Redis, la seconde est celle de la commande ; avec les autres, celle de la
+  transaction.
+
 ### À une seule organisation
 
 Une base est à une organisation, compte dans ce qu'elle peut avoir, et n'est donnée qu'à ses
@@ -63,8 +90,6 @@ reçue, avant tout mot de passe.
   base sans place pour écrire serait abîmée.
 - **Ses données ne sont jamais refaites en silence** : une base dont les fichiers ont disparu
   échoue, et le dit.
-- **Aucune sauvegarde ne les a encore** : ni celles du serveur, ni `[copies]`. D'ici là, copiez ce
-  qui compte avec les outils du moteur (`pg_dump`, `mariadb-dump`, `mysqldump`) et son adresse.
 - Une application sur [un autre nœud](servers.md) ne les atteint pas : elles sont sur ce serveur.
 - Les données sont dans `/var/lib/hostrix/databases`, un dossier pour chacune. HOSTRIX ne les
   chiffre pas : chiffrez le disque du serveur si vous en avez besoin.
@@ -158,8 +183,8 @@ applications permet de voir ses buckets, les gérer permet d'y écrire ; les cl�
 
 ## Copies ailleurs
 
-Les sauvegardes du serveur contiennent la base et les volumes des applications. Les buckets, les
-disques des machines virtuelles et les disques à part, bien plus lourds, sont copiés à côté, vers les
+Les sauvegardes du serveur contiennent la base de HOSTRIX et les volumes des applications. Les
+buckets, les [bases de données](#bases-de-données) des applications, les disques des machines virtuelles et les disques à part, bien plus lourds, sont copiés à côté, vers les
 destinations de `[backups]` que vous nommez :
 
 ```toml
@@ -176,7 +201,7 @@ Cette destination peut être un autre serveur HOSTRIX, avec ses propres
 [buckets](#buckets) : chacun peut garder les copies de l'autre. Prenez-y une clé faite pour ce seul
 bucket (`hostrix buckets add-key copies --bucket copies --write`).
 
-- **Seul ce qui change part.** Un bucket est regardé toutes les 15 minutes, un disque toutes les
+- **Seul ce qui change part.** Un bucket ou une base est regardé toutes les 15 minutes, un disque toutes les
   24 heures. Le contenu est découpé en morceaux, et un morceau déjà là-bas n'est pas renvoyé.
 - **Chiffrées** avec `data_dir/secrets/backup.key`, comme les sauvegardes : la destination ne lit ni
   le contenu ni les noms. Sans cette clé, elles sont illisibles.
@@ -198,10 +223,13 @@ hostrix copies restore data --confirm data  # la plus récente, remise à sa pla
 hostrix copies restore data --at 2026-12-20T03:00:00Z --into essai --confirm essai
 ```
 
-Les pages **Machines** et **Buckets** les montrent aussi, et remettent celle que vous choisissez.
+Les pages **Machines**, **Buckets** et **Bases de données** les montrent aussi, et remettent celle que vous choisissez.
 
 - **Dans un bucket**, ce qui manque revient, ce qui est là reste. Un bucket supprimé ne revient pas :
   sa clé a été détruite avec lui.
+- **Une base est remplacée**, telle qu'à sa dernière copie ; `hostrix databases restore` va ensuite à
+  n'importe quelle seconde que sa copie contient. Celle qui a été supprimée revient avec `--into`
+  dans une autre, créée avec le même nom et le même moteur.
 - **Un disque est remplacé** : ce qu'il contient depuis est perdu, ses snapshots aussi. Sa copie est
   d'abord ramenée en entier et vérifiée ; si quelque chose manque, rien ne change. Une machine qui
   tourne est arrêtée pour cela, puis redémarrée. Un disque à part se détache d'abord, ou sa
@@ -212,4 +240,5 @@ Les pages **Machines** et **Buckets** les montrent aussi, et remettent celle que
 **Le serveur est perdu ?** Sur le nouveau, restaurez la
 [sauvegarde du serveur](operations.md#sauvegardes) : ses clés, et la liste de ce qu'il y avait.
 Remettez la même section `[copies]`, démarrez, puis `hostrix copies` dit ce qui peut revenir, et
-`hostrix copies restore` remet chaque machine, chaque disque et chaque bucket.
+`hostrix copies restore` remet chaque machine, chaque disque, chaque bucket et chaque
+base de données.

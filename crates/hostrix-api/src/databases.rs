@@ -11,7 +11,10 @@
 //!   each reading its address in a secret;
 //! - `POST …/:database/password`: another password;
 //! - `POST …/:database/address`: its address, for a person;
-//! - `GET …/:database/usage`: what it takes, now and since a day.
+//! - `GET …/:database/usage`: what it takes, now and since a day;
+//! - `GET`, `POST …/:database/backups`: what it can be put back from, and one
+//!   more now;
+//! - `POST …/:database/restore`: as it was at the end of a second.
 //!
 //! What is asked is written, answered, then done: `state`, `ready` and
 //! `note` say how far it is. A `POST` may carry `Idempotency-Key`. Without
@@ -20,7 +23,8 @@
 use std::collections::BTreeMap;
 
 use hostrix_contracts::cloud::{
-    Capacity, DatabaseSpec, DatabaseUse, Engine, Power, Resource, ResourceId, ResourceState,
+    Capacity, DatabaseBackups, DatabaseRestored, DatabaseSpec, DatabaseUse, Engine, Power,
+    Resource, ResourceId, ResourceState,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -120,6 +124,10 @@ struct DatabaseView {
     /// What it waits for, or why it is not as it should be.
     note: Option<String>,
     apps: Vec<GivenView>,
+    /// Why its last backup was not made.
+    unsaved: Option<String>,
+    /// The last time it was put back, or was to be.
+    restored: Option<DatabaseRestored>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -152,6 +160,8 @@ fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<Da
         host: seen.host,
         port: seen.port,
         note: seen.note,
+        unsaved: seen.unsaved,
+        restored: seen.restored,
         created_at: database.audit.created_at,
     })
 }
@@ -411,6 +421,42 @@ async fn database_usage(req: Request) -> Result<Json<UsageView>, ApiError> {
     }))
 }
 
+async fn list_backups(req: Request) -> Result<Json<DatabaseBackups>, ApiError> {
+    let (_, _, databases, database) = database_of(&req, Permission::ViewApps).await?;
+    Ok(Json(databases.backups(&database).await?))
+}
+
+async fn back_up_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    asked(req, permission, "database.back_up", None, Ask::BackUp).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Back {
+    /// The second it goes back to; none: the last one kept.
+    #[serde(default)]
+    at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Its name.
+    confirm: String,
+}
+
+async fn restore_database(req: Request) -> Result<Response, ApiError> {
+    // What it holds now is no longer there, as when it is removed.
+    let permission = Permission::DeleteApps;
+    let (_, _, _, database) = database_of(&req, permission).await?;
+    let back: Back = body(&req).await?;
+    if back.confirm != database.name {
+        return Err(HostrixError::invalid(format!(
+            "it replaces what `{}` holds: `confirm` is to be its name",
+            database.name
+        ))
+        .into());
+    }
+    let ask = Ask::Restore(back.at);
+    asked(req, permission, "database.restore", None, ask).await
+}
+
 /// An application goes away from its organisation, or altogether: the
 /// databases it was given are taken back.
 pub(crate) async fn left(req: &Request, by: UserId, app: AppId) {
@@ -468,4 +514,12 @@ pub fn routes(app: &mut App) {
         .doc(operation("POST", address));
     let usage = "/v1/organizations/:org/databases/:database/usage";
     app.get(usage, database_usage).doc(operation("GET", usage));
+    let backups = "/v1/organizations/:org/databases/:database/backups";
+    app.get(backups, list_backups)
+        .doc(operation("GET", backups));
+    app.post(backups, back_up_database)
+        .doc(operation("POST", backups));
+    let restore = "/v1/organizations/:org/databases/:database/restore";
+    app.post(restore, restore_database)
+        .doc(operation("POST", restore));
 }

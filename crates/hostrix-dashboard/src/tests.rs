@@ -1935,6 +1935,8 @@ fn the_databases_have_their_page() {
             "capacity": {"cpu_millis": 1000, "memory_mib": 768, "disk_mib": 5120, "gpus": 0},
             "power": "on", "ready": true, "host": "local-a", "port": 40001, "note": null,
             "apps": if given { vec![shop] } else { Vec::new() },
+            "unsaved": "no room left",
+            "restored": {"to": null, "at": "2026-12-23T18:00:00Z", "error": "damaged"},
             "created_at": "2026-12-23T18:00:00Z"
         }])
     };
@@ -1993,6 +1995,36 @@ fn the_databases_have_their_page() {
     frames(&mut dashboard);
     let used = dashboard.databases.used.clone().unwrap().1;
     assert!(matches!(used, Load::Loaded(used) if used.connections == Some(2)));
+
+    // Put back as it was at a date, once it is one.
+    let backups = format!("{all}/store/backups");
+    fake.ok(
+        &backups,
+        serde_json::json!({
+            "spans": [{"from": "2026-12-20T00:00:00Z", "to": null}],
+            "bases": [], "bytes": 4096
+        }),
+    );
+    dashboard.choose_database_backup("store");
+    frames(&mut dashboard);
+    let kept = dashboard.databases.backups.clone().unwrap().1;
+    assert!(matches!(kept, Load::Loaded(kept) if kept.spans.len() == 1));
+    let restore = format!("{all}/store/restore");
+    let typed = |dashboard: &mut Dashboard, at: &str| {
+        dashboard.databases.form.restoring = Some(("store".into(), at.into()));
+        dashboard.restore_database();
+        dashboard.databases.form.sending
+    };
+    assert!(!typed(&mut dashboard, "yesterday"));
+    fake.answer(&restore, Ok("{}".into()));
+    fake.ok(all, database(false));
+    assert!(typed(&mut dashboard, " 2026-12-22 03:15 "));
+    assert_eq!(
+        sent(&restore, "POST"),
+        serde_json::json!({"at": "2026-12-22T03:15:00Z", "confirm": "store"})
+    );
+    frames(&mut dashboard);
+    assert!(dashboard.databases.form.restoring.is_none());
 
     // Its address: on the page until something else is done, nowhere else.
     let address = format!("{all}/store/address");

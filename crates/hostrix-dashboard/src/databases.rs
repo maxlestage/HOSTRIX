@@ -4,8 +4,10 @@
 use egui::RichText;
 use serde::Deserialize;
 
+use crate::copies;
 use crate::i18n::{fill, t, tw};
 use crate::machines::{Organization, gib, mib};
+use crate::model::{bytes, day_time};
 use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
 use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
@@ -76,6 +78,56 @@ pub struct Database {
     pub note: Option<String>,
     /// The applications that have it.
     pub apps: Vec<Given>,
+    /// Why its last backup was not made.
+    #[serde(default)]
+    pub unsaved: Option<String>,
+    /// The last time it was put back, or was to be.
+    #[serde(default)]
+    pub restored: Option<Restored>,
+}
+
+/// How a database being put back went.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Restored {
+    /// When.
+    pub at: String,
+    /// Why it was not.
+    pub error: Option<String>,
+}
+
+/// What a database can be put back from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Backups {
+    /// When it can go back to.
+    pub spans: Vec<Span>,
+    /// What it takes on the disk.
+    pub bytes: u64,
+}
+
+/// Any second of it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Span {
+    /// From when.
+    pub from: String,
+    /// Until when; none: now.
+    pub to: Option<String>,
+}
+
+/// What the server reads of a date typed `2026-12-24 03:15`, or longer.
+fn instant(typed: &str) -> Option<String> {
+    let typed = typed.trim().trim_end_matches('Z').replace('T', " ");
+    let (day, time) = typed.split_once(' ')?;
+    let digits = |text: &str, sizes: &[usize], between: char| {
+        let parts: Vec<&str> = text.split(between).collect();
+        let fits = |(part, size): (&&str, &usize)| {
+            part.len() == *size && part.bytes().all(|b| b.is_ascii_digit())
+        };
+        parts.len() == sizes.len() && parts.iter().zip(sizes).all(fits)
+    };
+    let seconds = digits(time, &[2, 2, 2], ':');
+    let fine = digits(day, &[4, 2, 2], '-') && (seconds || digits(time, &[2, 2], ':'));
+    let end = if seconds { "" } else { ":00" };
+    fine.then(|| format!("{day}T{time}{end}Z"))
 }
 
 impl Database {
@@ -126,6 +178,8 @@ pub struct DatabaseForm {
     pub disk: String,
     /// The one about to be removed.
     pub removing: Option<String>,
+    /// The one about to be put back, and the date typed.
+    pub restoring: Option<(String, String)>,
     /// The one being given, and the application typed.
     pub giving: Option<(String, String)>,
     /// Something was sent, and is not answered.
@@ -143,6 +197,7 @@ impl Default for DatabaseForm {
             memory: "0.75".into(),
             disk: "5".into(),
             removing: None,
+            restoring: None,
             giving: None,
             sending: false,
             asked_at: 0.0,
@@ -165,6 +220,8 @@ pub struct Databases {
     pub engines: Vec<Engine>,
     /// What one takes.
     pub used: Option<(String, Load<Used>)>,
+    /// What one can be put back from.
+    pub backups: Option<(String, Load<Backups>)>,
     /// The address of one, until it is closed.
     pub address: Option<(String, String)>,
     /// What is typed.
@@ -186,6 +243,7 @@ impl Databases {
             || matches!(self.organizations, Load::Loading)
             || matches!(self.all, Load::Loading)
             || matches!(&self.used, Some((_, Load::Loading)))
+            || matches!(&self.backups, Some((_, Load::Loading)))
     }
 }
 
@@ -212,7 +270,9 @@ impl Dashboard {
         self.databases.all = Load::Loading;
         self.databases.used = None;
         self.databases.address = None;
+        self.databases.backups = None;
         self.read_databases();
+        self.ask_copies(organization);
     }
 
     fn read_databases(&mut self) {
@@ -284,6 +344,29 @@ impl Dashboard {
         self.ask(Key::DatabaseUsage(name.to_owned()), "GET", path, None);
     }
 
+    /// Asks when one can go back to, to choose.
+    pub fn choose_database_backup(&mut self, name: &str) {
+        self.databases.address = None;
+        self.databases.form.restoring = Some((name.to_owned(), String::new()));
+        self.databases.backups = Some((name.to_owned(), Load::Loading));
+        let path = self.of_databases(&format!("/{}/backups", model::encode(name)));
+        self.ask(Key::DatabaseBackups(name.to_owned()), "GET", path, None);
+    }
+
+    /// Puts the one chosen back as it was at the date typed.
+    pub fn restore_database(&mut self) {
+        let Some((name, typed)) = &self.databases.form.restoring else {
+            return;
+        };
+        let at = instant(typed);
+        if at.is_none() && !typed.trim().is_empty() {
+            return;
+        }
+        let body = serde_json::json!({ "at": at, "confirm": name }).to_string();
+        let what = format!("/{}/restore", model::encode(name));
+        self.change_database("POST", &what, Some(body));
+    }
+
     /// Asks for the address of one.
     pub fn show_database_address(&mut self, name: &str) {
         if std::mem::replace(&mut self.databases.form.sending, true) {
@@ -328,6 +411,13 @@ impl Dashboard {
                     };
                 }
             }
+            Key::DatabaseBackups(of) => {
+                if let Some((name, kept)) = &mut self.databases.backups
+                    && name == of
+                {
+                    *kept = parse(answer);
+                }
+            }
             Key::DatabaseAddress(of) => {
                 self.databases.form.sending = false;
                 match parse::<Address>(answer) {
@@ -343,6 +433,7 @@ impl Dashboard {
                         let form = &mut self.databases.form;
                         form.name.clear();
                         form.removing = None;
+                        form.restoring = None;
                         form.giving = None;
                         self.read_databases();
                     }
@@ -415,6 +506,52 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     ui.add_space(12.0);
     new_database(d, ui);
+    copies::part(d, ui, &["database"]);
+}
+
+/// Where one says when a database goes back to.
+fn back(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
+    let kept = d.databases.backups.clone();
+    let Some((_, kept)) = kept.filter(|kept| kept.0 == database.name) else {
+        return;
+    };
+    let mut some = false;
+    if !loading(ui, &kept)
+        && let Load::Loaded(kept) = &kept
+    {
+        some = !kept.spans.is_empty();
+        if some {
+            ui.label(t("It can go back to any second (UTC):"));
+        } else {
+            ui.label(t("No copy yet: the first one is to come."));
+        }
+        for span in &kept.spans {
+            let to = span.to.as_deref().map(day_time);
+            let to = to.unwrap_or_else(|| t("now").to_owned());
+            ui.label(fill(t("from {} to {}"), &[&day_time(&span.from), &to]));
+        }
+        ui.label(RichText::new(bytes(kept.bytes)).color(muted()));
+    }
+    let sending = d.databases.form.sending;
+    let Some((_, typed)) = &mut d.databases.form.restoring else {
+        return;
+    };
+    ui.label(t(
+        "When, like 2026-12-24 03:15; nothing: as it was last kept",
+    ));
+    ui.add(egui::TextEdit::singleline(typed).desired_width(ui.available_width()));
+    let fine = typed.trim().is_empty() || instant(typed).is_some();
+    let text = t("It is as it was then. What it holds now can be gone back to as well.");
+    ui.label(RichText::new(text).color(muted()));
+    ui.horizontal_wrapped(|ui| {
+        let button = egui::Button::new(t("Confirm"));
+        if ui.add_enabled(some && fine && !sending, button).clicked() {
+            d.restore_database();
+        }
+        if ui.button(t("Cancel")).clicked() {
+            d.databases.form.restoring = None;
+        }
+    });
 }
 
 /// How a database is, in its color.
@@ -451,6 +588,20 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
     if let Some(note) = &database.note {
         ui.label(RichText::new(note).color(amber()));
     }
+    if let Some(why) = &database.unsaved {
+        let text = fill(t("It is not backed up: {}"), &[why]);
+        ui.label(RichText::new(text).color(red()));
+    }
+    if let Some(back) = &database.restored {
+        let (text, color) = match &back.error {
+            None => (t("Put back: {} (UTC)"), muted()),
+            Some(_) => (t("It could not be put back: {} (UTC)"), red()),
+        };
+        ui.label(RichText::new(fill(text, &[&day_time(&back.at)])).color(color));
+        if let Some(why) = &back.error {
+            ui.label(RichText::new(why).color(red()));
+        }
+    }
     if database.state == "deleting" {
         return;
     }
@@ -475,6 +626,11 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
                 d.databases.form.removing = None;
             }
         });
+        return;
+    }
+    let restoring = d.databases.form.restoring.as_ref();
+    if restoring.is_some_and(|it| it.0 == database.name) {
+        back(d, ui, database);
         return;
     }
     let giving = &mut d.databases.form.giving;
@@ -548,6 +704,12 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         }
         if ui.button(t("New password")).clicked() {
             d.ask_of_database(name, "password");
+        }
+        if database.ready && ui.button(t("Back it up now")).clicked() {
+            d.ask_of_database(name, "backups");
+        }
+        if ui.button(t("Go back to…")).clicked() {
+            d.choose_database_backup(name);
         }
     }
     if ui.button(t("Delete")).clicked() {
