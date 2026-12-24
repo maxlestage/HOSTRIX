@@ -607,6 +607,41 @@ SHA-256, to compare a copy kept elsewhere with what is in use.
 A master key that leaked **with** a copy of the database reveals the secrets of
 that day: replace the secrets themselves too.
 
+### What runs: libraries, vulnerabilities, provenance
+
+At each build HOSTRIX keeps the list of the libraries its lock files name:
+`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `go.mod`,
+`requirements.txt` (the versions fixed with `==`), `poetry.lock`, `uv.lock` and
+`Pipfile.lock`. The packages of the system in an image are not in it.
+
+```sh
+hostrix vulnerabilities                       # how many each application has
+hostrix vulnerabilities shop                  # those of what it runs, the worst first
+hostrix vulnerabilities look shop             # look them up now
+hostrix vulnerabilities accept shop CVE-2021-44906 --reason "never reached" --days 30
+hostrix sbom shop > shop.cdx.json             # what the build in production is made of
+hostrix provenance shop > shop.intoto.json    # what made it, signed
+hostrix provenance --key                      # the public key that checks it
+```
+
+- **Nobody is asked by default**: `[security] vulnerabilities = "osv"` asks
+  [osv.dev](https://osv.dev) each night and after each deployment, about what runs
+  now and not only about what is built. The names and the versions of the
+  libraries leave the server, nothing else.
+- **Each is told once** per application, from `alert_from` up, with the version
+  that fixes it. An application that has the same in another version of the
+  library is not told again.
+- **Accepted**, for a reason and for a year at most, one is neither told nor
+  counted; it is again once that is over. The audit log keeps who accepted it.
+- When osv.dev does not answer, what was known stays, and the next night asks
+  again. No deployment waits for it or fails because of it.
+- **The SBOM** is a CycloneDX 1.6 document. **The provenance** is a SLSA 1.0
+  statement (the repository, the commit, the SHA-256 of the artifact, the times)
+  in a DSSE envelope, signed in Ed25519 with a key that lives with the secrets of
+  the server. It says what this server did: whoever controls the server could
+  sign anything.
+- A build made before this version has no list until the next one.
+
 ### Signing in with a provider
 
 People can sign in with the account they have elsewhere (Google, GitLab,

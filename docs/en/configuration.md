@@ -375,6 +375,16 @@ How long the [keys of the server](operations.md#the-keys-of-the-server) serve.
 | `rotate_secrets_days` | `0` | The master key of the secrets is replaced once it is so many days old; `0`: only when it is asked |
 | `keep_retired_days` | `400` | How long one that was replaced is kept, for the backups made with it |
 
+## `[security]`
+
+What is known of [what runs](operations.md#what-runs-libraries-vulnerabilities-provenance).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vulnerabilities` | `off` | Who knows the vulnerabilities of the libraries: `off` (nobody is asked) or `osv` (osv.dev: their names and versions leave the server) |
+| `osv_url` | `https://api.osv.dev` | The address of OSV, or of a mirror of it (`https://`) |
+| `alert_from` | `high` | The least that is told: `low`, `medium`, `high` or `critical` |
+
 ## `[log]`
 
 | Key | Default | Meaning |

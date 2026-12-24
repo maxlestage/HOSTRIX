@@ -524,6 +524,30 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let drained = run(&["regions", "--drain", "local"]).await;
     assert_ne!(drained.code, 0, "that of this server stays");
     assert!(ok!("edges").out.starts_with("No edge"));
+    let known = ok!("vulnerabilities", "shop").out;
+    assert!(known.starts_with("Nobody is asked"), "{known}");
+    let all = ok!("vulnerabilities").out;
+    assert!(all.starts_with("APP"), "{all}");
+    let look = run(&["vulnerabilities", "look", "shop"]).await;
+    assert_eq!(look.code, 6, "nobody to ask: {}", look.err);
+    let why = "never reached";
+    let accepted = ok!(
+        "vulnerabilities",
+        "accept",
+        "shop",
+        "CVE-1",
+        "--reason",
+        why
+    )
+    .out;
+    assert!(
+        accepted.starts_with("shop lives with CVE-1 until"),
+        "{accepted}"
+    );
+    let refused = ok!("vulnerabilities", "refuse", "shop", "CVE-1").out;
+    assert_eq!(refused, "shop no longer lives with CVE-1\n");
+    let twice = run(&["vulnerabilities", "refuse", "shop", "CVE-1"]).await;
+    assert_ne!(twice.code, 0);
     let edge = ok!("edge", "shop").out;
     assert!(edge.starts_with("Nothing asked for"), "{edge}");
     assert!(edge.contains("This server: 0 from the cache"), "{edge}");

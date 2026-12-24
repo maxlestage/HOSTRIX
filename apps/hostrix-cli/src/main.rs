@@ -35,6 +35,7 @@ mod machines;
 mod networks;
 mod plugins;
 mod quorum;
+mod security;
 mod services;
 
 use std::io::{BufRead, IsTerminal, Write as _};
@@ -286,6 +287,34 @@ enum Command {
     ServiceAccounts {
         #[command(subcommand)]
         action: Option<identities::Accounts>,
+    },
+    /// The vulnerabilities known in what the applications run.
+    #[command(args_conflicts_with_subcommands = true)]
+    Vulnerabilities {
+        /// Those of this application, one by one.
+        app: Option<String>,
+        #[command(subcommand)]
+        action: Option<security::Vulnerabilities>,
+    },
+    /// What a build is made of: a CycloneDX bill of materials.
+    Sbom {
+        /// The application.
+        app: String,
+        /// The build; the one production runs unless you say which.
+        #[arg(long, default_value = "current")]
+        build: String,
+    },
+    /// What made a build: a SLSA provenance, in a signed envelope.
+    Provenance {
+        /// The application.
+        #[arg(required_unless_present = "key")]
+        app: Option<String>,
+        /// The build; the one production runs unless you say which.
+        #[arg(long, default_value = "current")]
+        build: String,
+        /// The public key that checks the signature, in PEM, instead.
+        #[arg(long, conflicts_with = "app")]
+        key: bool,
     },
     /// The keys of the server: what each protects, how old it is, and their
     /// replacement.
@@ -1111,6 +1140,20 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Completions { .. } => Ok(()),
         Command::Tokens { action } => identities::tokens(&hostrix, out, action).await,
         Command::ServiceAccounts { action } => identities::accounts(&hostrix, out, action).await,
+        Command::Vulnerabilities { app, action } => {
+            security::vulnerabilities(&hostrix, out, app, action).await
+        }
+        Command::Sbom { app, build } => {
+            security::document(&hostrix.build_sbom(&app, &build).await?, out)
+        }
+        Command::Provenance {
+            app: Some(app),
+            build,
+            ..
+        } => security::document(&hostrix.build_provenance(&app, &build).await?, out),
+        Command::Provenance { app: None, .. } => {
+            out.show(&hostrix.provenance_key().await?, |key| key.pem.clone())
+        }
         Command::Keys { action } => identities::server_keys(&hostrix, out, action).await,
         Command::AccessRules { action } => identities::rules(&hostrix, out, action).await,
         Command::Whoami => out.show(&hostrix.me().await?, |me| {

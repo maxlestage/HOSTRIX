@@ -1001,6 +1001,80 @@
         ],
         "type": "object"
       },
+      "AppVulnerabilities": {
+        "properties": {
+          "environments": {
+            "items": {
+              "properties": {
+                "build": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": "string"
+                },
+                "files": {
+                  "description": "The lock files they were read in.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "looked_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "parts": {
+                  "description": "How many libraries; null: built before they were read.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "vulnerabilities": {
+                  "description": "The worst first.",
+                  "items": {
+                    "$ref": "#/components/schemas/Vulnerability"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "environment",
+                "build",
+                "parts",
+                "files",
+                "looked_at",
+                "vulnerabilities"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "Who is asked; null: nobody (`[security] vulnerabilities`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waivers": {
+            "description": "Those over included.",
+            "items": {
+              "$ref": "#/components/schemas/VulnerabilityWaiver"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "environments",
+          "waivers"
+        ],
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "action": {
@@ -9575,6 +9649,167 @@
         ],
         "type": "object"
       },
+      "Vulnerability": {
+        "properties": {
+          "advisory": {
+            "properties": {
+              "aliases": {
+                "description": "Its other names, like `CVE-…`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "description": "Like `GHSA-…`, `RUSTSEC-…`.",
+                "type": "string"
+              },
+              "rating": {
+                "enum": [
+                  "unknown",
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "aliases",
+              "summary",
+              "rating",
+              "url"
+            ],
+            "type": "object"
+          },
+          "fixed": {
+            "description": "The first version after this one without it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "part": {
+            "properties": {
+              "from": {
+                "enum": [
+                  "npm",
+                  "cargo",
+                  "golang",
+                  "pypi"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "name",
+              "version"
+            ],
+            "type": "object"
+          },
+          "since": {
+            "description": "When it was first seen here.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "waived": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VulnerabilityWaiver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "part",
+          "advisory",
+          "fixed",
+          "since",
+          "waived"
+        ],
+        "type": "object"
+      },
+      "VulnerabilityCount": {
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many of each rating.",
+            "type": "object"
+          },
+          "looked_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "waived": {
+            "description": "How many it lives with.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "name",
+          "looked_at",
+          "counts",
+          "waived"
+        ],
+        "type": "object"
+      },
+      "VulnerabilityWaiver": {
+        "properties": {
+          "advisory": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "advisory",
+          "reason",
+          "until",
+          "created_by"
+        ],
+        "type": "object"
+      },
       "WholeExecution": {
         "properties": {
           "answer": {
@@ -12824,6 +13059,254 @@
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/builds/{build}/provenance": {
+      "get": {
+        "description": "A SLSA 1.0 provenance (an in-toto statement) in a DSSE envelope, signed with the key of `GET /v1/provenance-key` (Ed25519).",
+        "operationId": "getBuildProvenance",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The build; `current`: the one production runs",
+            "in": "path",
+            "name": "build",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "payload": {
+                      "description": "The statement, in base64.",
+                      "type": "string"
+                    },
+                    "payloadType": {
+                      "type": "string"
+                    },
+                    "signatures": {
+                      "items": {
+                        "properties": {
+                          "keyid": {
+                            "type": "string"
+                          },
+                          "sig": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "keyid",
+                          "sig"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "payloadType",
+                    "payload",
+                    "signatures"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The envelope"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server keeps no key"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What made a build, signed",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/builds/{build}/sbom": {
+      "get": {
+        "description": "A CycloneDX 1.6 bill of materials of the libraries its lock files name.",
+        "operationId": "getBuildSbom",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The build; `current`: the one production runs",
+            "in": "path",
+            "name": "build",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The bill of materials"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What a build is made of",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
           "admin",
           "owner"
         ]
@@ -20888,6 +21371,442 @@
         "x-hostrix-permission": "delete_apps",
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/vulnerabilities": {
+      "get": {
+        "description": "For each environment, those of the libraries its lock files name, as last looked up: each night, and after each deployment.",
+        "operationId": "getVulnerabilities",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppVulnerabilities"
+                }
+              }
+            },
+            "description": "Its environments"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The vulnerabilities known in what an application runs",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/vulnerabilities/look": {
+      "post": {
+        "operationId": "lookVulnerabilitiesUp",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppVulnerabilities"
+                }
+              }
+            },
+            "description": "Its environments"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Nobody is asked, or nobody answers"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Looks the vulnerabilities of an application up now",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/vulnerabilities/waivers/{advisory}": {
+      "delete": {
+        "operationId": "unwaiveVulnerability",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The vulnerability",
+            "in": "path",
+            "name": "advisory",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Which one"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "No longer lets it",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "It is no longer told nor counted, until it is over. One is known by its identifier or by one of its other names.",
+        "operationId": "waiveVulnerability",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The vulnerability, like `CVE-2021-44906`",
+            "in": "path",
+            "name": "advisory",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "days": {
+                    "maximum": 365,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "maxLength": 500,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "days"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VulnerabilityWaiver"
+                }
+              }
+            },
+            "description": "It does"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets an application live with a vulnerability",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
           "admin",
           "owner"
         ]
@@ -39808,6 +40727,100 @@
         ]
       }
     },
+    "/v1/provenance-key": {
+      "get": {
+        "operationId": "getProvenanceKey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "pem": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "pem"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server keeps no key"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The public key that checks the provenance of the builds",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/quorum": {
       "get": {
         "description": "Which one leads, and how far each of the others follows (`[quorum]`).",
@@ -44180,6 +45193,81 @@
         ]
       }
     },
+    "/v1/vulnerabilities": {
+      "get": {
+        "operationId": "countVulnerabilities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/VulnerabilityCount"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The applications, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "How many vulnerabilities each application has",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/webhooks/github": {
       "post": {
         "description": "Signed by GitHub with the webhook secret (`X-Hub-Signature-256`), identified by `X-GitHub-Delivery`: the same delivery is handled once.",
@@ -44327,6 +45415,10 @@
     {
       "description": "The keys of the server, and their replacement",
       "name": "keys"
+    },
+    {
+      "description": "What the builds are made of, and the vulnerabilities known in it",
+      "name": "security"
     },
     {
       "description": "Service accounts, the programs they trust, and the rules of access",

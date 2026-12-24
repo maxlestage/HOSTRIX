@@ -130,6 +130,11 @@ impl Stores {
         services::ServiceStore(self)
     }
 
+    /// What the builds are made of, and the vulnerabilities known in it.
+    pub fn security(&self) -> security::SecurityStore<'_> {
+        security::SecurityStore(self)
+    }
+
     /// The rules of access.
     pub fn rules(&self) -> services::RuleStore<'_> {
         services::RuleStore(self)
@@ -643,6 +648,18 @@ impl AppStore<'_> {
                         .await?;
                     AppLink::delete_many()
                         .filter(AppLink::TO_APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    BuildParts::delete_many()
+                        .filter(BuildParts::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    VulnerabilitiesTold::delete_many()
+                        .filter(VulnerabilitiesTold::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    VulnerabilityWaiver::delete_many()
+                        .filter(VulnerabilityWaiver::APP.eq(id))
                         .execute(tx)
                         .await?;
                     AppUsage::delete_many()
@@ -3199,6 +3216,7 @@ mod links;
 pub mod objects;
 mod organizations;
 mod resources;
+pub mod security;
 pub mod services;
 mod usage;
 pub use backups::{AppBackupStore, Held, note_point};

@@ -379,6 +379,16 @@ Cuánto tiempo sirven las [claves del servidor](operations.md#las-claves-del-ser
 | `rotate_secrets_days` | `0` | La clave maestra de los secretos se reemplaza cuando tiene tantos días; `0`: solo cuando se pide |
 | `keep_retired_days` | `400` | Cuánto tiempo se guarda una que fue reemplazada, para las copias hechas con ella |
 
+## `[security]`
+
+Lo que se sabe de [lo que se ejecuta](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `vulnerabilities` | `off` | Quién conoce las vulnerabilidades de las bibliotecas: `off` (no se pregunta a nadie) u `osv` (osv.dev: sus nombres y versiones salen del servidor) |
+| `osv_url` | `https://api.osv.dev` | La dirección de OSV, o de un espejo (`https://`) |
+| `alert_from` | `high` | Lo mínimo que se anuncia: `low`, `medium`, `high` o `critical` |
+
 ## `[log]`
 
 | Clave | Por defecto | Significado |

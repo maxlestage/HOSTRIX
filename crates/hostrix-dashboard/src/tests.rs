@@ -45,6 +45,8 @@ impl Fake {
             ("/v1/access-rules", "AccessRule"),
             ("/v1/keys", "ServerKey"),
             ("/v1/apps/shop/edge", "AppEdge"),
+            ("/v1/apps/shop/vulnerabilities", "AppVulnerabilities"),
+            ("/v1/apps/shop/vulnerabilities/look", "AppVulnerabilities"),
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
             ("/v1/organizations/acme/machines", "VirtualMachine"),
@@ -896,6 +898,80 @@ fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
     assert_eq!(d.recovery, Load::NotAsked);
 }
 
+#[test]
+fn the_vulnerabilities_are_shown_looked_up_and_accepted() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let waiver = serde_json::json!({
+        "advisory": "GHSA-1", "reason": "never reached", "until": "2027-01-01T00:00:00Z",
+        "created_by": null
+    });
+    let one = |rating: &str, fixed: Option<&str>, waived: serde_json::Value| {
+        serde_json::json!({
+            "part": { "from": "npm", "name": "minimist", "version": "1.2.5" },
+            "advisory": { "id": "GHSA-1", "aliases": ["CVE-1"], "summary": "Prototype pollution",
+                "rating": rating, "url": "https://osv.dev/GHSA-1" },
+            "fixed": fixed, "since": "2026-12-01T00:00:00Z", "waived": waived
+        })
+    };
+    let run = |parts: Option<usize>, at: Option<&str>, found: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "environment": format!("{parts:?} {at:?}"), "build": "bld_1", "parts": parts,
+            "files": [], "looked_at": at, "vulnerabilities": found
+        })
+    };
+    let at = Some("2026-12-24T04:23:00Z");
+    let null = serde_json::Value::Null;
+    let found = vec![
+        one("critical", Some("1.2.6"), null.clone()),
+        one("medium", None, null),
+        one("low", None, waiver.clone()),
+    ];
+    let path = "/v1/apps/shop/vulnerabilities";
+    let environments = [
+        run(None, None, vec![]),
+        run(Some(0), None, vec![]),
+        run(Some(3), None, vec![]),
+        run(Some(4), at, vec![]),
+        run(Some(5), at, found),
+    ];
+    for (source, environments) in [(None, vec![]), (Some("osv"), environments.to_vec())] {
+        let all = serde_json::json!({
+            "source": source, "environments": environments, "waivers": [waiver]
+        });
+        fake.ok(path, all.clone());
+        fake.ok("/v1/apps/shop/vulnerabilities/look", all);
+        d.open_tab(AppTab::Security);
+        frame(&ctx, &mut d);
+        frame(&ctx, &mut d);
+    }
+    assert!(matches!(&d.vulnerabilities, Load::Loaded(v) if v.environments.len() == 5));
+    d.waiving = Some(("GHSA-1".into(), "never reached".into()));
+    frame(&ctx, &mut d);
+
+    d.look_vulnerabilities_up();
+    frame(&ctx, &mut d);
+    assert_eq!(d.said, None);
+    let waivers = "/v1/apps/shop/vulnerabilities/waivers/GHSA-1";
+    fake.answer(waivers, Ok(waiver.to_string()));
+    d.waive_vulnerability("GHSA-1", Some("never reached"));
+    let call = last_call(&fake, waivers);
+    assert_eq!(call.method, "PUT");
+    let body: serde_json::Value = serde_json::from_str(call.body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "reason": "never reached", "days": 90 })
+    );
+    frame(&ctx, &mut d);
+    assert_eq!(fake.paths().last().map(String::as_str), Some(path));
+    // Refused, it is said.
+    d.waive_vulnerability("GHSA-1", None);
+    assert_eq!(last_call(&fake, waivers).method, "DELETE");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, _))), "{:?}", d.said);
+}
+
 fn edge_hour(requests: u64) -> serde_json::Value {
     serde_json::json!({
         "requests": requests, "errors": 1, "p50_ms": 25, "p95_ms": 100,
@@ -1384,6 +1460,7 @@ fn every_text_has_its_french_and_its_spanish() {
     let sources = [
         include_str!("backups.rs"),
         include_str!("edge.rs"),
+        include_str!("security.rs"),
         include_str!("identities.rs"),
         include_str!("executions.rs"),
         include_str!("lib.rs"),

@@ -78,6 +78,9 @@ servidor; `--server` gana sobre ellos.
 | `exchange <cuenta>` | Una clave de una hora para la CI que prueba quién es |
 | `access-rules [set NOMBRE … \| enable NOMBRE [--off] \| delete NOMBRE]` | Lo que se pide además de un rol: desde dónde, a qué horas, con un segundo factor |
 | `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | Las [claves del servidor](operations.md#las-claves-del-servidor): lo que protege cada una, su edad, y su reemplazo |
+| `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Las [vulnerabilidades](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia) conocidas de lo que ejecutan las aplicaciones; `accept` vive con una por un tiempo |
+| `sbom APP [--build BUILD]` | De qué está hecho el build en producción, u otro (CycloneDX) |
+| `provenance APP [--build BUILD]`, `provenance --key` | Lo que lo hizo, firmado (SLSA); `--key`: la clave pública que lo comprueba |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Lo que responde delante de una aplicación](apps.md#delante-de-la-aplicación); vacía su caché, en todas partes |
 | `edges` | Los nodos que responden a los visitantes cercanos |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | El estado del servidor, lo que fue mal, el clúster, sus regiones y sus máquinas |

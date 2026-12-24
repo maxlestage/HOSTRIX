@@ -1950,3 +1950,68 @@ pub struct AccessRuleRecord {
     /// When it was last changed.
     pub updated_at: DateTime<Utc>,
 }
+
+/// The libraries of one or several builds: those of the same lock files
+/// share it. `hostrix-security` reads and writes what it says.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "part_lists")]
+pub struct PartList {
+    /// The SHA-256 of `content`.
+    #[memoire(primary_key)]
+    pub digest: String,
+    /// The libraries, in JSON.
+    pub content: String,
+    /// When their vulnerabilities were last asked for.
+    pub looked_at: Option<DateTime<Utc>>,
+    /// Those known then, in JSON.
+    pub found: Option<String>,
+}
+
+/// The list of the libraries of a build.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "build_parts")]
+pub struct BuildParts {
+    /// The build.
+    #[memoire(primary_key)]
+    pub build: BuildId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The list ([`PartList`]).
+    #[memoire(index)]
+    pub parts: String,
+}
+
+/// The vulnerabilities of an application that were told, so that each is told
+/// once.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "vulnerabilities_told")]
+pub struct VulnerabilitiesTold {
+    /// The application.
+    #[memoire(primary_key)]
+    pub app: AppId,
+    /// Which ones, in JSON.
+    pub told: String,
+}
+
+/// A vulnerability an application lives with, and why.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "vulnerability_waivers", unique(app, advisory))]
+pub struct VulnerabilityWaiver {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The vulnerability (`GHSA-…`, `CVE-…`).
+    pub advisory: String,
+    /// Why it is accepted.
+    pub reason: String,
+    /// Until when.
+    pub until: DateTime<Utc>,
+    /// When it was accepted.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+}

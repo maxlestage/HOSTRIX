@@ -1,0 +1,413 @@
+#![allow(clippy::unwrap_used)]
+
+use std::io::{Read as _, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use hostrix_contracts::prelude::*;
+use serde_json::{Value, json};
+
+use crate::advisories::{
+    Advisories as _, Advisory, Found, Rating, Simulated, compare, cvss3, tidy,
+};
+use crate::bill::{Built, Signer, sbom, statement, verify};
+use crate::osv::Osv;
+use crate::parts::{Ecosystem, Part, Parts, read};
+
+fn part(from: Ecosystem, name: &str, version: &str) -> Part {
+    Part {
+        from,
+        name: name.into(),
+        version: version.into(),
+    }
+}
+
+/// The libraries of a project of one file.
+fn of(name: &str, text: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(name), text).unwrap();
+    let read = read(dir.path()).unwrap();
+    assert_eq!(read.files, [name]);
+    read.parts.iter().map(Part::purl).collect()
+}
+
+#[test]
+fn the_lock_files_of_each_tool_are_read() {
+    let npm = json!({ "lockfileVersion": 3, "packages": {
+        "": { "name": "shop", "version": "1.0.0" },
+        "node_modules/a": { "version": "1.2.3" },
+        "node_modules/a/node_modules/@scope/b": { "version": "2.0.0-rc.1" },
+        "node_modules/other": { "name": "real", "version": "3.0.0" },
+        "node_modules/ours": { "link": true, "resolved": "packages/ours" },
+        "packages/ours": { "version": "0.0.1" }
+    } });
+    let expected = [
+        "pkg:npm/%40scope/b@2.0.0-rc.1",
+        "pkg:npm/a@1.2.3",
+        "pkg:npm/real@3.0.0",
+    ];
+    assert_eq!(of("package-lock.json", &npm.to_string()), expected);
+    let first = json!({ "lockfileVersion": 1, "dependencies": {
+        "a": { "version": "1.2.3", "dependencies": { "@scope/b": { "version": "2.0.0-rc.1" } } },
+        "other": { "version": "npm:real@3.0.0" },
+        "ours": { "version": "file:packages/ours" }
+    } });
+    assert_eq!(of("npm-shrinkwrap.json", &first.to_string()), expected);
+
+    let pnpm = "lockfileVersion: '9.0'\n\nimporters:\n  .:\n    dependencies: {}\n\npackages:\n\n  \
+                a@1.2.3:\n    resolution: {integrity: x}\n\n  '@scope/b@2.0.0-rc.1(a@1.2.3)':\n    \
+                resolution: {}\n  /@my_own/c_d@4.0.0:\n    dev: true\n  /e/5.0.0_a@1.2.3:\n    dev: \
+                true\n\nsnapshots:\n\n  z@9.9.9:\n    dependencies: {}\n";
+    assert_eq!(
+        of("pnpm-lock.yaml", pnpm),
+        [
+            "pkg:npm/%40my_own/c_d@4.0.0",
+            "pkg:npm/%40scope/b@2.0.0-rc.1",
+            "pkg:npm/a@1.2.3",
+            "pkg:npm/e@5.0.0",
+        ]
+    );
+    let yarn = "# yarn lockfile v1\n\na@^1.0.0, a@~1.2.0:\n  version \"1.2.3\"\n  dependencies:\n    \
+                b \"^2.0.0\"\n\n\"@scope/b@npm:^2.0.0\":\n  version: 2.0.0-rc.1\n  resolution: \"x\"\n\n\
+                \"other@npm:real@3\":\n  version \"3.0.0\"\n\n\"shop@workspace:.\":\n  version: \
+                0.0.0-use.local\n";
+    assert_eq!(of("yarn.lock", yarn), expected);
+
+    let cargo = "version = 4\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n[[package]]\nname \
+                 = \"serde\"\nversion = \"1.0.0\"\nsource = \
+                 \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    assert_eq!(of("Cargo.lock", cargo), ["pkg:cargo/serde@1.0.0"]);
+    let go = "module shop\n\ngo 1.24\n\nrequire github.com/a/b v1.2.3\n\nrequire (\n\tgolang.org/x/net \
+              v0.1.0 // indirect\n)\n\nreplace github.com/a/b => ../b\n";
+    assert_eq!(
+        of("go.mod", go),
+        [
+            "pkg:golang/github.com/a/b@1.2.3",
+            "pkg:golang/golang.org/x/net@0.1.0"
+        ]
+    );
+    let requirements = "# ours\nDjango==5.0.1 ; python_version > '3.8'\nzope.interface[test]==6.0 \
+                        \\\n    --hash=sha256:00\nflask>=2\nany==1.*\n-r other.txt\n";
+    let python = ["pkg:pypi/django@5.0.1", "pkg:pypi/zope-interface@6.0"];
+    assert_eq!(of("requirements.txt", requirements), python);
+    let uv = "[[package]]\nname = \"shop\"\nversion = \"0\"\nsource = { virtual = \".\" \
+              }\n[[package]]\nname = \"django\"\nversion = \"5.0.1\"\nsource = { registry = \
+              \"https://pypi.org/simple\" }\n[[package]]\nname = \"Zope_Interface\"\nversion = \
+              \"6.0\"\n";
+    assert_eq!(of("uv.lock", uv), python);
+    let pipenv = json!({ "default": { "Django": { "version": "==5.0.1" } },
+        "develop": { "zope.interface": { "version": "==6.0" }, "x": { "git": "y" } } });
+    assert_eq!(of("Pipfile.lock", &pipenv.to_string()), python);
+}
+
+#[test]
+fn a_project_is_read_whole_and_only_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    assert_eq!(read(dir.path()).unwrap(), Parts::default());
+    write("go.mod", "require a.b/c v1.0.0\n");
+    write("web/requirements.txt", "flask==3.0.0\n");
+    write("web/node_modules/x/requirements.txt", "hidden==1.0.0\n");
+    write(".cache/requirements.txt", "hidden==1.0.0\n");
+    // Not a lock file at all: said, and the rest is read.
+    write("web/package-lock.json", "{ not json");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", dir.path().join("etc")).unwrap();
+    let whole = read(dir.path()).unwrap();
+    assert_eq!(whole.files, ["go.mod", "web/requirements.txt"]);
+    assert_eq!(whole.parts.len(), 2);
+    assert!(!whole.cut);
+    let same = read(dir.path()).unwrap();
+    assert_eq!(same.digest(), whole.digest());
+
+    let many: String = (0..crate::parts::MAX_PARTS + 5)
+        .map(|i| format!("p{i}==1\n"))
+        .collect();
+    write("web/requirements.txt", &many);
+    let cut = read(dir.path()).unwrap();
+    assert!(cut.cut && cut.parts.len() == crate::parts::MAX_PARTS);
+    assert_ne!(cut.digest(), whole.digest());
+}
+
+#[test]
+fn a_rating_is_the_one_of_its_vector() {
+    // The examples of the specification of CVSS 3.1.
+    for (vector, score) in [
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1),
+        ("CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N", 6.4),
+        ("CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", 7.8),
+        ("CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N", 3.1),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", 0.0),
+    ] {
+        assert_eq!(cvss3(vector), Some(score), "{vector}");
+    }
+    for bad in ["", "CVSS:4.0/AV:N", "CVSS:3.1/AV:N", "CVSS:3.1/AV:Z/S:U"] {
+        assert_eq!(cvss3(bad), None, "{bad}");
+    }
+    assert_eq!(Rating::of_score(9.8), Rating::Critical);
+    assert_eq!(Rating::named("MODERATE"), Some(Rating::Medium));
+    for (less, more) in [
+        ("1.2.3", "1.10.0"),
+        ("1.0.0-rc.1", "1.0.0"),
+        ("1.0", "1.0.1"),
+        ("v0.9", "1"),
+    ] {
+        assert!(compare(less, more).is_lt(), "{less} {more}");
+    }
+    assert!(compare("1.0", "1.0.0+build").is_eq());
+}
+
+fn found(part: &Part, id: &str, aliases: &[&str], rating: Rating) -> Found {
+    Found {
+        part: part.clone(),
+        advisory: Advisory {
+            id: id.into(),
+            aliases: aliases.iter().map(|a| (*a).into()).collect(),
+            summary: String::new(),
+            rating,
+            url: String::new(),
+        },
+        fixed: None,
+    }
+}
+
+#[tokio::test]
+async fn one_vulnerability_with_two_names_is_said_once() {
+    let a = part(Ecosystem::Npm, "a", "1.0.0");
+    let b = part(Ecosystem::Npm, "b", "1.0.0");
+    let kept = tidy(vec![
+        found(&a, "GHSA-1", &["CVE-1"], Rating::Unknown),
+        found(&b, "GHSA-1", &["CVE-1"], Rating::High),
+        found(&a, "PYSEC-1", &["CVE-1"], Rating::Critical),
+        found(&a, "GHSA-2", &[], Rating::Low),
+    ]);
+    let said: Vec<_> = kept
+        .iter()
+        .map(|f| {
+            (
+                f.part.name.as_str(),
+                f.advisory.id.as_str(),
+                f.advisory.rating,
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("a", "GHSA-1", Rating::Critical),
+            ("b", "GHSA-1", Rating::High),
+            ("a", "GHSA-2", Rating::Low),
+        ]
+    );
+    assert_eq!(kept[0].advisory.aliases, ["CVE-1", "PYSEC-1"]);
+
+    let simulated = Simulated::default();
+    simulated.learn(found(&a, "GHSA-1", &[], Rating::High));
+    assert_eq!(simulated.known(&[a]).await.unwrap().len(), 1);
+    assert!(simulated.known(&[b]).await.unwrap().is_empty());
+    simulated.answers(false);
+    assert!(simulated.known(&[]).await.is_err());
+}
+
+/// A server that answers as OSV does; how many requests it had.
+fn osv(
+    answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static,
+) -> (String, Arc<AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut all = Vec::new();
+            let mut buffer = [0u8; 4096];
+            let (head, body) = loop {
+                let n = stream.read(&mut buffer).unwrap();
+                all.extend_from_slice(&buffer[..n]);
+                let text = String::from_utf8_lossy(&all).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let length = head.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                });
+                if body.len() >= length.unwrap_or(0) {
+                    break (head.to_owned(), body.to_owned());
+                }
+            };
+            let path = head.split(' ').nth(1).unwrap().to_owned();
+            let body = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let (status, text) = match answer(&path, &body) {
+                Some(answer) => ("200 OK", answer.to_string()),
+                None => ("500 Internal Server Error", String::new()),
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    (url, asked)
+}
+
+#[tokio::test]
+async fn osv_is_asked_about_libraries_and_nothing_else() {
+    let (url, asked) = osv(|path, body| {
+        if path == "/v1/querybatch" {
+            let queries = body["queries"].as_array().unwrap();
+            let results = queries.iter().map(|query| {
+                let keys: Vec<_> = query.as_object().unwrap().keys().collect();
+                assert!(
+                    keys.iter()
+                        .all(|k| ["package", "page_token", "version"].contains(&k.as_str()))
+                );
+                match (
+                    query["package"]["name"].as_str().unwrap(),
+                    &query["page_token"],
+                ) {
+                    ("minimist", Value::Null) => json!({
+                        "vulns": [{ "id": "GHSA-1", "modified": "1" }], "next_page_token": "p2"
+                    }),
+                    ("minimist", _) => json!({ "vulns": [
+                        { "id": "GHSA-gone", "modified": "1" }, { "id": "GHSA-3", "modified": "1" }
+                    ] }),
+                    _ => json!({}),
+                }
+            });
+            return Some(json!({ "results": results.collect::<Vec<_>>() }));
+        }
+        let affected = json!([
+            { "package": { "ecosystem": "npm", "name": "other" },
+              "ranges": [{ "type": "SEMVER", "events": [{ "fixed": "0.0.9" }] }] },
+            { "package": { "ecosystem": "npm", "name": "minimist" }, "ranges": [
+                { "type": "SEMVER", "events": [{ "introduced": "1.0.0" }, { "fixed": "1.2.6" }] },
+                { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "0.2.4" }] },
+                { "type": "GIT", "events": [{ "fixed": "0000" }] }
+            ] }
+        ]);
+        Some(match path {
+            "/v1/vulns/GHSA-1" => json!({
+                "id": "GHSA-1", "aliases": ["CVE-2021-44906"], "affected": affected,
+                "summary": "Prototype pollution\nmore",
+                "database_specific": { "severity": "CRITICAL" }
+            }),
+            "/v1/vulns/GHSA-3" => json!({
+                "id": "GHSA-3", "details": "# Slow\n\nIt is slow.",
+                "severity": [{ "type": "CVSS_V3",
+                    "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N" }]
+            }),
+            "/v1/vulns/GHSA-gone" => {
+                json!({ "id": "GHSA-gone", "withdrawn": "2026-01-01T00:00:00Z" })
+            }
+            _ => return None,
+        })
+    });
+    let osv = Osv::new(&url).unwrap();
+    let minimist = part(Ecosystem::Npm, "minimist", "1.2.0");
+    let clean = part(Ecosystem::Cargo, "serde", "1.0.0");
+    let all = [minimist.clone(), clean, minimist.clone()];
+    let known = osv.known(&all).await.unwrap();
+    assert_eq!(known.len(), 2, "{known:?}");
+    let first = &known[0];
+    assert_eq!(
+        (&first.part, first.advisory.rating),
+        (&minimist, Rating::Critical)
+    );
+    assert_eq!(first.advisory.summary, "Prototype pollution");
+    assert_eq!(first.advisory.aliases, ["CVE-2021-44906"]);
+    assert_eq!(first.fixed.as_deref(), Some("1.2.6"));
+    assert_eq!(known[1].advisory.rating, Rating::Medium);
+    assert_eq!(
+        (known[1].advisory.summary.as_str(), &known[1].fixed),
+        ("Slow", &None)
+    );
+    // What was read is remembered: only the two pages are asked again.
+    let before = asked.load(Ordering::SeqCst);
+    assert_eq!(osv.known(&all).await.unwrap(), known);
+    assert_eq!(asked.load(Ordering::SeqCst), before + 2);
+
+    // A server that does not answer is not one that knows nothing.
+    let (url, _) = osv_down();
+    let error = Osv::new(&url).unwrap().known(&all).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+}
+
+fn osv_down() -> (String, Arc<AtomicUsize>) {
+    osv(|_, _| None)
+}
+
+#[test]
+fn a_build_says_what_it_is_made_of_and_what_made_it() {
+    let built = Built {
+        app: "shop".into(),
+        build: "bld_1".into(),
+        source: Some("https://github.com/acme/shop".into()),
+        commit: "1".repeat(40),
+        sha256: "a".repeat(64),
+        started: "2026-12-24T10:00:00Z".into(),
+        finished: Some("2026-12-24T10:01:00Z".into()),
+        builder: "https://hostrix.example.com".into(),
+    };
+    let parts = Parts {
+        files: vec!["Cargo.lock".into()],
+        parts: [part(Ecosystem::Cargo, "serde", "1.0.0")].into(),
+        cut: false,
+    };
+    let bill = sbom(&built, &parts);
+    assert_eq!(bill["components"][0]["purl"], "pkg:cargo/serde@1.0.0");
+    assert_eq!(bill["compositions"][0]["aggregate"], "unknown");
+    let serial = bill["serialNumber"].as_str().unwrap();
+    assert_eq!((serial.len(), &serial[23..24]), (45, "8"));
+    assert_eq!(sbom(&built, &parts), bill, "the same each time");
+    let nothing = sbom(&built, &Parts::default());
+    assert_eq!(nothing["compositions"][0]["aggregate"], "incomplete");
+    assert_ne!(nothing["serialNumber"], bill["serialNumber"]);
+
+    let signer = Signer::new(&[7; 32]).unwrap();
+    let said = statement(&built, &parts);
+    assert_eq!(said["subject"][0]["digest"]["sha256"], built.sha256);
+    let envelope = signer.sign(&said);
+    assert_eq!(verify(&envelope, &signer.public_pem()).unwrap(), said);
+    let other = Signer::new(&[8; 32]).unwrap();
+    assert!(verify(&envelope, &other.public_pem()).is_err());
+    let mut altered = envelope.clone();
+    altered["payload"] = other.sign(&json!({}))["payload"].clone();
+    assert!(verify(&altered, &signer.public_pem()).is_err());
+    assert!(verify(&envelope, "not a key").is_err());
+}
+
+/// Asks osv.dev itself: `cargo test -p hostrix-security -- --ignored`.
+#[tokio::test]
+#[ignore = "asks osv.dev"]
+async fn the_real_osv_knows_an_old_library() {
+    let asked = [
+        part(Ecosystem::Npm, "minimist", "1.2.5"),
+        part(Ecosystem::Cargo, "time", "0.1.43"),
+        part(Ecosystem::Golang, "golang.org/x/text", "v0.3.5"),
+        part(Ecosystem::Pypi, "requests", "2.19.1"),
+        part(Ecosystem::Npm, "minimist", "1.2.8"),
+    ];
+    let known = Osv::new(crate::osv::URL)
+        .unwrap()
+        .known(&asked)
+        .await
+        .unwrap();
+    for one in &known {
+        println!("{one:?}");
+    }
+    for part in &asked[..4] {
+        assert!(known.iter().any(|one| one.part == *part), "{part:?}");
+    }
+    assert!(known.iter().all(|one| one.part != asked[4]));
+}

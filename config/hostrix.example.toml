@@ -456,6 +456,16 @@ rotate_secrets_days = 0
 # How long one that was replaced is kept, for the backups made with it.
 keep_retired_days = 400
 
+[security]
+# Who knows the vulnerabilities of the libraries of what runs: "off" (nobody
+# is asked) or "osv" (osv.dev, each night and after each deployment: the names
+# and the versions of the libraries leave the server, nothing else).
+vulnerabilities = "off"
+# Its address, or the one of a mirror.
+osv_url = "https://api.osv.dev"
+# The least that is told: low, medium, high or critical.
+alert_from = "high"
+
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".
 level = "info"

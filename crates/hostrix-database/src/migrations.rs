@@ -28,14 +28,15 @@ use memoire_orm::{Migration, Migrator};
 use crate::audit::AuditEntry;
 use crate::models::{
     AccessRuleRecord, ApiToken, App, AppBackup, AppEdition, AppLink, AppProject, AppUsage,
-    AutoscalePolicy, BackupCheck, BackupPolicy, Build, BuildFingerprint, ClusterEvent,
+    AutoscalePolicy, BackupCheck, BackupPolicy, Build, BuildFingerprint, BuildParts, ClusterEvent,
     ClusterOrder, ClusterRecord, DataKey, Deployment, Device, Domain, Environment,
     EnvironmentSettings, Execution, GrantRecord, IncidentRecord, Installation, InstancePeak,
     Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
-    Organization, Preview, Project, ProposalRecord, Quarantine, RecoveryCode, RecoveryObjective,
-    RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven,
-    SecretRecord, SecretUse, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
-    StrategyChoice, TokenLimit, User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
+    Organization, PartList, Preview, Project, ProposalRecord, Quarantine, RecoveryCode,
+    RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds,
+    SecretEvent, SecretGiven, SecretRecord, SecretUse, ServiceAccount, ServiceTrust, Session,
+    SessionDevice, StoredObject, StrategyChoice, TokenLimit, User, UserIdentity, VolumeHome,
+    VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver, WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -217,6 +218,11 @@ pub fn changes() -> Vec<Change> {
             .create_table::<ServiceAccount>()
             .create_table::<ServiceTrust>()
             .create_table::<AccessRuleRecord>(),
+        Change::expand(38, "parts_and_vulnerabilities")
+            .create_table::<PartList>()
+            .create_table::<BuildParts>()
+            .create_table::<VulnerabilitiesTold>()
+            .create_table::<VulnerabilityWaiver>(),
     ]
 }
 

@@ -992,6 +992,20 @@ impl Deployer {
             }
         }
 
+        // What it is made of: never a reason not to deploy.
+        if reused.is_none() {
+            let dir = project.clone();
+            let read = move || hostrix_security::parts::read(&dir);
+            let read = tokio::task::spawn_blocking(read).await;
+            let kept = async {
+                let parts = read.map_err(|e| HostrixError::other(e.to_string()))??;
+                hostrix_security::watch::keep(&self.stores, app, build.id, &parts).await
+            };
+            if let Err(error) = kept.await {
+                tracing::warn!(build = %build.id, %error, "what a build is made of is not kept");
+            }
+        }
+
         // 9. Store the artifact.
         t.begin().await?;
         let built = if let Some(old) = &reused {

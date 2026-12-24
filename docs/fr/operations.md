@@ -639,6 +639,42 @@ qui sert.
 Une clé maîtresse qui a fuité **avec** une copie de la base de données révèle les
 secrets de ce jour-là : remplacez aussi les secrets eux-mêmes.
 
+### Ce qui tourne : bibliothèques, vulnérabilités, provenance
+
+À chaque build, HOSTRIX garde la liste des bibliothèques que nomment ses fichiers
+de verrouillage : `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`,
+`go.mod`, `requirements.txt` (les versions fixées par `==`), `poetry.lock`,
+`uv.lock` et `Pipfile.lock`. Les paquets du système d'une image n'y sont pas.
+
+```sh
+hostrix vulnerabilities                       # combien chaque application en a
+hostrix vulnerabilities shop                  # celles de ce qu'elle fait tourner, les pires d'abord
+hostrix vulnerabilities look shop             # les chercher maintenant
+hostrix vulnerabilities accept shop CVE-2021-44906 --reason "jamais atteinte" --days 30
+hostrix sbom shop > shop.cdx.json             # de quoi est fait le build en production
+hostrix provenance shop > shop.intoto.json    # ce qui l'a fait, signé
+hostrix provenance --key                      # la clé publique qui le vérifie
+```
+
+- **Personne n'est interrogé par défaut** : `[security] vulnerabilities = "osv"`
+  interroge [osv.dev](https://osv.dev) chaque nuit et après chaque déploiement, sur
+  ce qui tourne maintenant et pas seulement sur ce qui est construit. Les noms et
+  les versions des bibliothèques quittent le serveur, rien d'autre.
+- **Chacune est annoncée une fois** par application, à partir de `alert_from`, avec
+  la version qui la corrige. Une application qui a la même dans une autre version
+  de la bibliothèque n'est pas prévenue de nouveau.
+- **Acceptée**, pour une raison et un an au plus, elle n'est ni annoncée ni
+  comptée ; elle l'est de nouveau quand c'est fini. Le journal d'audit garde qui
+  l'a acceptée.
+- Quand osv.dev ne répond pas, ce qui était connu reste, et la nuit suivante
+  redemande. Aucun déploiement ne l'attend ni n'échoue à cause de lui.
+- **Le SBOM** est un document CycloneDX 1.6. **La provenance** est une déclaration
+  SLSA 1.0 (le dépôt, le commit, le SHA-256 de l'artefact, les heures) dans une
+  enveloppe DSSE, signée en Ed25519 avec une clé qui vit avec les secrets du
+  serveur. Elle dit ce que ce serveur a fait : qui tient le serveur pourrait
+  signer n'importe quoi.
+- Un build fait avant cette version n'a pas de liste jusqu'au suivant.
+
 ### Se connecter avec un fournisseur
 
 On peut se connecter avec le compte qu'on a ailleurs (Google, GitLab, Keycloak,

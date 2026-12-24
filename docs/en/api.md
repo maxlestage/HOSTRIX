@@ -181,6 +181,14 @@ exists or not.
 | `GET /v1/access-rules` | view_users |
 | `PUT /v1/access-rules/:name` | manage_users |
 | `DELETE /v1/access-rules/:name` | manage_users |
+| `GET /v1/vulnerabilities` | view_apps |
+| `GET /v1/apps/:id/vulnerabilities` | view_apps |
+| `POST /v1/apps/:id/vulnerabilities/look` | deploy |
+| `PUT /v1/apps/:id/vulnerabilities/waivers/:advisory` | manage_apps |
+| `DELETE /v1/apps/:id/vulnerabilities/waivers/:advisory` | manage_apps |
+| `GET /v1/apps/:id/builds/:build/sbom` | view_apps |
+| `GET /v1/apps/:id/builds/:build/provenance` | view_apps |
+| `GET /v1/provenance-key` | view_apps |
 | `GET /v1/keys` | view_audit |
 | `POST /v1/keys/rotate` | manage_settings |
 | `DELETE /v1/keys/retired` | manage_settings |

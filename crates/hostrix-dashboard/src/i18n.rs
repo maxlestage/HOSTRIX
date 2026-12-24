@@ -1712,6 +1712,71 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("its address", "son adresse", "su dirección"),
     ("made by HOSTRIX", "fait par HOSTRIX", "hecho por HOSTRIX"),
     ("to be said", "à dire", "por decir"),
+    ("Vulnerabilities", "Vulnérabilités", "Vulnerabilidades"),
+    ("Security", "Sécurité", "Seguridad"),
+    (
+        "This server looks no vulnerability up: its settings say so ([security] vulnerabilities).",
+        "Ce serveur ne cherche aucune vulnérabilité : ses réglages le disent ([security] vulnerabilities).",
+        "Este servidor no busca ninguna vulnerabilidad: así lo dicen sus ajustes ([security] vulnerabilities).",
+    ),
+    ("Look up now", "Chercher maintenant", "Buscar ahora"),
+    (
+        "Nothing runs yet.",
+        "Rien ne tourne encore.",
+        "Aún no se ejecuta nada.",
+    ),
+    (
+        "Its libraries are read at its next deployment.",
+        "Ses bibliothèques seront lues à son prochain déploiement.",
+        "Sus bibliotecas se leerán en su próximo despliegue.",
+    ),
+    (
+        "No lock file names its libraries.",
+        "Aucun fichier de verrouillage ne nomme ses bibliothèques.",
+        "Ningún archivo de bloqueo nombra sus bibliotecas.",
+    ),
+    (
+        "{} libraries, not looked up yet",
+        "{} bibliothèques, pas encore vérifiées",
+        "{} bibliotecas, aún sin comprobar",
+    ),
+    (
+        "{} libraries, looked up on {}",
+        "{} bibliothèques, vérifiées le {}",
+        "{} bibliotecas, comprobadas el {}",
+    ),
+    (
+        "No vulnerability is known in them.",
+        "Aucune vulnérabilité n'y est connue.",
+        "No se conoce ninguna vulnerabilidad en ellas.",
+    ),
+    ("Fixed in {}", "Corrigée dans {}", "Corregida en {}"),
+    (
+        "No version fixes it yet",
+        "Aucune version ne la corrige encore",
+        "Ninguna versión la corrige todavía",
+    ),
+    (
+        "Accepted until {}: {}",
+        "Acceptée jusqu'au {} : {}",
+        "Aceptada hasta el {}: {}",
+    ),
+    (
+        "No longer accept it",
+        "Ne plus l'accepter",
+        "Dejar de aceptarla",
+    ),
+    (
+        "Accept it for 90 days",
+        "L'accepter pour 90 jours",
+        "Aceptarla durante 90 días",
+    ),
+    (
+        "Why it is accepted",
+        "Pourquoi elle est acceptée",
+        "Por qué se acepta",
+    ),
+    ("Accept", "Accepter", "Aceptar"),
 ];
 
 /// The words the server sends that are shown as they are: states, roles,
@@ -1734,6 +1799,10 @@ pub(crate) static WORDS: &[(&str, &str, &str)] = &[
     ("session", "session", "sesión"),
     ("warning", "avertissement", "advertencia"),
     ("critical", "critique", "crítico"),
+    ("high", "élevée", "alta"),
+    ("medium", "moyenne", "media"),
+    ("low", "faible", "baja"),
+    ("unknown", "inconnue", "desconocida"),
     ("queued", "en attente", "en cola"),
     ("running", "en cours", "en curso"),
     ("succeeded", "réussi", "correcto"),

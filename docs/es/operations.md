@@ -622,6 +622,41 @@ se usa.
 Una clave maestra filtrada **con** una copia de la base de datos revela los
 secretos de ese día: reemplace también los propios secretos.
 
+### Lo que se ejecuta: bibliotecas, vulnerabilidades, procedencia
+
+En cada build, HOSTRIX guarda la lista de las bibliotecas que nombran sus archivos
+de bloqueo: `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`,
+`go.mod`, `requirements.txt` (las versiones fijadas con `==`), `poetry.lock`,
+`uv.lock` y `Pipfile.lock`. Los paquetes del sistema de una imagen no están en ella.
+
+```sh
+hostrix vulnerabilities                       # cuántas tiene cada aplicación
+hostrix vulnerabilities shop                  # las de lo que ejecuta, las peores primero
+hostrix vulnerabilities look shop             # buscarlas ahora
+hostrix vulnerabilities accept shop CVE-2021-44906 --reason "nunca se alcanza" --days 30
+hostrix sbom shop > shop.cdx.json             # de qué está hecho el build en producción
+hostrix provenance shop > shop.intoto.json    # lo que lo hizo, firmado
+hostrix provenance --key                      # la clave pública que lo comprueba
+```
+
+- **No se pregunta a nadie por defecto**: `[security] vulnerabilities = "osv"`
+  pregunta a [osv.dev](https://osv.dev) cada noche y después de cada despliegue,
+  por lo que se ejecuta ahora y no solo por lo que se construye. Los nombres y las
+  versiones de las bibliotecas salen del servidor, nada más.
+- **Cada una se anuncia una vez** por aplicación, a partir de `alert_from`, con la
+  versión que la corrige. A una aplicación que tiene la misma en otra versión de la
+  biblioteca no se le avisa de nuevo.
+- **Aceptada**, por una razón y un año como máximo, ni se anuncia ni se cuenta;
+  vuelve a contar cuando termina. El registro de auditoría guarda quién la aceptó.
+- Cuando osv.dev no responde, lo conocido se queda, y la noche siguiente vuelve a
+  preguntar. Ningún despliegue lo espera ni falla por su causa.
+- **El SBOM** es un documento CycloneDX 1.6. **La procedencia** es una declaración
+  SLSA 1.0 (el repositorio, el commit, el SHA-256 del artefacto, las horas) en un
+  sobre DSSE, firmada en Ed25519 con una clave que vive con los secretos del
+  servidor. Dice lo que hizo este servidor: quien controla el servidor podría
+  firmar cualquier cosa.
+- Un build hecho antes de esta versión no tiene lista hasta el siguiente.
+
 ### Iniciar sesión con un proveedor
 
 Se puede iniciar sesión con la cuenta que se tiene en otra parte (Google, GitLab,

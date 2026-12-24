@@ -11849,3 +11849,229 @@ async fn the_authority_of_the_nodes_is_replaced_and_says_who_is_awaited() {
     let kept = kept.iter().filter(|e| e.action == "key.rotate").count();
     assert_eq!(kept, 2);
 }
+
+#[tokio::test]
+async fn the_vulnerabilities_of_what_runs_are_known_told_once_and_accepted() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_secrets::{Keyring, Vault};
+    use hostrix_security::advisories::{Advisory, Found, Rating, Simulated};
+    use hostrix_security::parts::{Ecosystem, Part, Parts};
+    use hostrix_security::watch::{Watch, keep};
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let vault = Vault::new(
+        stores.clone(),
+        Keyring::open(&dir.path().join("secrets")).unwrap(),
+    );
+    vault.settle().await.unwrap();
+    state.secrets = Some(vault);
+    let events = hostrix_events::EventBus::new(16, 64);
+    let known = Arc::new(Simulated::default());
+    let watch = Watch::new(
+        stores.clone(),
+        Some(known.clone()),
+        events.clone(),
+        Rating::High,
+    );
+    state.watch = Some(watch.clone());
+    let mut alerts = events.subscribe(hostrix_events::Filter::all().kind("alert"));
+
+    let minimist = |version: &str| Part {
+        from: Ecosystem::Npm,
+        name: "minimist".into(),
+        version: version.into(),
+    };
+    let learn = |id: &str, alias: &str, part: Part, rating: Rating| {
+        known.learn(Found {
+            part,
+            advisory: Advisory {
+                id: id.into(),
+                aliases: vec![alias.into()],
+                summary: "Prototype pollution".into(),
+                rating,
+                url: format!("https://osv.dev/{id}"),
+            },
+            fixed: Some("1.2.6".into()),
+        });
+    };
+    let mut ids = Vec::new();
+    for name in ["shop", "blog"] {
+        ids.push(stores.apps().create(NewApp::new(name)).await.unwrap().id);
+    }
+    let run = async |app: AppId, commit: &str, version: Option<&str>| -> BuildId {
+        let build = stores.builds().create(app, &commit.repeat(40)).await;
+        let build = build.unwrap().id;
+        stores.builds().start(build).await.unwrap();
+        let artifact = Artifact {
+            build,
+            location: "shop:1".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Container,
+            start_command: None,
+        };
+        let done = stores.builds().finish(build, Ok(&artifact)).await;
+        done.unwrap();
+        if let Some(version) = version {
+            let parts = Parts {
+                files: vec!["package-lock.json".into()],
+                parts: [minimist(version)].into(),
+                cut: false,
+            };
+            keep(&stores, app, build, &parts).await.unwrap();
+        }
+        let config = serde_json::json!({
+            "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+            "mode_reasons": [], "stack": "node", "framework": null, "port": null,
+            "instances": 1, "health": null,
+            "limits": {"cpu_millis": 100, "memory_mib": 64, "timeout_secs": null},
+            "env": {}, "secrets": [], "volumes": [], "commit": "a".repeat(40), "branch": "main"
+        });
+        let production = stores.environments().production(app).await.unwrap().id;
+        let release = stores.releases().create(production, build, &config).await;
+        let release = release.unwrap().id;
+        let environments = stores.environments();
+        let now = environments.set_current_release(production, release);
+        now.await.unwrap();
+        build
+    };
+    let first = run(ids[0], "a", Some("1.2.5")).await;
+    let client = TestClient::new(app(state));
+    let call = async |method: &str, path: &str, role: Role, body: Value| -> (u16, Value) {
+        let request = match method {
+            "GET" => client.get(path),
+            "POST" => client.post(path),
+            "PUT" => client.put(path).json(&body),
+            _ => client.delete(path),
+        };
+        let res = request.header("authorization", &of(role)).await;
+        let json = serde_json::from_str(&res.text()).unwrap_or(Value::Null);
+        (res.status().into(), json)
+    };
+    let next = async |alerts: &mut hostrix_events::Subscription| -> Option<String> {
+        let wait = std::time::Duration::from_millis(50);
+        let event = tokio::time::timeout(wait, alerts.next()).await.ok()??;
+        match &event.kind {
+            EventKind::Alert { message, .. } => Some(message.clone()),
+            _ => None,
+        }
+    };
+    let null = || Value::Null;
+    const ONE: &str = "/v1/apps/shop/vulnerabilities";
+    const LOOK: &str = "/v1/apps/shop/vulnerabilities/look";
+    const WAIVER: &str = "/v1/apps/shop/vulnerabilities/waivers/CVE-1";
+
+    // Read, not looked up.
+    let (status, all) = call("GET", ONE, Role::Viewer, null()).await;
+    assert_eq!((status, &all["source"]), (200, &"simulated".into()));
+    assert_eq!(all["environments"][0]["parts"], 1);
+    assert_eq!(all["environments"][0]["looked_at"], null());
+
+    // Found: told once, whoever looks again.
+    learn("GHSA-1", "CVE-1", minimist("1.2.5"), Rating::Critical);
+    learn("GHSA-2", "CVE-2", minimist("1.2.5"), Rating::Low);
+    assert_eq!(call("POST", LOOK, Role::Viewer, null()).await.0, 403);
+    let (status, all) = call("POST", LOOK, Role::Developer, null()).await;
+    assert_eq!(status, 200, "{all}");
+    let found = &all["environments"][0]["vulnerabilities"];
+    assert_eq!(found.as_array().unwrap().len(), 2);
+    assert_eq!(found[0]["advisory"]["rating"], "critical");
+    let told = next(&mut alerts).await.unwrap();
+    assert!(told.starts_with("shop runs minimist 1.2.5"), "{told}");
+    assert!(told.contains("fixed in 1.2.6"), "{told}");
+    watch.look_everywhere().await.unwrap();
+    assert_eq!(next(&mut alerts).await, None);
+
+    // Another application with the same libraries is told of its own.
+    run(ids[1], "b", Some("1.2.5")).await;
+    watch.look_everywhere().await.unwrap();
+    assert!(next(&mut alerts).await.unwrap().starts_with("blog runs"));
+    // Another version with the same one is not news.
+    learn("GHSA-1", "CVE-1", minimist("1.2.4"), Rating::Critical);
+    run(ids[0], "c", Some("1.2.4")).await;
+    watch.look(&[ids[0]]).await.unwrap();
+    assert_eq!(next(&mut alerts).await, None);
+    let (_, counts) = call("GET", "/v1/vulnerabilities", Role::Viewer, null()).await;
+    let shop = |counts: &Value| {
+        let mut all = counts.as_array().unwrap().iter();
+        all.find(|app| app["name"] == "shop").unwrap().clone()
+    };
+    assert_eq!(
+        shop(&counts)["counts"],
+        serde_json::json!({ "critical": 1 })
+    );
+
+    // Accepted, by another of its names: neither counted nor told.
+    let wanted = serde_json::json!({ "reason": "never reached", "days": 30 });
+    let refused = call("PUT", WAIVER, Role::Viewer, wanted.clone()).await;
+    assert_eq!(refused.0, 403);
+    for wrong in [
+        serde_json::json!({ "reason": " ", "days": 30 }),
+        serde_json::json!({ "reason": "x", "days": 0 }),
+        serde_json::json!({ "reason": "x", "days": 366 }),
+    ] {
+        assert_eq!(call("PUT", WAIVER, Role::Admin, wrong).await.0, 400);
+    }
+    assert_eq!(call("PUT", WAIVER, Role::Admin, wanted).await.0, 200);
+    let (_, all) = call("GET", ONE, Role::Viewer, null()).await;
+    let one = &all["environments"][0]["vulnerabilities"][0];
+    assert_eq!(one["waived"]["reason"], "never reached");
+    let (_, counts) = call("GET", "/v1/vulnerabilities", Role::Viewer, null()).await;
+    assert_eq!(shop(&counts)["counts"], serde_json::json!({}));
+    assert_eq!(shop(&counts)["waived"], 1);
+    watch.look_everywhere().await.unwrap();
+    assert_eq!(next(&mut alerts).await, None);
+    // No longer: told again.
+    assert_eq!(call("DELETE", WAIVER, Role::Admin, null()).await.0, 200);
+    assert_eq!(call("DELETE", WAIVER, Role::Admin, null()).await.0, 404);
+    watch.look_everywhere().await.unwrap();
+    assert!(next(&mut alerts).await.is_some());
+
+    // Nobody answers: said, and what was known stays.
+    known.answers(false);
+    assert_eq!(call("POST", LOOK, Role::Developer, null()).await.0, 503);
+    let (_, all) = call("GET", ONE, Role::Viewer, null()).await;
+    let left = &all["environments"][0]["vulnerabilities"];
+    assert_eq!(left.as_array().unwrap().len(), 1);
+
+    // What a build is made of, and what made it.
+    let path = |build: &str, what: &str| format!("/v1/apps/shop/builds/{build}/{what}");
+    let (status, sbom) = call("GET", &path("current", "sbom"), Role::Viewer, null()).await;
+    assert_eq!((status, &sbom["bomFormat"]), (200, &"CycloneDX".into()));
+    assert_eq!(sbom["components"][0]["purl"], "pkg:npm/minimist@1.2.4");
+    let old = path(&first.to_string(), "sbom");
+    let (_, sbom) = call("GET", &old, Role::Viewer, null()).await;
+    assert_eq!(sbom["components"][0]["version"], "1.2.5");
+    let of_another = old.replace("shop", "blog");
+    assert_eq!(call("GET", &of_another, Role::Viewer, null()).await.0, 404);
+    let signed = path("current", "provenance");
+    let (status, envelope) = call("GET", &signed, Role::Viewer, null()).await;
+    assert_eq!(status, 200, "{envelope}");
+    let (_, key) = call("GET", "/v1/provenance-key", Role::Viewer, null()).await;
+    assert_eq!(envelope["signatures"][0]["keyid"], key["id"]);
+    let pem = key["pem"].as_str().unwrap();
+    let statement = hostrix_security::bill::verify(&envelope, pem).unwrap();
+    assert_eq!(statement["subject"][0]["digest"]["sha256"], "0".repeat(64));
+
+    // Built before the libraries were read.
+    run(ids[0], "d", None).await;
+    let (_, all) = call("GET", ONE, Role::Viewer, null()).await;
+    assert_eq!(all["environments"][0]["parts"], null());
+    let unread = path("current", "sbom");
+    assert_eq!(call("GET", &unread, Role::Viewer, null()).await.0, 404);
+
+    // With the application goes all that was kept of it; the lists of no
+    // build at the next look.
+    let store = stores.security();
+    assert!(store.of_build(first).await.unwrap().is_some());
+    stores.apps().delete(ids[0]).await.unwrap();
+    assert!(store.of_build(first).await.unwrap().is_none());
+    assert_eq!(store.told(ids[0]).await.unwrap(), None);
+    assert_eq!(store.tidy().await.unwrap(), 1, "blog keeps the other");
+    let actions = stores.audit().list(&Default::default()).await.unwrap();
+    for action in ["look", "waive", "unwaive"] {
+        let action = format!("app.vulnerabilities.{action}");
+        assert!(actions.iter().any(|e| e.action == action), "{action}");
+    }
+}

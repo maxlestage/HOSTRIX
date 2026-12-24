@@ -131,6 +131,7 @@ async fn world_with(setup: impl FnOnce(&mut Deployer, &Instances)) -> World {
     let mut origin = origin();
     origin.commit("hostrix.toml", MANIFEST);
     origin.commit("index.html", "<h1>shop</h1>\n");
+    origin.commit("tools/requirements.txt", "requests==2.19.1\n");
     origin.commit("VERSION", "1");
 
     let mut state = ApiState::new(stores.clone());
@@ -275,6 +276,12 @@ async fn a_push_becomes_a_running_application() {
         "{page}"
     );
     assert!(get(port, "/index.html").await.contains("<h1>shop</h1>"));
+    // What it is made of is kept.
+    let build = world.stores.releases().get(release).await.unwrap().build;
+    let parts = hostrix_security::watch::parts_of(&world.stores, build).await;
+    let parts = parts.unwrap().unwrap();
+    assert_eq!(parts.files, ["tools/requirements.txt"]);
+    assert_eq!(parts.parts.first().unwrap().name, "requests");
     assert!(get(port, "/built.txt").await.contains("built from 1"));
 
     // Everything was recorded.

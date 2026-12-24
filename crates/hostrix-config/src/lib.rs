@@ -105,6 +105,8 @@ pub struct HostrixConfig {
     pub healing: HealingSettings,
     /// How long the keys of the server serve.
     pub keys: KeysSettings,
+    /// What is looked up about what runs.
+    pub security: SecuritySettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -1552,6 +1554,33 @@ impl Default for KeysSettings {
     }
 }
 
+/// What is looked up about what runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecuritySettings {
+    /// Who knows the vulnerabilities of the libraries: `off` (nobody is
+    /// asked) or `osv` (osv.dev: the names and the versions of the libraries
+    /// leave the server, nothing else).
+    pub vulnerabilities: String,
+    /// The address of OSV, or of a mirror of it.
+    pub osv_url: String,
+    /// The least that is told: `low`, `medium`, `high` or `critical`.
+    pub alert_from: String,
+}
+
+/// What `security.alert_from` may be.
+pub const ALERT_FROM: [&str; 4] = ["low", "medium", "high", "critical"];
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        Self {
+            vulnerabilities: "off".to_owned(),
+            osv_url: "https://api.osv.dev".to_owned(),
+            alert_from: "high".to_owned(),
+        }
+    }
+}
+
 /// What HOSTRIX does about what goes wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2419,6 +2448,22 @@ impl HostrixConfig {
         }
         if self.keys.keep_retired_days == 0 {
             out.push("keys.keep_retired_days must be at least 1".into());
+        }
+        if !["off", "osv"].contains(&self.security.vulnerabilities.as_str()) {
+            out.push(format!(
+                "security.vulnerabilities ({:?}) is off or osv",
+                self.security.vulnerabilities
+            ));
+        }
+        if !self.security.osv_url.starts_with("https://") {
+            out.push("security.osv_url must start with https://".into());
+        }
+        if !ALERT_FROM.contains(&self.security.alert_from.as_str()) {
+            out.push(format!(
+                "security.alert_from ({:?}) is one of: {}",
+                self.security.alert_from,
+                ALERT_FROM.join(", ")
+            ));
         }
         if self.healing.answer_hours == 0 {
             out.push("healing.answer_hours must be at least 1".into());

@@ -38,6 +38,7 @@ hostrix-network = { workspace = true }
 ipnet = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-secrets = { workspace = true }
+hostrix-security = { workspace = true }
 hostrix-storage = { workspace = true }
 hostrix-templates = { workspace = true }
 chrono = { workspace = true }

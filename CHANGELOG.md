@@ -27,6 +27,12 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The certificates of the nodes are renewed over their connection (they ended after a year),
   and the authority that signs them, and those of the regions, is replaced with nobody left
   out (`hostrix keys rotate nodes`), by itself a year before it ends.
+- What the applications are made of: at each build the libraries of the lock files are kept;
+  the vulnerabilities known in what runs are looked up each night if asked
+  (`[security] vulnerabilities = "osv"`), told once, accepted for a reason and a time
+  (`hostrix vulnerabilities`, the Security tab).
+- The bill of materials of a build (`hostrix sbom`, CycloneDX) and its signed provenance
+  (`hostrix provenance`, SLSA).
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

@@ -1281,6 +1281,24 @@ fn every_model_reads_what_the_reference_promises() {
         ("post", "/v1/quorum/servers", "201", "QuorumTicket"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
         ("get", "/v1/apps/{id}/edge", "200", "AppEdge"),
+        (
+            "get",
+            "/v1/apps/{id}/vulnerabilities",
+            "200",
+            "AppVulnerabilities",
+        ),
+        (
+            "post",
+            "/v1/apps/{id}/vulnerabilities/look",
+            "200",
+            "AppVulnerabilities",
+        ),
+        (
+            "put",
+            "/v1/apps/{id}/vulnerabilities/waivers/{advisory}",
+            "200",
+            "VulnerabilityWaiver",
+        ),
         ("post", "/v1/service-accounts", "201", "ServiceAccount"),
         (
             "get",
@@ -1332,6 +1350,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/edges", "Edge"),
         ("/v1/service-accounts", "ServiceAccount"),
         ("/v1/keys", "ServerKey"),
+        ("/v1/vulnerabilities", "VulnerabilityCount"),
         ("/v1/access-rules", "AccessRule"),
         ("/v1/organizations/{org}/machines", "VirtualMachine"),
         (

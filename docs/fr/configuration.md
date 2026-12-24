@@ -378,6 +378,16 @@ Combien de temps servent les [clés du serveur](operations.md#les-clés-du-serve
 | `rotate_secrets_days` | `0` | La clé maîtresse des secrets est remplacée quand elle a tant de jours ; `0` : seulement quand on le demande |
 | `keep_retired_days` | `400` | Combien de temps une clé remplacée est gardée, pour les sauvegardes faites avec elle |
 
+## `[security]`
+
+Ce qui est su de [ce qui tourne](operations.md#ce-qui-tourne--bibliothèques-vulnérabilités-provenance).
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `vulnerabilities` | `off` | Qui connaît les vulnérabilités des bibliothèques : `off` (personne n'est interrogé) ou `osv` (osv.dev : leurs noms et leurs versions quittent le serveur) |
+| `osv_url` | `https://api.osv.dev` | L'adresse d'OSV, ou d'un miroir (`https://`) |
+| `alert_from` | `high` | Le moins qui est annoncé : `low`, `medium`, `high` ou `critical` |
+
 ## `[log]`
 
 | Clé | Par défaut | Sens |

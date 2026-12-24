@@ -1,0 +1,148 @@
+//! What the builds are made of, the vulnerabilities known in it, and those an
+//! application lives with.
+
+use std::collections::BTreeSet;
+
+use hostrix_contracts::prelude::*;
+use memoire_orm::prelude::*;
+
+use super::{Stores, missing};
+use crate::db_error;
+use crate::models::{BuildParts, PartList, VulnerabilitiesTold, VulnerabilityWaiver};
+
+/// What the builds are made of.
+#[derive(Debug, Clone, Copy)]
+pub struct SecurityStore<'a>(pub(super) &'a Stores);
+
+impl SecurityStore<'_> {
+    /// `build`, of `app`, is made of what `content` says, whose digest is
+    /// `digest`.
+    pub async fn made_of(
+        &self,
+        app: AppId,
+        build: BuildId,
+        digest: &str,
+        content: &str,
+    ) -> HostrixResult<()> {
+        if self.list(digest).await?.is_none() {
+            let mut list = PartList {
+                digest: digest.to_owned(),
+                content: content.to_owned(),
+                looked_at: None,
+                found: None,
+            };
+            if let Err(error) = list.insert(self.0.db()).await {
+                // Another build of the same libraries was first.
+                if self.list(digest).await?.is_none() {
+                    return Err(db_error(error));
+                }
+            }
+        }
+        BuildParts::delete_by_key(self.0.db(), build)
+            .await
+            .map_err(db_error)?;
+        let mut of_it = BuildParts {
+            build,
+            app,
+            parts: digest.to_owned(),
+        };
+        of_it.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// The list of `digest`.
+    pub async fn list(&self, digest: &str) -> HostrixResult<Option<PartList>> {
+        PartList::find(self.0.db(), digest.to_owned())
+            .await
+            .map_err(db_error)
+    }
+
+    /// The list of `build`; `None` when it was not read.
+    pub async fn of_build(&self, build: BuildId) -> HostrixResult<Option<PartList>> {
+        let of_it = BuildParts::find(self.0.db(), build)
+            .await
+            .map_err(db_error)?;
+        match of_it {
+            Some(of_it) => self.list(&of_it.parts).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The vulnerabilities known now in the list of `digest`.
+    pub async fn looked(&self, digest: &str, found: &str) -> HostrixResult<()> {
+        let list = self.list(digest).await?;
+        let mut list = list.ok_or_else(|| missing("list of libraries", digest))?;
+        list.looked_at = Some(self.0.now());
+        list.found = Some(found.to_owned());
+        list.update(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Forgets the lists of no build; how many.
+    pub async fn tidy(&self) -> HostrixResult<usize> {
+        let used = BuildParts::query()
+            .all(self.0.db())
+            .await
+            .map_err(db_error)?;
+        let used: BTreeSet<String> = used.into_iter().map(|b| b.parts).collect();
+        let all = PartList::query().all(self.0.db()).await.map_err(db_error)?;
+        let mut gone = 0;
+        for list in all.iter().filter(|list| !used.contains(&list.digest)) {
+            PartList::delete_by_key(self.0.db(), list.digest.clone())
+                .await
+                .map_err(db_error)?;
+            gone += 1;
+        }
+        Ok(gone)
+    }
+
+    /// The vulnerabilities of `app` that were told.
+    pub async fn told(&self, app: AppId) -> HostrixResult<Option<String>> {
+        let told = VulnerabilitiesTold::find(self.0.db(), app).await;
+        Ok(told.map_err(db_error)?.map(|told| told.told))
+    }
+
+    /// Those of `app` told are now `told`.
+    pub async fn tell(&self, app: AppId, told: &str) -> HostrixResult<()> {
+        VulnerabilitiesTold::delete_by_key(self.0.db(), app)
+            .await
+            .map_err(db_error)?;
+        let mut row = VulnerabilitiesTold {
+            app,
+            told: told.to_owned(),
+        };
+        row.insert(self.0.db()).await.map_err(db_error)
+    }
+
+    /// Lets `waiver.app` live with a vulnerability; the one there was about
+    /// it is replaced.
+    pub async fn waive(
+        &self,
+        mut waiver: VulnerabilityWaiver,
+    ) -> HostrixResult<VulnerabilityWaiver> {
+        self.unwaive(waiver.app, &waiver.advisory).await?;
+        waiver.id = 0;
+        waiver.created_at = self.0.now();
+        waiver.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(waiver)
+    }
+
+    /// No longer lets it; whether it did.
+    pub async fn unwaive(&self, app: AppId, advisory: &str) -> HostrixResult<bool> {
+        let gone = VulnerabilityWaiver::delete_many()
+            .filter(VulnerabilityWaiver::APP.eq(app))
+            .filter(VulnerabilityWaiver::ADVISORY.eq(advisory.to_owned()))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        Ok(gone > 0)
+    }
+
+    /// What `app` lives with, those over included.
+    pub async fn waivers(&self, app: AppId) -> HostrixResult<Vec<VulnerabilityWaiver>> {
+        VulnerabilityWaiver::query()
+            .filter(VulnerabilityWaiver::APP.eq(app))
+            .order_by(VulnerabilityWaiver::ADVISORY.asc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+}

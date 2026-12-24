@@ -2828,6 +2828,112 @@ pub struct EdgeRegion {
     pub hour: EdgeHour,
 }
 
+/// A library of a build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library {
+    /// Where it comes from: `npm`, `cargo`, `golang` or `pypi`.
+    pub from: String,
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+}
+
+/// What is known of a vulnerability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Advisory {
+    /// Its identifier, like `GHSA-…`.
+    pub id: String,
+    /// Its other names, like `CVE-…`.
+    pub aliases: Vec<String>,
+    /// What it is.
+    pub summary: String,
+    /// `unknown`, `low`, `medium`, `high` or `critical`.
+    pub rating: String,
+    /// Where to read more.
+    pub url: String,
+}
+
+/// A vulnerability of what an application runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vulnerability {
+    /// The library that has it.
+    pub part: Library,
+    /// What is known of it.
+    pub advisory: Advisory,
+    /// The first version after this one without it.
+    pub fixed: Option<String>,
+    /// When it was first seen here.
+    pub since: DateTime<Utc>,
+    /// Why the application lives with it.
+    pub waived: Option<VulnerabilityWaiver>,
+}
+
+/// A vulnerability an application lives with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VulnerabilityWaiver {
+    /// The vulnerability.
+    pub advisory: String,
+    /// Why.
+    pub reason: String,
+    /// Until when.
+    pub until: DateTime<Utc>,
+    /// Who accepted it.
+    pub created_by: Option<String>,
+}
+
+/// What an environment runs, and the vulnerabilities known in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentVulnerabilities {
+    /// The environment.
+    pub environment: String,
+    /// The build it runs.
+    pub build: String,
+    /// How many libraries; `None`: built before they were read.
+    pub parts: Option<u64>,
+    /// The lock files they were read in.
+    pub files: Vec<String>,
+    /// When they were last looked up.
+    pub looked_at: Option<DateTime<Utc>>,
+    /// The worst first.
+    pub vulnerabilities: Vec<Vulnerability>,
+}
+
+/// The vulnerabilities of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppVulnerabilities {
+    /// Who is asked; `None`: nobody.
+    pub source: Option<String>,
+    /// The environments that run something.
+    pub environments: Vec<EnvironmentVulnerabilities>,
+    /// What it lives with, those over included.
+    pub waivers: Vec<VulnerabilityWaiver>,
+}
+
+/// How many vulnerabilities an application has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VulnerabilityCount {
+    /// The application.
+    pub app: String,
+    /// Its name.
+    pub name: String,
+    /// When they were last looked up.
+    pub looked_at: Option<DateTime<Utc>>,
+    /// How many of each rating, those it lives with left out.
+    pub counts: std::collections::BTreeMap<String, u64>,
+    /// How many it lives with.
+    pub waived: u64,
+}
+
+/// The public key that checks the provenance of the builds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceKey {
+    /// What the envelopes call it.
+    pub id: String,
+    /// The key, in PEM.
+    pub pem: String,
+}
+
 /// What answers before the instances of an application.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppEdge {

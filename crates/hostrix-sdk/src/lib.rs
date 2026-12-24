@@ -45,9 +45,9 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, BackupPolicy,
-    BroughtPlugin, Bucket, BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster,
-    ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
+    AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, AppVulnerabilities,
+    BackupPolicy, BroughtPlugin, Bucket, BucketListing, BucketSettings, Catalog, CatalogEdition,
+    Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
     DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
     Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged,
     Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed,
@@ -55,11 +55,11 @@ use models::{
     MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
     NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
     NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
-    PluginRevocation, Plugins, PrivateNetwork, Purge, Purged, QuorumState, QuorumTicket, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
-    ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token, TokenLimits, Triggers,
-    Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
-    WholeExecution, WholeInstallation,
+    PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
+    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
+    RotatedKey, Scale, ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token,
+    TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
+    VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -605,6 +605,60 @@ impl Client {
         let body = serde_json::json!({ "service_account": account, "token": token });
         let path = ["v1", "auth", "workload"];
         self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// How many vulnerabilities each application has.
+    pub async fn all_vulnerabilities(&self) -> Result<Vec<VulnerabilityCount>> {
+        self.get(&["v1", "vulnerabilities"], &[]).await
+    }
+
+    /// The vulnerabilities known in what an application runs.
+    pub async fn vulnerabilities(&self, app: &str) -> Result<AppVulnerabilities> {
+        self.get(&["v1", "apps", app, "vulnerabilities"], &[]).await
+    }
+
+    /// Looks them up now.
+    pub async fn look_vulnerabilities_up(&self, app: &str) -> Result<AppVulnerabilities> {
+        let path = ["v1", "apps", app, "vulnerabilities", "look"];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Lets an application live with a vulnerability for `days`, saying why.
+    pub async fn waive_vulnerability(
+        &self,
+        app: &str,
+        advisory: &str,
+        reason: &str,
+        days: i64,
+    ) -> Result<VulnerabilityWaiver> {
+        let path = ["v1", "apps", app, "vulnerabilities", "waivers", advisory];
+        let body = serde_json::json!({ "reason": reason, "days": days });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// No longer lets it.
+    pub async fn unwaive_vulnerability(&self, app: &str, advisory: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "vulnerabilities", "waivers", advisory];
+        let _: Value = self.call(Method::DELETE, &path, &[], NOTHING).await?;
+        Ok(())
+    }
+
+    /// What a build of an application is made of (CycloneDX); `current` is
+    /// the one production runs.
+    pub async fn build_sbom(&self, app: &str, build: &str) -> Result<Value> {
+        let path = ["v1", "apps", app, "builds", build, "sbom"];
+        self.get(&path, &[]).await
+    }
+
+    /// What made a build of an application (SLSA), in a signed envelope.
+    pub async fn build_provenance(&self, app: &str, build: &str) -> Result<Value> {
+        let path = ["v1", "apps", app, "builds", build, "provenance"];
+        self.get(&path, &[]).await
+    }
+
+    /// The public key that checks it, in PEM.
+    pub async fn provenance_key(&self) -> Result<ProvenanceKey> {
+        self.get(&["v1", "provenance-key"], &[]).await
     }
 
     /// The keys of the server, by their fingerprints.

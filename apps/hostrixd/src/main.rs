@@ -832,6 +832,69 @@ impl hostrix_scheduler::Job for KeyCare {
     }
 }
 
+/// When the vulnerabilities of what runs are looked up.
+const VULNERABILITIES_SCHEDULE: &str = "23 4 * * *";
+
+/// Looks up the vulnerabilities of what runs.
+struct Lookup(hostrix_security::watch::Watch);
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for Lookup {
+    async fn run(&self) -> HostrixResult<()> {
+        self.0.look_everywhere().await
+    }
+}
+
+/// Who watches the vulnerabilities, as `[security]` says.
+fn watch_of(
+    config: &HostrixConfig,
+    stores: &Stores,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+) -> HostrixResult<hostrix_security::watch::Watch> {
+    use hostrix_security::advisories::{Advisories, Rating};
+
+    let settings = &config.security;
+    let source = match settings.vulnerabilities.as_str() {
+        "osv" => {
+            let osv = hostrix_security::osv::Osv::new(&settings.osv_url)?;
+            Some(Arc::new(osv) as Arc<dyn Advisories>)
+        }
+        _ => None,
+    };
+    let from = Rating::named(&settings.alert_from).unwrap_or(Rating::High);
+    Ok(hostrix_security::watch::Watch::new(
+        stores.clone(),
+        source,
+        events,
+        from,
+    ))
+}
+
+/// Looks up the vulnerabilities of each application deployed.
+async fn look_at_deployments(
+    watching: hostrix_security::watch::Watch,
+    events: Arc<hostrix_events::EventBus>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut live = events.subscribe(hostrix_events::Filter::default());
+    loop {
+        let event = tokio::select! {
+            event = live.next() => event,
+            _ = stop.wait_for(|s| *s) => return,
+        };
+        let Some(event) = event else { return };
+        let deployed = matches!(
+            event.kind,
+            hostrix_contracts::events::EventKind::DeploymentSucceeded { .. }
+        );
+        if let (true, Some(app)) = (deployed, event.app)
+            && let Err(error) = watching.look(&[app]).await
+        {
+            tracing::warn!(%app, %error, "the vulnerabilities of an application are not looked up");
+        }
+    }
+}
+
 /// Where the executions find the applications.
 struct CallPlaces {
     network: Option<hostrix_network::Network>,
@@ -2347,6 +2410,20 @@ async fn run(
             settings: config.keys.clone(),
         },
     )?;
+    let watching = watch_of(&config, &stores, events.clone())?;
+    if watching.source().is_some() {
+        scheduler.add(
+            "vulnerabilities",
+            VULNERABILITIES_SCHEDULE,
+            Lookup(watching.clone()),
+        )?;
+        tokio::spawn(look_at_deployments(
+            watching.clone(),
+            events.clone(),
+            stopped.clone(),
+        ));
+    }
+    api_state.watch = Some(watching);
     // Instances may run already, started before this server was.
     match secrets.mask_what_runs().await {
         Ok(hidden) => tracing::debug!(hidden, "the secrets given are hidden in the logs"),

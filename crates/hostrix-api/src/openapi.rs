@@ -522,6 +522,76 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Vulnerability",
+        object(
+            &["part", "advisory", "fixed", "since", "waived"],
+            json!({
+                "part": { "type": "object", "required": ["from", "name", "version"], "properties": {
+                    "from": { "type": "string", "enum": ["npm", "cargo", "golang", "pypi"] },
+                    "name": { "type": "string" },
+                    "version": { "type": "string" }
+                } },
+                "advisory": { "type": "object", "required": ["id", "aliases", "summary", "rating", "url"], "properties": {
+                    "id": { "type": "string", "description": "Like `GHSA-…`, `RUSTSEC-…`." },
+                    "aliases": { "type": "array", "items": { "type": "string" }, "description": "Its other names, like `CVE-…`." },
+                    "summary": { "type": "string" },
+                    "rating": { "type": "string", "enum": ["unknown", "low", "medium", "high", "critical"] },
+                    "url": { "type": "string" }
+                } },
+                "fixed": { "type": ["string", "null"], "description": "The first version after this one without it." },
+                "since": { "type": "string", "format": "date-time", "description": "When it was first seen here." },
+                "waived": { "oneOf": [schema("VulnerabilityWaiver"), { "type": "null" }] }
+            }),
+        ),
+    )
+    .schema(
+        "VulnerabilityWaiver",
+        object(
+            &["advisory", "reason", "until", "created_by"],
+            json!({
+                "advisory": { "type": "string" },
+                "reason": { "type": "string" },
+                "until": { "type": "string", "format": "date-time" },
+                "created_by": nullable("string")
+            }),
+        ),
+    )
+    .schema(
+        "AppVulnerabilities",
+        object(
+            &["source", "environments", "waivers"],
+            json!({
+                "source": { "type": ["string", "null"], "description": "Who is asked; null: nobody (`[security] vulnerabilities`)." },
+                "environments": { "type": "array", "items": {
+                    "type": "object",
+                    "required": ["environment", "build", "parts", "files", "looked_at", "vulnerabilities"],
+                    "properties": {
+                        "environment": { "type": "string" },
+                        "build": { "type": "string" },
+                        "parts": { "type": ["integer", "null"], "description": "How many libraries; null: built before they were read." },
+                        "files": { "type": "array", "items": { "type": "string" }, "description": "The lock files they were read in." },
+                        "looked_at": nullable_date(),
+                        "vulnerabilities": { "type": "array", "items": schema("Vulnerability"), "description": "The worst first." }
+                    }
+                } },
+                "waivers": { "type": "array", "items": schema("VulnerabilityWaiver"), "description": "Those over included." }
+            }),
+        ),
+    )
+    .schema(
+        "VulnerabilityCount",
+        object(
+            &["app", "name", "looked_at", "counts", "waived"],
+            json!({
+                "app": { "type": "string" },
+                "name": { "type": "string" },
+                "looked_at": nullable_date(),
+                "counts": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "How many of each rating." },
+                "waived": { "type": "integer", "description": "How many it lives with." }
+            }),
+        ),
+    )
+    .schema(
         "RotatedKey",
         object(
             &["key", "id", "before", "wrapped", "awaited"],
@@ -2912,6 +2982,7 @@ pub fn spec() -> OpenApi {
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
             .tag("keys", "The keys of the server, and their replacement")
+            .tag("security", "What the builds are made of, and the vulnerabilities known in it")
             .tag("identities", "Service accounts, the programs they trust, and the rules of access")
             .tag("access", "Roles given on one application or environment")
             .tag("network", "What applications reach of each other on the internal network")
@@ -3711,6 +3782,104 @@ fn describe(method: &str, path: &str) -> Operation {
                 .path_param("name", "The account", json!({ "type": "string" }))
                 .path_param("id", "The trust", json!({ "type": "integer" }))
                 .response(204, "Done"),
+        ),
+        ("GET", "/v1/vulnerabilities") => ok(
+            op.summary("How many vulnerabilities each application has")
+                .tag("security")
+                .operation_id("countVulnerabilities"),
+            "The applications, by name",
+            list_of("VulnerabilityCount"),
+        ),
+        ("GET", "/v1/apps/:id/vulnerabilities") => missing(ok(
+            app_id(
+                op.summary("The vulnerabilities known in what an application runs")
+                    .description(
+                        "For each environment, those of the libraries its lock files name, as \
+                         last looked up: each night, and after each deployment.",
+                    )
+                    .tag("security")
+                    .operation_id("getVulnerabilities"),
+            ),
+            "Its environments",
+            schema("AppVulnerabilities"),
+        )),
+        ("POST", "/v1/apps/:id/vulnerabilities/look") => missing(ok(
+            app_id(
+                op.summary("Looks the vulnerabilities of an application up now")
+                    .tag("security")
+                    .operation_id("lookVulnerabilitiesUp"),
+            )
+            .response_json(503, "Nobody is asked, or nobody answers", schema("Problem")),
+            "Its environments",
+            schema("AppVulnerabilities"),
+        )),
+        ("PUT", "/v1/apps/:id/vulnerabilities/waivers/:advisory") => missing(invalid(ok(
+            app_id(
+                op.summary("Lets an application live with a vulnerability")
+                    .description(
+                        "It is no longer told nor counted, until it is over. One is known by its \
+                         identifier or by one of its other names.",
+                    )
+                    .tag("security")
+                    .operation_id("waiveVulnerability"),
+            )
+            .path_param("advisory", "The vulnerability, like `CVE-2021-44906`", json!({ "type": "string" }))
+            .body(body(&["reason", "days"], json!({
+                "reason": { "type": "string", "maxLength": 500 },
+                "days": { "type": "integer", "minimum": 1, "maximum": 365 }
+            }))),
+            "It does",
+            schema("VulnerabilityWaiver"),
+        ))),
+        ("DELETE", "/v1/apps/:id/vulnerabilities/waivers/:advisory") => missing(ok(
+            app_id(
+                op.summary("No longer lets it")
+                    .tag("security")
+                    .operation_id("unwaiveVulnerability"),
+            )
+            .path_param("advisory", "The vulnerability", json!({ "type": "string" })),
+            "Which one",
+            object(&["removed"], json!({ "removed": { "type": "string" } })),
+        )),
+        ("GET", "/v1/apps/:id/builds/:build/sbom") => missing(ok(
+            app_id(
+                op.summary("What a build is made of")
+                    .description("A CycloneDX 1.6 bill of materials of the libraries its lock files name.")
+                    .tag("security")
+                    .operation_id("getBuildSbom"),
+            )
+            .path_param("build", "The build; `current`: the one production runs", json!({ "type": "string" })),
+            "The bill of materials",
+            json!({ "type": "object" }),
+        )),
+        ("GET", "/v1/apps/:id/builds/:build/provenance") => missing(ok(
+            app_id(
+                op.summary("What made a build, signed")
+                    .description(
+                        "A SLSA 1.0 provenance (an in-toto statement) in a DSSE envelope, signed \
+                         with the key of `GET /v1/provenance-key` (Ed25519).",
+                    )
+                    .tag("security")
+                    .operation_id("getBuildProvenance"),
+            )
+            .path_param("build", "The build; `current`: the one production runs", json!({ "type": "string" }))
+            .response_json(503, "This server keeps no key", schema("Problem")),
+            "The envelope",
+            object(&["payloadType", "payload", "signatures"], json!({
+                "payloadType": { "type": "string" },
+                "payload": { "type": "string", "description": "The statement, in base64." },
+                "signatures": { "type": "array", "items": { "type": "object", "required": ["keyid", "sig"], "properties": {
+                    "keyid": { "type": "string" }, "sig": { "type": "string" }
+                } } }
+            })),
+        )),
+        ("GET", "/v1/provenance-key") => ok(
+            op.summary("The public key that checks the provenance of the builds")
+                .tag("security")
+                .operation_id("getProvenanceKey")
+                .response_json(503, "This server keeps no key", schema("Problem")),
+            "The key",
+            object(&["id", "pem"], json!({ "id": { "type": "string" }, "pem": { "type": "string" } })),
         ),
         ("GET", "/v1/keys") => ok(
             op.summary("The keys of the server")
