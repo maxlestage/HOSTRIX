@@ -2,21 +2,24 @@
 //! stack at the end of its card.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::VecDeque;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use boringtun::noise::{Tunn, TunnResult};
+use boringtun::x25519::{PublicKey, StaticSecret};
 use hostrix_compute::catalog::Catalog;
 use hostrix_compute::simulated::{SimulatedCard, SimulatedHost};
 use hostrix_compute::{Ask, Compute, NewMachine};
 use hostrix_contracts::cloud::{
-    Behind, Capacity, Entrance, Hypervisor, Name, NetworkPlan, NetworkRoute, NetworkSpec,
-    NewResource, Opening, Operation, Protocol, Resource, ResourceId, ResourceKind, ResourceStore,
-    SecurityGroup, SecurityRule, Subnet, private_mac,
+    Behind, Capacity, Entrance, Hypervisor, Ipv4Net, Link, Name, NetworkPlan, NetworkRoute,
+    NetworkSpec, NewResource, Opening, Operation, Protocol, Resource, ResourceId, ResourceKind,
+    ResourceStore, SecurityGroup, SecurityRule, Subnet, VpnKey, private_mac,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_core::clock::ManualClock;
-use hostrix_network::private::{Join, Networks};
+use hostrix_network::private::{Join, Networks, NewPeer, VpnSettings};
 use hostrix_testkit::MemoryResources;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -917,11 +920,15 @@ async fn one_comes_in_by_an_entrance() {
         .await;
     for _ in 0..50 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if is("web").trouble.is_some() {
+        if is("web")
+            .trouble
+            .is_some_and(|t| t.contains("something else"))
+        {
             break;
         }
     }
-    assert!(is("web").trouble.unwrap().contains("something else"));
+    let trouble = is("web").trouble.unwrap();
+    assert!(trouble.contains("something else"), "{trouble}");
     // Closed: what was open ends with it.
     drop(busy);
     becomes("web", &[Some(false), Some(true)]).await;
@@ -989,4 +996,376 @@ async fn the_owner_gives_names() {
         .leave(key(), None, &network, machines[1].id)
         .await;
     assert!(matches!(leaves, Err(HostrixError::Conflict(_))));
+}
+
+/// The end of the tunnel in a phone.
+struct Tunnel {
+    noise: Tunn,
+    socket: std::net::UdpSocket,
+    came: VecDeque<Vec<u8>>,
+}
+
+struct Tunnelled<'a>(&'a mut Tunnel);
+
+impl TxToken for Tunnelled<'_> {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, length: usize, f: F) -> R {
+        let mut packet = vec![0; length];
+        let done = f(&mut packet);
+        let mut buffer = [0; 2048];
+        if let TunnResult::WriteToNetwork(out) = self.0.noise.encapsulate(&packet, &mut buffer) {
+            self.0.socket.send(out).unwrap();
+        }
+        done
+    }
+}
+
+impl Tunnel {
+    fn listen(&mut self) {
+        let (mut came, mut buffer) = ([0; 2048], [0; 2048]);
+        while let Ok(length) = self.socket.recv(&mut came) {
+            let mut said = self.noise.decapsulate(None, &came[..length], &mut buffer);
+            while let TunnResult::WriteToNetwork(out) = said {
+                self.socket.send(out).unwrap();
+                said = self.noise.decapsulate(None, &[], &mut buffer);
+            }
+            if let TunnResult::WriteToTunnelV4(packet, _) = said {
+                self.came.push_back(packet.to_vec());
+            }
+        }
+        if let TunnResult::WriteToNetwork(out) = self.noise.update_timers(&mut buffer) {
+            self.socket.send(out).unwrap();
+        }
+    }
+}
+
+impl Device for Tunnel {
+    type RxToken<'a> = Received;
+    type TxToken<'a> = Tunnelled<'a>;
+
+    fn receive(&mut self, _: Instant) -> Option<(Received, Tunnelled<'_>)> {
+        let packet = self.came.pop_front()?;
+        Some((Received(packet), Tunnelled(self)))
+    }
+
+    fn transmit(&mut self, _: Instant) -> Option<Tunnelled<'_>> {
+        Some(Tunnelled(self))
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut about = DeviceCapabilities::default();
+        about.medium = Medium::Ip;
+        about.max_transmission_unit = 1420;
+        about
+    }
+}
+
+/// A phone, set by the file it was given.
+struct Phone {
+    tunnel: Tunnel,
+    network: Interface,
+    sockets: SocketSet<'static>,
+}
+
+impl Phone {
+    fn new(file: &str) -> Self {
+        // As the application of WireGuard reads it.
+        let said = |name: &str| {
+            let of = |line: &str| Some(line.strip_prefix(name)?.strip_prefix(" = ")?.to_owned());
+            file.lines().find_map(of).unwrap()
+        };
+        let key = |name: &str| said(name).parse::<VpnKey>().unwrap().0;
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect(said("Endpoint")).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let mut tunnel = Tunnel {
+            noise: Tunn::new(
+                StaticSecret::from(key("PrivateKey")),
+                PublicKey::from(key("PublicKey")),
+                None,
+                None,
+                1,
+                None,
+            ),
+            socket,
+            came: VecDeque::new(),
+        };
+        let address: Ipv4Net = said("Address").parse().unwrap();
+        let config = Config::new(smoltcp::wire::HardwareAddress::Ip);
+        let mut network = Interface::new(config, &mut tunnel, Instant::now());
+        network.update_ip_addrs(|all| {
+            all.push(IpCidr::new(address.addr().into(), 32)).unwrap();
+        });
+        let routes = network.routes_mut();
+        routes.add_default_ipv4_route(address.addr()).unwrap();
+        Self {
+            tunnel,
+            network,
+            sockets: SocketSet::new(Vec::new()),
+        }
+    }
+
+    fn poll(&mut self) {
+        self.tunnel.listen();
+        self.network
+            .poll(Instant::now(), &mut self.tunnel, &mut self.sockets);
+    }
+
+    /// Whether it opens a connection to `port` of a machine, which says
+    /// `what` to it.
+    async fn reads(&mut self, guest: &mut Guest, port: u16, by: u16, what: &[u8]) -> bool {
+        let buffer = || tcp::SocketBuffer::new(vec![0; 65_536]);
+        let here = self.sockets.add(tcp::Socket::new(buffer(), buffer()));
+        let to = guest.address.unwrap();
+        self.sockets
+            .get_mut::<tcp::Socket<'_>>(here)
+            .connect(self.network.context(), (to, port), by)
+            .unwrap();
+        let there = guest.listen(port);
+        let (mut told, mut heard) = (0, Vec::new());
+        for _ in 0..NEVER {
+            self.poll();
+            guest.poll();
+            let socket = guest.tcp(there);
+            if socket.can_send() && told < what.len() {
+                told += socket.send_slice(&what[told..]).unwrap();
+            }
+            let socket = self.sockets.get_mut::<tcp::Socket<'_>>(here);
+            if socket.can_recv() {
+                socket
+                    .recv(|came| {
+                        heard.extend_from_slice(came);
+                        (came.len(), ())
+                    })
+                    .unwrap();
+            }
+            if heard == what {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        false
+    }
+}
+
+/// Where a server listens for WireGuard, and is found.
+fn vpn(secret: u8) -> VpnSettings {
+    let any = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let listen = any.local_addr().unwrap();
+    VpnSettings {
+        secret: [secret; 32],
+        address: listen.to_string(),
+        listen,
+    }
+}
+
+/// Until the port of WireGuard is open.
+async fn listens(world: &World, network: &Resource) {
+    for _ in 0..200 {
+        if world.networks.vpn(network.id).unwrap().trouble.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{:?}", world.networks.vpn(network.id));
+}
+
+fn peer(name: &str) -> NewPeer {
+    NewPeer {
+        name: name.into(),
+        ..NewPeer::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_is_in_the_network() {
+    let mut world = world();
+    let of = world.organization("acme").await;
+    let network = world.network(of, "office", "10.7.0.0/16").await;
+    let refused = world.networks.welcome(key(), None, &network, peer("phone"));
+    assert!(matches!(refused.await, Err(HostrixError::Unavailable(_))));
+
+    let settings = vpn(1);
+    world.networks = world.networks.clone().with_vpn(settings.clone());
+    let machines = world.machines(of, &["db"]).await;
+    let mut guests = world.inside(&network, &machines).await;
+    let asked = key();
+    let (done, file) = world
+        .networks
+        .welcome(asked.clone(), None, &network, peer("phone"))
+        .await
+        .unwrap();
+    let file = file.unwrap();
+    assert!(file.contains("Address = 10.7.0.3/32"), "{file}");
+    assert!(file.contains("DNS = 10.7.0.1, internal"), "{file}");
+    assert!(file.contains("AllowedIPs = 10.7.0.0/16"), "{file}");
+    // Its key is kept nowhere.
+    let own = file.lines().nth(1).unwrap();
+    let own = own.strip_prefix("PrivateKey = ").unwrap();
+    let kept = serde_json::to_string(&done.resource).unwrap();
+    assert!(!kept.contains(own));
+    // Its name is taken.
+    let twice = world.networks.welcome(key(), None, &network, peer("phone"));
+    assert!(matches!(twice.await, Err(HostrixError::Conflict(_))));
+
+    world.networks.settle().await.unwrap();
+    listens(&world, &network).await;
+    let mut phone = Phone::new(&file);
+    let db = &mut guests[0];
+    // The rules are for it too: it is in `default`, with the others. What
+    // it is told is longer than a packet.
+    let long = vec![7; 20_000];
+    assert!(phone.reads(db, 5432, 50_001, &long).await);
+    let (_, spec) = world.now(&network).await;
+    let (ago, _) = world
+        .networks
+        .heard(network.id, &spec.peers[0].key)
+        .unwrap();
+    assert!(ago < Duration::from_secs(60));
+    // It has a name.
+    let dns = db.udp(5353);
+    db.says(dns, [10, 7, 0, 1].into(), 53, &asks("phone.internal", 1));
+    let mut answer = None;
+    until(&mut guests, SOON, |g| {
+        answer = g[0].hears(dns);
+        answer.is_some()
+    })
+    .await;
+    assert!(answer.unwrap().ends_with(&[10, 7, 0, 3]));
+
+    world
+        .plan(&network, |plan| plan.groups[0].inbound.clear())
+        .await;
+    assert!(!phone.reads(&mut guests[0], 5433, 50_002, b"no").await);
+    world
+        .plan(&network, |plan| {
+            plan.groups[0].inbound = vec![rule(Protocol::Any, "", "any")];
+        })
+        .await;
+    assert!(phone.reads(&mut guests[0], 5434, 50_003, b"yes").await);
+
+    // hostrixd starts again: the phone finds it with the same file.
+    let host: Arc<dyn Hypervisor> = Arc::new(world.host.clone());
+    let hosts = [("here".to_owned(), host)];
+    let again = Networks::asking(world.store.clone(), hosts, vec![], vec![]);
+    world.networks = again;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    world.networks = world.networks.clone().with_vpn(settings);
+    guests = world.guests(&machines).await;
+    listens(&world, &network).await;
+    let mut phone = Phone::new(&file);
+    assert!(phone.reads(&mut guests[0], 5435, 50_004, b"again").await);
+
+    // It is lost: nobody comes in with what it holds.
+    let out = world.networks.dismiss(key(), None, &network, "phone").await;
+    let spec: NetworkSpec = out.unwrap().resource.spec().unwrap();
+    assert!(spec.peers.is_empty() && spec.members.len() == 1);
+    world.networks.settle().await.unwrap();
+    assert!(!phone.reads(&mut guests[0], 5436, 50_005, b"no").await);
+    let mut phone = Phone::new(&file);
+    assert!(!phone.reads(&mut guests[0], 5437, 50_006, b"no").await);
+    let none = world.networks.dismiss(key(), None, &network, "phone").await;
+    assert!(matches!(none, Err(HostrixError::NotFound { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_regions_are_linked() {
+    let (mut paris, mut tokyo) = (world(), world());
+    let mut networks = Vec::new();
+    let mut machines = Vec::new();
+    let mut guests = Vec::new();
+    for (i, world) in [&mut paris, &mut tokyo].into_iter().enumerate() {
+        world.networks = world
+            .networks
+            .clone()
+            .with_vpn(vpn(1 + u8::try_from(i).unwrap()));
+        let of = world.organization("acme").await;
+        let range = ["10.1.0.0/16", "10.2.0.0/16"][i];
+        networks.push(world.network(of, "office", range).await);
+        machines.push(world.machines(of, &["db"]).await);
+        guests.extend(world.inside(&networks[i], &machines[i]).await);
+    }
+    // Each says what it is to the other: nothing of it is a secret.
+    let says = |world: &World, network: &Resource, range: &str| {
+        let is = world.networks.vpn(network.id).unwrap();
+        let link = Link {
+            key: is.key,
+            endpoint: is.address,
+            range: range.parse().unwrap(),
+        };
+        assert_eq!(link.to_string().parse::<Link>().unwrap(), link);
+        link
+    };
+    let of_paris = says(&paris, &networks[0], "10.1.0.0/16");
+    let of_tokyo = says(&tokyo, &networks[1], "10.2.0.0/16");
+    let link = |name: &str, link: Link| NewPeer {
+        name: name.into(),
+        key: Some(link.key),
+        endpoint: Some(link.endpoint),
+        routes: vec![link.range],
+        how: Join::default(),
+    };
+    let done = paris
+        .networks
+        .welcome(key(), None, &networks[0], link("tokyo", of_tokyo))
+        .await
+        .unwrap();
+    assert_eq!(done.1, None, "it has its key");
+    paris.networks.settle().await.unwrap();
+    // One of the two alone: nothing.
+    assert!(!opens(&mut guests, 0, 1, 80, 41_000).await);
+    tokyo
+        .networks
+        .welcome(key(), None, &networks[1], link("paris", of_paris))
+        .await
+        .unwrap();
+    tokyo.networks.settle().await.unwrap();
+
+    let mut heard = false;
+    for _ in 0..100 {
+        let (_, spec) = paris.now(&networks[0]).await;
+        let there = &spec.peers[0].key;
+        heard = paris.networks.heard(networks[0].id, there).is_some();
+        if heard {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(heard, "the two networks are not linked");
+    // The rules of each say who comes from the other: nobody, at first.
+    assert!(!opens(&mut guests, 0, 1, 81, 41_001).await);
+    let from_paris = |plan: &mut NetworkPlan| {
+        let paris = rule(Protocol::Tcp, "82", "10.1.0.0/16");
+        plan.groups[0].inbound.push(paris);
+    };
+    tokyo.plan(&networks[1], from_paris).await;
+    assert!(opens(&mut guests, 0, 1, 82, 41_002).await);
+    assert!(!opens(&mut guests, 0, 1, 83, 41_003).await);
+    assert!(!opens(&mut guests, 1, 0, 82, 41_004).await);
+    // A machine of the other region has a name here, when one wants it.
+    let there = guests[1].address.unwrap();
+    paris
+        .plan(&networks[0], |plan| {
+            plan.names.push(Name {
+                name: "tokyo-db".into(),
+                to: Behind::Address(there),
+            });
+        })
+        .await;
+    let dns = guests[0].udp(5353);
+    guests[0].says(dns, [10, 1, 0, 1].into(), 53, &asks("tokyo-db.internal", 1));
+    let mut answer = None;
+    until(&mut guests, SOON, |g| {
+        answer = g[0].hears(dns);
+        answer.is_some()
+    })
+    .await;
+    assert!(answer.unwrap().ends_with(&there.octets()));
+    // Apart again: the way is no more.
+    tokyo
+        .networks
+        .dismiss(key(), None, &networks[1], "paris")
+        .await
+        .unwrap();
+    tokyo.networks.settle().await.unwrap();
+    assert!(!opens(&mut guests, 0, 1, 82, 41_005).await);
 }

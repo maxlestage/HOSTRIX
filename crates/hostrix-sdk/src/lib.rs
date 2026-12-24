@@ -51,11 +51,11 @@ use models::{
     Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
     IncidentQuery, Info, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
     MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
-    NewApp, NewDatabase, NewDisk, NewMachine, NewObjectKey, Node, ObjectKey, ObjectLink,
-    ObjectQuery, Organization, Plugin, PluginRevocation, Plugins, PrivateNetwork, QuorumState,
-    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange, VariablesChanged,
-    VirtualMachine,
+    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewMachine, NewNetworkPeer, NewObjectKey, Node,
+    ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins,
+    PrivateNetwork, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release,
+    Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
+    Variables, VariablesChange, VariablesChanged, VirtualMachine,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1335,6 +1335,30 @@ impl Client {
     ) -> Result<PrivateNetwork> {
         let path = ["v1", "organizations", organization, "networks", name];
         let path = [&path[..], &["members", machine]].concat();
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// Lets a device or another network in a private network by WireGuard.
+    pub async fn add_network_peer(
+        &self,
+        organization: &str,
+        name: &str,
+        peer: &NewNetworkPeer,
+    ) -> Result<NetworkWelcome> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["peers"]].concat();
+        self.call(Method::POST, &path, &[], Some(peer)).await
+    }
+
+    /// Lets it in no more.
+    pub async fn remove_network_peer(
+        &self,
+        organization: &str,
+        name: &str,
+        peer: &str,
+    ) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["peers", peer]].concat();
         self.call(Method::DELETE, &path, &[], NOTHING).await
     }
 

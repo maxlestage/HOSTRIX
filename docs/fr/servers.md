@@ -431,9 +431,53 @@ Depuis `web`, l'autre s'appelle `db.internal` : `psql -h db.internal`.
 - HOSTRIX porte lui-même les paquets, sans privilège ni règle dans le noyau : il prend un
   peu du processeur quand il en passe beaucoup. Pendant que `hostrixd` redémarre, les
   machines renvoient ce qui s'est perdu ; rien n'est coupé.
-- Il est sur un seul serveur : les machines d'un hébergeur n'y sont pas.
+- Les machines d'un hébergeur n'y sont pas.
 - Essayé pour de vrai entre deux machines Debian 13, Ubuntu 24.04 et AlmaLinux 10, en
   x86_64, sans KVM : sa vitesse sur un vrai serveur n'est pas encore mesurée.
+
+### Depuis un téléphone, ou depuis une autre région
+
+Un téléphone, un ordinateur ou un autre réseau entre dans un réseau privé par WireGuard,
+de n'importe où. Dites d'abord où se trouve ce serveur, dans
+[`[compute]`](configuration.md#compute), et ouvrez ce port dans le pare-feu, **en UDP** :
+
+```toml
+[compute]
+vpn = "cloud.example.com:51820"
+```
+
+```bash
+hostrix networks device office phone              # un code que le téléphone scanne
+hostrix networks device office laptop --file laptop.conf
+hostrix networks unlink office phone              # perdu : dehors aussitôt
+```
+
+- Sur la page **Machines**, « Faire entrer un appareil » montre le même code, et enregistre
+  le fichier quand c'est le téléphone que vous avez en main. L'application à installer est
+  WireGuard elle-même.
+- **La clé de l'appareil est faite ici, montrée une fois et gardée nulle part.** Celle qu'un
+  appareil a faite y reste : donnez ce qui le fait reconnaître avec `--key`.
+- L'appareil est un membre comme les autres : une adresse, un nom (`phone.internal`), des
+  groupes. Les règles valent pour lui, dans les deux sens. Seul le réseau passe par le VPN,
+  pas le reste de son internet.
+- **Deux régions, deux serveurs** : chacun dit ce qu'il est, et apprend ce qu'est l'autre.
+  Rien là-dedans n'est un secret.
+
+  ```bash
+  paris$ hostrix networks link office             # dit quoi taper à Tokyo
+  tokyo$ hostrix networks link office paris 'CLÉ@paris.example.com:51820/10.1.0.0/16'
+  ```
+
+  Puis de même de Tokyo vers Paris. Les deux réseaux ont des adresses différentes. Les
+  machines se joignent par adresse dès que les règles laissent entrer l'autre réseau :
+  `hostrix networks allow office default tcp:5432 --with 10.1.0.0/16`. Pour un nom, donnez-en
+  un à l'adresse : `hostrix networks name office db-paris 10.1.0.3`. Chaque région garde ses
+  règles, et continue seule quand l'autre n'est plus là.
+- Les machines apprennent une nouvelle route en deux minutes au plus.
+- Les clés suivent le serveur quand il déménage ; si son nom ne change pas, les appareils
+  ne s'aperçoivent de rien.
+- Essayé avec le WireGuard de ses auteurs, et entre deux réseaux, sur une même machine ;
+  jamais encore avec un téléphone en main, ni entre deux serveurs éloignés.
 
 ### Des machines chez un hébergeur
 

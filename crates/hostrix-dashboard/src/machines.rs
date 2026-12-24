@@ -550,7 +550,7 @@ impl Dashboard {
             Key::MachineChanged => {
                 self.machines.form.sending = false;
                 match answer {
-                    Ok(_) => {
+                    Ok(body) => {
                         let form = &mut self.machines.form;
                         form.name.clear();
                         // What costs money is chosen each time.
@@ -559,7 +559,7 @@ impl Dashboard {
                         form.resizing = None;
                         form.removing = None;
                         self.machines.disk = DiskForm::default();
-                        self.machines.network = NetworkForm::default();
+                        self.machines.network.done(body);
                         if let Some(open) = &mut self.machines.snapshots {
                             open.name.clear();
                             open.restoring = None;

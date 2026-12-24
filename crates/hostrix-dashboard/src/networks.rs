@@ -31,6 +31,32 @@ pub struct Network {
     pub names: serde_json::Value,
     /// Who is in it.
     pub members: Vec<Member>,
+    /// Who comes in by WireGuard.
+    #[serde(default)]
+    pub peers: Vec<Peer>,
+    /// How it is reached by WireGuard; none: it is not.
+    #[serde(default)]
+    pub vpn: Option<Vpn>,
+}
+
+/// A device or another network, which comes in by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Peer {
+    /// Its name.
+    pub name: String,
+    /// Its address.
+    pub address: String,
+    /// How many seconds ago it was heard.
+    pub heard_secs: Option<u64>,
+}
+
+/// How a network is reached by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Vpn {
+    /// What the network says of itself to another one.
+    pub link: String,
+    /// Why nobody comes in by there.
+    pub note: Option<String>,
 }
 
 /// A port of the server where one comes in.
@@ -158,6 +184,33 @@ pub struct NetworkForm {
     pub opening: Option<(String, Entrance)>,
     /// The port of its machines.
     pub port: String,
+    /// The network someone is let in by WireGuard, and whether it is another
+    /// network.
+    pub welcoming: Option<(String, bool)>,
+    /// Its name.
+    pub peer: String,
+    /// What the other network says of itself.
+    pub link: String,
+    /// The name of a device just let in, and what it gives WireGuard: told
+    /// this once.
+    pub given: Option<(String, String)>,
+}
+
+impl NetworkForm {
+    /// Something was done, which answered `body`: nothing is typed any more.
+    pub(crate) fn done(&mut self, body: &str) {
+        #[derive(Deserialize)]
+        struct Welcomed {
+            file: Option<String>,
+        }
+        let read = serde_json::from_str::<Welcomed>(body).ok();
+        let file = read.and_then(|welcomed| welcomed.file);
+        let before = std::mem::take(self);
+        self.given = match file {
+            Some(file) => Some((before.peer.trim().to_owned(), file)),
+            None => before.given,
+        };
+    }
 }
 
 impl Default for NetworkForm {
@@ -171,6 +224,10 @@ impl Default for NetworkForm {
             removing: None,
             opening: None,
             port: "80".into(),
+            welcoming: None,
+            peer: String::new(),
+            link: String::new(),
+            given: None,
         }
     }
 }
@@ -223,6 +280,26 @@ impl Dashboard {
         self.change_machine("PUT", path, Some(body.to_string()));
     }
 
+    /// Lets who is typed in, by WireGuard.
+    pub fn welcome(&mut self) {
+        let form = &self.machines.network;
+        let Some((network, other)) = &form.welcoming else {
+            return;
+        };
+        let mut body = serde_json::json!({ "name": form.peer.trim() });
+        if *other {
+            body["link"] = form.link.trim().into();
+        }
+        let path = format!("{}/peers", self.of_network(network));
+        self.change_machine("POST", path, Some(body.to_string()));
+    }
+
+    /// Lets a device or another network in no more.
+    pub fn dismiss(&mut self, network: &str, peer: &str) {
+        let path = format!("{}/peers/{}", self.of_network(network), model::encode(peer));
+        self.change_machine("DELETE", path, None);
+    }
+
     /// Removes the network chosen.
     pub fn remove_network(&mut self) {
         let Some(network) = &self.machines.network.removing else {
@@ -245,6 +322,7 @@ pub(crate) fn part(d: &mut Dashboard, ui: &mut egui::Ui, machines: &[String]) {
     let Load::Loaded(networks) = d.machines.networks.clone() else {
         return;
     };
+    given(d, ui);
     for network in &networks {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -279,6 +357,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, machines: &[Stri
         rules(d, ui, network, group);
     }
     entrances(d, ui, network);
+    peers(d, ui, network);
     let form = &mut d.machines.network;
     if form.removing.as_ref() == Some(&network.name) {
         ui.horizontal_wrapped(|ui| {
@@ -316,7 +395,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network, machines: &[Stri
             form.joining = Some(network.name.clone());
         }
         let delete = egui::Button::new(t("Delete"));
-        let may = !sending && network.members.is_empty();
+        let may = !sending && network.members.is_empty() && network.peers.is_empty();
         if ui.add_enabled(may, delete).clicked() {
             form.removing = Some(network.name.clone());
         }
@@ -449,6 +528,117 @@ fn entrances(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
         }
         if ui.button(t("Cancel")).clicked() {
             d.machines.network.opening = None;
+        }
+    });
+}
+
+/// What a device just let in is to be given.
+fn given(d: &mut Dashboard, ui: &mut egui::Ui) {
+    let Some((name, file)) = d.machines.network.given.clone() else {
+        return;
+    };
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(&name).strong());
+        let text = t("Shown this once: scan it with WireGuard on the device, or save the file and open it with WireGuard there.");
+        ui.label(RichText::new(text).color(amber()));
+        code(ui, &file);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t("Save the file")).clicked() {
+                d.platform.save(&format!("{name}.conf"), &file);
+            }
+            if ui.button(t("Copy")).clicked() {
+                ui.ctx().copy_text(file.clone());
+            }
+            if ui.button(t("Close")).clicked() {
+                d.machines.network.given = None;
+            }
+        });
+    });
+}
+
+/// What a phone reads with its camera.
+fn code(ui: &mut egui::Ui, text: &str) {
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L);
+    let Ok(code) = code else { return };
+    let across = code.width();
+    // With what is left white around it.
+    let modules = across + 8;
+    #[expect(clippy::cast_precision_loss)]
+    let one = (ui.available_width().min(320.0) / modules as f32).max(1.0);
+    #[expect(clippy::cast_precision_loss)]
+    let at = |x: usize| x as f32 * one;
+    let whole = egui::Vec2::splat(at(modules));
+    let (place, _) = ui.allocate_exact_size(whole, egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(place, 0.0, egui::Color32::WHITE);
+    for (i, module) in code.into_colors().into_iter().enumerate() {
+        if module == qrcode::Color::Dark {
+            let corner = egui::vec2(at(i % across + 4), at(i / across + 4));
+            let square = egui::Rect::from_min_size(place.min + corner, egui::Vec2::splat(one));
+            painter.rect_filled(square, 0.0, egui::Color32::BLACK);
+        }
+    }
+}
+
+/// Who comes in by WireGuard, and one more.
+fn peers(d: &mut Dashboard, ui: &mut egui::Ui, network: &Network) {
+    let sending = d.machines.form.sending;
+    for peer in &network.peers {
+        ui.horizontal_wrapped(|ui| {
+            // One that speaks says who it is every two minutes.
+            let there = peer.heard_secs.is_some_and(|secs| secs <= 180);
+            let color = if there { accent() } else { muted() };
+            ui.label(RichText::new("●").color(color));
+            ui.label(format!("{} (WireGuard)", peer.name));
+            ui.label(RichText::new(&peer.address).monospace().color(muted()));
+            let out = egui::Button::new(t("Take out")).small();
+            if ui.add_enabled(!sending, out).clicked() {
+                d.dismiss(&network.name, &peer.name);
+            }
+        });
+    }
+    let Some(vpn) = &network.vpn else { return };
+    if let Some(note) = &vpn.note {
+        ui.label(RichText::new(format!("WireGuard: {note}")).color(red()));
+    }
+    let form = &mut d.machines.network;
+    let welcoming = form.welcoming.clone();
+    let Some((_, other)) = welcoming.filter(|(of, _)| *of == network.name) else {
+        ui.horizontal_wrapped(|ui| {
+            for (text, other) in [
+                (t("Let a device in"), false),
+                (t("Link another network"), true),
+            ] {
+                if ui.button(text).clicked() {
+                    form.welcoming = Some((network.name.clone(), other));
+                }
+            }
+        });
+        return;
+    };
+    let width = ui.available_width();
+    ui.label(t("Name, in lowercase letters"));
+    ui.add(egui::TextEdit::singleline(&mut form.peer).desired_width(width));
+    if other {
+        ui.label(t("What the other network says of itself"));
+        ui.add(egui::TextEdit::singleline(&mut form.link).desired_width(width));
+        ui.label(t("What this one says of itself, to be given over there:"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&vpn.link).monospace());
+            if ui.button(t("Copy")).clicked() {
+                ui.ctx().copy_text(vpn.link.clone());
+            }
+        });
+    }
+    let ready = !form.peer.trim().is_empty() && (!other || form.link.contains('@'));
+    ui.horizontal_wrapped(|ui| {
+        let save = egui::Button::new(t("Save"));
+        if ui.add_enabled(!sending && ready, save).clicked() {
+            d.welcome();
+        }
+        if ui.button(t("Cancel")).clicked() {
+            d.machines.network.welcoming = None;
         }
     });
 }

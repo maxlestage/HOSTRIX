@@ -262,6 +262,7 @@ change: `systemctl restart hostrix-machines hostrixd`.
 | `listen` | `127.0.0.1` | Where their SSH answers: from the server only; `0.0.0.0`: from everywhere |
 | `ssh_port_start`, `ssh_port_end` | `42000`, `42099` | The ports of their SSH, one for each machine |
 | `entrances` | none | Where the [private networks](servers.md#private-networks) may have entrances from outside: addresses of this server, with ports or not (`203.0.113.5`, `0.0.0.0:20000-29999`) |
+| `vpn` | none | Where phones, computers and other networks find this server to come in a [private network](servers.md#from-a-phone-or-from-another-region) by WireGuard: a name or an address, and a port in UDP (`cloud.example.com:51820`) |
 | `emulate` | `false` | Run them without KVM too: many times slower, for a try |
 | `microvm` | `false` | Run them as microVMs: no PCI bus nor screen, so less of QEMU for a machine to attack. On x86_64 with KVM, and not with every image; from their next start on |
 | `[[compute.images]]` | none | Images of your own, with cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 or SHA-512), `user`, `arch` (`x86_64` by default) |

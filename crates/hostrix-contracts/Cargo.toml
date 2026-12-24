@@ -13,6 +13,7 @@ hostrix-core = { workspace = true }
 ipnet = { workspace = true }
 serde = { workspace = true }
 async-trait = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 serde_json = { workspace = true }

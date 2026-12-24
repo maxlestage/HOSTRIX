@@ -6,9 +6,10 @@
 use clap::{Args, Subcommand};
 use hostrix_sdk::Client;
 use hostrix_sdk::models::{
-    Entrance, JoinNetwork, NetworkChange, NetworkName, NetworkRoute, PrivateNetwork, SecurityGroup,
-    SecurityRule, Subnet,
+    Entrance, JoinNetwork, NetworkChange, NetworkName, NetworkPeer, NetworkRoute, NetworkWelcome,
+    NewNetworkPeer, PrivateNetwork, SecurityGroup, SecurityRule, Subnet,
 };
+use qrcode::render::unicode::Dense1x2;
 
 use crate::machines::organization;
 use crate::{Done, Failure, Out, or_dash, table};
@@ -130,6 +131,47 @@ enum Action {
         /// Whose it is; without it, the name goes away.
         to: Option<String>,
     },
+    /// Lets a phone or a computer in by WireGuard: `device office phone`.
+    Device {
+        /// The network.
+        name: String,
+        /// The name of the device.
+        device: String,
+        /// Its public key, when it made its own; a key is made without it.
+        #[arg(long, value_name = "KEY")]
+        key: Option<String>,
+        /// Addresses that are beyond it, as many times as needed.
+        #[arg(long, value_name = "ADDRESSES")]
+        route: Vec<String>,
+        /// A group it is in, as many times as needed; `default` without it.
+        #[arg(long, value_name = "GROUP")]
+        group: Vec<String>,
+        /// Writes what WireGuard is given there, for this user alone, in
+        /// place of saying it.
+        #[arg(long, value_name = "FILE")]
+        file: Option<std::path::PathBuf>,
+    },
+    /// Links the network to another one, of another server or of another
+    /// region; without LINK, what to say of this one over there.
+    Link {
+        /// The network.
+        name: String,
+        /// The name given to the other one here.
+        #[arg(requires = "link")]
+        other: Option<String>,
+        /// What it says of itself, as `link` over there does.
+        link: Option<String>,
+        /// A group it is in, as many times as needed; `default` without it.
+        #[arg(long, value_name = "GROUP")]
+        group: Vec<String>,
+    },
+    /// Lets a device or another network in no more.
+    Unlink {
+        /// The network.
+        name: String,
+        /// The device, or the other network.
+        other: String,
+    },
     /// Whether the rules let a machine reach another, and what refuses it.
     Check {
         /// The network.
@@ -216,6 +258,39 @@ fn ruled(network: &mut NetworkChange, rule: Rule, add: bool) -> Result<(), Failu
         )));
     }
     Ok(())
+}
+
+/// What a phone reads with its camera, in the terminal.
+fn code(file: &str) -> Option<String> {
+    let code = qrcode::QrCode::with_error_correction_level(file, qrcode::EcLevel::L);
+    let code = code.ok()?;
+    // Terminals are dark most of the time: what is written is what is light.
+    let drawn = code
+        .render::<Dense1x2>()
+        .dark_color(Dense1x2::Light)
+        .light_color(Dense1x2::Dark)
+        .build();
+    Some(drawn)
+}
+
+/// What a device that is let in is to be given.
+fn welcomed(done: &NetworkWelcome, name: &str) -> String {
+    let Some(file) = &done.file else {
+        return format!("{name} may come in, with the key it has.\n");
+    };
+    let code = code(file).map_or(String::new(), |code| {
+        format!("In the application of WireGuard, + then « scan from QR code »:\n\n{code}\n\n")
+    });
+    format!("{code}Or this file, {name}.conf; its key is told this once:\n\n{file}")
+}
+
+/// Writes a file only this user reads, which was not there.
+fn kept(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    std::io::Write::write_all(&mut open.open(file)?, text.as_bytes())
 }
 
 /// Does what is asked.
@@ -393,6 +468,81 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Networks) -> Done {
             };
             return change(&name, &mut edit).await;
         }
+        Some(Action::Device {
+            name,
+            device,
+            key,
+            route,
+            group,
+            file,
+        }) => {
+            if let Some(file) = file.as_ref().filter(|file| file.exists()) {
+                let there = format!("{} is there already", file.display());
+                return Err(Failure::usage(there));
+            }
+            let wanted = NewNetworkPeer {
+                name: device.clone(),
+                key,
+                routes: route,
+                how: JoinNetwork {
+                    groups: (!group.is_empty()).then_some(group),
+                    ..JoinNetwork::default()
+                },
+                ..NewNetworkPeer::default()
+            };
+            let done = hostrix.add_network_peer(&org, &name, &wanted).await?;
+            if let (Some(file), Some(text)) = (&file, &done.file) {
+                match kept(file, text) {
+                    Ok(()) => {
+                        return out.show(&done.network, |_| {
+                            format!("{device} may come in: {} is for it.\n", file.display())
+                        });
+                    }
+                    // It is told this once: said, in place of lost.
+                    Err(error) => eprintln!("{}: {error}", file.display()),
+                }
+            }
+            return out.show(&done, |done| welcomed(done, &device));
+        }
+        Some(Action::Link {
+            name,
+            other,
+            link,
+            group,
+        }) => {
+            let (Some(other), Some(link)) = (other, link) else {
+                let now = hostrix.network(&org, &name).await?;
+                let vpn = now.vpn.ok_or_else(|| {
+                    Failure::usage(
+                        "this server does not say where it is found: \
+                         `vpn = \"cloud.example.com:51820\"` in [compute] does"
+                            .to_owned(),
+                    )
+                })?;
+                return out.show(&vpn, |vpn| {
+                    format!(
+                        "On the other server:\n\n  hostrix networks link NETWORK {name} {}\n",
+                        vpn.link
+                    )
+                });
+            };
+            let wanted = NewNetworkPeer {
+                name: other,
+                link: Some(link),
+                how: JoinNetwork {
+                    groups: (!group.is_empty()).then_some(group),
+                    ..JoinNetwork::default()
+                },
+                ..NewNetworkPeer::default()
+            };
+            hostrix
+                .add_network_peer(&org, &name, &wanted)
+                .await?
+                .network
+        }
+        Some(Action::Unlink { name, other }) => {
+            hostrix.remove_network_peer(&org, &name, &other).await?
+        }
         Some(Action::Check {
             name,
             from,
@@ -470,6 +620,22 @@ fn entrance(entrance: &Entrance) -> Vec<String> {
     ]
 }
 
+fn peer(peer: &NetworkPeer) -> Vec<String> {
+    let from = peer.from.as_ref().or(peer.endpoint.as_ref());
+    vec![
+        peer.name.clone(),
+        peer.address.clone(),
+        peer.groups.join(" "),
+        match peer.heard_secs {
+            // One that speaks says who it is every two minutes.
+            Some(..=180) => "now".into(),
+            Some(secs) => format!("{} min ago", secs / 60),
+            None => "never".into(),
+        },
+        or_dash(from.map(String::as_str)),
+    ]
+}
+
 fn network(network: &PrivateNetwork) -> String {
     let mut text = format!("{} · {}\n\n", network.name, network.range);
     let rows: Vec<Vec<String>> = network
@@ -508,6 +674,17 @@ fn network(network: &PrivateNetwork) -> String {
         let rows: Vec<Vec<String>> = rows.map(|n| vec![n.name.clone(), n.to.clone()]).collect();
         text.push('\n');
         text += &table(&["NAME", "IS"], &rows);
+    }
+    if !network.peers.is_empty() {
+        let rows = network.peers.iter().map(peer);
+        text.push('\n');
+        text += &table(
+            &["BY WIREGUARD", "ADDRESS", "GROUPS", "HEARD", "FROM"],
+            &rows.collect::<Vec<_>>(),
+        );
+    }
+    if let Some(note) = network.vpn.as_ref().and_then(|vpn| vpn.note.as_ref()) {
+        text += &format!("Nobody comes in by WireGuard: {note}.\n");
     }
     text.push('\n');
     if network.members.is_empty() {
@@ -559,6 +736,13 @@ mod tests {
             "names": [{ "name": "api.example.com", "to": "group:default" }],
             "members": [{ "machine": "gate", "address": "10.1.0.2", "subnet": "main",
                 "groups": ["default"], "name": "gate.internal", "plugged": true, "note": null }],
+            "peers": [
+                { "name": "phone", "address": "10.1.0.9", "groups": ["default"], "key": "k",
+                  "endpoint": null, "heard_secs": 12, "from": "198.51.100.7:4000" },
+                { "name": "tokyo", "address": "10.1.0.10", "groups": ["default"], "key": "k",
+                  "endpoint": "tokyo.example.com:51820", "heard_secs": null, "from": null },
+            ],
+            "vpn": { "link": "k@paris.example.com:51820/10.1.0.0/16", "open": true, "note": null },
         });
         serde_json::from_value(json).unwrap()
     }
@@ -576,11 +760,31 @@ mod tests {
             "gate (does not answer)",
             "not open: something else",
             "api.example.com",
+            "198.51.100.7:4000",
+            "tokyo.example.com:51820",
         ] {
             assert!(text.contains(said), "{said}: {text}");
         }
         assert!(networks(&[office()]).contains("gate"));
         assert!(networks(&[]).contains("create"));
+    }
+
+    #[test]
+    fn a_device_is_given_its_file() {
+        let file = "[Interface]\nPrivateKey = abc\n";
+        let done = |file: Option<&str>| NetworkWelcome {
+            network: office(),
+            file: file.map(str::to_owned),
+        };
+        let text = welcomed(&done(Some(file)), "phone");
+        assert!(text.contains(file) && text.contains('█'), "{text}");
+        assert!(!format!("{:?}", done(Some(file))).contains("abc"));
+        assert!(!welcomed(&done(None), "phone").contains("file"));
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("phone.conf");
+        kept(&at, file).unwrap();
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), file);
+        assert!(kept(&at, file).is_err(), "what is there stays");
     }
 
     #[test]

@@ -10158,6 +10158,13 @@ mod machines {
         }
     }
 
+    /// What was wanted, against what is there now.
+    fn wanted_again(wanted: &Value, now: &Value) -> Value {
+        let mut again = wanted.clone();
+        again["version"] = now["version"].clone();
+        again
+    }
+
     #[tokio::test]
     async fn machines_are_in_a_private_network() {
         use hostrix_network::private::Networks;
@@ -10175,6 +10182,13 @@ mod machines {
             let compute = Compute::new(store.clone(), hosts(), Catalog::default());
             let networks =
                 Networks::asking(store, hosts(), vec![], vec!["127.0.0.1".parse().unwrap()]);
+            let vpn = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let vpn = vpn.local_addr().unwrap();
+            let networks = networks.with_vpn(hostrix_network::private::VpnSettings {
+                secret: [1; 32],
+                address: vpn.to_string(),
+                listen: vpn,
+            });
             state.compute = Some(compute.clone());
             state.networks = Some(networks.clone());
             made = Some((compute, networks));
@@ -10318,7 +10332,58 @@ mod machines {
         assert_eq!(sql["from"], serde_json::json!(["127.0.0.1/32"]));
         assert_eq!(now["names"][0]["to"], "group:data");
         back["version"] = now["version"].clone();
-        assert_eq!(w.status("PUT", &one, developer, back).await, 200);
+        assert_eq!(w.status("PUT", &one, developer, back.clone()).await, 200);
+
+        // A phone and another network, by WireGuard.
+        let (peers, of_peers) = (format!("{one}/peers"), format!("{of_one}/peers"));
+        let phone = serde_json::json!({ "name": "phone" });
+        assert_eq!(w.status("POST", &peers, guest, phone.clone()).await, 403);
+        let (status, done) = w.call("POST", &peers, developer, phone.clone()).await;
+        assert_eq!(status, 201, "{done}");
+        documented::conforms(&doc, "POST", &of_peers, 201, &done);
+        let file = done["file"].as_str().unwrap();
+        assert!(file.contains("PrivateKey = "), "{file}");
+        let now = &done["network"];
+        assert_eq!(now["peers"][0]["name"], "phone");
+        assert_eq!(now["members"].as_array().unwrap().len(), 2, "{now}");
+        assert_eq!(w.status("POST", &peers, developer, phone).await, 409);
+        let machine = serde_json::json!({ "name": "db" });
+        assert_eq!(w.status("POST", &peers, developer, machine).await, 409);
+        let own = now["vpn"]["link"].as_str().unwrap();
+        let key = own.split_once('@').unwrap().0;
+        let tokyo = format!("{key}@tokyo.example.com:51820/10.2.0.0/16");
+        let mut link = serde_json::json!({ "name": "tokyo", "link": tokyo, "key": key });
+        assert_eq!(w.status("POST", &peers, developer, link.clone()).await, 400);
+        link["key"] = Value::Null;
+        let (status, done) = w.call("POST", &peers, developer, link).await;
+        assert_eq!(status, 201, "{done}");
+        assert_eq!(done["file"], Value::Null);
+        let now = &done["network"];
+        let route = &now["routes"][0];
+        assert_eq!(
+            (&route["to"], &route["via"]),
+            (&"10.2.0.0/16".into(), &"tokyo".into())
+        );
+        // Written back as it was read, they are still there.
+        let mut same = wanted_again(&back, now);
+        same["routes"] = now["routes"].clone();
+        let (status, now) = w.call("PUT", &one, developer, same).await;
+        assert_eq!(status, 200, "{now}");
+        assert_eq!(now["peers"].as_array().unwrap().len(), 2);
+        let peer = |name: &str| format!("{peers}/{name}");
+        let of_peer = format!("{of_peers}/:peer");
+        assert_eq!(
+            w.status("DELETE", &peer("no"), developer, Value::Null)
+                .await,
+            404
+        );
+        for name in ["tokyo", "phone"] {
+            let (status, now) = w.call("DELETE", &peer(name), developer, Value::Null).await;
+            assert_eq!(status, 200, "{now}");
+            documented::conforms(&doc, "DELETE", &of_peer, 200, &now);
+            assert_eq!(now["routes"], serde_json::json!([]));
+        }
+
         let (status, left) = w
             .call("DELETE", &member("db"), developer, Value::Null)
             .await;
@@ -10333,7 +10398,15 @@ mod machines {
         documented::conforms(&doc, "DELETE", &of_one, 200, &gone);
         assert_eq!(w.get(all, admin).await.1, serde_json::json!([]));
         let audit = w.stores.audit().list(&Default::default()).await.unwrap();
-        for action in ["create", "change", "join", "leave", "delete"] {
+        for action in [
+            "create",
+            "change",
+            "join",
+            "leave",
+            "delete",
+            "peer.add",
+            "peer.remove",
+        ] {
             let action = format!("network.{action}");
             let target = Some("acme/office");
             let mut all = audit.iter();

@@ -353,6 +353,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/organizations/:org/networks/:network/check` | view_apps |
 | `PUT /v1/organizations/:org/networks/:network/members/:machine` | manage_apps |
 | `DELETE /v1/organizations/:org/networks/:network/members/:machine` | manage_apps |
+| `POST /v1/organizations/:org/networks/:network/peers` | manage_apps |
+| `DELETE /v1/organizations/:org/networks/:network/peers/:peer` | manage_apps |
 | `GET /v1/organizations/:org/copies` | view_apps |
 | `POST /v1/organizations/:org/copies/:copy` | manage_apps |
 | `POST /v1/organizations/:org/copies/:copy/restore` | delete_apps |

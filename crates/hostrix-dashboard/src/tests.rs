@@ -1851,6 +1851,9 @@ fn the_private_networks_are_under_the_machines() {
             "id": "net_1", "name": "office", "state": "active", "version": 7,
             "range": "10.0.0.0/16", "subnets": subnets, "routes": [], "members": members,
             "names": [{ "name": "api", "to": "web" }],
+            "peers": [{ "name": "phone", "address": "10.0.0.9", "groups": ["default"],
+                "key": "k", "endpoint": null, "heard_secs": 5, "from": "192.0.2.7:9" }],
+            "vpn": { "link": "k@paris.example.com:51820/10.0.0.0/16", "open": true, "note": null },
             "entrances": [{ "name": "ssh", "listen": "0.0.0.0:20022", "protocol": "tcp",
                 "to": "web", "port": 22, "from": [], "open": true, "note": null,
                 "machines": [{ "machine": "web", "answers": false }] }],
@@ -1928,6 +1931,43 @@ fn the_private_networks_are_under_the_machines() {
         dashboard.receive();
         assert_eq!(sent(&member).0, method);
     }
+
+    // Another network, then a phone: what is for it is shown until closed.
+    let peers = format!("{one}/peers");
+    let link = "k@tokyo.example.com:51820/10.2.0.0/16";
+    let file = "[Interface]\nPrivateKey = abc\n";
+    for (name, linked, answer) in [
+        ("tokyo", true, "{\"file\":null}".to_owned()),
+        (
+            "laptop",
+            false,
+            serde_json::json!({ "file": file }).to_string(),
+        ),
+    ] {
+        let form = &mut dashboard.machines.network;
+        form.welcoming = Some(("office".into(), linked));
+        form.peer = format!(" {name} ");
+        form.link = link.into();
+        frame(&ctx, &mut dashboard);
+        fake.answer(&peers, Ok(answer));
+        dashboard.welcome();
+        dashboard.receive();
+        let mut expected = serde_json::json!({ "name": name });
+        if linked {
+            expected["link"] = link.into();
+        }
+        assert_eq!(sent(&peers), ("POST", expected));
+        let shown = (!linked).then(|| (name.to_owned(), file.to_owned()));
+        assert_eq!(dashboard.machines.network.given, shown);
+        assert!(dashboard.machines.network.welcoming.is_none());
+    }
+    frame(&ctx, &mut dashboard);
+    let phone = format!("{peers}/phone");
+    fake.answer(&phone, Ok("{}".into()));
+    dashboard.dismiss("office", "phone");
+    dashboard.receive();
+    assert_eq!(sent(&phone).0, "DELETE");
+    assert!(dashboard.machines.network.given.is_some());
 
     dashboard.machines.network.removing = Some("office".into());
     frame(&ctx, &mut dashboard);

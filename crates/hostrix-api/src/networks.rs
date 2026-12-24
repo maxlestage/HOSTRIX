@@ -7,6 +7,8 @@
 //! - `GET`, `PUT`, `DELETE …/networks/:network`: one, all that is wanted of
 //!   it at once, its end;
 //! - `PUT`, `DELETE …/:network/members/:machine`: who is in it;
+//! - `POST …/:network/peers`, `DELETE …/peers/:peer`: the phones, the
+//!   computers and the other networks that come in by WireGuard;
 //! - `GET …/:network/check?from=&to=&protocol=&port=`: whether the rules
 //!   let one reach another, and which one does not.
 //!
@@ -16,13 +18,13 @@
 use std::net::Ipv4Addr;
 
 use hostrix_contracts::cloud::{
-    Applied, Behind, Entrance, Ipv4Net, Name, NetworkPlan, NetworkRoute, NetworkSpec, Protocol,
-    Resource, ResourceId, ResourceState, SecurityGroup, Subnet,
+    Applied, Behind, Entrance, Ipv4Net, Link, Name, NetworkPlan, NetworkRoute, NetworkSpec, Peer,
+    Protocol, Resource, ResourceId, ResourceState, SecurityGroup, Subnet, VpnKey,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
 use hostrix_database::models::Organization;
-use hostrix_network::private::{Join, Networks};
+use hostrix_network::private::{Join, Networks, NewPeer};
 use hostrix_permissions::Permission;
 use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
 use serde::{Deserialize, Serialize};
@@ -93,6 +95,33 @@ struct AnswerView {
     answers: Option<bool>,
 }
 
+/// Who comes in by WireGuard: a device, or another network.
+#[derive(Serialize)]
+struct PeerView {
+    name: String,
+    address: Ipv4Addr,
+    groups: Vec<String>,
+    /// What it is known by.
+    key: VpnKey,
+    /// Where it is, when it is another network.
+    endpoint: Option<String>,
+    /// How many seconds ago it was heard; none: not since this server
+    /// started.
+    heard_secs: Option<u64>,
+    /// From where.
+    from: Option<std::net::SocketAddr>,
+}
+
+/// How the network is reached by WireGuard.
+#[derive(Serialize)]
+struct VpnView {
+    /// What this network says of itself to another one, to be linked.
+    link: String,
+    open: bool,
+    /// Why it is not.
+    note: Option<String>,
+}
+
 /// A name, its machine by its name.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +143,9 @@ struct NetworkView {
     entrances: Vec<EntranceView>,
     names: Vec<NameView>,
     members: Vec<MemberView>,
+    peers: Vec<PeerView>,
+    /// None: `[compute] vpn` is not set.
+    vpn: Option<VpnView>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -145,35 +177,47 @@ impl Of {
         named(&all, "network", wanted).cloned()
     }
 
-    fn called(&self, id: ResourceId) -> String {
+    fn called(&self, peers: &[Peer], id: ResourceId) -> String {
         let machine = self.machines.iter().find(|machine| machine.id == id);
-        machine.map_or_else(|| id.to_string(), |machine| machine.name.clone())
+        let peer = || peers.iter().find(|peer| peer.id == id);
+        let name = machine
+            .map(|machine| machine.name.clone())
+            .or_else(|| peer().map(|peer| peer.name.clone()));
+        name.unwrap_or_else(|| id.to_string())
+    }
+
+    /// A machine, or who comes in by WireGuard.
+    fn member(&self, peers: &[Peer], wanted: &str) -> HostrixResult<ResourceId> {
+        let peer = peers.iter().find(|peer| peer.name == wanted);
+        named(&self.machines, "machine", wanted)
+            .map(|machine| machine.id)
+            .or_else(|none| peer.map(|peer| peer.id).ok_or(none))
     }
 
     /// Who is behind something, as it is written.
-    fn behind(&self, to: &Behind) -> String {
+    fn behind(&self, peers: &[Peer], to: &Behind) -> String {
         match to {
-            Behind::Machine(id) => self.called(*id),
+            Behind::Machine(id) => self.called(peers, *id),
             to => to.to_string(),
         }
     }
 
     /// The other way: `group:web`, an address, or the name of a machine.
-    fn read_behind(&self, to: &str) -> HostrixResult<Behind> {
+    fn read_behind(&self, peers: &[Peer], to: &str) -> HostrixResult<Behind> {
         match to.parse() {
             Ok(to @ (Behind::Group(_) | Behind::Address(_))) => Ok(to),
-            _ => Ok(Behind::Machine(named(&self.machines, "machine", to)?.id)),
+            _ => Ok(Behind::Machine(self.member(peers, to)?)),
         }
     }
 
-    fn entrance(&self, network: ResourceId, entrance: Entrance) -> EntranceView {
+    fn entrance(&self, network: ResourceId, peers: &[Peer], entrance: Entrance) -> EntranceView {
         let state = self.networks.entrance(network, &entrance.name);
         let machines = state.machines.into_iter().map(|(id, answers)| AnswerView {
-            machine: self.called(id),
+            machine: self.called(peers, id),
             answers,
         });
         EntranceView {
-            to: self.behind(&entrance.to),
+            to: self.behind(peers, &entrance.to),
             open: state.trouble.is_none(),
             note: state.trouble,
             machines: machines.collect(),
@@ -187,8 +231,10 @@ impl Of {
 
     fn view(&self, network: Resource) -> HostrixResult<NetworkView> {
         let spec: NetworkSpec = network.spec()?;
+        let peers = &spec.peers;
+        let is_peer = |id: ResourceId| peers.iter().any(|peer| peer.id == id);
         let member = |member: &hostrix_contracts::cloud::Member| {
-            let machine = self.called(member.id);
+            let machine = self.called(peers, member.id);
             let plugged = self.networks.plugged(member.id);
             MemberView {
                 name: format!("{machine}.internal"),
@@ -200,7 +246,32 @@ impl Of {
                 note: plugged.err().flatten(),
             }
         };
-        let members = spec.members.iter().map(member).collect();
+        let machines = spec.members.iter().filter(|member| !is_peer(member.id));
+        let members = machines.map(member).collect();
+        let views = spec.members.iter().filter_map(|member| {
+            let peer = peers.iter().find(|peer| peer.id == member.id)?;
+            let heard = self.networks.heard(network.id, &peer.key);
+            Some(PeerView {
+                name: peer.name.clone(),
+                address: member.address,
+                groups: member.groups.clone(),
+                key: peer.key,
+                endpoint: peer.endpoint.clone(),
+                heard_secs: heard.map(|(ago, _)| ago.as_secs()),
+                from: heard.map(|(_, from)| from),
+            })
+        });
+        let views = views.collect();
+        let vpn = self.networks.vpn(network.id).map(|vpn| VpnView {
+            link: Link {
+                key: vpn.key,
+                endpoint: vpn.address,
+                range: spec.range,
+            }
+            .to_string(),
+            open: vpn.trouble.is_none(),
+            note: vpn.trouble,
+        });
         let plan = spec.plan;
         Ok(NetworkView {
             id: network.id,
@@ -223,35 +294,37 @@ impl Of {
                 .into_iter()
                 .map(|route| RouteView {
                     to: route.to,
-                    via: self.called(route.via),
+                    via: self.called(peers, route.via),
                 })
                 .collect(),
             entrances: plan
                 .entrances
                 .into_iter()
-                .map(|entrance| self.entrance(network.id, entrance))
+                .map(|entrance| self.entrance(network.id, peers, entrance))
                 .collect(),
             names: plan
                 .names
                 .into_iter()
                 .map(|name| NameView {
-                    to: self.behind(&name.to),
+                    to: self.behind(peers, &name.to),
                     name: name.name,
                 })
                 .collect(),
             members,
+            peers: views,
+            vpn,
             created_at: network.audit.created_at,
         })
     }
 
     /// Audits what was done, and answers what the network is now.
     async fn answer(
-        self,
+        &self,
         req: &Request,
         action: &'static str,
         done: Applied,
         mut details: serde_json::Value,
-    ) -> Result<Response, ApiError> {
+    ) -> Result<NetworkView, ApiError> {
         if done.again {
             details["again"] = true.into();
         }
@@ -260,7 +333,7 @@ impl Of {
             .target(target)
             .details(details);
         record(req, entry).await;
-        Ok(Json(self.view(done.resource)?).into_response())
+        Ok(self.view(done.resource)?)
     }
 }
 
@@ -303,10 +376,8 @@ async fn create_network(req: Request) -> Result<Response, ApiError> {
     );
     let made = made.await?;
     let details = serde_json::json!({ "range": new.range });
-    Ok(of
-        .answer(&req, "network.create", made, details)
-        .await?
-        .status(201))
+    let view = of.answer(&req, "network.create", made, details).await?;
+    Ok(Json(view).into_response().status(201))
 }
 
 #[derive(Deserialize)]
@@ -345,20 +416,21 @@ struct Wanted {
     version: Option<u64>,
 }
 
-async fn change_network(req: Request) -> Result<Response, ApiError> {
+async fn change_network(req: Request) -> Result<Json<NetworkView>, ApiError> {
     let of = Of::read(&req, Permission::ManageApps).await?;
     let network = of.network(&req).await?;
     let wanted: Wanted = body(&req).await?;
+    let peers = &network.spec::<NetworkSpec>()?.peers;
     let routes = wanted.routes.into_iter().map(|route| {
         Ok(NetworkRoute {
             to: route.to,
-            via: named(&of.machines, "machine", &route.via)?.id,
+            via: of.member(peers, &route.via)?,
         })
     });
     let entrances = wanted.entrances.into_iter().map(|entrance| {
         let from = entrance.from.iter().map(|from| range(from));
         Ok(Entrance {
-            to: of.read_behind(&entrance.to)?,
+            to: of.read_behind(peers, &entrance.to)?,
             from: from.collect::<HostrixResult<_>>()?,
             name: entrance.name,
             listen: entrance.listen,
@@ -368,7 +440,7 @@ async fn change_network(req: Request) -> Result<Response, ApiError> {
     });
     let names = wanted.names.into_iter().map(|name| {
         Ok(Name {
-            to: of.read_behind(&name.to)?,
+            to: of.read_behind(peers, &name.to)?,
             name: name.name,
         })
     });
@@ -389,17 +461,19 @@ async fn change_network(req: Request) -> Result<Response, ApiError> {
         .networks
         .change(key, by, &network, wanted.version, plan)
         .await?;
-    of.answer(&req, "network.change", done, details).await
+    let view = of.answer(&req, "network.change", done, details).await?;
+    Ok(Json(view))
 }
 
-async fn delete_network(req: Request) -> Result<Response, ApiError> {
+async fn delete_network(req: Request) -> Result<Json<NetworkView>, ApiError> {
     let of = Of::read(&req, Permission::DeleteApps).await?;
     let network = of.network(&req).await?;
     let who = &of.caller.who;
     let (key, by) = (key(&req, who)?, Some(who.user.id));
     let done = of.networks.remove(key, by, &network).await?;
     let nothing = serde_json::json!({});
-    of.answer(&req, "network.delete", done, nothing).await
+    let view = of.answer(&req, "network.delete", done, nothing).await?;
+    Ok(Json(view))
 }
 
 #[derive(Default, Deserialize)]
@@ -410,7 +484,7 @@ struct Joining {
     groups: Option<Vec<String>>,
 }
 
-async fn join_network(req: Request) -> Result<Response, ApiError> {
+async fn join_network(req: Request) -> Result<Json<NetworkView>, ApiError> {
     let of = Of::read(&req, Permission::ManageApps).await?;
     let network = of.network(&req).await?;
     let how: Joining = match req.bytes().await.is_ok_and(|b| b.is_empty()) {
@@ -431,10 +505,11 @@ async fn join_network(req: Request) -> Result<Response, ApiError> {
     let (key, by) = (key(&req, who)?, Some(who.user.id));
     let done = of.networks.join(key, by, &network, machine, how).await?;
     let details = serde_json::json!({ "machine": machine.name });
-    of.answer(&req, "network.join", done, details).await
+    let view = of.answer(&req, "network.join", done, details).await?;
+    Ok(Json(view))
 }
 
-async fn leave_network(req: Request) -> Result<Response, ApiError> {
+async fn leave_network(req: Request) -> Result<Json<NetworkView>, ApiError> {
     let of = Of::read(&req, Permission::ManageApps).await?;
     let network = of.network(&req).await?;
     let machine = named(
@@ -446,7 +521,89 @@ async fn leave_network(req: Request) -> Result<Response, ApiError> {
     let (key, by) = (key(&req, who)?, Some(who.user.id));
     let done = of.networks.leave(key, by, &network, machine.id).await?;
     let details = serde_json::json!({ "machine": machine.name });
-    of.answer(&req, "network.leave", done, details).await
+    let view = of.answer(&req, "network.leave", done, details).await?;
+    Ok(Json(view))
+}
+
+/// Who is to come in by WireGuard.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WantedPeer {
+    name: String,
+    /// The key it has already, that anyone may know; none: one is made.
+    #[serde(default)]
+    key: Option<VpnKey>,
+    /// What another network says of itself: the two are linked.
+    #[serde(default)]
+    link: Option<Link>,
+    #[serde(default)]
+    routes: Vec<Ipv4Net>,
+    #[serde(default)]
+    subnet: Option<String>,
+    #[serde(default)]
+    address: Option<Ipv4Addr>,
+    #[serde(default)]
+    groups: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct Welcomed {
+    network: NetworkView,
+    /// What to give WireGuard on the device, with its key: told this once.
+    file: Option<String>,
+}
+
+async fn add_peer(req: Request) -> Result<Response, ApiError> {
+    let of = Of::read(&req, Permission::ManageApps).await?;
+    let network = of.network(&req).await?;
+    let wanted: WantedPeer = body(&req).await?;
+    let named = |machine: &&Resource| machine.name == wanted.name;
+    let spec: NetworkSpec = network.spec()?;
+    if let Some(machine) = of.machines.iter().find(named)
+        && spec.members.iter().any(|member| member.id == machine.id)
+    {
+        let taken = format!("a machine of the network has the name `{}`", wanted.name);
+        return Err(HostrixError::Conflict(taken).into());
+    }
+    let mut new = NewPeer {
+        name: wanted.name,
+        key: wanted.key,
+        endpoint: None,
+        routes: wanted.routes,
+        how: Join {
+            subnet: wanted.subnet,
+            address: wanted.address,
+            groups: wanted.groups,
+        },
+    };
+    if let Some(link) = wanted.link {
+        if new.key.is_some() {
+            return Err(HostrixError::invalid("`link` says the key already").into());
+        }
+        new.key = Some(link.key);
+        new.endpoint = Some(link.endpoint);
+        new.routes.push(link.range);
+    }
+    let details = serde_json::json!({
+        "peer": new.name, "endpoint": new.endpoint, "routes": new.routes,
+    });
+    let who = &of.caller.who;
+    let (key, by) = (key(&req, who)?, Some(who.user.id));
+    let (done, file) = of.networks.welcome(key, by, &network, new).await?;
+    let network = of.answer(&req, "network.peer.add", done, details).await?;
+    Ok(Json(Welcomed { network, file }).into_response().status(201))
+}
+
+async fn remove_peer(req: Request) -> Result<Json<NetworkView>, ApiError> {
+    let of = Of::read(&req, Permission::ManageApps).await?;
+    let network = of.network(&req).await?;
+    let peer = req.param("peer").unwrap_or_default();
+    let who = &of.caller.who;
+    let (key, by) = (key(&req, who)?, Some(who.user.id));
+    let done = of.networks.dismiss(key, by, &network, peer).await?;
+    let details = serde_json::json!({ "peer": peer });
+    let view = of.answer(&req, "network.peer.remove", done, details).await;
+    Ok(Json(view?))
 }
 
 #[derive(Serialize)]
@@ -462,7 +619,8 @@ async fn check_network(req: Request) -> Result<Json<Checked>, ApiError> {
     let said = |name: &str| req.query(name).map(|v| v.into_owned());
     let needed =
         |name: &str| said(name).ok_or_else(|| HostrixError::invalid(format!("`{name}` is needed")));
-    let from = named(&of.machines, "machine", &needed("from")?)?;
+    let peers = &network.spec::<NetworkSpec>()?.peers;
+    let from = of.member(peers, &needed("from")?)?;
     let to = needed("to")?;
     let protocol: Protocol = said("protocol").unwrap_or("tcp".into()).parse()?;
     let port = said("port").map(|port| {
@@ -475,7 +633,7 @@ async fn check_network(req: Request) -> Result<Json<Checked>, ApiError> {
     }
     let checked = of
         .networks
-        .check(&network, from.id, &to, protocol, port)
+        .check(&network, from, &to, protocol, port)
         .await?;
     Ok(Json(Checked {
         allowed: checked.is_ok(),
@@ -499,4 +657,8 @@ pub fn routes(app: &mut App) {
     app.put(member, join_network).doc(operation("PUT", member));
     app.delete(member, leave_network)
         .doc(operation("DELETE", member));
+    let peers = "/v1/organizations/:org/networks/:network/peers";
+    app.post(peers, add_peer).doc(operation("POST", peers));
+    let peer = "/v1/organizations/:org/networks/:network/peers/:peer";
+    app.delete(peer, remove_peer).doc(operation("DELETE", peer));
 }

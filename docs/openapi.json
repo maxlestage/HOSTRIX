@@ -4324,7 +4324,7 @@
             "type": "string"
           },
           "via": {
-            "description": "The machine of the network that passes them on.",
+            "description": "The machine of the network, or who comes in by WireGuard, that passes them on.",
             "type": "string"
           }
         },
@@ -5088,6 +5088,61 @@
             },
             "type": "array"
           },
+          "peers": {
+            "description": "Who comes in by WireGuard: devices, and other networks.",
+            "items": {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "endpoint": {
+                  "description": "Where it is, when it is another network.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "from": {
+                  "description": "From where.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "groups": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "heard_secs": {
+                  "description": "How long ago it said it was there; at most about two minutes while it speaks.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "description": "What it is known by; no secret.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "address",
+                "groups",
+                "key",
+                "endpoint",
+                "heard_secs",
+                "from"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "range": {
             "description": "All of its addresses, chosen once (`10.1.0.0/16`).",
             "type": "string"
@@ -5135,6 +5190,38 @@
           },
           "version": {
             "type": "integer"
+          },
+          "vpn": {
+            "description": "How it is reached by WireGuard; null without `[compute] vpn`.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "link": {
+                    "description": "What the network says of itself to another one, to be linked; no secret.",
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "Why it is not.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "open": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "link",
+                  "open",
+                  "note"
+                ],
+                "type": "object"
+              }
+            ]
           }
         },
         "required": [
@@ -5149,6 +5236,8 @@
           "entrances",
           "names",
           "members",
+          "peers",
+          "vpn",
           "created_at"
         ],
         "type": "object"
@@ -31930,6 +32019,346 @@
           }
         },
         "summary": "Puts a machine in a private network",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}/peers": {
+      "post": {
+        "description": "Without `key` nor `link`, a key is made and told this once, in the file the device gives WireGuard. With `link`, what another network says of itself (its `vpn.link`), the two are linked once the other one is told the same of this one. The rules are for it as for a machine. Audited.",
+        "operationId": "addNetworkPeer",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "The first nobody has, by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "groups": {
+                    "description": "`default`, by default.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "key": {
+                    "description": "Its public key, when it made its own.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "link": {
+                    "description": "`<key>@paris.example.com:51820/10.80.0.0/16`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, a letter first.",
+                    "type": "string"
+                  },
+                  "routes": {
+                    "description": "More addresses that are beyond it.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "subnet": {
+                    "description": "The first with an address left, by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file": {
+                      "description": "For WireGuard on the device, its key in it: told this once. None when it has its key.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "network": {
+                      "$ref": "#/components/schemas/PrivateNetwork"
+                    }
+                  },
+                  "required": [
+                    "network",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "It may come in"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its name or its key is taken"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a device or another network in by WireGuard",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}/peers/{peer}": {
+      "delete": {
+        "description": "At once, and the routes to what is beyond it with it. Audited.",
+        "operationId": "removeNetworkPeer",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "peer",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network, as it is now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or what is in it does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a device or another network in no more",
         "tags": [
           "networks"
         ],

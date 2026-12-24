@@ -26,9 +26,10 @@ use smoltcp::wire::{
 };
 
 use super::gate::Gate;
+use super::vpn::NARROW;
 
 /// The card of the router, the same in every network: they never meet.
-const ROUTER: EthernetAddress = EthernetAddress([0x52, 0x54, 0x01, 0, 0, 1]);
+pub(crate) const ROUTER: EthernetAddress = EthernetAddress([0x52, 0x54, 0x01, 0, 0, 1]);
 /// The longest packet of a private network.
 pub(crate) const MTU: usize = 1500;
 pub(crate) const HEADER: usize = 14;
@@ -38,8 +39,10 @@ pub(crate) const FRAME: usize = HEADER + MTU;
 const ANSWERS: Duration = Duration::from_secs(180);
 /// How many exchanges of UDP are remembered, for a network.
 const EXCHANGES: usize = 65_536;
-/// For how long a machine has its address before it asks again.
-const LEASE: u32 = 3600;
+/// For how long a machine has its address when nobody answers it.
+const LEASE: u32 = 24 * 3600;
+/// After how long it asks again: it learns the new routes then.
+const RENEW: u32 = 120;
 /// How many addresses are said of a name, at most: a packet holds them.
 const NAMED: usize = 16;
 /// What the names of a network end with.
@@ -92,6 +95,8 @@ struct At {
     router: Ipv4Addr,
     mac: EthernetAddress,
     groups: Vec<String>,
+    /// The longest packet it takes.
+    longest: usize,
 }
 
 /// Two ends of an exchange of UDP.
@@ -160,6 +165,10 @@ impl Router {
                 router: subnet.router(),
                 mac: EthernetAddress(*mac),
                 groups: member.groups.clone(),
+                longest: match router.spec.peers.iter().any(|peer| peer.id == member.id) {
+                    true => NARROW,
+                    false => MTU,
+                },
             };
             router.members.insert(member.id, at);
             router.addresses.insert(member.address, member.id);
@@ -325,10 +334,13 @@ impl Router {
             // The administrator does not want it.
             return refuse(frame, seen, 13);
         }
-        let mac = self.members.get(&to)?.mac;
+        let At { mac, longest, .. } = self.members.get(&to)?;
+        if frame.len() - HEADER > *longest {
+            return refuse(frame, seen, 4);
+        }
         let mut ethernet = EthernetFrame::new_unchecked(frame.as_mut_slice());
         ethernet.set_src_addr(ROUTER);
-        ethernet.set_dst_addr(mac);
+        ethernet.set_dst_addr(*mac);
         Some(Did::To(to))
     }
 
@@ -647,7 +659,7 @@ impl Router {
             dns_servers: given.then(|| std::iter::once(sender.router).collect()),
             max_size: None,
             lease_duration: given.then_some(LEASE),
-            renew_duration: given.then_some(LEASE / 2),
+            renew_duration: given.then_some(RENEW),
             rebind_duration: given.then_some(LEASE / 8 * 7),
             additional_options: if given { &more } else { &[] },
         };
@@ -797,6 +809,10 @@ fn refuse(frame: &mut Vec<u8>, seen: Seen, code: u8) -> Option<Did> {
     let kept = usize::from(packet.header_len()) + 8;
     let sent = frame.get(HEADER..(HEADER + kept).min(frame.len()))?;
     let mut word = vec![3, code, 0, 0, 0, 0, 0, 0];
+    if code == 4 {
+        // Too long for the way: how long it may be.
+        word[6..].copy_from_slice(&(NARROW as u16).to_be_bytes());
+    }
     word.extend(sent);
     Icmpv4Packet::new_unchecked(word.as_mut_slice()).fill_checksum();
     let to = EthernetFrame::new_checked(frame.as_slice())

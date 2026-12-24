@@ -3,6 +3,7 @@
 //! hostrixd looks after them; the service hostrix-machines, which is
 //! `hostrixd --machines`, starts them and is the one they end with.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -20,7 +21,8 @@ use hostrix_contracts::cloud::{Capacity, Checksum, Hypervisor, Image};
 use hostrix_contracts::prelude::*;
 use hostrix_database::stores::Stores;
 use hostrix_dependency::install::HttpFetch;
-use hostrix_network::private::Networks;
+use hostrix_network::private::{Networks, VpnSettings};
+use hostrix_secrets::Vault;
 use tokio::sync::watch;
 
 use crate::Shutdown;
@@ -116,6 +118,29 @@ pub async fn compute(
     let openings = openings.collect::<HostrixResult<_>>()?;
     let networks = Networks::open(store.clone(), hosts.clone(), openings);
     Ok(Some((Compute::new(store, hosts, catalog), networks)))
+}
+
+/// Lets phones, computers and other networks come in the private networks,
+/// when `[compute] vpn` says where. Their keys follow the server: they are
+/// made of one that its database keeps, wrapped.
+pub async fn with_vpn(
+    config: &HostrixConfig,
+    networks: Networks,
+    secrets: &Vault,
+) -> HostrixResult<Networks> {
+    let (Some(address), Some(port)) = (&config.compute.vpn, config.compute.vpn_port()) else {
+        return Ok(networks);
+    };
+    let any: IpAddr = match address.starts_with('[') {
+        true => Ipv6Addr::UNSPECIFIED.into(),
+        false => Ipv4Addr::UNSPECIFIED.into(),
+    };
+    tracing::info!(%address, "the private networks are open to WireGuard");
+    Ok(networks.with_vpn(VpnSettings {
+        secret: *secrets.data_key("private networks").await?.expose(),
+        address: address.clone(),
+        listen: (any, port).into(),
+    }))
 }
 
 /// This server, as one that runs machines, and its name.

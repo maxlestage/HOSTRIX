@@ -2177,7 +2177,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "PrivateNetwork",
         object(
-            &["id", "name", "state", "version", "range", "subnets", "groups", "routes", "entrances", "names", "members", "created_at"],
+            &["id", "name", "state", "version", "range", "subnets", "groups", "routes", "entrances", "names", "members", "peers", "vpn", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string" },
@@ -2215,6 +2215,20 @@ fn schemas(spec: OpenApi) -> OpenApi {
                     "plugged": { "type": "boolean", "description": "Whether its card is plugged in the network." },
                     "note": { "type": ["string", "null"], "description": "Why it is not." }
                 })) },
+                "peers": { "type": "array", "description": "Who comes in by WireGuard: devices, and other networks.", "items": object(&["name", "address", "groups", "key", "endpoint", "heard_secs", "from"], json!({
+                    "name": { "type": "string" },
+                    "address": { "type": "string" },
+                    "groups": { "type": "array", "items": { "type": "string" } },
+                    "key": { "type": "string", "description": "What it is known by; no secret." },
+                    "endpoint": { "type": ["string", "null"], "description": "Where it is, when it is another network." },
+                    "heard_secs": { "type": ["integer", "null"], "description": "How long ago it said it was there; at most about two minutes while it speaks." },
+                    "from": { "type": ["string", "null"], "description": "From where." }
+                })) },
+                "vpn": { "oneOf": [{ "type": "null" }, object(&["link", "open", "note"], json!({
+                    "link": { "type": "string", "description": "What the network says of itself to another one, to be linked; no secret." },
+                    "open": { "type": "boolean" },
+                    "note": { "type": ["string", "null"], "description": "Why it is not." }
+                }))], "description": "How it is reached by WireGuard; null without `[compute] vpn`." },
                 "created_at": { "type": "string", "format": "date-time" }
             }),
         ),
@@ -2257,7 +2271,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
             &["to", "via"],
             json!({
                 "to": { "type": "string", "description": "Addresses out of the network (`192.168.7.0/24`)." },
-                "via": { "type": "string", "description": "The machine of the network that passes them on." }
+                "via": { "type": "string", "description": "The machine of the network, or who comes in by WireGuard, that passes them on." }
             }),
         ),
     )
@@ -5513,6 +5527,36 @@ fn describe(method: &str, path: &str) -> Operation {
             op.summary("Takes a machine out of a private network")
                 .description("Its card is unplugged, its address is for another. Refused while a route goes through it. Audited.")
                 .operation_id("leaveNetwork"),
+        )),
+        ("POST", "/v1/organizations/:org/networks/:network/peers") => of_network(invalid(
+            op.summary("Lets a device or another network in by WireGuard")
+                .description(
+                    "Without `key` nor `link`, a key is made and told this once, in the file the \
+                     device gives WireGuard. With `link`, what another network says of itself \
+                     (its `vpn.link`), the two are linked once the other one is told the same of \
+                     this one. The rules are for it as for a machine. Audited.",
+                )
+                .operation_id("addNetworkPeer")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, a letter first." },
+                    "key": { "type": ["string", "null"], "description": "Its public key, when it made its own." },
+                    "link": { "type": ["string", "null"], "description": "`<key>@paris.example.com:51820/10.80.0.0/16`." },
+                    "routes": { "type": "array", "items": { "type": "string" }, "description": "More addresses that are beyond it." },
+                    "subnet": { "type": ["string", "null"], "description": "The first with an address left, by default." },
+                    "address": { "type": ["string", "null"], "description": "The first nobody has, by default." },
+                    "groups": { "type": ["array", "null"], "items": { "type": "string" }, "description": "`default`, by default." }
+                })))
+                .response_json(201, "It may come in", object(&["network", "file"], json!({
+                    "network": schema("PrivateNetwork"),
+                    "file": { "type": ["string", "null"], "description": "For WireGuard on the device, its key in it: told this once. None when it has its key." }
+                })))
+                .response_json(409, "Its name or its key is taken", schema("Problem")),
+        )),
+        ("DELETE", "/v1/organizations/:org/networks/:network/peers/:peer") => network_changed(of_network(
+            op.summary("Lets a device or another network in no more")
+                .description("At once, and the routes to what is beyond it with it. Audited.")
+                .operation_id("removeNetworkPeer")
+                .path_param("peer", "Its name", json!({ "type": "string" })),
         )),
         ("GET", "/v1/organizations/:org/disks") => ok(
             disks_off(op.summary("The disks apart of an organisation")

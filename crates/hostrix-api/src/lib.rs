@@ -983,6 +983,16 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::ManageApps),
     ),
     route(
+        "POST",
+        "/v1/organizations/:org/networks/:network/peers",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/networks/:network/peers/:peer",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
         "GET",
         "/v1/organizations/:org/disks",
         Access::Needs(Permission::ViewApps),

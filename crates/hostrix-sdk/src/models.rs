@@ -1729,6 +1729,12 @@ pub struct PrivateNetwork {
     /// Who is in it.
     #[serde(default)]
     pub members: Vec<NetworkMember>,
+    /// The devices and the other networks that come in by WireGuard.
+    #[serde(default)]
+    pub peers: Vec<NetworkPeer>,
+    /// How it is reached by WireGuard; none: the server does not say where.
+    #[serde(default)]
+    pub vpn: Option<NetworkVpn>,
 }
 
 /// A part of a private network.
@@ -1820,6 +1826,73 @@ pub struct NetworkName {
     pub name: String,
     /// A machine, a group (`group:web`) or an address.
     pub to: String,
+}
+
+/// A device or another network, which comes in by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkPeer {
+    /// Its name.
+    pub name: String,
+    /// Its address.
+    pub address: String,
+    /// Its groups.
+    pub groups: Vec<String>,
+    /// What it is known by.
+    pub key: String,
+    /// Where it is, when it is another network.
+    pub endpoint: Option<String>,
+    /// How many seconds ago it was heard; at most about two minutes while
+    /// it speaks.
+    pub heard_secs: Option<u64>,
+    /// From where.
+    pub from: Option<String>,
+}
+
+/// How a private network is reached by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkVpn {
+    /// What the network says of itself to another one, to be linked.
+    pub link: String,
+    /// Whether the port is open.
+    pub open: bool,
+    /// Why it is not.
+    pub note: Option<String>,
+}
+
+/// Who is to come in a private network by WireGuard.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NewNetworkPeer {
+    /// Its name.
+    pub name: String,
+    /// Its public key, when it made its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// What another network says of itself ([`NetworkVpn::link`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// More addresses that are beyond it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<String>,
+    /// How it is in the network.
+    #[serde(flatten)]
+    pub how: JoinNetwork,
+}
+
+/// What a device that is let in is given.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkWelcome {
+    /// The network, as it is now.
+    pub network: PrivateNetwork,
+    /// What to give WireGuard on the device, its key in it: told this once.
+    pub file: Option<String>,
+}
+
+impl std::fmt::Debug for NetworkWelcome {
+    /// Without the file, which holds a key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut told = f.debug_struct("NetworkWelcome");
+        told.field("network", &self.network).finish_non_exhaustive()
+    }
 }
 
 /// A machine in a private network.

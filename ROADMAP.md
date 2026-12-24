@@ -435,10 +435,10 @@ Objectif : un réseau cloud programmable.
 - [x] 40.6 Routage (`networks route` : vers d'autres adresses, par une machine du réseau)
 - [x] 40.7 Load Balancer managé (une entrée mène à un groupe : à la machine qui répond et a le moins de connexions ; celle qui tombe est laissée de côté, sans que le visiteur le voie)
 - [x] 40.8 DNS managé (`networks name` : `api.internal` pour une machine, un groupe ou une adresse, et des noms entiers, pour le réseau ; chaque machine a déjà le sien)
-- [ ] 40.9 VPN
-- [ ] 40.10 Réseau inter-régions
+- [x] 40.9 VPN (`networks device` : un téléphone ou un ordinateur entre par WireGuard, avec un code à scanner ; sa clé est montrée une fois et gardée nulle part, les règles valent pour lui)
+- [x] 40.10 Réseau inter-régions (`networks link` : les réseaux de deux serveurs se relient par WireGuard, chacun garde ses règles et continue seul ; jamais essayé encore entre deux serveurs éloignés)
 - [x] 40.11 Isolation entre organisations (deux réseaux ne se rencontrent jamais, même avec les mêmes adresses ; une machine ne prend ni l'adresse, ni la carte, ni le nom d'une autre)
-- [ ] 40.12 Tests de connectivité et de segmentation
+- [x] 40.12 Tests de connectivité et de segmentation (chaque machine simulée a une vraie pile TCP/IP au bout de sa carte ; et de vraies machines Debian 13, Ubuntu 24.04 et AlmaLinux 10, avec leur adresse, leurs noms, leurs règles et un redémarrage)
 
 ### Phase 41 · Serverless et workflows
 Objectif : exécuter du code sans gérer de serveur.

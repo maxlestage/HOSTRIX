@@ -13,6 +13,8 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
 pub use ipnet::Ipv4Net;
@@ -40,9 +42,12 @@ pub struct NetworkSpec {
     /// What its owner wants of it.
     #[serde(default)]
     pub plan: NetworkPlan,
-    /// Who is in it, by address.
+    /// Who is in it, by address: machines, and those of `peers`.
     #[serde(default)]
     pub members: Vec<Member>,
+    /// Those that come in by WireGuard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<Peer>,
 }
 
 /// What the owner of a network writes.
@@ -255,7 +260,7 @@ macro_rules! as_text {
     )*};
 }
 
-as_text!(Ports With Behind Opening);
+as_text!(Ports With Behind Opening VpnKey Link);
 
 /// Addresses outside of the network, reached through one of its machines
 /// that passes them on.
@@ -440,6 +445,99 @@ pub struct Member {
     pub groups: Vec<String>,
 }
 
+/// What one end of WireGuard is known by; or, kept to itself, its key.
+/// Written in base64, as WireGuard does.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VpnKey(pub [u8; 32]);
+
+impl fmt::Display for VpnKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&BASE64_STANDARD.encode(self.0))
+    }
+}
+
+impl fmt::Debug for VpnKey {
+    /// It may be one that is kept to itself.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("VpnKey")
+    }
+}
+
+impl FromStr for VpnKey {
+    type Err = HostrixError;
+
+    fn from_str(s: &str) -> HostrixResult<Self> {
+        let key = BASE64_STANDARD.decode(s).ok();
+        let key = key.and_then(|key| key.try_into().ok());
+        key.map(Self).ok_or_else(|| {
+            HostrixError::invalid(format!("`{s}` is not a key of WireGuard (44 characters)"))
+        })
+    }
+}
+
+/// Who is in a network by WireGuard: a phone, a computer, or another
+/// network, that the routes through it say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peer {
+    /// It, as a member.
+    pub id: ResourceId,
+    /// Its name.
+    pub name: String,
+    /// What it is known by.
+    pub key: VpnKey,
+    /// Where it is, `paris.example.com:51820`; none: it comes by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+
+/// What a network says of itself to another one, so that the two are linked
+/// (`<key>@paris.example.com:51820/10.80.0.0/16`). Nothing in it is a
+/// secret: the other one has to say its own here as well.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// What the network is known by.
+    pub key: VpnKey,
+    /// Where it is.
+    pub endpoint: String,
+    /// Its addresses.
+    pub range: Ipv4Net,
+}
+
+impl fmt::Display for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}@{}/{}", self.key, self.endpoint, self.range)
+    }
+}
+
+impl FromStr for Link {
+    type Err = HostrixError;
+
+    fn from_str(s: &str) -> HostrixResult<Self> {
+        // A key may have a `/`; what comes after it does not have an `@`.
+        let read = || {
+            let (key, rest) = s.trim().split_once('@')?;
+            let (endpoint, range) = rest.split_once('/')?;
+            Some(Self {
+                key: key.parse().ok()?,
+                endpoint: endpoint.to_owned(),
+                range: range.parse().ok()?,
+            })
+        };
+        read().ok_or_else(|| {
+            HostrixError::invalid(format!(
+                "`{s}` is not what a network says of itself \
+                 (`<key>@paris.example.com:51820/10.80.0.0/16`)"
+            ))
+        })
+    }
+}
+
+/// The card of who comes in by WireGuard, for the router.
+pub fn peer_mac(id: ResourceId) -> [u8; 6] {
+    let tail = id.as_uuid().as_bytes();
+    [0x52, 0x54, 0x02, tail[13], tail[14], tail[15]]
+}
+
 /// A name of a part of a network: that of a host in a name of the DNS.
 fn check_name(what: &str, name: &str) -> HostrixResult<()> {
     let fine = (1..=63).contains(&name.len())
@@ -515,6 +613,7 @@ impl NetworkSpec {
                 ..NetworkPlan::default()
             },
             members: Vec::new(),
+            peers: Vec::new(),
         };
         Ok(spec)
     }
@@ -626,6 +725,7 @@ impl NetworkSpec {
                 )));
             }
         }
+        self.check_peers()?;
         self.check_entrances(&names)?;
         self.check_names(&names)?;
         let mut addresses = BTreeSet::new();
@@ -723,9 +823,39 @@ impl NetworkSpec {
         Ok(())
     }
 
+    fn check_peers(&self) -> HostrixResult<()> {
+        for (i, peer) in self.peers.iter().enumerate() {
+            check_name("device", &peer.name)?;
+            let before = &self.peers[..i];
+            if before.iter().any(|other| other.name == peer.name) {
+                return Err(HostrixError::Conflict(format!(
+                    "there is a device `{}` already",
+                    peer.name
+                )));
+            }
+            if before.iter().any(|other| other.key == peer.key) {
+                return Err(HostrixError::Conflict(format!(
+                    "`{}` has the key of another: each has its own",
+                    peer.name
+                )));
+            }
+            if let Some(endpoint) = &peer.endpoint {
+                let (host, port) = endpoint.rsplit_once(':').unwrap_or_default();
+                let fine = |b: u8| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b);
+                if host.is_empty() || !host.bytes().all(fine) || port.parse::<u16>().is_err() {
+                    return Err(HostrixError::invalid(format!(
+                        "`{endpoint}` is not where a network is (`paris.example.com:51820`)"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Takes a machine that is no more out of all it is in.
     pub fn forget(&mut self, machine: ResourceId) {
         self.members.retain(|member| member.id != machine);
+        self.peers.retain(|peer| peer.id != machine);
         self.plan.routes.retain(|route| route.via != machine);
         let gone = Behind::Machine(machine);
         self.plan.entrances.retain(|entrance| entrance.to != gone);

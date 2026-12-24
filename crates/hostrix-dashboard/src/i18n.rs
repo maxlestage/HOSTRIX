@@ -1239,6 +1239,36 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
     ("Its name", "Son nom", "Su nombre"),
     ("Private networks", "Réseaux privés", "Redes privadas"),
     (
+        "Let a device in",
+        "Faire entrer un appareil",
+        "Dejar entrar un dispositivo",
+    ),
+    (
+        "Link another network",
+        "Relier un autre réseau",
+        "Enlazar otra red",
+    ),
+    (
+        "What the other network says of itself",
+        "Ce que l'autre réseau dit de lui",
+        "Lo que la otra red dice de sí misma",
+    ),
+    (
+        "What this one says of itself, to be given over there:",
+        "Ce que celui-ci dit de lui, à donner là-bas :",
+        "Lo que esta dice de sí misma, para darlo allí:",
+    ),
+    (
+        "Shown this once: scan it with WireGuard on the device, or save the file and open it with WireGuard there.",
+        "Montré cette seule fois : scannez-le avec WireGuard sur l'appareil, ou enregistrez le fichier et ouvrez-le là-bas avec WireGuard.",
+        "Se muestra solo esta vez: escanéelo con WireGuard en el dispositivo, o guarde el archivo y ábralo allí con WireGuard.",
+    ),
+    (
+        "Save the file",
+        "Enregistrer le fichier",
+        "Guardar el archivo",
+    ),
+    (
         "{} does not answer.",
         "{} ne répond pas.",
         "{} no responde.",

@@ -15,16 +15,17 @@
 mod entrances;
 mod gate;
 mod router;
+mod vpn;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use hostrix_contracts::cloud::{
     Applied, Change, DEFAULT_GROUP, Filter, Hypervisor, Ipv4Net, MachineSpec, Member, NetworkPlan,
-    NetworkSpec, NewResource, Opening, Operation, Protocol, Resource, ResourceId, ResourceKind,
-    ResourceState, ResourceStore, Wire, private_mac,
+    NetworkRoute, NetworkSpec, NewResource, Opening, Operation, Peer, Protocol, Resource,
+    ResourceId, ResourceKind, ResourceState, ResourceStore, VpnKey, Wire, peer_mac, private_mac,
 };
 use hostrix_contracts::prelude::*;
 use tokio::net::UdpSocket;
@@ -34,6 +35,8 @@ use tokio::task::AbortHandle;
 use entrances::Door;
 use gate::Gate;
 use router::{Did, FRAME, HEADER, Question, Router};
+use vpn::Vpn;
+pub use vpn::VpnSettings;
 
 /// How often the cards are looked at.
 const ROUND: Duration = Duration::from_secs(5);
@@ -63,6 +66,32 @@ pub struct EntranceState {
     pub machines: Vec<(ResourceId, Option<bool>)>,
 }
 
+/// Who comes in a network by WireGuard.
+#[derive(Debug, Clone, Default)]
+pub struct NewPeer {
+    /// Its name.
+    pub name: String,
+    /// What it is known by; none: a key is made for it, told once.
+    pub key: Option<VpnKey>,
+    /// Where it is, when it is another network.
+    pub endpoint: Option<String>,
+    /// The addresses beyond it: those of the other network.
+    pub routes: Vec<Ipv4Net>,
+    /// How it is in this one.
+    pub how: Join,
+}
+
+/// How a network is reached by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VpnState {
+    /// What it is known by.
+    pub key: VpnKey,
+    /// Where this server is found.
+    pub address: String,
+    /// Why nobody comes in by there.
+    pub trouble: Option<String>,
+}
+
 /// The private networks of this server. A clone is the same one.
 #[derive(Clone)]
 pub struct Networks(Arc<Inner>);
@@ -74,6 +103,8 @@ struct Inner {
     servers: Vec<SocketAddr>,
     /// Where the networks may have entrances.
     openings: Vec<Opening>,
+    /// Where the devices come in; none: there are none.
+    vpn: OnceLock<Arc<Vpn>>,
     questions: Arc<Semaphore>,
     asked: Notify,
     /// Joining is done one at a time: a machine is in one network.
@@ -161,11 +192,20 @@ impl Networks {
             hosts: hosts.into_iter().collect(),
             servers,
             openings,
+            vpn: OnceLock::new(),
             questions: Arc::new(Semaphore::new(QUESTIONS)),
             asked: Notify::new(),
             joining: tokio::sync::Mutex::default(),
             board: RwLock::default(),
         }))
+    }
+
+    /// The same, which phones, computers and other networks come in by
+    /// WireGuard.
+    #[must_use]
+    pub fn with_vpn(self, settings: VpnSettings) -> Self {
+        self.0.vpn.get_or_init(|| Vpn::new(settings));
+        self
     }
 
     // ----- what is wanted -------------------------------------------------
@@ -344,33 +384,12 @@ impl Networks {
                 .as_ref()
                 .is_none_or(|name| there.is_some_and(|s| s.name == *name))
         });
-        let address = match how.address.or(kept) {
-            Some(address) => {
-                let subnet = spec.subnet_of(address);
-                let subnet = subnet.ok_or_else(|| {
-                    HostrixError::invalid(format!("{address} is not an address of a subnet"))
-                })?;
-                if how.subnet.as_ref().is_some_and(|name| subnet.name != *name) {
-                    return Err(HostrixError::invalid(format!(
-                        "{address} is in the subnet `{}`",
-                        subnet.name
-                    )));
-                }
-                address
-            }
-            None => spec.free(how.subnet.as_deref())?,
-        };
+        let address = address(&spec, how.address.or(kept), how.subnet.as_deref())?;
         let had = before.as_ref().map(|member| member.groups.clone());
-        let mut groups = how.groups.or(had).unwrap_or_default();
-        groups.sort();
-        groups.dedup();
-        if groups.is_empty() {
-            groups = vec![DEFAULT_GROUP.to_owned()];
-        }
         let member = Member {
             id: machine.id,
             address,
-            groups,
+            groups: groups(how.groups.or(had)),
         };
         if before.as_ref() == Some(&member) {
             return Ok(Applied {
@@ -381,6 +400,95 @@ impl Networks {
         spec.members.push(member);
         spec.members.sort_by_key(|member| member.address);
         self.write(key, by, &network, network.version, &spec).await
+    }
+
+    /// Lets a phone, a computer or another network in; and what it is to be
+    /// given, when its key was made here: it is kept nowhere.
+    pub async fn welcome(
+        &self,
+        key: impl Into<String>,
+        by: Option<UserId>,
+        network: &Resource,
+        new: NewPeer,
+    ) -> HostrixResult<(Applied, Option<String>)> {
+        let Some(vpn) = self.vpn(network.id) else {
+            return Err(HostrixError::Unavailable(
+                "nobody comes in by WireGuard: [compute] vpn says where this server is found"
+                    .into(),
+            ));
+        };
+        let (own, public) = match new.key {
+            Some(public) => (None, public),
+            None => {
+                let (own, public) = vpn::pair()?;
+                (Some(own), public)
+            }
+        };
+        let _one = self.0.joining.lock().await;
+        let network = self.0.store.get(network.id).await?;
+        let mut spec: NetworkSpec = network.spec()?;
+        let id = ResourceId::new(ResourceKind::Network);
+        let member = Member {
+            id,
+            address: address(&spec, new.how.address, new.how.subnet.as_deref())?,
+            groups: groups(new.how.groups),
+        };
+        let at = member.address;
+        spec.members.push(member);
+        spec.members.sort_by_key(|member| member.address);
+        spec.peers.push(Peer {
+            id,
+            name: new.name,
+            key: public,
+            endpoint: new.endpoint,
+        });
+        for to in new.routes {
+            spec.plan.routes.push(NetworkRoute { to, via: id });
+        }
+        let done = self
+            .write(key, by, &network, network.version, &spec)
+            .await?;
+        // The same asked again: the key that was made is not that one.
+        let now: NetworkSpec = done.resource.spec()?;
+        let own = own.filter(|_| now.peers.iter().any(|peer| peer.key == public));
+        Ok((done, own.map(|own| told(&now, own, at, &vpn))))
+    }
+
+    /// Lets a phone, a computer or another network out for good, and the
+    /// routes beyond it.
+    pub async fn dismiss(
+        &self,
+        key: impl Into<String>,
+        by: Option<UserId>,
+        network: &Resource,
+        name: &str,
+    ) -> HostrixResult<Applied> {
+        let _one = self.0.joining.lock().await;
+        let network = self.0.store.get(network.id).await?;
+        let mut spec: NetworkSpec = network.spec()?;
+        let peer = spec.peers.iter().find(|peer| peer.name == name);
+        let id = peer
+            .ok_or_else(|| HostrixError::not_found("device", name))?
+            .id;
+        spec.members.retain(|member| member.id != id);
+        spec.peers.retain(|peer| peer.id != id);
+        spec.plan.routes.retain(|route| route.via != id);
+        self.write(key, by, &network, network.version, &spec).await
+    }
+
+    /// How a network is reached by WireGuard; none: it is not.
+    pub fn vpn(&self, network: ResourceId) -> Option<VpnState> {
+        let vpn = self.0.vpn.get()?;
+        Some(VpnState {
+            key: vpn.public(network),
+            address: vpn.address().to_owned(),
+            trouble: vpn.trouble(),
+        })
+    }
+
+    /// How long ago who has this key was heard in a network, and from where.
+    pub fn heard(&self, network: ResourceId, key: &VpnKey) -> Option<(Duration, SocketAddr)> {
+        self.0.vpn.get()?.seen(network, key)
     }
 
     /// Takes a machine out of its network.
@@ -476,6 +584,7 @@ impl Networks {
         let machines = self.machines().await?;
         let mut wanted: HashMap<ResourceId, (ResourceId, String)> = HashMap::new();
         let mut there = Vec::new();
+        let mut devices = Vec::new();
         for network in self.list(None).await? {
             let mut spec: NetworkSpec = match network.spec() {
                 Ok(spec) => spec,
@@ -485,9 +594,18 @@ impl Networks {
                 }
             };
             there.push(network.id);
-            if spec.members.iter().any(|m| !machines.contains_key(&m.id)) {
+            let peers = &spec.peers;
+            let is = |id: ResourceId| {
+                machines.contains_key(&id) || peers.iter().any(|peer| peer.id == id)
+            };
+            let gone = spec.members.iter().map(|m| m.id).filter(|id| !is(*id));
+            let gone: Vec<ResourceId> = gone.collect();
+            if !gone.is_empty() {
                 self.let_go(&network, &machines).await;
-                spec.members.retain(|m| machines.contains_key(&m.id));
+                spec.members.retain(|m| !gone.contains(&m.id));
+            }
+            if !spec.peers.is_empty() {
+                devices.push((network.id, spec.peers.clone()));
             }
             for member in &spec.members {
                 let place = (network.id, format!("{} {}", network.id, member.address));
@@ -509,7 +627,32 @@ impl Networks {
         for machine in machines.values() {
             self.plug(machine, wanted.get(&machine.id)).await;
         }
+        self.devices(&devices);
         Ok(())
+    }
+
+    /// The ends of the tunnels, each like the card of a machine.
+    fn devices(&self, wanted: &[(ResourceId, Vec<Peer>)]) {
+        let Some(vpn) = self.0.vpn.get() else { return };
+        vpn.keep(|network, peer| {
+            let mut wanted = wanted.iter();
+            wanted.any(|(id, peers)| *id == network && peers.contains(peer))
+        });
+        for (network, peers) in wanted {
+            for peer in peers {
+                let device = vpn.device(*network, peer, peer_mac(peer.id));
+                let same = {
+                    let board = self.0.board.read().unwrap_or_else(PoisonError::into_inner);
+                    let card = board.cards.get(&peer.id);
+                    card.is_some_and(|card| {
+                        std::ptr::addr_eq(Arc::as_ptr(&card.wire), Arc::as_ptr(&device))
+                    })
+                };
+                if !same {
+                    self.listen(peer.id, *network, device);
+                }
+            }
+        }
     }
 
     /// The machines that are no more leave their address, and what went
@@ -522,7 +665,8 @@ impl Networks {
             let known: Vec<ResourceId> = spec.members.iter().map(|m| m.id).collect();
             for id in known {
                 // One made since this round began is there.
-                if !machines.contains_key(&id) && gone(&self.0.store.get(id).await) {
+                let peer = spec.peers.iter().any(|peer| peer.id == id);
+                if !machines.contains_key(&id) && !peer && gone(&self.0.store.get(id).await) {
                     spec.forget(id);
                 }
             }
@@ -757,6 +901,59 @@ async fn resolve(server: SocketAddr, asked: &[u8]) -> std::io::Result<Vec<u8>> {
     }
 }
 
+/// The groups asked for; `default` without any.
+fn groups(asked: Option<Vec<String>>) -> Vec<String> {
+    let mut groups = asked.unwrap_or_default();
+    groups.sort();
+    groups.dedup();
+    if groups.is_empty() {
+        groups.push(DEFAULT_GROUP.to_owned());
+    }
+    groups
+}
+
+/// The address asked for, or the first nobody has.
+fn address(
+    spec: &NetworkSpec,
+    asked: Option<Ipv4Addr>,
+    subnet: Option<&str>,
+) -> HostrixResult<Ipv4Addr> {
+    let Some(address) = asked else {
+        return spec.free(subnet);
+    };
+    let there = spec.subnet_of(address);
+    let there = there
+        .ok_or_else(|| HostrixError::invalid(format!("{address} is not an address of a subnet")))?;
+    if subnet.is_some_and(|name| there.name != name) {
+        return Err(HostrixError::invalid(format!(
+            "{address} is in the subnet `{}`",
+            there.name
+        )));
+    }
+    Ok(address)
+}
+
+/// What a phone or a computer is given: the file of WireGuard.
+fn told(spec: &NetworkSpec, own: VpnKey, address: Ipv4Addr, vpn: &VpnState) -> String {
+    let routes = spec.plan.routes.iter().map(|route| route.to);
+    let ways: Vec<String> = std::iter::once(spec.range)
+        .chain(routes)
+        .map(|range| range.to_string())
+        .collect();
+    let router = spec.subnet_of(address).map(|subnet| subnet.router());
+    let names = router.map_or(String::new(), |router| {
+        format!("DNS = {router}, {}\n", router::INTERNAL)
+    });
+    format!(
+        "[Interface]\nPrivateKey = {own}\nAddress = {address}/32\n{names}MTU = {}\n\n\
+         [Peer]\nPublicKey = {}\nEndpoint = {}\nAllowedIPs = {}\nPersistentKeepalive = 25\n",
+        vpn::NARROW,
+        vpn.key,
+        vpn.address,
+        ways.join(", ")
+    )
+}
+
 /// The name and the card of the members of a network.
 fn about(
     spec: &NetworkSpec,
@@ -768,6 +965,11 @@ fn about(
             let mac = private_mac(InstanceId::from_uuid(*machine.id.as_uuid()));
             (machine.id, (machine.name.clone(), mac))
         })
+        .chain(
+            spec.peers
+                .iter()
+                .map(|peer| (peer.id, (peer.name.clone(), peer_mac(peer.id)))),
+        )
         .collect()
 }
 

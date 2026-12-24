@@ -86,6 +86,10 @@ hostrix-webhooks = { path = "crates/hostrix-webhooks" }
 ipnet = { version = "2.12.3", features = ["serde"] }
 # The frames of the private networks, read and written.
 smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ethernet", "medium-ip", "async", "proto-ipv4", "proto-dhcpv4", "socket-tcp"] }
+# WireGuard, for who comes in a private network from anywhere.
+boringtun = { version = "0.7.1", default-features = false }
+# What a phone reads with its camera.
+qrcode = { version = "0.15.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 hyper = { version = "1.13.1", features = ["http1", "http2", "server", "client"] }

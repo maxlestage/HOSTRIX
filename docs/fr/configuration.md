@@ -264,6 +264,7 @@ Après un changement : `systemctl restart hostrix-machines hostrixd`.
 | `listen` | `127.0.0.1` | Où répond leur SSH : depuis le serveur seulement ; `0.0.0.0` : depuis partout |
 | `ssh_port_start`, `ssh_port_end` | `42000`, `42099` | Les ports de leur SSH, un par machine |
 | `entrances` | aucune | Où les [réseaux privés](servers.md#des-réseaux-privés) peuvent avoir des entrées depuis le dehors : des adresses de ce serveur, avec des ports ou non (`203.0.113.5`, `0.0.0.0:20000-29999`) |
+| `vpn` | aucun | Où téléphones, ordinateurs et autres réseaux trouvent ce serveur pour entrer dans un [réseau privé](servers.md#depuis-un-téléphone-ou-depuis-une-autre-région) par WireGuard : un nom ou une adresse, et un port en UDP (`cloud.example.com:51820`) |
 | `emulate` | `false` | Les faire tourner même sans KVM : bien plus lent, pour un essai |
 | `microvm` | `false` | En faire des microVM : ni bus PCI ni écran, donc moins de QEMU à attaquer pour une machine. Sur x86_64 avec KVM, et pas avec toutes les images ; à partir de leur prochain démarrage |
 | `[[compute.images]]` | aucune | Vos propres images, avec cloud-init : `name`, `url` (HTTPS), `checksum` (SHA-256 ou SHA-512), `user`, `arch` (`x86_64` par défaut) |

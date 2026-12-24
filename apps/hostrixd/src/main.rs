@@ -2142,11 +2142,7 @@ async fn run(
     let looking_after = compute
         .clone()
         .map(|compute| tokio::spawn(compute.run(stopped.clone())));
-    if let Some(networks) = networks.clone() {
-        tokio::spawn(networks.run(stopped.clone()));
-    }
     api_state.compute = compute;
-    api_state.networks = networks;
     api_state.quorum = leader.as_ref().map(quorum::Leader::leading);
     api_state.runtimes = Some(runtimes(&config)?);
     api_state.engine = Some(capabilities);
@@ -2193,6 +2189,11 @@ async fn run(
         Err(error) => tracing::warn!(%error, "the secrets given are not hidden in the logs yet"),
     }
     api_state.secrets = Some(secrets.clone());
+    if let Some(networks) = networks {
+        let networks = machines::with_vpn(&config, networks, &secrets).await?;
+        tokio::spawn(networks.clone().run(stopped.clone()));
+        api_state.networks = Some(networks);
+    }
     // The buckets, and what answers S3.
     let buckets = objects::objects(&config, &stores, &secrets);
     api_state.buckets = buckets

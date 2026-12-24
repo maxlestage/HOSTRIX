@@ -25,6 +25,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, mpsc};
 
 use super::router::{MTU, ip_packet};
+use super::vpn::NARROW;
 
 /// The ports it speaks from.
 const PORTS: std::ops::RangeInclusive<u16> = 20_000..=60_999;
@@ -105,7 +106,8 @@ impl Device for Line {
     fn capabilities(&self) -> DeviceCapabilities {
         let mut about = DeviceCapabilities::default();
         about.medium = Medium::Ip;
-        about.max_transmission_unit = MTU;
+        // What a device takes too.
+        about.max_transmission_unit = NARROW;
         about
     }
 }

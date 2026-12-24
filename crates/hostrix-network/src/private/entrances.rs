@@ -36,8 +36,18 @@ pub(crate) struct Target {
     pub(crate) address: Ipv4Addr,
     /// Whether it answered, the last time it was asked.
     up: AtomicBool,
+    /// Whether it was asked at all.
+    asked: AtomicBool,
     /// How many connections it has.
     has: AtomicUsize,
+}
+
+impl Target {
+    /// It was asked: whether it answers.
+    fn answers(&self, up: bool) {
+        self.up.store(up, Ordering::Relaxed);
+        self.asked.store(true, Ordering::Relaxed);
+    }
 }
 
 /// One more connection of a machine, for as long as this is held.
@@ -92,7 +102,7 @@ impl Door {
                 gate,
                 targets: Vec::new(),
             }),
-            trouble: Mutex::new(None),
+            trouble: Mutex::new(Some("it is being opened".into())),
             turn: AtomicUsize::new(0),
         });
         shared.lead(behind);
@@ -122,14 +132,17 @@ impl Door {
     }
 
     /// Why it is not open; and whether each machine answers (none: nobody
-    /// knows, in UDP).
+    /// knows, in UDP or before it is asked).
     pub(crate) fn is(&self) -> (Option<String>, Vec<(ResourceId, Option<bool>)>) {
         let trouble = self.shared.trouble.lock();
         let trouble = trouble.unwrap_or_else(PoisonError::into_inner).clone();
         let now = self.shared.now();
         let known = now.entrance.protocol == Protocol::Tcp;
         let targets = now.targets.iter();
-        let targets = targets.map(|t| (t.id, known.then(|| t.up.load(Ordering::Relaxed))));
+        let targets = targets.map(|t| {
+            let asked = known && t.asked.load(Ordering::Relaxed);
+            (t.id, asked.then(|| t.up.load(Ordering::Relaxed)))
+        });
         (trouble, targets.collect())
     }
 }
@@ -149,7 +162,9 @@ impl Shared {
                 Arc::new(Target {
                     id: *id,
                     address: *address,
+                    // Tried, for as long as nobody knows.
                     up: AtomicBool::new(true),
+                    asked: AtomicBool::new(false),
                     has: AtomicUsize::new(0),
                 })
             })
@@ -196,10 +211,10 @@ impl Shared {
             let one = One::of(&target);
             let opened = gate.connect((target.address, port));
             if let Ok(Ok(stream)) = tokio::time::timeout(ANSWER, opened).await {
-                target.up.store(true, Ordering::Relaxed);
+                target.answers(true);
                 return Some((stream, one));
             }
-            target.up.store(false, Ordering::Relaxed);
+            target.answers(false);
         }
         None
     }
@@ -279,7 +294,7 @@ async fn ask(shared: &Shared) {
         all.spawn(async move {
             let opened = tokio::time::timeout(ANSWER, gate.connect((target.address, port)));
             let up = matches!(opened.await, Ok(Ok(_)));
-            target.up.store(up, Ordering::Relaxed);
+            target.answers(up);
         });
     }
     while all.join_next().await.is_some() {}

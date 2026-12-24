@@ -160,6 +160,8 @@ pub trait Platform: Send + Sync {
     fn language(&self) -> Option<String> {
         None
     }
+    /// Gives `text` as a file, `name`, to who looks.
+    fn save(&self, _name: &str, _text: &str) {}
     /// Leaves for `url`, where one signs in with a provider; the tab keeps
     /// `ticket` for the way back.
     fn leave(&self, _url: &str, _ticket: &str) {}

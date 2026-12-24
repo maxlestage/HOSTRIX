@@ -418,9 +418,52 @@ From `web`, the other one is `db.internal`: `psql -h db.internal`.
 - HOSTRIX carries the packets itself, without any privilege nor any rule in the kernel: it
   takes some of the processor when much goes through. While `hostrixd` starts again,
   what was sent is sent again by the machines; nothing is cut.
-- It is on one server: the machines of a provider are not in it.
+- The machines of a provider are not in it.
 - Tried for real between two machines of Debian 13, Ubuntu 24.04 and AlmaLinux 10, on
   x86_64, without KVM: its speed on a real server is not measured yet.
+
+### From a phone, or from another region
+
+A phone, a computer or another network comes in a private network by WireGuard, from
+anywhere. Say first where this server is found, in [`[compute]`](configuration.md#compute),
+and open that port in the firewall, **in UDP**:
+
+```toml
+[compute]
+vpn = "cloud.example.com:51820"
+```
+
+```bash
+hostrix networks device office phone              # a code the phone scans
+hostrix networks device office laptop --file laptop.conf
+hostrix networks unlink office phone              # lost: out at once
+```
+
+- On the **Machines** page, « Let a device in » shows the same code, and saves the file
+  when the phone is the one in your hand. WireGuard itself is the application to install.
+- **The key of the device is made here, shown once and kept nowhere.** One made on the
+  device stays there: give what it is known by with `--key`.
+- The device is a member like the others: an address, a name (`phone.internal`), groups.
+  Its rules apply, both ways. Only the network goes through the VPN, the rest of its
+  internet does not.
+- **Two regions, two servers**: each says what it is, and is told what the other one is.
+  Nothing in it is a secret.
+
+  ```bash
+  paris$ hostrix networks link office             # says what to type in Tokyo
+  tokyo$ hostrix networks link office paris 'KEY@paris.example.com:51820/10.1.0.0/16'
+  ```
+
+  Then the same from Tokyo to Paris. The two networks have different addresses. Machines
+  reach each other by address once the rules let the other network in:
+  `hostrix networks allow office default tcp:5432 --with 10.1.0.0/16`. For a name, give one
+  to the address: `hostrix networks name office db-paris 10.1.0.3`. Each region keeps its
+  rules, and goes on alone when the other one is away.
+- Machines learn a new route within two minutes.
+- The keys follow the server when it moves; when its name does not change, the devices
+  notice nothing.
+- Tried with the WireGuard of its authors, and between two networks, on one machine; never
+  yet with a phone in hand, nor between two servers far apart.
 
 ### Machines at a provider
 

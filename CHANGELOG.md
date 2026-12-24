@@ -51,7 +51,9 @@ repository variable `PUBLISH_RELEASES` is `true`
   Two networks never meet. HOSTRIX carries the packets itself, without any privilege.
   An entrance lets the outside in, on a port or an address of the server where
   `[compute] entrances` allows it, each machine of a group having its turn while it answers;
-  and names of one's own for the machines.
+  and names of one's own for the machines. Phones and computers come in from anywhere by
+  WireGuard (`[compute] vpn`, `hostrix networks device`, a code to scan), and the networks of
+  two servers or two regions are linked the same way (`hostrix networks link`).
 - Copies elsewhere (`[copies]`, `hostrix copies`): the disks of the machines, the disks apart
   and the buckets, sent to the destinations of the backups, another HOSTRIX among them. Only
   what changed leaves, encrypted; the newest copy is read again, whole, on its own; what is
