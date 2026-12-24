@@ -1950,3 +1950,234 @@ pub struct AccessRuleRecord {
     /// When it was last changed.
     pub updated_at: DateTime<Utc>,
 }
+
+/// The libraries of one or several builds: those of the same lock files
+/// share it. `hostrix-security` reads and writes what it says.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "part_lists")]
+pub struct PartList {
+    /// The SHA-256 of `content`.
+    #[memoire(primary_key)]
+    pub digest: String,
+    /// The libraries, in JSON.
+    pub content: String,
+    /// When their vulnerabilities were last asked for.
+    pub looked_at: Option<DateTime<Utc>>,
+    /// Those known then, in JSON.
+    pub found: Option<String>,
+}
+
+/// The list of the libraries of a build.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "build_parts")]
+pub struct BuildParts {
+    /// The build.
+    #[memoire(primary_key)]
+    pub build: BuildId,
+    /// Its application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The list ([`PartList`]).
+    #[memoire(index)]
+    pub parts: String,
+}
+
+/// The vulnerabilities of an application that were told, so that each is told
+/// once.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "vulnerabilities_told")]
+pub struct VulnerabilitiesTold {
+    /// The application.
+    #[memoire(primary_key)]
+    pub app: AppId,
+    /// Which ones, in JSON.
+    pub told: String,
+}
+
+/// A vulnerability an application lives with, and why.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "vulnerability_waivers", unique(app, advisory))]
+pub struct VulnerabilityWaiver {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The application.
+    #[memoire(index)]
+    pub app: AppId,
+    /// The vulnerability (`GHSA-…`, `CVE-…`).
+    pub advisory: String,
+    /// Why it is accepted.
+    pub reason: String,
+    /// Until when.
+    pub until: DateTime<Utc>,
+    /// When it was accepted.
+    pub created_at: DateTime<Utc>,
+    /// By whom.
+    pub created_by: Option<UserId>,
+}
+
+/// How far the audit log of a region was collected.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "collected_audits")]
+pub struct CollectedAudit {
+    /// The server of the region.
+    #[memoire(primary_key)]
+    pub cluster: String,
+    /// Which log of it: another one starts when it no longer goes on from
+    /// what was collected.
+    pub series: i64,
+    /// The last entry collected.
+    pub seq: i64,
+    /// Its hash.
+    pub hash: String,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// An entry of the audit log of a region.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "collected_entries", unique(cluster, series, seq))]
+pub struct CollectedEntry {
+    /// Its number here.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The server of the region.
+    #[memoire(index)]
+    pub cluster: String,
+    /// Which log of it.
+    pub series: i64,
+    /// Its number there.
+    pub seq: i64,
+    /// What was done.
+    pub action: String,
+    /// The entry, in JSON.
+    pub entry: String,
+}
+
+/// How far something has gone through the audit log.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "audit_cursors")]
+pub struct AuditCursor {
+    /// What goes through it.
+    #[memoire(primary_key)]
+    pub name: String,
+    /// The last entry it has.
+    pub seq: i64,
+    /// Its hash.
+    pub hash: String,
+    /// When it last moved.
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// How a rule of `[compliance]` stood when it was last looked at.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "compliance_states")]
+pub struct ComplianceRecord {
+    /// The rule.
+    #[memoire(primary_key)]
+    pub rule: String,
+    /// `ok`, `unknown` or `failing`.
+    pub state: String,
+    /// Since when.
+    pub since: DateTime<Utc>,
+}
+
+/// Something unusual that was read in the audit log.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "anomalies")]
+pub struct AnomalyRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What it is (`new_place`, `guessed`…).
+    pub kind: String,
+    /// What it is about: the same is not kept twice in a day.
+    #[memoire(index)]
+    pub about: String,
+    /// `info`, `warning` or `critical`.
+    pub level: String,
+    /// What was seen, and what is usual.
+    pub message: String,
+    /// Who did it, when known.
+    #[memoire(index)]
+    pub user: Option<UserId>,
+    /// From where.
+    pub ip: Option<String>,
+    /// The entries of the audit log it was read from, a JSON list.
+    pub entries: String,
+    /// When it happened.
+    pub at: DateTime<Utc>,
+    /// `open`, `expected` once someone said so, or `incident`.
+    #[memoire(index)]
+    pub state: String,
+    /// The security incident it is part of.
+    #[memoire(index)]
+    pub incident: Option<i64>,
+    /// Who said so.
+    pub decided_by: Option<UserId>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+}
+
+/// Something that threatens an account or the installation, until someone
+/// says what it was.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "security_incidents")]
+pub struct SecurityIncident {
+    /// The incident.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What was seen first.
+    pub title: String,
+    /// The account it is about.
+    #[memoire(index)]
+    pub user: Option<UserId>,
+    /// `open` or `closed`.
+    #[memoire(index)]
+    pub state: String,
+    /// How sure one is that it is an attack, in percent; `None`: someone
+    /// opened it.
+    pub confidence: Option<i64>,
+    /// How it went, a JSON list.
+    pub timeline: String,
+    /// When it was opened.
+    pub opened_at: DateTime<Utc>,
+    /// By whom; `None`: HOSTRIX.
+    pub opened_by: Option<UserId>,
+    /// When it was over.
+    pub closed_at: Option<DateTime<Utc>>,
+    /// Who said so.
+    pub closed_by: Option<UserId>,
+    /// What it was.
+    pub cause: Option<String>,
+}
+
+/// What could contain a security incident: proposed, and answered by someone.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "security_containments")]
+pub struct ContainmentRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// The incident.
+    #[memoire(index)]
+    pub incident: i64,
+    /// `close_sessions`, `revoke_tokens` or `lock_account`.
+    pub measure: String,
+    /// The account.
+    pub user: UserId,
+    /// What it is proposed for.
+    pub why: String,
+    /// `asked`, `done`, `refused`, `expired`, `obsolete` or `undone`.
+    pub state: String,
+    /// When it was proposed.
+    pub asked_at: DateTime<Utc>,
+    /// Until when an answer counts.
+    pub expires_at: DateTime<Utc>,
+    /// Who answered.
+    pub decided_by: Option<UserId>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// What it did.
+    pub outcome: Option<String>,
+}

@@ -75,6 +75,7 @@ hostrix-scheduler = { path = "crates/hostrix-scheduler" }
 hostrix-sdk = { path = "crates/hostrix-sdk" }
 hostrix-mobile-core = { path = "crates/hostrix-mobile-core" }
 hostrix-secrets = { path = "crates/hostrix-secrets" }
+hostrix-security = { path = "crates/hostrix-security" }
 hostrix-snapshot = { path = "crates/hostrix-snapshot" }
 hostrix-ssl = { path = "crates/hostrix-ssl" }
 hostrix-storage = { path = "crates/hostrix-storage" }

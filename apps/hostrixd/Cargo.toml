@@ -61,6 +61,7 @@ hostrix-proxy-ha = { workspace = true }
 hostrix-quorum = { workspace = true }
 hostrix-recovery = { workspace = true }
 hostrix-secrets = { workspace = true }
+hostrix-security = { workspace = true }
 hostrix-snapshot = { workspace = true }
 hostrix-supervisor = { workspace = true }
 hostrix-templates = { workspace = true }

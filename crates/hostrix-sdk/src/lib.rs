@@ -45,21 +45,23 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, BackupPolicy,
-    BroughtPlugin, Bucket, BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster,
-    ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
-    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
-    Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged,
-    Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed,
-    JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
-    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
+    AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge,
+    AppVulnerabilities, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
+    BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
+    ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
+    CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
+    Deploying, Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail,
+    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation,
+    Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
+    MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
     NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
     NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
-    PluginRevocation, Plugins, PrivateNetwork, Purge, Purged, QuorumState, QuorumTicket, Recovery,
-    RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, RotatedKey, Scale,
-    ServerKey, ServiceAccount, SignedIn, StartExecution, Status, Token, TokenLimits, Triggers,
-    Trust, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
-    WholeExecution, WholeInstallation,
+    PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
+    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
+    RotatedKey, Scale, SecurityIncident, ServerKey, ServiceAccount, SignedIn, StartExecution,
+    Status, Token, TokenLimits, Triggers, Trust, Updates, Uplink, Variables, VariablesChange,
+    VariablesChanged, VirtualMachine, VulnerabilityCount, VulnerabilityWaiver, WholeExecution,
+    WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -607,12 +609,181 @@ impl Client {
         self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
+    /// The audit log, the newest first: the actions that start with `action`,
+    /// before the entry `before`, `limit` at most.
+    pub async fn audit(
+        &self,
+        action: Option<&str>,
+        before: Option<i64>,
+        limit: u64,
+    ) -> Result<Vec<AuditEntry>> {
+        let query = audit_query(action, before, limit);
+        self.get(&["v1", "audit"], &query).await
+    }
+
+    /// The same of the regions, collected here; of the server `cluster` of
+    /// one, or of all.
+    pub async fn collected_audit(
+        &self,
+        cluster: Option<&str>,
+        action: Option<&str>,
+        before: Option<i64>,
+        limit: u64,
+    ) -> Result<Vec<CollectedEntry>> {
+        let mut query = audit_query(action, before, limit);
+        query.extend(cluster.map(|cluster| ("cluster", cluster.to_owned())));
+        self.get(&["v1", "audit", "regions"], &query).await
+    }
+
+    /// How far the audit logs were collected and sent on.
+    pub async fn audit_collection(&self) -> Result<AuditCollection> {
+        self.get(&["v1", "audit", "collection"], &[]).await
+    }
+
+    /// What was unusual in the audit log, the latest first; only what nobody
+    /// said was expected when `open`.
+    pub async fn anomalies(&self, open: bool) -> Result<Vec<Anomaly>> {
+        let open = open.to_string();
+        self.get(&["v1", "anomalies"], &[("open", open)]).await
+    }
+
+    /// Says whether `id` was expected.
+    pub async fn answer_anomaly(&self, id: i64, expected: bool) -> Result<Anomaly> {
+        let id = id.to_string();
+        let body = serde_json::json!({ "expected": expected });
+        self.call(Method::PUT, &["v1", "anomalies", &id], &[], Some(&body))
+            .await
+    }
+
+    /// The security incidents, the latest first; only those that are not over
+    /// when `open`.
+    pub async fn security_incidents(&self, open: bool) -> Result<Vec<SecurityIncident>> {
+        let query = [("open", open.to_string())];
+        self.get(&["v1", "security-incidents"], &query).await
+    }
+
+    /// One of them.
+    pub async fn security_incident(&self, id: i64) -> Result<SecurityIncident> {
+        let id = id.to_string();
+        self.get(&["v1", "security-incidents", &id], &[]).await
+    }
+
+    /// Opens one, about `account` (an e-mail address) when there is one.
+    pub async fn open_security_incident(
+        &self,
+        title: &str,
+        account: Option<&str>,
+    ) -> Result<SecurityIncident> {
+        let body = serde_json::json!({ "title": title, "account": account });
+        self.call(
+            Method::POST,
+            &["v1", "security-incidents"],
+            &[],
+            Some(&body),
+        )
+        .await
+    }
+
+    /// Answers what could contain one: `approve`, `refuse` or `undo`.
+    pub async fn answer_security_measure(
+        &self,
+        incident: i64,
+        measure: i64,
+        decision: &str,
+    ) -> Result<SecurityIncident> {
+        let (incident, measure) = (incident.to_string(), measure.to_string());
+        let path = ["v1", "security-incidents", &incident, "measures", &measure];
+        let body = serde_json::json!({ "decision": decision });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Says what one was: it is over.
+    pub async fn close_security_incident(&self, id: i64, cause: &str) -> Result<SecurityIncident> {
+        let id = id.to_string();
+        let path = ["v1", "security-incidents", &id, "close"];
+        let body = serde_json::json!({ "cause": cause });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// What the installation asks of itself, and who does not follow it.
+    pub async fn compliance(&self) -> Result<Vec<ComplianceRule>> {
+        self.get(&["v1", "compliance"], &[]).await
+    }
+
+    /// The same, and what changed is told and written in the audit log.
+    pub async fn look_at_compliance(&self) -> Result<Vec<ComplianceRule>> {
+        let path = ["v1", "compliance", "look"];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// How many vulnerabilities each application has.
+    pub async fn all_vulnerabilities(&self) -> Result<Vec<VulnerabilityCount>> {
+        self.get(&["v1", "vulnerabilities"], &[]).await
+    }
+
+    /// The vulnerabilities known in what an application runs.
+    pub async fn vulnerabilities(&self, app: &str) -> Result<AppVulnerabilities> {
+        self.get(&["v1", "apps", app, "vulnerabilities"], &[]).await
+    }
+
+    /// Looks them up now.
+    pub async fn look_vulnerabilities_up(&self, app: &str) -> Result<AppVulnerabilities> {
+        let path = ["v1", "apps", app, "vulnerabilities", "look"];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Lets an application live with a vulnerability for `days`, saying why.
+    pub async fn waive_vulnerability(
+        &self,
+        app: &str,
+        advisory: &str,
+        reason: &str,
+        days: i64,
+    ) -> Result<VulnerabilityWaiver> {
+        let path = ["v1", "apps", app, "vulnerabilities", "waivers", advisory];
+        let body = serde_json::json!({ "reason": reason, "days": days });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// No longer lets it.
+    pub async fn unwaive_vulnerability(&self, app: &str, advisory: &str) -> Result<()> {
+        let path = ["v1", "apps", app, "vulnerabilities", "waivers", advisory];
+        let _: Value = self.call(Method::DELETE, &path, &[], NOTHING).await?;
+        Ok(())
+    }
+
+    /// What a build of an application is made of (CycloneDX); `current` is
+    /// the one production runs.
+    pub async fn build_sbom(&self, app: &str, build: &str) -> Result<Value> {
+        let path = ["v1", "apps", app, "builds", build, "sbom"];
+        self.get(&path, &[]).await
+    }
+
+    /// What made a build of an application (SLSA), in a signed envelope.
+    pub async fn build_provenance(&self, app: &str, build: &str) -> Result<Value> {
+        let path = ["v1", "apps", app, "builds", build, "provenance"];
+        self.get(&path, &[]).await
+    }
+
+    /// The public key that checks it, in PEM.
+    pub async fn provenance_key(&self) -> Result<ProvenanceKey> {
+        self.get(&["v1", "provenance-key"], &[]).await
+    }
+
     /// The keys of the server, by their fingerprints.
     pub async fn keys(&self) -> Result<Vec<ServerKey>> {
         self.get(&["v1", "keys"], &[]).await
     }
 
-    /// Replaces the key `secrets` or `identities`.
+    /// Ends the replacement of the authority of the nodes without those still
+    /// awaited: they are to be revoked and registered again.
+    pub async fn leave_awaited_nodes(&self) -> Result<RotatedKey> {
+        let body = serde_json::json!({ "key": "nodes", "leave": true });
+        let path = ["v1", "keys", "rotate"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Replaces the key `secrets`, `identities` or `nodes`.
     pub async fn rotate_key(&self, key: &str) -> Result<RotatedKey> {
         let body = serde_json::json!({ "key": key });
         let path = ["v1", "keys", "rotate"];
@@ -2215,6 +2386,17 @@ fn window(over: Option<&str>) -> Vec<(&'static str, String)> {
 
 fn moment(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn audit_query(
+    action: Option<&str>,
+    before: Option<i64>,
+    limit: u64,
+) -> Vec<(&'static str, String)> {
+    let mut query = vec![("limit", limit.to_string())];
+    query.extend(action.map(|action| ("action", action.to_owned())));
+    query.extend(before.map(|before| ("before", before.to_string())));
+    query
 }
 
 #[cfg(test)]

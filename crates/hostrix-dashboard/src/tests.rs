@@ -44,7 +44,12 @@ impl Fake {
             ("/v1/service-accounts", "ServiceAccount"),
             ("/v1/access-rules", "AccessRule"),
             ("/v1/keys", "ServerKey"),
+            ("/v1/compliance", "ComplianceRule"),
+            ("/v1/anomalies?open=true", "Anomaly"),
+            ("/v1/security-incidents?open=true", "SecurityIncident"),
             ("/v1/apps/shop/edge", "AppEdge"),
+            ("/v1/apps/shop/vulnerabilities", "AppVulnerabilities"),
+            ("/v1/apps/shop/vulnerabilities/look", "AppVulnerabilities"),
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
             ("/v1/organizations/acme/machines", "VirtualMachine"),
@@ -896,6 +901,80 @@ fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
     assert_eq!(d.recovery, Load::NotAsked);
 }
 
+#[test]
+fn the_vulnerabilities_are_shown_looked_up_and_accepted() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let waiver = serde_json::json!({
+        "advisory": "GHSA-1", "reason": "never reached", "until": "2027-01-01T00:00:00Z",
+        "created_by": null
+    });
+    let one = |rating: &str, fixed: Option<&str>, waived: serde_json::Value| {
+        serde_json::json!({
+            "part": { "from": "npm", "name": "minimist", "version": "1.2.5" },
+            "advisory": { "id": "GHSA-1", "aliases": ["CVE-1"], "summary": "Prototype pollution",
+                "rating": rating, "url": "https://osv.dev/GHSA-1" },
+            "fixed": fixed, "since": "2026-12-01T00:00:00Z", "waived": waived
+        })
+    };
+    let run = |parts: Option<usize>, at: Option<&str>, found: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "environment": format!("{parts:?} {at:?}"), "build": "bld_1", "parts": parts,
+            "files": [], "looked_at": at, "vulnerabilities": found
+        })
+    };
+    let at = Some("2026-12-24T04:23:00Z");
+    let null = serde_json::Value::Null;
+    let found = vec![
+        one("critical", Some("1.2.6"), null.clone()),
+        one("medium", None, null),
+        one("low", None, waiver.clone()),
+    ];
+    let path = "/v1/apps/shop/vulnerabilities";
+    let environments = [
+        run(None, None, vec![]),
+        run(Some(0), None, vec![]),
+        run(Some(3), None, vec![]),
+        run(Some(4), at, vec![]),
+        run(Some(5), at, found),
+    ];
+    for (source, environments) in [(None, vec![]), (Some("osv"), environments.to_vec())] {
+        let all = serde_json::json!({
+            "source": source, "environments": environments, "waivers": [waiver]
+        });
+        fake.ok(path, all.clone());
+        fake.ok("/v1/apps/shop/vulnerabilities/look", all);
+        d.open_tab(AppTab::Security);
+        frame(&ctx, &mut d);
+        frame(&ctx, &mut d);
+    }
+    assert!(matches!(&d.vulnerabilities, Load::Loaded(v) if v.environments.len() == 5));
+    d.waiving = Some(("GHSA-1".into(), "never reached".into()));
+    frame(&ctx, &mut d);
+
+    d.look_vulnerabilities_up();
+    frame(&ctx, &mut d);
+    assert_eq!(d.said, None);
+    let waivers = "/v1/apps/shop/vulnerabilities/waivers/GHSA-1";
+    fake.answer(waivers, Ok(waiver.to_string()));
+    d.waive_vulnerability("GHSA-1", Some("never reached"));
+    let call = last_call(&fake, waivers);
+    assert_eq!(call.method, "PUT");
+    let body: serde_json::Value = serde_json::from_str(call.body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "reason": "never reached", "days": 90 })
+    );
+    frame(&ctx, &mut d);
+    assert_eq!(fake.paths().last().map(String::as_str), Some(path));
+    // Refused, it is said.
+    d.waive_vulnerability("GHSA-1", None);
+    assert_eq!(last_call(&fake, waivers).method, "DELETE");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, _))), "{:?}", d.said);
+}
+
 fn edge_hour(requests: u64) -> serde_json::Value {
     serde_json::json!({
         "requests": requests, "errors": 1, "p50_ms": 25, "p95_ms": 100,
@@ -1384,6 +1463,7 @@ fn every_text_has_its_french_and_its_spanish() {
     let sources = [
         include_str!("backups.rs"),
         include_str!("edge.rs"),
+        include_str!("security.rs"),
         include_str!("identities.rs"),
         include_str!("executions.rs"),
         include_str!("lib.rs"),
@@ -3410,7 +3490,8 @@ fn the_programs_and_the_rules_are_under_the_users() {
         let key = |what: &str, state: &str| {
             serde_json::json!({
                 "key": what, "id": "0123456789abcdef", "state": state,
-                "since": "2026-12-20T18:00:00Z", "wraps": 3, "rotates": state == "active"
+                "since": "2026-12-20T18:00:00Z", "wraps": 3, "rotates": state == "active",
+                "ends": null, "awaited": if state == "next" { vec!["lyon"] } else { vec![] }
             })
         };
         fake.ok(
@@ -3421,11 +3502,65 @@ fn the_programs_and_the_rules_are_under_the_users() {
                 key("identities", "active"),
                 key("database", "active"),
                 key("backups", "active"),
+                key("nodes", "active"),
+                key("nodes", "next"),
             ]),
         );
     };
     fake.ok("/v1/users", serde_json::json!([]));
     again(true);
+    let rules = [
+        ("second_factor", "failing"),
+        ("tokens", "unknown"),
+        ("backups", "ok"),
+        ("vulnerabilities", "ok"),
+        ("audit", "ok"),
+    ];
+    let rules = rules.map(|(rule, state)| {
+        serde_json::json!({
+            "rule": rule, "wanted": "w", "state": state, "since": null,
+            "findings": [{ "subject": "ada", "why": "none", "sure": state == "failing" }]
+        })
+    });
+    fake.ok("/v1/compliance", serde_json::json!(rules));
+    let mut id = 0;
+    let kinds = [
+        ("guessing", "warning"),
+        ("guessed", "critical"),
+        ("new_place", "warning"),
+        ("odd_hour", "info"),
+        ("takeover", "critical"),
+        ("many_removed", "critical"),
+        ("new_action", "warning"),
+    ];
+    let unusual = kinds.map(|(kind, level)| {
+        id += 1;
+        serde_json::json!({
+            "id": id, "kind": kind, "level": level, "message": "seen", "user": null,
+            "ip": null, "entries": [4], "at": "2026-12-24T09:00:00Z", "state": "open",
+            "incident": null, "decided_by": null, "decided_at": null
+        })
+    });
+    let measures = [
+        ("close_sessions", "asked"),
+        ("revoke_tokens", "refused"),
+        ("lock_account", "done"),
+    ];
+    let measures = measures.map(|(measure, state)| {
+        serde_json::json!({
+            "id": 7, "measure": measure, "why": "w", "costs": "c", "undone": "u", "state": state,
+            "asked_at": "2026-12-24T09:00:00Z", "expires_at": "2026-12-25T09:00:00Z",
+            "decided_by": null, "decided_at": null, "outcome": null
+        })
+    });
+    let incident = serde_json::json!([{
+        "id": 4, "title": "guessed", "user": null, "account": "ada@example.com", "state": "open",
+        "confidence": 70, "timeline": [], "measures": measures,
+        "opened_at": "2026-12-24T09:00:00Z", "opened_by": null, "closed_at": null,
+        "closed_by": null, "cause": null
+    }]);
+    fake.ok("/v1/security-incidents?open=true", incident);
+    fake.ok("/v1/anomalies?open=true", serde_json::json!(unusual));
     d.open(Screen::Users);
     for lang in Lang::ALL {
         d.set_lang(lang);
@@ -3434,6 +3569,7 @@ fn the_programs_and_the_rules_are_under_the_users() {
     let Load::Loaded(rules) = d.identities.rules.clone() else {
         panic!("{:?}", d.identities.rules)
     };
+    assert!(matches!(&d.identities.unusual, Load::Loaded(seen) if seen.len() == 7));
 
     // A key is shown until it is closed; the page is asked again.
     again(true);
@@ -3463,12 +3599,44 @@ fn the_programs_and_the_rules_are_under_the_users() {
     frame(&ctx, &mut d);
     assert_eq!(d.identities.rule, Default::default());
     again(true);
-    let done = serde_json::json!({ "key": "secrets", "id": "a", "before": "b", "wrapped": 3 });
+    // Someone allows a measure, then says what it was.
+    let answered = "/v1/security-incidents/4/measures/7";
+    fake.ok(answered, serde_json::json!({}));
+    d.answer_measure(4, 7, "approve");
+    frame(&ctx, &mut d);
+    again(true);
+    let over = "/v1/security-incidents/4/close";
+    fake.ok(over, serde_json::json!({}));
+    d.identities.cause = " a password used elsewhere ".into();
+    d.close_incident(4);
+    frame(&ctx, &mut d);
+    {
+        let asked = fake.asked.lock().unwrap();
+        let said = |path: &str| {
+            let call = asked.iter().find(|c| c.path == path).unwrap();
+            call.body.clone().unwrap()
+        };
+        assert_eq!(said(answered), r#"{"decision":"approve"}"#);
+        assert_eq!(said(over), r#"{"cause":"a password used elsewhere"}"#);
+    }
+    again(true);
+    // Someone knows why.
+    fake.ok("/v1/anomalies/3", serde_json::json!({}));
+    d.expect_anomaly(3);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    {
+        let asked = fake.asked.lock().unwrap();
+        let said = asked.iter().find(|c| c.path == "/v1/anomalies/3").unwrap();
+        assert_eq!(said.body.as_deref(), Some(r#"{"expected":true}"#));
+    }
+    again(true);
+    let done = serde_json::json!({ "key": "secrets", "id": "a", "before": "b", "wrapped": 3, "awaited": [] });
     fake.ok("/v1/keys/rotate", done);
     d.replace_key("secrets");
     frame(&ctx, &mut d);
     frame(&ctx, &mut d);
-    assert!(matches!(&d.identities.server, Load::Loaded(keys) if keys.len() == 5));
+    assert!(matches!(&d.identities.server, Load::Loaded(keys) if keys.len() == 7));
     let asked = fake.asked.lock().unwrap();
     let sent = |path: &str| -> serde_json::Value {
         let call = asked.iter().find(|c| c.method == "PUT" && c.path == path);

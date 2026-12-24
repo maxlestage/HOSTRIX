@@ -12,10 +12,15 @@
 [Unit]
 Description=HOSTRIX agent: the firewall of the server, the updates of HOSTRIX
 Documentation=https://github.com/maxlestage/HOSTRIX
+# Early, as nftables.service is: by default a service waits for the end of
+# the initialisation, which waits for the network where cloud-init is (Ubuntu),
+# which waits for this one; systemd would drop one of them to break the circle.
+DefaultDependencies=no
+Conflicts=shutdown.target
 After=local-fs.target nftables.service
 # Before the applications: the rules that keep them apart are in place when
 # their instances start.
-Before=network-pre.target hostrixd.service hostrix-apps.target
+Before=network-pre.target hostrixd.service hostrix-apps.target shutdown.target
 Wants=network-pre.target
 
 [Service]

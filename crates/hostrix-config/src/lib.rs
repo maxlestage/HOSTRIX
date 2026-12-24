@@ -105,6 +105,12 @@ pub struct HostrixConfig {
     pub healing: HealingSettings,
     /// How long the keys of the server serve.
     pub keys: KeysSettings,
+    /// What is looked up about what runs.
+    pub security: SecuritySettings,
+    /// Where the audit log goes besides this server.
+    pub audit: AuditSettings,
+    /// What the installation asks of itself.
+    pub compliance: ComplianceSettings,
     /// The journal.
     pub log: Log,
     /// The database.
@@ -1240,6 +1246,8 @@ pub struct RegionSettings {
     /// Whether it may deploy, start again and scale the applications of this
     /// server; without, it only sees them.
     pub orders: bool,
+    /// Whether its audit log is given to it: who did what here, from where.
+    pub audit: bool,
 }
 
 impl Default for RegionSettings {
@@ -1248,6 +1256,7 @@ impl Default for RegionSettings {
             enrollment: None,
             control: None,
             orders: true,
+            audit: false,
         }
     }
 }
@@ -1548,6 +1557,99 @@ impl Default for KeysSettings {
         Self {
             rotate_secrets_days: 0,
             keep_retired_days: 400,
+        }
+    }
+}
+
+/// Where the audit log goes besides this server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuditSettings {
+    /// The address that takes it, as lines of JSON, as it is written; none:
+    /// it stays here.
+    pub forward_url: Option<String>,
+    /// The file that holds what is sent there as `Authorization`.
+    pub authorization_file: Option<PathBuf>,
+    /// What this server is called there; its host unless said.
+    pub source: Option<String>,
+}
+
+/// What the installation asks of itself, checked each day: nothing unless
+/// said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ComplianceSettings {
+    /// The roles whose people need a second factor (`["owner", "admin"]`).
+    pub second_factor: Vec<String>,
+    /// How old a token or a key of a program may be, in days.
+    pub token_days: Option<u32>,
+    /// How old the last backup of what runs may be, in hours.
+    pub backup_hours: Option<u32>,
+    /// The least rating of the vulnerabilities to fix or accept: `low`,
+    /// `medium`, `high` or `critical`.
+    pub vulnerabilities: Option<String>,
+    /// Within how many days.
+    pub fix_days: u32,
+    /// Whether a build that would bring one, or keep one past its time, is
+    /// refused.
+    pub block: bool,
+    /// Whether the audit log is to be sent outside (`[audit]`).
+    pub audit_forwarded: bool,
+}
+
+impl Default for ComplianceSettings {
+    fn default() -> Self {
+        Self {
+            second_factor: Vec::new(),
+            token_days: None,
+            backup_hours: None,
+            vulnerabilities: None,
+            fix_days: 30,
+            block: false,
+            audit_forwarded: false,
+        }
+    }
+}
+
+/// The roles `compliance.second_factor` may name.
+pub const ROLES: [&str; 8] = [
+    "guest",
+    "viewer",
+    "billing",
+    "developer",
+    "operator",
+    "security",
+    "admin",
+    "owner",
+];
+
+/// What is looked up about what runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecuritySettings {
+    /// Who knows the vulnerabilities of the libraries: `off` (nobody is
+    /// asked) or `osv` (osv.dev: the names and the versions of the libraries
+    /// leave the server, nothing else).
+    pub vulnerabilities: String,
+    /// The address of OSV, or of a mirror of it.
+    pub osv_url: String,
+    /// The least that is told: `low`, `medium`, `high` or `critical`.
+    pub alert_from: String,
+    /// Whether what people and programs never do is looked for in the audit
+    /// log: nothing leaves the server, nothing is stopped.
+    pub anomalies: bool,
+}
+
+/// What `security.alert_from` may be.
+pub const ALERT_FROM: [&str; 4] = ["low", "medium", "high", "critical"];
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        Self {
+            vulnerabilities: "off".to_owned(),
+            osv_url: "https://api.osv.dev".to_owned(),
+            alert_from: "high".to_owned(),
+            anomalies: true,
         }
     }
 }
@@ -2419,6 +2521,52 @@ impl HostrixConfig {
         }
         if self.keys.keep_retired_days == 0 {
             out.push("keys.keep_retired_days must be at least 1".into());
+        }
+        if !["off", "osv"].contains(&self.security.vulnerabilities.as_str()) {
+            out.push(format!(
+                "security.vulnerabilities ({:?}) is off or osv",
+                self.security.vulnerabilities
+            ));
+        }
+        if !self.security.osv_url.starts_with("https://") {
+            out.push("security.osv_url must start with https://".into());
+        }
+        for role in &self.compliance.second_factor {
+            if !ROLES.contains(&role.as_str()) {
+                out.push(format!(
+                    "compliance.second_factor: {role:?} is not a role ({})",
+                    ROLES.join(", ")
+                ));
+            }
+        }
+        if self.compliance.token_days == Some(0) || self.compliance.backup_hours == Some(0) {
+            out.push("compliance.token_days and backup_hours must be at least 1".into());
+        }
+        if let Some(rating) = &self.compliance.vulnerabilities
+            && !ALERT_FROM.contains(&rating.as_str())
+        {
+            out.push(format!(
+                "compliance.vulnerabilities ({rating:?}) is one of: {}",
+                ALERT_FROM.join(", ")
+            ));
+        }
+        if self.compliance.block && self.compliance.vulnerabilities.is_none() {
+            out.push("compliance.block needs compliance.vulnerabilities".into());
+        }
+        if let Some(url) = &self.audit.forward_url
+            && !url.starts_with("https://")
+        {
+            out.push("audit.forward_url must start with https://".into());
+        }
+        if self.audit.forward_url.is_none() && self.audit.authorization_file.is_some() {
+            out.push("audit.authorization_file needs audit.forward_url".into());
+        }
+        if !ALERT_FROM.contains(&self.security.alert_from.as_str()) {
+            out.push(format!(
+                "security.alert_from ({:?}) is one of: {}",
+                self.security.alert_from,
+                ALERT_FROM.join(", ")
+            ));
         }
         if self.healing.answer_hours == 0 {
             out.push("healing.answer_hours must be at least 1".into());

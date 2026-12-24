@@ -25,7 +25,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use hostrix_agent_protocol::region::{
-    self, Answer, Ending, MAX_APPS, Order, RegionEvent, RegionMessage, Report, VERSIONS, Work,
+    self, Answer, AuditMark, Ending, MAX_APPS, Order, RegionEvent, RegionMessage, Report, VERSIONS,
+    Work,
 };
 use hostrix_agent_protocol::tls::Identity;
 use hostrix_agent_protocol::{HELLO, Receiver, Sender, frame, negotiate, tls};
@@ -110,6 +111,8 @@ pub(crate) struct Clusters {
     links: std::sync::Mutex<std::collections::HashMap<String, mpsc::Sender<()>>>,
     /// The alerts told here for a region.
     told: std::sync::Mutex<VecDeque<EventId>>,
+    /// Those whose audit log is not taken, told already.
+    broken_audits: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 /// `text` without its control characters, at most `most` characters: a
@@ -233,7 +236,7 @@ impl Registry {
         Ok(ClusterEnrollment {
             cluster: name.to_owned(),
             region: region.to_owned(),
-            ca_pem: self.ca.cert_pem().to_owned(),
+            ca_pem: self.ca.cert_pem(),
             cert_pem: identity.cert_pem,
             key_pem: identity.key_pem,
             protocol_key: hex(&self.cluster_key(name)),
@@ -399,14 +402,9 @@ impl Registry {
         Ok(())
     }
 
-    /// Talks with the cluster `name` (proved by its channel, by a certificate
-    /// that ends at `ends`) on `stream`, until one of the two leaves.
-    pub async fn serve_cluster<S>(
-        &self,
-        name: &str,
-        ends: DateTime<Utc>,
-        stream: S,
-    ) -> HostrixResult<()>
+    /// Talks with the cluster `name` (proved by its channel) on `stream`,
+    /// until one of the two leaves.
+    pub async fn serve_cluster<S>(&self, name: &str, stream: S) -> HostrixResult<()>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -461,21 +459,37 @@ impl Registry {
         }
         self.cluster_is(&cluster, ResourceState::Active).await;
         out.sender.speak(version);
+        let collected = self.stores.collected().of(name).await?;
         let welcome = RegionMessage::Welcome {
             version,
             upto: u64::try_from(cluster.events_upto).unwrap_or(0),
             fence: self.fence,
+            audit: collected.map(|known| AuditMark {
+                seq: known.seq,
+                hash: known.hash,
+            }),
         };
         out.say(&welcome).await?;
-        if ends - Utc::now() < self.renew_before {
-            let next = self.ca.issue_cluster(name)?;
+        let proved = tls::cluster_name(name);
+        let takes = version >= region::TAKES_AUTHORITIES;
+        // One too old for the authorities is given its certificate alone.
+        let ends = || {
+            self.ca
+                .ends_within(&proved, self.renew_before.num_seconds())
+        };
+        if !takes && ends() {
+            let next = self.ca.renew(&proved, true)?;
             tracing::info!(cluster = %name, serial = next.serial, "certificate renewed");
             let certificate = RegionMessage::Certificate {
                 cert_pem: next.cert_pem,
                 key_pem: next.key_pem,
+                ca_pem: None,
             };
             out.say(&certificate).await?;
         }
+        let mut given = None;
+        let mut turned = self.turned.subscribe();
+        let mut care = tokio::time::interval(crate::authority::CARE_EVERY);
 
         let (link, mut told) = mpsc::channel(1);
         // The one it had before ends: its sender goes.
@@ -513,6 +527,18 @@ impl Registry {
                         Some(Err(error)) => return Err(error),
                         Some(Ok(None)) | None => return Ok(()),
                     },
+                    () = crate::authority::due(&mut care, &mut turned), if takes => {
+                        if let Some(next) = self.next_identity(&proved)? {
+                            given = Some(next.serial);
+                            let certificate = RegionMessage::Certificate {
+                                cert_pem: next.cert_pem,
+                                key_pem: next.key_pem,
+                                ca_pem: Some(self.ca.cert_pem()),
+                            };
+                            out.say(&certificate).await?;
+                        }
+                        continue;
+                    }
                     () = tokio::time::sleep_until(alive) => return Err(silent(name)),
                 };
                 alive = tokio::time::Instant::now() + self.timeout;
@@ -553,6 +579,16 @@ impl Registry {
                     RegionMessage::Answered { id, answer } => {
                         self.answered(name, &id, answer).await?;
                     }
+                    RegionMessage::Audit { entries, restarted } => {
+                        if let Some(mark) = self.collect(name, entries, restarted).await? {
+                            out.say(&RegionMessage::AuditKept { mark }).await?;
+                        }
+                    }
+                    RegionMessage::Kept => {
+                        if let Some(serial) = given.take() {
+                            self.took(&proved, serial).await?;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -589,6 +625,55 @@ impl Registry {
             self.tell(severity, format!("{name}: {}{when}", tidy(&message, 1000)));
         }
         Ok(upto)
+    }
+
+    /// Keeps what a region gives of its audit log: how far it is now. `None`
+    /// when it is not one: it is told, once until it is again, and the region
+    /// gives nothing more on this connection.
+    async fn collect(
+        &self,
+        name: &str,
+        entries: Vec<serde_json::Value>,
+        restarted: bool,
+    ) -> HostrixResult<Option<AuditMark>> {
+        let store = self.stores.collected();
+        let read: Result<Vec<_>, _> = entries.into_iter().map(serde_json::from_value).collect();
+        let taken = match read {
+            Ok(entries) => {
+                let before = store.of(name).await?;
+                let taken = store.take(name, entries, restarted).await;
+                if let (true, Ok(_), Some(before)) = (restarted, &taken, before) {
+                    let why = format!(
+                        "{name}: its audit log no longer goes on from entry {} collected on {}: a \
+                         backup was restored there, or its log was replaced. What was collected \
+                         stays, its new log is collected apart",
+                        before.seq,
+                        before.at.format("%Y-%m-%d %H:%M UTC")
+                    );
+                    self.tell(Severity::Critical, why);
+                }
+                taken
+            }
+            Err(error) => Err(HostrixError::Conflict(format!(
+                "an entry of the audit log of {name} cannot be read: {error}"
+            ))),
+        };
+        let broken = self.clusters.broken_audits.lock();
+        let mut broken = broken.unwrap_or_else(std::sync::PoisonError::into_inner);
+        match taken {
+            Ok(head) => {
+                broken.remove(name);
+                let (seq, hash) = (head.seq, head.hash);
+                Ok(Some(AuditMark { seq, hash }))
+            }
+            Err(HostrixError::Conflict(why)) => {
+                if broken.insert(name.to_owned()) {
+                    self.tell(Severity::Critical, why);
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Tells an alert about a region.

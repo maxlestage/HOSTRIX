@@ -324,6 +324,8 @@ heartbeat_timeout_secs = 30
 # Whether it may deploy, start again and scale the applications of this
 # server; without, it only sees them.
 orders = true
+# Whether its audit log is given to it: who did what here, from where.
+audit = false
 
 [databases]
 # PostgreSQL, MariaDB, MySQL, Valkey and Redis for the applications
@@ -455,6 +457,45 @@ answer_hours = 24
 rotate_secrets_days = 0
 # How long one that was replaced is kept, for the backups made with it.
 keep_retired_days = 400
+
+[compliance]
+# What the installation asks of itself, checked each day; nothing unless said.
+# The roles whose people need a second factor.
+# second_factor = ["owner", "admin"]
+# How old a token or a key of a program may be, in days.
+# token_days = 180
+# How old the last backup of what runs may be, in hours.
+# backup_hours = 48
+# The vulnerabilities to fix or accept (low, medium, high, critical), within
+# so many days.
+# vulnerabilities = "high"
+fix_days = 30
+# Refuses a build that would bring one, or keep one past its time.
+block = false
+# The audit log is to be sent outside ([audit]).
+audit_forwarded = false
+
+[audit]
+# The log is also sent, as it is written and signed, to an address that takes
+# lines of JSON; none: it stays here.
+# forward_url = "https://logs.example.com/hostrix"
+# The file that holds what is sent there as `Authorization`.
+# authorization_file = "/etc/hostrix/logs.token"
+# What this server is called there; its host unless said.
+# source = "paris-1"
+
+[security]
+# Who knows the vulnerabilities of the libraries of what runs: "off" (nobody
+# is asked) or "osv" (osv.dev, each night and after each deployment: the names
+# and the versions of the libraries leave the server, nothing else).
+vulnerabilities = "off"
+# Its address, or the one of a mirror.
+osv_url = "https://api.osv.dev"
+# The least that is told: low, medium, high or critical.
+alert_from = "high"
+# Tells what people and programs never do, as the audit log says it: nothing
+# leaves the server, nothing is stopped.
+anomalies = true
 
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".

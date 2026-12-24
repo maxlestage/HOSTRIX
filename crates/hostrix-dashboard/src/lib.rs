@@ -41,6 +41,7 @@ mod more;
 pub mod networks;
 mod pages;
 pub mod regions;
+pub mod security;
 pub mod services;
 mod ui;
 mod ui_more;
@@ -300,6 +301,8 @@ pub enum AppTab {
     Backups,
     /// What HOSTRIX calls of it.
     Executions,
+    /// The vulnerabilities known in what it runs.
+    Security,
 }
 
 /// What an answer is for.
@@ -322,6 +325,9 @@ pub(crate) enum Key {
     Recovery(String),
     /// What answers before the instances of an application.
     AppEdge(String),
+    Vulnerabilities(String),
+    LookedUp(String),
+    Waived(String),
     Purged(String),
     Edges,
     Triggers(String),
@@ -341,6 +347,9 @@ pub(crate) enum Key {
     IdentityChanged,
     /// The keys of the server.
     ServerKeys,
+    Compliance,
+    Anomalies,
+    SecurityIncidents,
     Nodes,
     NodeChanged,
     Regions,
@@ -530,6 +539,10 @@ pub struct Dashboard {
     pub recovery: Load<backups::Recovery>,
     /// What answers before the instances of the application shown.
     pub app_edge: Load<edge::AppEdge>,
+    /// The vulnerabilities of the application shown.
+    pub vulnerabilities: Load<security::Vulnerabilities>,
+    /// The one being accepted, and why.
+    pub waiving: Option<(String, String)>,
     /// The programs that act by themselves, and the rules of access.
     pub identities: identities::Identities,
     /// The machines that answer the visitors near them.
@@ -711,6 +724,8 @@ impl Dashboard {
             backups: Load::NotAsked,
             recovery: Load::NotAsked,
             app_edge: Load::NotAsked,
+            vulnerabilities: Load::NotAsked,
+            waiving: None,
             identities: identities::Identities::default(),
             edges: Vec::new(),
             triggers: Load::NotAsked,
@@ -929,6 +944,8 @@ impl Dashboard {
         self.backups = Load::NotAsked;
         self.recovery = Load::NotAsked;
         self.app_edge = Load::NotAsked;
+        self.vulnerabilities = Load::NotAsked;
+        self.waiving = None;
         self.edges.clear();
         self.triggers = Load::NotAsked;
         self.executions = Load::NotAsked;

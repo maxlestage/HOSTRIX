@@ -207,7 +207,7 @@ est perdu. Sans instantané sain, restaurez une sauvegarde.
 Chaque changement fait sur le serveur est écrit dans son journal d'audit :
 qui (un utilisateur, GitHub, ou une partie de HOSTRIX), quoi (`app.create`,
 `secret.revoke`, `github.push`…), sur quoi, depuis quelle adresse, et quand.
-Lisez-le avec `GET /v1/audit` (`?app=` pour une application).
+Lisez-le avec `hostrix audit` ou `GET /v1/audit` (`?app=` pour une application).
 
 - **Chaîné.** Chaque entrée porte l'empreinte SHA-256 de la précédente : une
   entrée modifiée, supprimée ou ajoutée au milieu rompt la chaîne à partir de
@@ -249,6 +249,33 @@ La copie sur le serveur protège d'une base modifiée ou remplacée ; qui est
 root sur le serveur peut changer les deux. La copie envoyée ailleurs est celle
 qui lui échappe : envoyez-la vers un bucket qui garde les versions de ce qu'il
 reçoit (le fichier en cours est renvoyé à mesure qu'il grandit).
+
+### Un seul endroit pour tous les journaux
+
+```toml
+[audit]
+forward_url = "https://logs.example.com/hostrix"
+authorization_file = "/etc/hostrix/logs.token"   # envoyé comme `Authorization`, s'il en demande un
+source = "paris-1"                               # le nom de ce serveur là-bas
+```
+
+- **Envoyé à mesure qu'il s'écrit**, dans l'ordre, à une adresse qui prend des lignes
+  de JSON (`POST`, `application/x-ndjson`) : Vector, Fluent Bit, Loki à travers l'un
+  d'eux, ou un programme à vous. Ce qui était écrit avant part d'abord.
+- **Rien ne se perd** : l'avancement ne bouge qu'une fois que l'endroit a répondu 2xx.
+  Il est redemandé aussi longtemps qu'il faut, et une alerte le dit après une heure.
+  Une entrée peut arriver deux fois après une coupure : `source`, `series` et `seq`
+  disent laquelle c'est.
+- **Signé** : `X-Hostrix-Signature: ed25519=…` signe le corps tel quel, avec la clé que
+  montre `hostrix audit --collection`. Chaque entrée porte aussi son numéro, son
+  empreinte et celle d'avant.
+- **Les régions** : un serveur qui est dans une région d'un autre lui donne son journal
+  avec `[region] audit = true`. C'est non par défaut : qui a fait quoi, et depuis
+  quelle adresse, quitte alors ce serveur, peut-être son pays. `hostrix audit --region`
+  lit ce qui a été recueilli ; il est envoyé avec le reste, et reste quand la région
+  est retirée.
+- Ce que donne une région est vérifié entrée par entrée. Un journal qui ne continue
+  plus ce qui a été recueilli lève une alerte critique, et il est recueilli à part.
 
 ## Ce que porte un serveur
 
@@ -604,6 +631,7 @@ hostrix access-rules enable bureau --off          # suspendue, toujours écrite
 hostrix keys                     # ce que chacune protège, son empreinte, son âge
 hostrix keys rotate secrets      # une nouvelle clé maîtresse : rien ne s'arrête, aucun secret ne change
 hostrix keys rotate identities   # ce qui signe qui entre dans les applications protégées
+hostrix keys rotate nodes        # l'autorité des nœuds et des régions
 hostrix keys forget --yes        # les clés maîtresses remplacées, tout de suite
 ```
 
@@ -623,11 +651,127 @@ qui sert.
 - **`identities`** signe qui entre dans les
   [applications réservées aux leurs](apps.md#réservée-aux-siens). Remplacée,
   ceux qui sont à l'intérieur repassent par HOSTRIX, tout de suite.
+- **`nodes`** est l'autorité qui signe les certificats des nœuds et des régions.
+  Un certificat est remplacé tout seul, par la connexion, un mois avant sa fin ;
+  l'autorité aussi, un an avant (elle dure dix ans). La remplacer ne laisse
+  personne dehors : les deux sont reconnues jusqu'à ce que chaque nœud et chaque
+  région ait son certificat suivant, tout de suite pour ceux qui sont connectés.
+  `hostrix keys` dit qui est attendu ; `hostrix keys rotate nodes --leave` termine
+  sans eux, à révoquer et à enregistrer de nouveau. Si sa clé a fuité, faites-le :
+  la première n'est plus reconnue. Un nœud ou une région plus ancien que cette
+  version est attendu jusqu'à sa mise à jour.
 - **`database` et `backups`** sont faites une fois : elles sont listées, pas
   remplacées.
 
 Une clé maîtresse qui a fuité **avec** une copie de la base de données révèle les
 secrets de ce jour-là : remplacez aussi les secrets eux-mêmes.
+
+### Ce qui tourne : bibliothèques, vulnérabilités, provenance
+
+À chaque build, HOSTRIX garde la liste des bibliothèques que nomment ses fichiers
+de verrouillage : `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`,
+`go.mod`, `requirements.txt` (les versions fixées par `==`), `poetry.lock`,
+`uv.lock` et `Pipfile.lock`. Les paquets du système d'une image n'y sont pas.
+
+```sh
+hostrix vulnerabilities                       # combien chaque application en a
+hostrix vulnerabilities shop                  # celles de ce qu'elle fait tourner, les pires d'abord
+hostrix vulnerabilities look shop             # les chercher maintenant
+hostrix vulnerabilities accept shop CVE-2021-44906 --reason "jamais atteinte" --days 30
+hostrix sbom shop > shop.cdx.json             # de quoi est fait le build en production
+hostrix provenance shop > shop.intoto.json    # ce qui l'a fait, signé
+hostrix provenance --key                      # la clé publique qui le vérifie
+```
+
+- **Personne n'est interrogé par défaut** : `[security] vulnerabilities = "osv"`
+  interroge [osv.dev](https://osv.dev) chaque nuit et après chaque déploiement, sur
+  ce qui tourne maintenant et pas seulement sur ce qui est construit. Les noms et
+  les versions des bibliothèques quittent le serveur, rien d'autre.
+- **Chacune est annoncée une fois** par application, à partir de `alert_from`, avec
+  la version qui la corrige. Une application qui a la même dans une autre version
+  de la bibliothèque n'est pas prévenue de nouveau.
+- **Acceptée**, pour une raison et un an au plus, elle n'est ni annoncée ni
+  comptée ; elle l'est de nouveau quand c'est fini. Le journal d'audit garde qui
+  l'a acceptée.
+- Quand osv.dev ne répond pas, ce qui était connu reste, et la nuit suivante
+  redemande. Aucun déploiement ne l'attend ni n'échoue à cause de lui.
+- **Le SBOM** est un document CycloneDX 1.6. **La provenance** est une déclaration
+  SLSA 1.0 (le dépôt, le commit, le SHA-256 de l'artefact, les heures) dans une
+  enveloppe DSSE, signée en Ed25519 avec une clé qui vit avec les secrets du
+  serveur. Elle dit ce que ce serveur a fait : qui tient le serveur pourrait
+  signer n'importe quoi.
+- Un build fait avant cette version n'a pas de liste jusqu'au suivant.
+
+### Ce que l'installation exige d'elle-même
+
+```toml
+[compliance]
+second_factor = ["owner", "admin"]   # leurs personnes ont besoin d'un second facteur
+token_days = 180                     # aucun jeton, aucune clé de programme plus vieux
+backup_hours = 48                    # ce qui tourne a une sauvegarde de moins que cela
+vulnerabilities = "high"             # celles notées ainsi ou pire sont corrigées ou acceptées…
+fix_days = 30                        # …en autant de jours
+block = true                         # et un build n'en apporte aucune
+audit_forwarded = true               # le journal d'audit est envoyé ailleurs
+```
+
+- `hostrix compliance` vérifie chaque règle maintenant, et nomme qui ou quoi ne la
+  respecte pas ; il sort avec 1 quand une règle ne l'est pas. La page Utilisateurs le
+  montre aussi. Une règle qui n'est pas écrite n'est pas exigée.
+- **Chaque nuit**, ce qui a changé est annoncé par une alerte et écrit dans le journal
+  d'audit (`compliance.failing`, `compliance.ok`, `compliance.unknown`) : de quoi
+  montrer à un auditeur.
+- **Ce qui n'est pas connu est dit tel** : qui se connecte chez un fournisseur y a
+  peut-être un second facteur ; HOSTRIX ne le voit pas.
+- **`block`** refuse, avant de le construire, ce qui apporterait une vulnérabilité de
+  cette note ou en garderait une au-delà de `fix_days` ; une qui tourne déjà garde son
+  délai pour être corrigée, afin qu'un autre correctif puisse partir. Un retour en
+  arrière n'est jamais refusé. Quand osv.dev ne répond pas en 20 secondes, le build
+  continue, et la nuit suivante regarde.
+- C'est une aide à suivre vos propres règles, pas une certification (ISO 27001,
+  SOC 2…).
+
+### Ce qui est inhabituel
+
+HOSTRIX lit le journal d'audit au fil de l'eau et annonce ce que les personnes et les
+programmes ne font jamais ; `hostrix anomalies` et la page Utilisateurs le montrent :
+
+| Quoi | Quand |
+| --- | --- |
+| Des mots de passe sont essayés | cinq comptes essayés depuis une adresse en 15 minutes |
+| Un mot de passe peut-être deviné | une connexion après cinq échecs depuis là en 30 minutes |
+| Une connexion depuis un nouvel endroit | un autre réseau et un appareil jamais vu, une fois que la personne s'est connectée cinq fois |
+| Une connexion à une heure inhabituelle | un appareil jamais vu, à une heure où la personne ne se connecte jamais, après 30 connexions ; montré, pas annoncé |
+| Un compte peut-être en d'autres mains | un nouveau jeton, programme, règle d'accès ou mot de passe moins d'une heure après l'une des deux connexions ci-dessus |
+| Beaucoup de choses supprimées | dix en dix minutes par la même personne |
+| Un programme fait quelque chose de nouveau | un genre de chose qu'il n'a jamais touché, après 30 actions sur une semaine |
+
+- Chacune nomme les entrées du journal d'audit où elle a été lue. Aucun modèle ne
+  devine : les règles sont celles-ci.
+- **Rien n'est arrêté** : une alerte part, et quelqu'un dit que c'était prévu (`hostrix
+  anomalies --expected 12`), ou agit. La même chose n'est pas annoncée deux fois dans la
+  journée. Ce qui est critique ouvre un [incident de sécurité](#un-incident-de-sécurité).
+- Rien ne quitte le serveur. `[security] anomalies = false` l'éteint.
+
+### Un incident de sécurité
+
+Ce qui est critique ci-dessus en ouvre un, et la suite sur le même compte s'y ajoute ;
+on en ouvre un à la main aussi : `hostrix security-incidents open "un portable perdu"
+--account ada@example.com`. La page Utilisateurs montre ceux qui ne sont pas terminés.
+
+- **Ce qui pourrait le contenir est proposé** : déconnecter le compte partout, révoquer
+  ses jetons, le bloquer. Chaque mesure dit pourquoi, ce qu'elle interrompt et comment en
+  revenir.
+- **Quelqu'un l'autorise** : `hostrix security-incidents approve 1 2`, ou `refuse`. Il
+  faut le droit de bloquer les utilisateurs ; un propriétaire n'est contenu que par un
+  propriétaire, et personne ne répond pour son propre compte. Le dernier propriétaire
+  n'est jamais bloqué.
+- **Vérifié de nouveau à ce moment** : une réponse vaut 24 heures ; plus tard, la mesure
+  est proposée de nouveau. S'il n'y a plus rien à faire, rien n'est fait, et c'est dit.
+- `undo` rend un compte bloqué, pour qui gère les utilisateurs.
+- `hostrix security-incidents close 1 "un mot de passe utilisé ailleurs"` dit ce que
+  c'était. L'incident, son déroulé et chaque réponse restent, dans le journal d'audit
+  aussi.
 
 ### Se connecter avec un fournisseur
 

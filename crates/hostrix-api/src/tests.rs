@@ -11792,4 +11792,722 @@ async fn the_keys_of_the_server_are_listed_and_replaced() {
     let gone: Value = res.json();
     assert_eq!(gone["forgotten"], serde_json::json!([before[0]["id"]]));
     assert_eq!(seen(&list().await).len(), 3);
+    assert_eq!(rotate(Role::Owner, "nodes").await.0, 503, "it has none");
+}
+
+#[tokio::test]
+async fn the_authority_of_the_nodes_is_replaced_and_says_who_is_awaited() {
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let owner = roles.iter().find(|(r, _)| *r == Role::Owner);
+    let owner = owner.unwrap().1.clone();
+    let stores = state.stores.clone();
+    let registry = hostrix_nodes::Registry::open(
+        &dir.path().join("cluster"),
+        stores.clone(),
+        stores.clock().clone(),
+        state.events.clone(),
+        std::time::Duration::from_secs(30),
+    );
+    let registry = registry.unwrap();
+    state.nodes = Some(registry.clone());
+    let client = TestClient::new(app(state));
+    let list = async || -> Vec<Value> {
+        let res = client.get("/v1/keys").header("authorization", &owner);
+        let all: Vec<Value> = res.await.json();
+        all.into_iter().filter(|k| k["key"] == "nodes").collect()
+    };
+    let rotate = async |body: Value| -> (u16, Value) {
+        let post = client.post("/v1/keys/rotate");
+        let res = post.header("authorization", &owner).json(&body).await;
+        (res.status().into(), res.json())
+    };
+    let nodes = |leave: bool| serde_json::json!({ "key": "nodes", "leave": leave });
+    registry.register("lyon", None).await.unwrap();
+    let first = list().await;
+    assert_eq!((first.len(), &first[0]["rotates"]), (1, &Value::Bool(true)));
+    assert_eq!(rotate(nodes(true)).await.0, 409, "nothing to end");
+    let secrets = serde_json::json!({ "key": "secrets", "leave": true });
+    assert_eq!(rotate(secrets).await.0, 400);
+
+    let (status, begun) = rotate(nodes(false)).await;
+    assert_eq!(
+        (status, &begun["awaited"]),
+        (200, &serde_json::json!(["lyon"]))
+    );
+    let both = list().await;
+    let states: Vec<_> = both.iter().map(|k| k["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["active", "next"]);
+    assert_eq!(both[0]["id"], first[0]["id"]);
+    assert_eq!(both[1]["id"], begun["id"]);
+    assert_eq!(both[1]["awaited"], serde_json::json!(["lyon"]));
+    assert_eq!(rotate(nodes(false)).await.0, 409, "one at a time");
+    let (status, ended) = rotate(nodes(true)).await;
+    assert_eq!((status, &ended["id"]), (200, &begun["id"]));
+    let last = list().await;
+    assert_eq!((last.len(), &last[0]["id"]), (1, &begun["id"]));
+    let kept = stores.audit().list(&Default::default()).await.unwrap();
+    let kept = kept.iter().filter(|e| e.action == "key.rotate").count();
+    assert_eq!(kept, 2);
+}
+
+#[tokio::test]
+async fn the_vulnerabilities_of_what_runs_are_known_told_once_and_accepted() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_secrets::{Keyring, Vault};
+    use hostrix_security::advisories::{Advisory, Found, Rating, Simulated};
+    use hostrix_security::parts::{Ecosystem, Part, Parts};
+    use hostrix_security::watch::{Watch, keep};
+
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let vault = Vault::new(
+        stores.clone(),
+        Keyring::open(&dir.path().join("secrets")).unwrap(),
+    );
+    vault.settle().await.unwrap();
+    state.secrets = Some(vault);
+    let events = hostrix_events::EventBus::new(16, 64);
+    let known = Arc::new(Simulated::default());
+    let watch = Watch::new(
+        stores.clone(),
+        Some(known.clone()),
+        events.clone(),
+        Rating::High,
+    );
+    state.watch = Some(watch.clone());
+    let mut alerts = events.subscribe(hostrix_events::Filter::all().kind("alert"));
+
+    let minimist = |version: &str| Part {
+        from: Ecosystem::Npm,
+        name: "minimist".into(),
+        version: version.into(),
+    };
+    let learn = |id: &str, alias: &str, part: Part, rating: Rating| {
+        known.learn(Found {
+            part,
+            advisory: Advisory {
+                id: id.into(),
+                aliases: vec![alias.into()],
+                summary: "Prototype pollution".into(),
+                rating,
+                url: format!("https://osv.dev/{id}"),
+            },
+            fixed: Some("1.2.6".into()),
+        });
+    };
+    let mut ids = Vec::new();
+    for name in ["shop", "blog"] {
+        ids.push(stores.apps().create(NewApp::new(name)).await.unwrap().id);
+    }
+    let run = async |app: AppId, commit: &str, version: Option<&str>| -> BuildId {
+        let build = stores.builds().create(app, &commit.repeat(40)).await;
+        let build = build.unwrap().id;
+        stores.builds().start(build).await.unwrap();
+        let artifact = Artifact {
+            build,
+            location: "shop:1".into(),
+            sha256: "0".repeat(64),
+            mode: ExecutionMode::Container,
+            start_command: None,
+        };
+        let done = stores.builds().finish(build, Ok(&artifact)).await;
+        done.unwrap();
+        if let Some(version) = version {
+            let parts = Parts {
+                files: vec!["package-lock.json".into()],
+                parts: [minimist(version)].into(),
+                cut: false,
+            };
+            keep(&stores, app, build, &parts).await.unwrap();
+        }
+        let config = serde_json::json!({
+            "schema": 1, "artifact": artifact, "mode": "container", "mode_decided_by": "server",
+            "mode_reasons": [], "stack": "node", "framework": null, "port": null,
+            "instances": 1, "health": null,
+            "limits": {"cpu_millis": 100, "memory_mib": 64, "timeout_secs": null},
+            "env": {}, "secrets": [], "volumes": [], "commit": "a".repeat(40), "branch": "main"
+        });
+        let production = stores.environments().production(app).await.unwrap().id;
+        let release = stores.releases().create(production, build, &config).await;
+        let release = release.unwrap().id;
+        let environments = stores.environments();
+        let now = environments.set_current_release(production, release);
+        now.await.unwrap();
+        build
+    };
+    let first = run(ids[0], "a", Some("1.2.5")).await;
+    let client = TestClient::new(app(state));
+    let call = async |method: &str, path: &str, role: Role, body: Value| -> (u16, Value) {
+        let request = match method {
+            "GET" => client.get(path),
+            "POST" => client.post(path),
+            "PUT" => client.put(path).json(&body),
+            _ => client.delete(path),
+        };
+        let res = request.header("authorization", &of(role)).await;
+        let json = serde_json::from_str(&res.text()).unwrap_or(Value::Null);
+        (res.status().into(), json)
+    };
+    let next = async |alerts: &mut hostrix_events::Subscription| -> Option<String> {
+        let wait = std::time::Duration::from_millis(50);
+        let event = tokio::time::timeout(wait, alerts.next()).await.ok()??;
+        match &event.kind {
+            EventKind::Alert { message, .. } => Some(message.clone()),
+            _ => None,
+        }
+    };
+    let null = || Value::Null;
+    const ONE: &str = "/v1/apps/shop/vulnerabilities";
+    const LOOK: &str = "/v1/apps/shop/vulnerabilities/look";
+    const WAIVER: &str = "/v1/apps/shop/vulnerabilities/waivers/CVE-1";
+
+    // Read, not looked up.
+    let (status, all) = call("GET", ONE, Role::Viewer, null()).await;
+    assert_eq!((status, &all["source"]), (200, &"simulated".into()));
+    assert_eq!(all["environments"][0]["parts"], 1);
+    assert_eq!(all["environments"][0]["looked_at"], null());
+
+    // Found: told once, whoever looks again.
+    learn("GHSA-1", "CVE-1", minimist("1.2.5"), Rating::Critical);
+    learn("GHSA-2", "CVE-2", minimist("1.2.5"), Rating::Low);
+    assert_eq!(call("POST", LOOK, Role::Viewer, null()).await.0, 403);
+    let (status, all) = call("POST", LOOK, Role::Developer, null()).await;
+    assert_eq!(status, 200, "{all}");
+    let found = &all["environments"][0]["vulnerabilities"];
+    assert_eq!(found.as_array().unwrap().len(), 2);
+    assert_eq!(found[0]["advisory"]["rating"], "critical");
+    let told = next(&mut alerts).await.unwrap();
+    assert!(told.starts_with("shop runs minimist 1.2.5"), "{told}");
+    assert!(told.contains("fixed in 1.2.6"), "{told}");
+    watch.look_everywhere().await.unwrap();
+    assert_eq!(next(&mut alerts).await, None);
+
+    // Another application with the same libraries is told of its own.
+    run(ids[1], "b", Some("1.2.5")).await;
+    watch.look_everywhere().await.unwrap();
+    assert!(next(&mut alerts).await.unwrap().starts_with("blog runs"));
+    // Another version with the same one is not news.
+    learn("GHSA-1", "CVE-1", minimist("1.2.4"), Rating::Critical);
+    run(ids[0], "c", Some("1.2.4")).await;
+    watch.look(&[ids[0]]).await.unwrap();
+    assert_eq!(next(&mut alerts).await, None);
+    let (_, counts) = call("GET", "/v1/vulnerabilities", Role::Viewer, null()).await;
+    let shop = |counts: &Value| {
+        let mut all = counts.as_array().unwrap().iter();
+        all.find(|app| app["name"] == "shop").unwrap().clone()
+    };
+    assert_eq!(
+        shop(&counts)["counts"],
+        serde_json::json!({ "critical": 1 })
+    );
+
+    // Accepted, by another of its names: neither counted nor told.
+    let wanted = serde_json::json!({ "reason": "never reached", "days": 30 });
+    let refused = call("PUT", WAIVER, Role::Viewer, wanted.clone()).await;
+    assert_eq!(refused.0, 403);
+    for wrong in [
+        serde_json::json!({ "reason": " ", "days": 30 }),
+        serde_json::json!({ "reason": "x", "days": 0 }),
+        serde_json::json!({ "reason": "x", "days": 366 }),
+    ] {
+        assert_eq!(call("PUT", WAIVER, Role::Admin, wrong).await.0, 400);
+    }
+    assert_eq!(call("PUT", WAIVER, Role::Admin, wanted).await.0, 200);
+    let (_, all) = call("GET", ONE, Role::Viewer, null()).await;
+    let one = &all["environments"][0]["vulnerabilities"][0];
+    assert_eq!(one["waived"]["reason"], "never reached");
+    let (_, counts) = call("GET", "/v1/vulnerabilities", Role::Viewer, null()).await;
+    assert_eq!(shop(&counts)["counts"], serde_json::json!({}));
+    assert_eq!(shop(&counts)["waived"], 1);
+    watch.look_everywhere().await.unwrap();
+    assert_eq!(next(&mut alerts).await, None);
+    // No longer: told again.
+    assert_eq!(call("DELETE", WAIVER, Role::Admin, null()).await.0, 200);
+    assert_eq!(call("DELETE", WAIVER, Role::Admin, null()).await.0, 404);
+    watch.look_everywhere().await.unwrap();
+    assert!(next(&mut alerts).await.is_some());
+
+    // Nobody answers: said, and what was known stays.
+    known.answers(false);
+    assert_eq!(call("POST", LOOK, Role::Developer, null()).await.0, 503);
+    let (_, all) = call("GET", ONE, Role::Viewer, null()).await;
+    let left = &all["environments"][0]["vulnerabilities"];
+    assert_eq!(left.as_array().unwrap().len(), 1);
+
+    // What a build is made of, and what made it.
+    let path = |build: &str, what: &str| format!("/v1/apps/shop/builds/{build}/{what}");
+    let (status, sbom) = call("GET", &path("current", "sbom"), Role::Viewer, null()).await;
+    assert_eq!((status, &sbom["bomFormat"]), (200, &"CycloneDX".into()));
+    assert_eq!(sbom["components"][0]["purl"], "pkg:npm/minimist@1.2.4");
+    let old = path(&first.to_string(), "sbom");
+    let (_, sbom) = call("GET", &old, Role::Viewer, null()).await;
+    assert_eq!(sbom["components"][0]["version"], "1.2.5");
+    let of_another = old.replace("shop", "blog");
+    assert_eq!(call("GET", &of_another, Role::Viewer, null()).await.0, 404);
+    let signed = path("current", "provenance");
+    let (status, envelope) = call("GET", &signed, Role::Viewer, null()).await;
+    assert_eq!(status, 200, "{envelope}");
+    let (_, key) = call("GET", "/v1/provenance-key", Role::Viewer, null()).await;
+    assert_eq!(envelope["signatures"][0]["keyid"], key["id"]);
+    let pem = key["pem"].as_str().unwrap();
+    let statement = hostrix_security::bill::verify(&envelope, pem).unwrap();
+    assert_eq!(statement["subject"][0]["digest"]["sha256"], "0".repeat(64));
+
+    // Built before the libraries were read.
+    run(ids[0], "d", None).await;
+    let (_, all) = call("GET", ONE, Role::Viewer, null()).await;
+    assert_eq!(all["environments"][0]["parts"], null());
+    let unread = path("current", "sbom");
+    assert_eq!(call("GET", &unread, Role::Viewer, null()).await.0, 404);
+
+    // With the application goes all that was kept of it; the lists of no
+    // build at the next look.
+    let store = stores.security();
+    assert!(store.of_build(first).await.unwrap().is_some());
+    stores.apps().delete(ids[0]).await.unwrap();
+    assert!(store.of_build(first).await.unwrap().is_none());
+    assert_eq!(store.told(ids[0]).await.unwrap(), None);
+    assert_eq!(store.tidy().await.unwrap(), 1, "blog keeps the other");
+    let actions = stores.audit().list(&Default::default()).await.unwrap();
+    for action in ["look", "waive", "unwaive"] {
+        let action = format!("app.vulnerabilities.{action}");
+        assert!(actions.iter().any(|e| e.action == action), "{action}");
+    }
+}
+
+#[tokio::test]
+async fn the_audit_log_goes_on_signed_with_those_of_the_regions() {
+    use hostrix_database::audit::{Actor, AuditEntry, NewEntry};
+    use hostrix_security::bill::{Signer, signed};
+    use hostrix_security::forward::{Forwarder, Part, Simulated};
+
+    let (_dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let note = async |stores: &Stores, action: &str| {
+        let entry = NewEntry::new(Actor::System("test".into()), action);
+        stores.audit().record(entry).await.unwrap()
+    };
+    // The log of a region, from a server of its own.
+    let (_other, region, _) = state_with_every_role().await;
+    note(&region.stores, "app.there").await;
+    let there = region.stores.audit().after(0, 500).await.unwrap();
+    let collected = stores.collected();
+    collected.take("paris", there.clone(), false).await.unwrap();
+    assert_eq!(
+        collected
+            .take("paris", there.clone(), false)
+            .await
+            .unwrap()
+            .seq,
+        there.last().unwrap().seq,
+        "said twice, kept once"
+    );
+    let mut wrong = note(&region.stores, "app.next").await;
+    wrong.action = "app.other".into();
+    let refused = collected.take("paris", vec![wrong], false).await;
+    assert!(refused.unwrap_err().to_string().contains("was changed"));
+    let gap = note(&region.stores, "app.gap").await;
+    assert!(collected.take("paris", vec![gap], false).await.is_err());
+
+    let events = hostrix_events::EventBus::new(16, 64);
+    let mut alerts = events.subscribe(hostrix_events::Filter::all().kind("alert"));
+    let place = Arc::new(Simulated::default());
+    let signer = Signer::new(&[7; 32]).unwrap();
+    let forwarder = Forwarder::new(
+        stores.clone(),
+        place.clone(),
+        signer,
+        events.clone(),
+        "here",
+    );
+    let forwarder = Arc::new(forwarder);
+    state.forwarder = Some(Arc::clone(&forwarder));
+    let (_, pem) = forwarder.key();
+    let lines = |parts: &[Part]| -> Vec<Value> {
+        let mut out = Vec::new();
+        for part in parts {
+            assert!(signed(part.body.as_bytes(), &part.signature, &pem));
+            assert!(!signed(b"other", &part.signature, &pem));
+            out.extend(part.body.lines().map(|l| serde_json::from_str(l).unwrap()));
+        }
+        out
+    };
+    // Down: nothing is lost, and it is said how it goes.
+    place.answers(false);
+    note(&stores, "app.here").await;
+    assert!(forwarder.attempt().await.is_err());
+    let going = forwarder.going().await.unwrap();
+    assert_eq!(going.upto, 0);
+    assert!(going.waiting > 0 && going.failing.is_some());
+    place.answers(true);
+    assert!(!forwarder.attempt().await.unwrap());
+    let sent = lines(&place.received());
+    let own: Vec<&Value> = sent.iter().filter(|l| l["source"] == "here").collect();
+    let head = stores.audit().head().await.unwrap();
+    assert_eq!(own.len() as i64, head.seq);
+    for (n, line) in own.iter().enumerate() {
+        assert_eq!(line["seq"], n as i64 + 1);
+        let entry: AuditEntry = serde_json::from_value((*line).clone()).unwrap();
+        assert_eq!(entry.hash, entry.expected_hash(), "checked there too");
+    }
+    let theirs = sent.iter().filter(|l| l["source"] == "paris");
+    assert_eq!(theirs.count(), there.len());
+    // Nothing new: nothing sent. Something: it alone.
+    assert!(!forwarder.attempt().await.unwrap());
+    assert!(place.received().is_empty());
+    note(&stores, "app.later").await;
+    forwarder.attempt().await.unwrap();
+    let sent = lines(&place.received());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["action"], "app.later");
+
+    // The log here is no longer the one sent: told, and sent again.
+    let mut cursor = collected.cursor("forward:own").await.unwrap();
+    cursor.hash = "f".repeat(64);
+    collected.move_cursor(cursor).await.unwrap();
+    forwarder.attempt().await.unwrap();
+    assert_eq!(lines(&place.received())[0]["seq"], 1);
+    let alert = alerts.next().await.unwrap();
+    assert!(
+        matches!(&alert.kind, EventKind::Alert { message, .. } if message.contains("rewritten")),
+        "{alert:?}"
+    );
+
+    let client = TestClient::new(app(state));
+    let get = async |path: &str, role: Role| -> (u16, Value) {
+        let res = client.get(path).header("authorization", &of(role)).await;
+        let json = serde_json::from_str(&res.text()).unwrap_or(Value::Null);
+        (res.status().into(), json)
+    };
+    let (status, all) = get("/v1/audit/collection", Role::Security).await;
+    assert_eq!(status, 200);
+    assert_eq!(all["forward"]["waiting"], 0);
+    assert_eq!(all["key"]["pem"], pem);
+    assert_eq!(all["regions"][0]["cluster"], "paris");
+    for path in ["/v1/audit/collection", "/v1/audit/regions"] {
+        assert_eq!(get(path, Role::Viewer).await.0, 403);
+    }
+    let there = "/v1/audit/regions?cluster=paris&action=app.";
+    let (_, list) = get(there, Role::Security).await;
+    assert_eq!(list[0]["entry"]["action"], "app.there");
+    let nowhere = "/v1/audit/regions?cluster=lyon";
+    assert_eq!(get(nowhere, Role::Security).await.1, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn what_the_installation_asks_of_itself_is_checked_told_and_refuses_a_build() {
+    use hostrix_database::stores::NewApp;
+    use hostrix_security::advisories::{Advisory, Found, Rating, Simulated};
+    use hostrix_security::compliance::{Compliance, Policy, Standing};
+    use hostrix_security::parts::{Ecosystem, Part, Parts};
+    use hostrix_security::watch::{Watch, keep};
+
+    let (_dir, mut state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let events = hostrix_events::EventBus::new(16, 64);
+    let mut alerts = events.subscribe(hostrix_events::Filter::all().kind("alert"));
+    let known = Arc::new(Simulated::default());
+    let watch = Watch::new(
+        stores.clone(),
+        Some(known.clone()),
+        events.clone(),
+        Rating::Critical,
+    );
+    let policy = Policy {
+        second_factor: vec![Role::Owner],
+        token_days: Some(1),
+        backup_hours: Some(24),
+        vulnerabilities: Some(Rating::High),
+        fix_days: 0,
+        block: true,
+        audit_forwarded: true,
+    };
+    let of_policy = |policy: Policy, forwarded: bool| {
+        Compliance::new(
+            stores.clone(),
+            policy,
+            watch.clone(),
+            forwarded,
+            events.clone(),
+        )
+    };
+    let compliance = of_policy(policy.clone(), false);
+    let rule = |rules: &[hostrix_security::compliance::Rule], name: &str| {
+        rules.iter().find(|r| r.rule == name).unwrap().clone()
+    };
+    // Nothing asked, nothing said.
+    let quiet = of_policy(Policy::default(), false);
+    assert!(quiet.look().await.unwrap().is_empty());
+
+    let rules = compliance.check().await.unwrap();
+    assert_eq!(rules.len(), 5);
+    let factor = rule(&rules, "second_factor");
+    assert_eq!(factor.state, Standing::Failing, "{factor:?}");
+    assert_eq!(factor.findings.len(), 1, "the owner alone");
+    assert_eq!(rule(&rules, "backups").state, Standing::Ok, "nothing runs");
+    assert_eq!(rule(&rules, "audit").state, Standing::Failing);
+    assert_eq!(rule(&rules, "tokens").state, Standing::Ok, "of today");
+    // At a provider: not known.
+    let owner = stores.users().list().await.unwrap();
+    let owner = owner.into_iter().find(|u| u.role == Role::Owner).unwrap();
+    let there = stores.identities();
+    there
+        .link(owner.id, "https://id.example.com", "ada")
+        .await
+        .unwrap();
+    let rules = compliance.check().await.unwrap();
+    assert_eq!(rule(&rules, "second_factor").state, Standing::Unknown);
+
+    // Told and written once, then again when it changes.
+    compliance.look().await.unwrap();
+    let told = alerts.next().await.unwrap();
+    assert!(
+        matches!(&told.kind, EventKind::Alert { message, .. } if message.contains("audit log")),
+        "{told:?}"
+    );
+    let count = async |action: &str| {
+        let query = hostrix_database::audit::AuditQuery {
+            action: Some(action.into()),
+            ..Default::default()
+        };
+        stores.audit().list(&query).await.unwrap().len()
+    };
+    let written = count("compliance.").await;
+    assert_eq!(written, 5);
+    let rules = compliance.look().await.unwrap();
+    assert!(rules.iter().all(|r| r.since.is_some()));
+    assert_eq!(count("compliance.").await, written);
+    of_policy(policy.clone(), true).look().await.unwrap();
+    assert_eq!(count("compliance.ok").await, 4);
+    let told = alerts.next().await.unwrap();
+    assert!(
+        matches!(&told.kind, EventKind::Alert { message, .. } if message.starts_with("followed again")),
+        "{told:?}"
+    );
+
+    // A build that would bring a vulnerability is not made.
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let part = Part {
+        from: Ecosystem::Npm,
+        name: "minimist".into(),
+        version: "1.2.5".into(),
+    };
+    known.learn(Found {
+        part: part.clone(),
+        advisory: Advisory {
+            id: "GHSA-1".into(),
+            aliases: vec!["CVE-1".into()],
+            summary: "Prototype pollution".into(),
+            rating: Rating::High,
+            url: "https://osv.dev/GHSA-1".into(),
+        },
+        fixed: Some("1.2.6".into()),
+    });
+    let parts = Parts {
+        files: vec!["package-lock.json".into()],
+        parts: [part].into(),
+        cut: false,
+    };
+    let refused = compliance.may_build(shop, &parts).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::InvalidInput);
+    assert!(refused.to_string().contains("fixed in 1.2.6"), "{refused}");
+    let free = of_policy(
+        Policy {
+            block: false,
+            ..policy.clone()
+        },
+        true,
+    );
+    assert_eq!(free.may_build(shop, &parts).await.unwrap(), None);
+    // Nobody answers: it is made, and it is said.
+    known.answers(false);
+    assert!(compliance.may_build(shop, &parts).await.unwrap().is_some());
+    known.answers(true);
+    // It runs: in its time another fix may go, past it no longer.
+    let build = stores
+        .builds()
+        .create(shop, &"a".repeat(40))
+        .await
+        .unwrap()
+        .id;
+    stores.builds().start(build).await.unwrap();
+    let artifact = Artifact {
+        build,
+        location: "shop:1".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Container,
+        start_command: None,
+    };
+    let done = stores.builds().finish(build, Ok(&artifact)).await;
+    done.unwrap();
+    keep(&stores, shop, build, &parts).await.unwrap();
+    let production = stores.environments().production(shop).await.unwrap().id;
+    let nothing = serde_json::json!({});
+    let release = stores.releases().create(production, build, &nothing).await;
+    let environments = stores.environments();
+    let now = environments.set_current_release(production, release.unwrap().id);
+    now.await.unwrap();
+    let rules = compliance.check().await.unwrap();
+    let unseen = rule(&rules, "vulnerabilities");
+    assert_eq!(unseen.state, Standing::Unknown, "not looked up yet");
+    watch.look(&[shop]).await.unwrap();
+    let patient = of_policy(
+        Policy {
+            fix_days: 30,
+            ..policy
+        },
+        true,
+    );
+    assert_eq!(patient.may_build(shop, &parts).await.unwrap(), None);
+    let rules = patient.check().await.unwrap();
+    assert_eq!(rule(&rules, "vulnerabilities").state, Standing::Ok);
+    assert!(compliance.may_build(shop, &parts).await.is_err());
+    let rules = compliance.check().await.unwrap();
+    let found = rule(&rules, "vulnerabilities");
+    assert_eq!(found.state, Standing::Failing);
+    assert_eq!(found.findings[0].subject, "shop (production)");
+    // Accepted, it may.
+    watch
+        .waive(shop, "CVE-1", "never reached", 7, None)
+        .await
+        .unwrap();
+    assert_eq!(compliance.may_build(shop, &parts).await.unwrap(), None);
+
+    // By the API: whoever sees the audit log.
+    state.compliance = Some(Arc::new(compliance));
+    let client = TestClient::new(app(state));
+    let get = async |role: Role| {
+        let request = client.get("/v1/compliance");
+        request.header("authorization", &of(role)).await
+    };
+    assert_eq!(get(Role::Developer).await.status(), 403);
+    let rules: Value = get(Role::Security).await.json();
+    assert_eq!(rules.as_array().unwrap().len(), 5);
+    let look = client.post("/v1/compliance/look");
+    let look = look.header("authorization", &of(Role::Security)).await;
+    assert_eq!(look.status(), 200);
+    assert_eq!(count("compliance.look").await, 1);
+}
+
+#[tokio::test]
+async fn what_is_unusual_is_listed_and_said_to_be_expected() {
+    use hostrix_database::audit::{Actor, NewEntry};
+    use hostrix_security::anomalies::Anomalies;
+
+    let (_dir, state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let anomalies = Anomalies::new(stores.clone(), hostrix_events::EventBus::new(16, 64));
+    anomalies.look().await.unwrap();
+    for who in ["a", "b", "c", "d", "e"] {
+        let entry = NewEntry::new(Actor::System("auth".into()), "user.sign_in_failed");
+        let entry = entry.target(who).ip("203.0.113.4");
+        stores.audit().record(entry).await.unwrap();
+    }
+    assert_eq!(anomalies.look().await.unwrap().len(), 1);
+
+    let client = TestClient::new(app(state));
+    let list = async |role: Role, query: &str| {
+        let request = client.get(&format!("/v1/anomalies{query}"));
+        request.header("authorization", &of(role)).await
+    };
+    assert_eq!(list(Role::Developer, "").await.status(), 403);
+    let seen: Value = list(Role::Security, "?open=true").await.json();
+    assert_eq!(seen[0]["kind"], "guessing");
+    assert_eq!(seen[0]["entries"].as_array().unwrap().len(), 5);
+    let id = seen[0]["id"].as_i64().unwrap();
+    let answer = async |role: Role, path: String| {
+        let request = client.put(&path).header("authorization", &of(role));
+        request.json(&serde_json::json!({ "expected": true })).await
+    };
+    let path = format!("/v1/anomalies/{id}");
+    assert_eq!(answer(Role::Developer, path.clone()).await.status(), 403);
+    let given = answer(Role::Owner, path).await;
+    assert_eq!(given.status(), 200);
+    assert_eq!(given.json::<Value>()["state"], "expected");
+    for unknown in ["/v1/anomalies/99", "/v1/anomalies/x"] {
+        let given = answer(Role::Owner, unknown.to_owned()).await;
+        assert_eq!(given.status(), 404, "{unknown}");
+    }
+    let open: Value = list(Role::Security, "?open=true").await.json();
+    assert_eq!(open, serde_json::json!([]));
+    let all: Value = list(Role::Security, "").await.json();
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert_eq!(log[0].action, "anomaly.answer");
+}
+
+#[tokio::test]
+async fn a_security_incident_is_contained_by_who_may_and_closed() {
+    use serde_json::json;
+
+    let (_dir, state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let users = stores.users().list().await.unwrap();
+    let who = |role: Role| users.iter().find(|u| u.role == role).unwrap().clone();
+    let client = TestClient::new(app(state));
+    const ALL: &str = "/v1/security-incidents";
+    let post = async |role: Role, path: &str, body: Value| {
+        let request = client.post(path).header("authorization", &of(role));
+        request.json(&body).await
+    };
+    let about = |role: Role| json!({ "title": "a laptop was lost", "account": who(role).email });
+    let refused = post(Role::Developer, ALL, about(Role::Admin)).await;
+    assert_eq!(refused.status(), 403);
+    let unknown = json!({ "title": "x", "account": "nobody@example.com" });
+    assert_eq!(post(Role::Security, ALL, unknown).await.status(), 404);
+    let made = post(Role::Security, ALL, about(Role::Developer)).await;
+    assert_eq!(made.status(), 201);
+    let made: Value = made.json();
+    let measures = made["measures"].as_array().unwrap().clone();
+    let measure = |name: &str| {
+        let found = measures.iter().find(|m| m["measure"] == name);
+        found.unwrap()["id"].as_i64().unwrap()
+    };
+    let path = |id: i64| format!("{ALL}/{}/measures/{id}", made["id"]);
+    let approve = json!({ "decision": "approve" });
+    let lock = path(measure("lock_account"));
+    let done = post(Role::Security, &lock, approve.clone()).await;
+    assert_eq!(done.status(), 200);
+    let of_developer = stores.users().get(who(Role::Developer).id).await;
+    assert!(of_developer.unwrap().disabled);
+    // Twice: a conflict, not a second time.
+    let twice = post(Role::Security, &lock, approve.clone()).await;
+    assert_eq!(twice.status(), 409);
+    // Giving it back takes who manages the users.
+    let undo = json!({ "decision": "undo" });
+    let refused = post(Role::Security, &lock, undo.clone()).await;
+    assert_eq!(refused.status(), 403);
+    assert_eq!(post(Role::Admin, &lock, undo).await.status(), 200);
+    // An owner is contained by an owner alone.
+    let owner = post(Role::Security, ALL, about(Role::Owner)).await;
+    let owner: Value = owner.json();
+    if let Some(one) = owner["measures"].as_array().unwrap().first() {
+        let path = format!("{ALL}/{}/measures/{}", owner["id"], one["id"]);
+        assert_eq!(post(Role::Admin, &path, approve).await.status(), 403);
+    }
+
+    let over = format!("{ALL}/{}/close", made["id"]);
+    let cause = json!({ "cause": "found again" });
+    let closed = post(Role::Security, &over, cause.clone()).await;
+    assert_eq!(closed.json::<Value>()["state"], "closed");
+    assert_eq!(post(Role::Security, &over, cause).await.status(), 409);
+    let get = async |path: &str| {
+        let request = client.get(path);
+        request.header("authorization", &of(Role::Security)).await
+    };
+    let open: Value = get(&format!("{ALL}?open=true")).await.json();
+    assert_eq!(open.as_array().unwrap().len(), 1);
+    let one: Value = get(&format!("{ALL}/{}", made["id"])).await.json();
+    assert_eq!(one["cause"], "found again");
+    assert_eq!(get(&format!("{ALL}/99")).await.status(), 404);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    let written = |action: &str| log.iter().filter(|e| e.action == action).count();
+    assert_eq!(written("security_incident.open"), 2);
+    assert_eq!(written("security_incident.answer"), 2);
+    assert_eq!(written("security_incident.close"), 1);
 }

@@ -51,6 +51,7 @@ use hostrix_core::id::InstanceId;
 use hostrix_nodes::Enrollment;
 use hostrix_nodes::agent::{CapacityProbe, Ended, NodeAgent};
 use hostrix_nodes::controls::Controls;
+use hostrix_nodes::identity::Credentials;
 use hostrix_nodes::journal::Journal;
 use hostrix_nodes::outpost::{Dialer, Outpost};
 use hostrix_nodes::software::Software;
@@ -228,11 +229,9 @@ fn ports(text: &str) -> HostrixResult<std::ops::RangeInclusive<u16>> {
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 
 /// Connects once and talks until the connection ends.
-async fn session(
-    agent: &NodeAgent,
-    connector: &tokio_rustls::TlsConnector,
-    control: &Controls,
-) -> HostrixResult<Ended> {
+async fn session(agent: &NodeAgent, control: &Controls) -> HostrixResult<Ended> {
+    // Made each time: the certificate is replaced while this runs.
+    let connector = tokio_rustls::TlsConnector::from(agent.credentials.client()?);
     let connecting = tokio::net::TcpStream::connect(control.current());
     let socket = tokio::time::timeout(CONNECT_WITHIN, connecting)
         .await
@@ -306,17 +305,17 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         .then(|| tokio::time::Instant::now() + Duration::from_secs(cli.trial_secs));
     let key = enrollment.protocol_key()?;
     let control = Controls::parse(&cli.control)?;
-    let connector = tokio_rustls::TlsConnector::from(tls::client_config(
-        &enrollment.ca_pem,
-        &enrollment.identity(),
-    )?);
     let clock: SharedClock = Arc::new(SystemClock);
     // What it keeps to go on alone: what it runs, what happened.
-    let journal = Arc::new(Journal::open(&cli.data_dir.join("state"))?);
+    let state = cli.data_dir.join("state");
+    let journal = Arc::new(Journal::open(&state)?);
+    // The certificate of its enrollment, or the last one it was given.
+    let credentials = Credentials::open(&state, enrollment.identity(), &enrollment.ca_pem)?;
+    let credentials = Arc::new(credentials);
     // What the instances of the deployments run: received, installed.
     let logs = cli.data_dir.join("logs");
     let runtimes = cli.data_dir.join("runtimes");
-    let dialer = Dialer::new(control.clone(), &enrollment)?;
+    let dialer = Dialer::new(control.clone(), Arc::clone(&credentials));
     let databases = databases::databases(&cli, &enrollment.node, &dialer)?;
     let to_origin = dialer.clone();
     let outpost = Outpost::new(
@@ -367,6 +366,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
         software: version().to_owned(),
         journal,
         updates: Some(Arc::clone(&software)),
+        credentials,
         outpost: Some(Arc::new(outpost)),
         databases,
         edge,
@@ -379,7 +379,7 @@ async fn run(cli: Cli) -> HostrixResult<End> {
     }
     tracing::info!(node = %agent.name, version = version(), control = %cli.control, "hostrix-node starts");
     let talking = async {
-        match talk(&agent, &connector, &control).await {
+        match talk(&agent, &control).await {
             End::Start(_) if given => End::Again,
             end => end,
         }
@@ -417,14 +417,10 @@ async fn run(cli: Cli) -> HostrixResult<End> {
 
 /// Talks with the Control Plane until it refuses the node, or gives it
 /// another program: its instances are then stopped, for it to start them.
-async fn talk(
-    agent: &NodeAgent,
-    connector: &tokio_rustls::TlsConnector,
-    control: &Controls,
-) -> End {
+async fn talk(agent: &NodeAgent, control: &Controls) -> End {
     let mut wait = Duration::from_secs(1);
     loop {
-        match session(agent, connector, control).await {
+        match session(agent, control).await {
             Ok(Ended::Refused(reason)) => return End::Refused(reason),
             // Revoked while it was away, or while it was speaking.
             Err(error) if tls::revoked(&error) => {

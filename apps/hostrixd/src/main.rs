@@ -832,6 +832,146 @@ impl hostrix_scheduler::Job for KeyCare {
     }
 }
 
+/// When the vulnerabilities of what runs are looked up.
+const VULNERABILITIES_SCHEDULE: &str = "23 4 * * *";
+
+/// Looks up the vulnerabilities of what runs.
+struct Lookup(hostrix_security::watch::Watch);
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for Lookup {
+    async fn run(&self) -> HostrixResult<()> {
+        self.0.look_everywhere().await
+    }
+}
+
+/// Who watches the vulnerabilities, as `[security]` says.
+fn watch_of(
+    config: &HostrixConfig,
+    stores: &Stores,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+) -> HostrixResult<hostrix_security::watch::Watch> {
+    use hostrix_security::advisories::{Advisories, Rating};
+
+    let settings = &config.security;
+    let source = match settings.vulnerabilities.as_str() {
+        "osv" => {
+            let osv = hostrix_security::osv::Osv::new(&settings.osv_url)?;
+            Some(Arc::new(osv) as Arc<dyn Advisories>)
+        }
+        _ => None,
+    };
+    let from = Rating::named(&settings.alert_from).unwrap_or(Rating::High);
+    Ok(hostrix_security::watch::Watch::new(
+        stores.clone(),
+        source,
+        events,
+        from,
+    ))
+}
+
+/// When what the installation asks of itself is checked: after the
+/// vulnerabilities.
+const COMPLIANCE_SCHEDULE: &str = "53 4 * * *";
+
+/// Checks what the installation asks of itself.
+struct Follow(Arc<hostrix_security::compliance::Compliance>);
+
+#[async_trait::async_trait]
+impl hostrix_scheduler::Job for Follow {
+    async fn run(&self) -> HostrixResult<()> {
+        self.0.look().await.map(|_| ())
+    }
+}
+
+/// What the installation asks of itself, as `[compliance]` says.
+fn compliance_of(
+    config: &HostrixConfig,
+    stores: &Stores,
+    watching: &hostrix_security::watch::Watch,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+) -> Arc<hostrix_security::compliance::Compliance> {
+    use hostrix_security::advisories::Rating;
+    use hostrix_security::compliance::{Compliance, Policy};
+
+    let asked = &config.compliance;
+    let role = |name: &String| serde_json::from_value(serde_json::json!(name)).ok();
+    let policy = Policy {
+        second_factor: asked.second_factor.iter().filter_map(role).collect(),
+        token_days: asked.token_days,
+        backup_hours: asked.backup_hours,
+        vulnerabilities: asked.vulnerabilities.as_deref().and_then(Rating::named),
+        fix_days: asked.fix_days,
+        block: asked.block,
+        audit_forwarded: asked.audit_forwarded,
+    };
+    Arc::new(Compliance::new(
+        stores.clone(),
+        policy,
+        watching.clone(),
+        config.audit.forward_url.is_some(),
+        events,
+    ))
+}
+
+/// Who sends the audit log on, as `[audit]` says.
+async fn forwarder_of(
+    config: &HostrixConfig,
+    stores: &Stores,
+    secrets: &hostrix_secrets::Vault,
+    events: Arc<dyn hostrix_contracts::events::EventSink>,
+) -> HostrixResult<Option<Arc<hostrix_security::forward::Forwarder>>> {
+    use hostrix_security::{bill::Signer, forward};
+
+    let Some(url) = &config.audit.forward_url else {
+        return Ok(None);
+    };
+    let authorization = match &config.audit.authorization_file {
+        Some(file) => {
+            let text = std::fs::read_to_string(file).map_err(|e| {
+                let file = file.display();
+                HostrixError::Config(format!("audit.authorization_file: {file}: {e}"))
+            })?;
+            Some(hostrix_core::secret::Secret::new(text.trim().to_owned()))
+        }
+        None => None,
+    };
+    let host = || {
+        let name = std::fs::read_to_string("/proc/sys/kernel/hostname");
+        name.map_or_else(|_| "hostrix".into(), |name| name.trim().to_owned())
+    };
+    let source = config.audit.source.clone().unwrap_or_else(host);
+    let signer = Signer::new(secrets.data_key("audit").await?.expose())?;
+    let collector = Arc::new(forward::Http::new(url, authorization)?);
+    let forwarder = forward::Forwarder::new(stores.clone(), collector, signer, events, source);
+    Ok(Some(Arc::new(forwarder)))
+}
+
+/// Looks up the vulnerabilities of each application deployed.
+async fn look_at_deployments(
+    watching: hostrix_security::watch::Watch,
+    events: Arc<hostrix_events::EventBus>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut live = events.subscribe(hostrix_events::Filter::default());
+    loop {
+        let event = tokio::select! {
+            event = live.next() => event,
+            _ = stop.wait_for(|s| *s) => return,
+        };
+        let Some(event) = event else { return };
+        let deployed = matches!(
+            event.kind,
+            hostrix_contracts::events::EventKind::DeploymentSucceeded { .. }
+        );
+        if let (true, Some(app)) = (deployed, event.app)
+            && let Err(error) = watching.look(&[app]).await
+        {
+            tracing::warn!(%app, %error, "the vulnerabilities of an application are not looked up");
+        }
+    }
+}
+
 /// Where the executions find the applications.
 struct CallPlaces {
     network: Option<hostrix_network::Network>,
@@ -864,6 +1004,8 @@ struct Parts {
     nodes: Option<(hostrix_nodes::Registry, watch::Receiver<bool>)>,
     /// Those that answer the visitors near them.
     edges: Option<hostrix_nodes::edges::Edges>,
+    /// What the installation asks of a build.
+    compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
 }
 
 /// The internal network of the applications; kept apart when the
@@ -952,6 +1094,7 @@ fn deployer(
         cgroups,
         nodes,
         edges,
+        compliance,
     } = parts;
     let paths = &config.paths;
     let logs = paths.logs().join("instances");
@@ -1053,6 +1196,7 @@ fn deployer(
                 data: paths.data_dir.clone(),
             }) as Arc<dyn hostrix_deploy::room::Room>
         }),
+        compliance,
         min_free_disk_mib: config.deployments.min_free_disk_mib,
         caches: hostrix_deploy::cache::Caches::new(usize::from(config.builds.max_parallel)),
         previews: hostrix_deploy::previews::PreviewSettings {
@@ -2347,6 +2491,36 @@ async fn run(
             settings: config.keys.clone(),
         },
     )?;
+    let watching = watch_of(&config, &stores, events.clone())?;
+    if watching.source().is_some() {
+        scheduler.add(
+            "vulnerabilities",
+            VULNERABILITIES_SCHEDULE,
+            Lookup(watching.clone()),
+        )?;
+        tokio::spawn(look_at_deployments(
+            watching.clone(),
+            events.clone(),
+            stopped.clone(),
+        ));
+    }
+    let compliance = compliance_of(&config, &stores, &watching, events.clone());
+    scheduler.add(
+        "compliance",
+        COMPLIANCE_SCHEDULE,
+        Follow(Arc::clone(&compliance)),
+    )?;
+    api_state.compliance = Some(Arc::clone(&compliance));
+    if config.security.anomalies {
+        let anomalies = hostrix_security::anomalies::Anomalies::new(stores.clone(), events.clone())
+            .through(api_state.incidents.clone());
+        tokio::spawn(anomalies.follow(stopped.clone()));
+    }
+    api_state.watch = Some(watching);
+    if let Some(forwarder) = forwarder_of(&config, &stores, &secrets, events.clone()).await? {
+        tokio::spawn(Arc::clone(&forwarder).follow(stopped.clone()));
+        api_state.forwarder = Some(forwarder);
+    }
     // Instances may run already, started before this server was.
     match secrets.mask_what_runs().await {
         Ok(hidden) => tracing::debug!(hidden, "the secrets given are hidden in the logs"),
@@ -2531,6 +2705,7 @@ async fn run(
                 .clone()
                 .map(|nodes| (nodes, stopped.clone())),
             edges: edges.clone(),
+            compliance: Some(compliance),
         },
     )?;
     // The backups of the whole server, when a destination is configured.
@@ -3318,6 +3493,7 @@ fn start_uplink(
             probe: std::sync::Mutex::new(probe),
             data: config.paths.data_dir.clone(),
         }),
+        audit: config.region.audit,
     };
     let options = UplinkOptions {
         control: config.region.control.clone().unwrap_or_default(),

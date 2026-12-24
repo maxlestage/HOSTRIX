@@ -254,6 +254,7 @@ Cuando este servidor es el de una región de un HOSTRIX global:
 | `enrollment` | ninguna | El archivo dado por el servidor global (`hostrix clusters NOMBRE --register REGIÓN --save ARCHIVO`); ninguna: este servidor está solo |
 | `control` | ninguna | Dónde está el servidor global (`cloud.example.com:7443`); va con `enrollment`. Varias, separadas por comas, cuando está en [varios servidores](servers.md#el-control-plane-en-varios-servidores) |
 | `orders` | `true` | Si puede desplegar, reiniciar y escalar las aplicaciones de este servidor; si no, solo las ve |
+| `audit` | `false` | Si se le da su [registro de auditoría](operations.md#un-solo-lugar-para-todos-los-registros): quién hizo qué aquí, desde dónde |
 
 ## `[compute]`
 
@@ -378,6 +379,41 @@ Cuánto tiempo sirven las [claves del servidor](operations.md#las-claves-del-ser
 | --- | --- | --- |
 | `rotate_secrets_days` | `0` | La clave maestra de los secretos se reemplaza cuando tiene tantos días; `0`: solo cuando se pide |
 | `keep_retired_days` | `400` | Cuánto tiempo se guarda una que fue reemplazada, para las copias hechas con ella |
+
+## `[compliance]`
+
+Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), comprobado cada día.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `second_factor` | `[]` | Los roles cuyas personas necesitan un segundo factor |
+| `token_days` | — | La edad que puede tener un token o una clave de programa, en días |
+| `backup_hours` | — | La edad que puede tener la última copia de lo que se ejecuta, en horas |
+| `vulnerabilities` | — | La nota mínima de las vulnerabilidades por corregir o aceptar: `low`, `medium`, `high` o `critical` |
+| `fix_days` | `30` | En cuántos días |
+| `block` | `false` | Rechaza un build que traería una, o mantendría una más allá de su plazo |
+| `audit_forwarded` | `false` | El registro de auditoría debe enviarse fuera (`[audit]`) |
+
+## `[audit]`
+
+A dónde va el [registro de auditoría](operations.md#un-solo-lugar-para-todos-los-registros) además de este servidor.
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `forward_url` | — | La dirección que lo toma, en líneas de JSON (`https://`); ninguna: se queda aquí |
+| `authorization_file` | — | El archivo que contiene lo que se envía allí como `Authorization` |
+| `source` | su host | El nombre de este servidor allí |
+
+## `[security]`
+
+Lo que se sabe de [lo que se ejecuta](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia).
+
+| Clave | Por defecto | Significado |
+| --- | --- | --- |
+| `vulnerabilities` | `off` | Quién conoce las vulnerabilidades de las bibliotecas: `off` (no se pregunta a nadie) u `osv` (osv.dev: sus nombres y versiones salen del servidor) |
+| `osv_url` | `https://api.osv.dev` | La dirección de OSV, o de un espejo (`https://`) |
+| `alert_from` | `high` | Lo mínimo que se anuncia: `low`, `medium`, `high` o `critical` |
+| `anomalies` | `true` | Anuncia [lo que las personas y los programas nunca hacen](operations.md#lo-que-es-inusual), según el registro de auditoría |
 
 ## `[log]`
 

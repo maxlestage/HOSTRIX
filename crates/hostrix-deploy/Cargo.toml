@@ -31,6 +31,7 @@ hostrix-release = { workspace = true }
 hostrix-repository = { workspace = true }
 hostrix-rollback = { workspace = true }
 hostrix-secrets = { workspace = true }
+hostrix-security = { workspace = true }
 hostrix-storage = { workspace = true }
 hostrix-supervisor = { workspace = true }
 hostrix-templates = { workspace = true }

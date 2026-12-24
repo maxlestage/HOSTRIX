@@ -27,15 +27,18 @@ use memoire_orm::{Migration, Migrator};
 
 use crate::audit::AuditEntry;
 use crate::models::{
-    AccessRuleRecord, ApiToken, App, AppBackup, AppEdition, AppLink, AppProject, AppUsage,
-    AutoscalePolicy, BackupCheck, BackupPolicy, Build, BuildFingerprint, ClusterEvent,
-    ClusterOrder, ClusterRecord, DataKey, Deployment, Device, Domain, Environment,
+    AccessRuleRecord, AnomalyRecord, ApiToken, App, AppBackup, AppEdition, AppLink, AppProject,
+    AppUsage, AuditCursor, AutoscalePolicy, BackupCheck, BackupPolicy, Build, BuildFingerprint,
+    BuildParts, ClusterEvent, ClusterOrder, ClusterRecord, CollectedAudit, CollectedEntry,
+    ComplianceRecord, ContainmentRecord, DataKey, Deployment, Device, Domain, Environment,
     EnvironmentSettings, Execution, GrantRecord, IncidentRecord, Installation, InstancePeak,
     Invitation, NeedDecision, NodeMachine, NodeRecord, NodeSettings, ObjectKey, OperationRecord,
-    Organization, Preview, Project, ProposalRecord, Quarantine, RecoveryCode, RecoveryObjective,
-    RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds, SecretEvent, SecretGiven,
-    SecretRecord, SecretUse, ServiceAccount, ServiceTrust, Session, SessionDevice, StoredObject,
-    StrategyChoice, TokenLimit, User, UserIdentity, VolumeHome, VolumeRestore, WebhookDelivery,
+    Organization, PartList, Preview, Project, ProposalRecord, Quarantine, RecoveryCode,
+    RecoveryObjective, RecoveryPoint, Release, RepairRecord, ResourceRecord, ScaleBounds,
+    SecretEvent, SecretGiven, SecretRecord, SecretUse, SecurityIncident, ServiceAccount,
+    ServiceTrust, Session, SessionDevice, StoredObject, StrategyChoice, TokenLimit, User,
+    UserIdentity, VolumeHome, VolumeRestore, VulnerabilitiesTold, VulnerabilityWaiver,
+    WebhookDelivery,
 };
 use crate::{Database, db_error};
 
@@ -217,6 +220,20 @@ pub fn changes() -> Vec<Change> {
             .create_table::<ServiceAccount>()
             .create_table::<ServiceTrust>()
             .create_table::<AccessRuleRecord>(),
+        Change::expand(38, "parts_and_vulnerabilities")
+            .create_table::<PartList>()
+            .create_table::<BuildParts>()
+            .create_table::<VulnerabilitiesTold>()
+            .create_table::<VulnerabilityWaiver>(),
+        Change::expand(39, "audit_collected")
+            .create_table::<CollectedAudit>()
+            .create_table::<CollectedEntry>()
+            .create_table::<AuditCursor>(),
+        Change::expand(40, "compliance").create_table::<ComplianceRecord>(),
+        Change::expand(41, "anomalies").create_table::<AnomalyRecord>(),
+        Change::expand(42, "security_incidents")
+            .create_table::<SecurityIncident>()
+            .create_table::<ContainmentRecord>(),
     ]
 }
 

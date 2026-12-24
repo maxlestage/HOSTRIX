@@ -35,6 +35,7 @@ mod machines;
 mod networks;
 mod plugins;
 mod quorum;
+mod security;
 mod services;
 
 use std::io::{BufRead, IsTerminal, Write as _};
@@ -286,6 +287,79 @@ enum Command {
     ServiceAccounts {
         #[command(subcommand)]
         action: Option<identities::Accounts>,
+    },
+    /// The audit log: who did what, the newest first.
+    Audit {
+        /// Only the actions that start so: `app.`, `user.sign_in`.
+        #[arg(long)]
+        action: Option<String>,
+        /// The logs collected from the regions, instead of the one of this
+        /// server; of one, or of all.
+        #[arg(long, value_name = "SERVER", num_args = 0..=1, default_missing_value = "")]
+        region: Option<String>,
+        /// Entries before this number.
+        #[arg(long)]
+        before: Option<i64>,
+        /// At most this many (500).
+        #[arg(long, default_value_t = 50)]
+        limit: u64,
+        /// How far the logs were collected and sent on, instead.
+        #[arg(long, conflicts_with_all = ["action", "region", "before"])]
+        collection: bool,
+    },
+    /// What people and programs did that they never do, as the audit log says.
+    Anomalies {
+        /// Also what someone said was expected.
+        #[arg(long)]
+        all: bool,
+        /// Says that this one was expected.
+        #[arg(long, value_name = "NUMBER")]
+        expected: Option<i64>,
+    },
+    /// The security incidents, and what could contain them.
+    SecurityIncidents {
+        /// This one, whole.
+        number: Option<i64>,
+        /// Also those that are over.
+        #[arg(long)]
+        all: bool,
+        #[command(subcommand)]
+        action: Option<security::Incidents>,
+    },
+    /// What the installation asks of itself (`[compliance]`), and who does not
+    /// follow it; exits with 1 when a rule is not followed.
+    Compliance {
+        /// Writes what changed in the audit log and tells it, as each night.
+        #[arg(long)]
+        look: bool,
+    },
+    /// The vulnerabilities known in what the applications run.
+    #[command(args_conflicts_with_subcommands = true)]
+    Vulnerabilities {
+        /// Those of this application, one by one.
+        app: Option<String>,
+        #[command(subcommand)]
+        action: Option<security::Vulnerabilities>,
+    },
+    /// What a build is made of: a CycloneDX bill of materials.
+    Sbom {
+        /// The application.
+        app: String,
+        /// The build; the one production runs unless you say which.
+        #[arg(long, default_value = "current")]
+        build: String,
+    },
+    /// What made a build: a SLSA provenance, in a signed envelope.
+    Provenance {
+        /// The application.
+        #[arg(required_unless_present = "key")]
+        app: Option<String>,
+        /// The build; the one production runs unless you say which.
+        #[arg(long, default_value = "current")]
+        build: String,
+        /// The public key that checks the signature, in PEM, instead.
+        #[arg(long, conflicts_with = "app")]
+        key: bool,
     },
     /// The keys of the server: what each protects, how old it is, and their
     /// replacement.
@@ -1111,6 +1185,39 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Completions { .. } => Ok(()),
         Command::Tokens { action } => identities::tokens(&hostrix, out, action).await,
         Command::ServiceAccounts { action } => identities::accounts(&hostrix, out, action).await,
+        Command::Audit {
+            collection: true, ..
+        } => security::collection(&hostrix, out).await,
+        Command::Audit {
+            action,
+            region,
+            before,
+            limit,
+            ..
+        } => security::audit(&hostrix, out, action, region, before, limit).await,
+        Command::Anomalies { all, expected } => {
+            security::anomalies(&hostrix, out, all, expected).await
+        }
+        Command::SecurityIncidents {
+            number,
+            all,
+            action,
+        } => security::incidents(&hostrix, out, number, all, action).await,
+        Command::Compliance { look } => security::compliance(&hostrix, out, look).await,
+        Command::Vulnerabilities { app, action } => {
+            security::vulnerabilities(&hostrix, out, app, action).await
+        }
+        Command::Sbom { app, build } => {
+            security::document(&hostrix.build_sbom(&app, &build).await?, out)
+        }
+        Command::Provenance {
+            app: Some(app),
+            build,
+            ..
+        } => security::document(&hostrix.build_provenance(&app, &build).await?, out),
+        Command::Provenance { app: None, .. } => {
+            out.show(&hostrix.provenance_key().await?, |key| key.pem.clone())
+        }
         Command::Keys { action } => identities::server_keys(&hostrix, out, action).await,
         Command::AccessRules { action } => identities::rules(&hostrix, out, action).await,
         Command::Whoami => out.show(&hostrix.me().await?, |me| {

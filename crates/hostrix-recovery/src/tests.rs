@@ -122,6 +122,7 @@ impl Server {
             auto_rollback: true,
             network: None,
             room: None,
+            compliance: None,
             min_free_disk_mib: 0,
             caches: Default::default(),
             previews: Default::default(),

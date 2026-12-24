@@ -157,7 +157,7 @@ struct ClusterDetail {
     orders: Vec<OrderView>,
 }
 
-fn param(req: &Request, name: &str) -> String {
+pub(crate) fn param(req: &Request, name: &str) -> String {
     req.param(name).unwrap_or_default().to_string()
 }
 

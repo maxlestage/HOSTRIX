@@ -77,7 +77,14 @@ server; `--server` wins over them.
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | The [programs](operations.md#programs-limited-tokens-rules-of-access) that act by themselves, their keys, and those that need none |
 | `exchange <account>` | A key of an hour for the CI that proves who it is |
 | `access-rules [set NAME … \| enable NAME [--off] \| delete NAME]` | What is asked beside a role: from where, at which hours, with a second factor |
-| `keys [rotate secrets \| rotate identities \| forget --yes]` | The [keys of the server](operations.md#the-keys-of-the-server): what each protects, how old it is, and their replacement |
+| `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | The [keys of the server](operations.md#the-keys-of-the-server): what each protects, how old it is, and their replacement |
+| `audit [--action A] [--region [SERVER]] [--before N] [--limit N]`, `audit --collection` | The [audit log](operations.md#the-audit-log): who did what; those [collected from the regions](operations.md#one-place-for-every-log); how far they were collected and sent on |
+| `anomalies [--all] [--expected NUMBER]` | [What people and programs never do](operations.md#what-is-unusual), as the audit log says it; `--all` with what was expected, `--expected` to say that one was |
+| `security-incidents [NUMBER] [--all]` | The [security incidents](operations.md#a-security-incident): one with its number, `open TITLE [--account EMAIL]`, `approve`, `refuse` or `undo` a measure, `close NUMBER CAUSE`; `--all` with those that are over |
+| `compliance [--look]` | What the [installation asks of itself](operations.md#what-the-installation-asks-of-itself), and who does not follow it; exits with 1 when a rule is not followed |
+| `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | The [vulnerabilities](operations.md#what-runs-libraries-vulnerabilities-provenance) known in what the applications run; `accept` lives with one for a time |
+| `sbom APP [--build BUILD]` | What the build in production, or another, is made of (CycloneDX) |
+| `provenance APP [--build BUILD]`, `provenance --key` | What made it, signed (SLSA); `--key`: the public key that checks it |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [What answers before an application](apps.md#before-the-application); asks it again for what its cache kept, everywhere |
 | `edges` | The nodes that answer the visitors near them |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | How the server is, what went wrong, the cluster, its regions and their machines |

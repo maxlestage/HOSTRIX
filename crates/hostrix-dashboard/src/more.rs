@@ -335,8 +335,14 @@ impl Dashboard {
             | Key::ProgramGiven
             | Key::Rules
             | Key::ServerKeys
+            | Key::Compliance
+            | Key::Anomalies
+            | Key::SecurityIncidents
             | Key::IdentityChanged) => {
                 self.identities_data(&key, &answer);
+            }
+            key @ (Key::Vulnerabilities(_) | Key::LookedUp(_) | Key::Waived(_)) => {
+                self.security_data(key, &answer);
             }
             key @ (Key::AppEdge(_) | Key::Purged(_) | Key::Edges) => self.edge_data(key, &answer),
             key @ (Key::Triggers(_)

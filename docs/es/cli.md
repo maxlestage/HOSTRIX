@@ -77,7 +77,14 @@ servidor; `--server` gana sobre ellos.
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Los [programas](operations.md#programas-tokens-limitados-reglas-de-acceso) que actúan solos, sus claves, y los que no las necesitan |
 | `exchange <cuenta>` | Una clave de una hora para la CI que prueba quién es |
 | `access-rules [set NOMBRE … \| enable NOMBRE [--off] \| delete NOMBRE]` | Lo que se pide además de un rol: desde dónde, a qué horas, con un segundo factor |
-| `keys [rotate secrets \| rotate identities \| forget --yes]` | Las [claves del servidor](operations.md#las-claves-del-servidor): lo que protege cada una, su edad, y su reemplazo |
+| `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | Las [claves del servidor](operations.md#las-claves-del-servidor): lo que protege cada una, su edad, y su reemplazo |
+| `audit [--action A] [--region [SERVER]] [--before N] [--limit N]`, `audit --collection` | El [registro de auditoría](operations.md#el-registro-de-auditoría): quién hizo qué; los [recogidos de las regiones](operations.md#un-solo-lugar-para-todos-los-registros); hasta dónde se recogieron y enviaron |
+| `anomalies [--all] [--expected NUMBER]` | [Lo que las personas y los programas nunca hacen](operations.md#lo-que-es-inusual), según el registro de auditoría; `--all` con lo que estaba previsto, `--expected` para decir que una lo estaba |
+| `security-incidents [NUMBER] [--all]` | Los [incidentes de seguridad](operations.md#un-incidente-de-seguridad): uno con su número, `open TÍTULO [--account E-MAIL]`, `approve`, `refuse` o `undo` una medida, `close NÚMERO CAUSA`; `--all` con los que han terminado |
+| `compliance [--look]` | Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), y quién no lo cumple; sale con 1 cuando una regla no se cumple |
+| `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Las [vulnerabilidades](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia) conocidas de lo que ejecutan las aplicaciones; `accept` vive con una por un tiempo |
+| `sbom APP [--build BUILD]` | De qué está hecho el build en producción, u otro (CycloneDX) |
+| `provenance APP [--build BUILD]`, `provenance --key` | Lo que lo hizo, firmado (SLSA); `--key`: la clave pública que lo comprueba |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Lo que responde delante de una aplicación](apps.md#delante-de-la-aplicación); vacía su caché, en todas partes |
 | `edges` | Los nodos que responden a los visitantes cercanos |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | El estado del servidor, lo que fue mal, el clúster, sus regiones y sus máquinas |

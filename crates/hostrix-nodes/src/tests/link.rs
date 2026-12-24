@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use super::*;
 use crate::agent::FixedCapacity;
 use crate::clusters::{Asked, ClusterEnrollment, MAX_VALID, VALID};
+use crate::identity::Credentials;
 use crate::uplink::{LinkState, ThisRegion, Uplink, UplinkOptions};
 
 const FIRST: &str = "1111111111111111111111111111111111111111";
@@ -110,13 +111,16 @@ fn deploy(commit: Option<&str>) -> Work {
 struct Region {
     world: World,
     shop: AppId,
+    /// Whether it gives its audit log.
+    audit: std::sync::atomic::AtomicBool,
 }
 
 async fn region() -> Region {
     let world = world().await;
     let shop = NewApp::new("shop").repository("acme/shop");
     let shop = world.stores.apps().create(shop).await.unwrap().id;
-    let region = Region { world, shop };
+    let audit = Default::default();
+    let region = Region { world, shop, audit };
     region.deployed(FIRST).await;
     region
 }
@@ -157,6 +161,7 @@ impl Region {
                 memory_mib: 4096,
                 ..Capacity::default()
             })),
+            audit: self.audit.load(std::sync::atomic::Ordering::SeqCst),
         };
         let options = UplinkOptions {
             control: global.address.clone(),
@@ -643,6 +648,7 @@ impl Hand {
         assert!(matches!(hand.hear().await, RegionMessage::Hello { .. }));
         let version = VERSIONS[0];
         hand.say(&RegionMessage::Welcome {
+            audit: None,
             version,
             upto: 0,
             fence: 0,
@@ -713,8 +719,7 @@ async fn an_event_of_a_newer_region_is_kept_and_holds_nothing_back() {
     let key = given.await.unwrap().protocol_key().unwrap();
     let (here, there) = tokio::io::duplex(64 * 1024);
     let registry = global.world.registry.clone();
-    let ends = chrono::Utc::now() + chrono::Duration::days(300);
-    let serving = tokio::spawn(async move { registry.serve_cluster("paris", ends, there).await });
+    let serving = tokio::spawn(async move { registry.serve_cluster("paris", there).await });
     let mut hand = Hand {
         stream: here,
         sender: Sender::new(key, "paris", HELLO).unwrap(),
@@ -728,6 +733,7 @@ async fn an_event_of_a_newer_region_is_kept_and_holds_nothing_back() {
     };
     hand.say(&hello).await;
     let welcome = RegionMessage::Welcome {
+        audit: None,
         version: 1,
         upto: 0,
         fence: 0,
@@ -760,7 +766,7 @@ async fn an_event_of_a_newer_region_is_kept_and_holds_nothing_back() {
     // A second connection takes the place of the first.
     let (here, there) = tokio::io::duplex(64 * 1024);
     let registry = global.world.registry.clone();
-    let newer = tokio::spawn(async move { registry.serve_cluster("paris", ends, there).await });
+    let newer = tokio::spawn(async move { registry.serve_cluster("paris", there).await });
     let mut second = Hand {
         stream: here,
         sender: Sender::new(key, "paris", HELLO).unwrap(),
@@ -777,4 +783,251 @@ async fn an_event_of_a_newer_region_is_kept_and_holds_nothing_back() {
     drop(second);
     let _ = newer.await.unwrap();
     assert!(!global.world.registry.cluster_connected("paris"));
+}
+
+/// A node over mutual TLS, connected again each time it is cut.
+struct Joined {
+    going: tokio::task::JoinHandle<()>,
+    kept: std::path::PathBuf,
+}
+
+impl Joined {
+    fn new(global: &Global, enrollment: &crate::Enrollment) -> Self {
+        let dir = global.world._dir.path().join(&enrollment.node);
+        let journal = Arc::new(crate::journal::Journal::open(&dir).unwrap());
+        let agent = crate::agent::NodeAgent {
+            name: enrollment.node.clone(),
+            key: enrollment.protocol_key().unwrap(),
+            node: Arc::new(super::agent::Fake::default()),
+            capacity: Arc::new(FixedCapacity(Capacity::default())),
+            clock: Arc::new(global.world.clock.clone()),
+            heartbeat: Duration::from_millis(50),
+            software: "test".into(),
+            journal,
+            updates: None,
+            credentials: Arc::new(
+                Credentials::open(&dir, enrollment.identity(), &enrollment.ca_pem).unwrap(),
+            ),
+            outpost: None,
+            databases: None,
+            edge: None,
+        };
+        let address = global.address.clone();
+        let going = tokio::spawn(async move {
+            loop {
+                let socket = tokio::net::TcpStream::connect(&address).await.unwrap();
+                let connector =
+                    tokio_rustls::TlsConnector::from(agent.credentials.client().unwrap());
+                let stream = connector.connect(tls::control_server_name(), socket).await;
+                if let Ok(stream) = stream {
+                    let _ = agent.run(stream).await;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        Joined {
+            going,
+            kept: dir.join("identity.json"),
+        }
+    }
+
+    /// The certificate it was given last.
+    fn given(&self) -> Option<String> {
+        std::fs::read_to_string(&self.kept).ok()
+    }
+
+    async fn cut(self) {
+        self.going.abort();
+        let _ = self.going.await;
+    }
+}
+
+#[tokio::test]
+async fn a_node_has_its_next_certificate_before_its_own_ends() {
+    let far = chrono::Duration::days(tls::VALID_DAYS + 30);
+    let global = global(|registry| registry.renew_before = far).await;
+    let given = global.world.registry.register("lyon", None).await.unwrap();
+    let node = Joined::new(&global, &given);
+    until("renewed", async || node.given().is_some()).await;
+    let first = node.given();
+    node.cut().await;
+    // Connected with it, it is given another.
+    let node = Joined::new(&global, &given);
+    until("renewed again", async || node.given() != first).await;
+    node.cut().await;
+}
+
+#[tokio::test]
+async fn the_authority_is_replaced_and_nobody_is_left_out() {
+    let global = global(|_| {}).await;
+    let region = region().await;
+    let registry = &global.world.registry;
+    let lyon = registry.register("lyon", None).await.unwrap();
+    let nice = registry.register("nice", None).await.unwrap();
+    let paris = registry.register_cluster("paris", "france", None).await;
+    let paris = paris.unwrap();
+    let node = Joined::new(&global, &lyon);
+    let linked = link(region.uplink(&global, &paris, true));
+    until("connected", async || {
+        registry.connected("lyon") && registry.cluster_connected("paris")
+    })
+    .await;
+
+    let before = registry.authority().await.unwrap();
+    let begun = registry.replace_authority().await.unwrap();
+    assert_eq!(begun.active, before.active);
+    let next = begun.next.unwrap();
+    assert_eq!(begun.awaited.len(), 3, "{:?}", begun.awaited);
+    let again = registry.replace_authority().await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::Conflict);
+    // Those connected take it at once; the one that is away is awaited, and
+    // everyone goes on meanwhile.
+    until("two of three", async || {
+        registry.authority().await.unwrap().awaited == ["nice"]
+    })
+    .await;
+    registry.sweep().await.unwrap();
+    assert!(registry.authority().await.unwrap().next.is_some());
+    node.cut().await;
+    let node = Joined::new(&global, &lyon);
+    until("back meanwhile", async || registry.connected("lyon")).await;
+
+    // It comes with its first certificate: the last one is there.
+    let late = Joined::new(&global, &nice);
+    until("replaced", async || {
+        registry.authority().await.unwrap().active.id == next.id
+    })
+    .await;
+    assert!(registry.authority().await.unwrap().next.is_none());
+    // Told to trust the next one alone, whatever is said by the first.
+    let first = nice.ca_pem.trim().replace('\n', "\\n");
+    for node in [&node, &late] {
+        until("the first is forgotten", async || {
+            !node.given().unwrap().contains(&first)
+        })
+        .await;
+    }
+    // Everything starts again with what was kept.
+    late.cut().await;
+    node.cut().await;
+    linked.cut().await;
+    until("gone", async || {
+        !registry.connected("nice") && !registry.cluster_connected("paris")
+    })
+    .await;
+    let late = Joined::new(&global, &nice);
+    let linked = link(region.uplink(&global, &paris, true));
+    until("back", async || {
+        registry.connected("nice") && registry.cluster_connected("paris")
+    })
+    .await;
+    // What was signed by the first is worth nothing.
+    let stolen = Credentials::fixed(lyon.identity(), &lyon.ca_pem);
+    let socket = tokio::net::TcpStream::connect(&global.address)
+        .await
+        .unwrap();
+    let connector = tokio_rustls::TlsConnector::from(stolen.client().unwrap());
+    let refused = connector.connect(tls::control_server_name(), socket).await;
+    assert!(refused.is_err());
+    late.cut().await;
+    linked.cut().await;
+}
+
+#[tokio::test]
+async fn a_replacement_ends_without_who_never_comes() {
+    let global = global(|_| {}).await;
+    let registry = &global.world.registry;
+    assert!(registry.leave_behind().await.is_err(), "nothing to end");
+    // Nobody is awaited: done at once.
+    let alone = registry.authority().await.unwrap().active.id;
+    assert!(registry.replace_authority().await.unwrap().next.is_none());
+    assert_ne!(registry.authority().await.unwrap().active.id, alone);
+
+    let gone = registry.register("gone", None).await.unwrap();
+    registry.register("old", None).await.unwrap();
+    registry.replace_authority().await.unwrap();
+    registry.revoke("old").await.unwrap();
+    assert_eq!(registry.authority().await.unwrap().awaited, ["gone"]);
+    assert_eq!(registry.leave_behind().await.unwrap(), ["gone"]);
+    assert!(registry.authority().await.unwrap().next.is_none());
+    let node = Joined::new(&global, &gone);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!registry.connected("gone"));
+    node.cut().await;
+}
+
+#[tokio::test]
+async fn the_audit_log_of_a_region_is_collected_when_it_chose_so() {
+    use hostrix_database::audit::{Actor, NewEntry};
+
+    let global = global(|_| {}).await;
+    let region = region().await;
+    let registry = &global.world.registry;
+    let given = registry.register_cluster("paris", "france", None).await;
+    let given = given.unwrap();
+    let note = async |stores: &hostrix_database::stores::Stores, action: &str| {
+        let entry = NewEntry::new(Actor::System("test".into()), action);
+        stores.audit().record(entry).await.unwrap();
+    };
+    for _ in 0..3 {
+        note(&region.world.stores, "app.first").await;
+    }
+    let collected = global.world.stores.collected();
+    let reported = async || {
+        let paris = global.world.stores.clusters().get("paris").await.unwrap();
+        paris.reported_at.is_some()
+    };
+
+    // It did not: nothing leaves it.
+    let linked = link(region.uplink(&global, &given, true));
+    until("a report", reported).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(collected.of("paris").await.unwrap(), None);
+    linked.cut().await;
+
+    // It did: all of it, then what comes, with nothing twice.
+    region
+        .audit
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let linked = link(region.uplink(&global, &given, true));
+    let head = async || region.world.stores.audit().head().await.unwrap();
+    let caught_up = async || {
+        let head = head().await;
+        let known = collected.of("paris").await.unwrap();
+        known.is_some_and(|k| k.seq == head.seq && k.hash == head.hash)
+    };
+    until("the log is collected", caught_up).await;
+    note(&region.world.stores, "app.second").await;
+    until("what comes is collected", caught_up).await;
+    linked.cut().await;
+    note(&region.world.stores, "app.alone").await;
+    let linked = link(region.uplink(&global, &given, true));
+    until("what came while alone is collected", caught_up).await;
+    linked.cut().await;
+    let list = async |action| {
+        let list = collected.list(Some("paris"), Some(action), None, 100).await;
+        list.unwrap()
+    };
+    assert_eq!(list("app.first").await.len(), 3);
+    assert_eq!(list("app.second").await.len(), 1);
+    assert_eq!(list("app.alone").await[0].series, 1);
+
+    // Another log under its name: told, and collected apart.
+    let other = self::region().await;
+    other.audit.store(true, std::sync::atomic::Ordering::SeqCst);
+    note(&other.world.stores, "app.other").await;
+    let linked = link(other.uplink(&global, &given, true));
+    until("the other log is collected", async || {
+        !list("app.other").await.is_empty()
+    })
+    .await;
+    linked.cut().await;
+    assert_eq!(list("app.other").await[0].series, 2);
+    assert_eq!(list("app.first").await.len(), 3, "what was collected stays");
+    let told = global.alerts();
+    let told = told.iter().filter(|a| a.contains("no longer goes on"));
+    assert_eq!(told.count(), 1);
+    // What was collected outlives the region.
+    registry.remove_cluster("paris", None).await.unwrap();
+    assert_eq!(list("app.first").await.len(), 3);
 }

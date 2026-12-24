@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::controls::Controls;
+use crate::identity::Credentials;
 use base64::Engine as _;
 use hostrix_agent_protocol::{ARTIFACTS, LOGS_PART, Outcome, RUNTIMES, tls};
 use hostrix_artifacts::{ArtifactStore, StoredArtifact};
@@ -48,7 +49,7 @@ const EDGE_CONFIG_MAX: u64 = 256 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Dialer {
     control: Controls,
-    connector: tokio_rustls::TlsConnector,
+    credentials: Arc<Credentials>,
 }
 
 impl std::fmt::Debug for Dialer {
@@ -60,12 +61,12 @@ impl std::fmt::Debug for Dialer {
 }
 
 impl Dialer {
-    /// Streams to the server `control` says, proved by `enrollment`.
-    pub fn new(control: Controls, enrollment: &crate::Enrollment) -> HostrixResult<Self> {
-        Ok(Dialer {
+    /// Streams to the server `control` says, proved by `credentials`.
+    pub fn new(control: Controls, credentials: Arc<Credentials>) -> Self {
+        Dialer {
             control,
-            connector: tls::stream_config(&enrollment.ca_pem, &enrollment.identity())?.into(),
-        })
+            credentials,
+        }
     }
 
     /// The stream the Control Plane waits for under `ticket`.
@@ -76,8 +77,8 @@ impl Dialer {
         let dialing = async {
             let socket = TcpStream::connect(self.control.current()).await?;
             let _ = socket.set_nodelay(true);
-            let mut stream = self
-                .connector
+            let connector = tokio_rustls::TlsConnector::from(self.credentials.stream()?);
+            let mut stream = connector
                 .connect(tls::control_server_name(), socket)
                 .await
                 .map_err(|e| HostrixError::Unavailable(format!("the handshake failed: {e}")))?;

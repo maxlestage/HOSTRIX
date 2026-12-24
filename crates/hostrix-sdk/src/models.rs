@@ -2828,6 +2828,311 @@ pub struct EdgeRegion {
     pub hour: EdgeHour,
 }
 
+/// An entry of the audit log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    /// Its number.
+    pub seq: i64,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Who: `{"user": id}`, `{"system": name}` or `{"webhook": name}`.
+    pub actor: Value,
+    /// What was done.
+    pub action: String,
+    /// To what.
+    pub target: Option<String>,
+    /// The application concerned.
+    pub app: Option<String>,
+    /// The details.
+    pub details: Value,
+    /// From where.
+    pub ip: Option<String>,
+    /// Its hash, that holds all those before.
+    pub hash: String,
+}
+
+/// An entry of the audit log of a region.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CollectedEntry {
+    /// Its number here.
+    pub id: i64,
+    /// The server of the region.
+    pub cluster: String,
+    /// Which log of it.
+    pub series: i64,
+    /// The entry.
+    pub entry: AuditEntry,
+}
+
+/// Where the audit logs are sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditForward {
+    /// Where.
+    pub to: String,
+    /// The last entry of the server that is there.
+    pub upto: i64,
+    /// How many of its entries are not yet.
+    pub waiting: i64,
+    /// When something last went.
+    pub sent_at: Option<DateTime<Utc>>,
+    /// Since when it does not go, and why.
+    pub failing: Option<(DateTime<Utc>, String)>,
+}
+
+/// How far the audit log of a region was collected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectedLog {
+    /// The server of the region.
+    pub cluster: String,
+    /// Which log of it.
+    pub series: i64,
+    /// The last entry collected.
+    pub upto: i64,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// How far the audit logs were collected and sent on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditCollection {
+    /// Where they are sent; `None`: they stay on the server.
+    pub forward: Option<AuditForward>,
+    /// The key that signs what is sent.
+    pub key: Option<ProvenanceKey>,
+    /// Those of the regions.
+    pub regions: Vec<CollectedLog>,
+}
+
+/// Something unusual in the audit log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anomaly {
+    /// Its number.
+    pub id: i64,
+    /// What it is (`new_place`, `guessed`…).
+    pub kind: String,
+    /// `info`, `warning` or `critical`.
+    pub level: String,
+    /// What was seen, and what is usual.
+    pub message: String,
+    /// Who did it, when known.
+    pub user: Option<String>,
+    /// From where.
+    pub ip: Option<String>,
+    /// The entries of the audit log it was read from.
+    pub entries: Vec<i64>,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// `open`, `expected` once someone said so, or `incident`.
+    pub state: String,
+    /// The security incident it is part of.
+    pub incident: Option<i64>,
+    /// Who said so.
+    pub decided_by: Option<String>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+}
+
+/// Something that happened in a security incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityMoment {
+    /// When.
+    pub at: DateTime<Utc>,
+    /// Who; `None`: HOSTRIX.
+    pub by: Option<String>,
+    /// What.
+    pub what: String,
+}
+
+/// What could contain a security incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityMeasure {
+    /// Its number.
+    pub id: i64,
+    /// `close_sessions`, `revoke_tokens` or `lock_account`.
+    pub measure: String,
+    /// What it is proposed for.
+    pub why: String,
+    /// What it interrupts.
+    pub costs: String,
+    /// How to come back from it.
+    pub undone: String,
+    /// `asked`, `done`, `refused`, `expired`, `obsolete` or `undone`.
+    pub state: String,
+    /// When it was proposed.
+    pub asked_at: DateTime<Utc>,
+    /// Until when an answer counts.
+    pub expires_at: DateTime<Utc>,
+    /// Who answered.
+    pub decided_by: Option<String>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// What it did.
+    pub outcome: Option<String>,
+}
+
+/// Something that threatens an account or the installation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityIncident {
+    /// Its number.
+    pub id: i64,
+    /// What was seen first.
+    pub title: String,
+    /// The account it is about.
+    pub user: Option<String>,
+    /// Its e-mail address.
+    pub account: Option<String>,
+    /// `open` or `closed`.
+    pub state: String,
+    /// How sure one is that it is an attack, in percent.
+    pub confidence: Option<i64>,
+    /// How it went.
+    pub timeline: Vec<SecurityMoment>,
+    /// What could contain it.
+    pub measures: Vec<SecurityMeasure>,
+    /// When it was opened.
+    pub opened_at: DateTime<Utc>,
+    /// By whom; `None`: HOSTRIX.
+    pub opened_by: Option<String>,
+    /// When it was over.
+    pub closed_at: Option<DateTime<Utc>>,
+    /// Who said so.
+    pub closed_by: Option<String>,
+    /// What it was.
+    pub cause: Option<String>,
+}
+
+/// Who or what does not follow a rule, or of which it is not known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplianceFinding {
+    /// Who or what.
+    pub subject: String,
+    /// Why.
+    pub why: String,
+    /// Whether it is known.
+    pub sure: bool,
+}
+
+/// A rule the installation asks of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplianceRule {
+    /// Its name.
+    pub rule: String,
+    /// What is asked.
+    pub wanted: String,
+    /// `ok`, `unknown` or `failing`.
+    pub state: String,
+    /// Since when, as last written.
+    pub since: Option<DateTime<Utc>>,
+    /// Who does not follow it.
+    pub findings: Vec<ComplianceFinding>,
+}
+
+/// A library of a build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library {
+    /// Where it comes from: `npm`, `cargo`, `golang` or `pypi`.
+    pub from: String,
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+}
+
+/// What is known of a vulnerability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Advisory {
+    /// Its identifier, like `GHSA-…`.
+    pub id: String,
+    /// Its other names, like `CVE-…`.
+    pub aliases: Vec<String>,
+    /// What it is.
+    pub summary: String,
+    /// `unknown`, `low`, `medium`, `high` or `critical`.
+    pub rating: String,
+    /// Where to read more.
+    pub url: String,
+}
+
+/// A vulnerability of what an application runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vulnerability {
+    /// The library that has it.
+    pub part: Library,
+    /// What is known of it.
+    pub advisory: Advisory,
+    /// The first version after this one without it.
+    pub fixed: Option<String>,
+    /// When it was first seen here.
+    pub since: DateTime<Utc>,
+    /// Why the application lives with it.
+    pub waived: Option<VulnerabilityWaiver>,
+}
+
+/// A vulnerability an application lives with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VulnerabilityWaiver {
+    /// The vulnerability.
+    pub advisory: String,
+    /// Why.
+    pub reason: String,
+    /// Until when.
+    pub until: DateTime<Utc>,
+    /// Who accepted it.
+    pub created_by: Option<String>,
+}
+
+/// What an environment runs, and the vulnerabilities known in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentVulnerabilities {
+    /// The environment.
+    pub environment: String,
+    /// The build it runs.
+    pub build: String,
+    /// How many libraries; `None`: built before they were read.
+    pub parts: Option<u64>,
+    /// The lock files they were read in.
+    pub files: Vec<String>,
+    /// When they were last looked up.
+    pub looked_at: Option<DateTime<Utc>>,
+    /// The worst first.
+    pub vulnerabilities: Vec<Vulnerability>,
+}
+
+/// The vulnerabilities of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppVulnerabilities {
+    /// Who is asked; `None`: nobody.
+    pub source: Option<String>,
+    /// The environments that run something.
+    pub environments: Vec<EnvironmentVulnerabilities>,
+    /// What it lives with, those over included.
+    pub waivers: Vec<VulnerabilityWaiver>,
+}
+
+/// How many vulnerabilities an application has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VulnerabilityCount {
+    /// The application.
+    pub app: String,
+    /// Its name.
+    pub name: String,
+    /// When they were last looked up.
+    pub looked_at: Option<DateTime<Utc>>,
+    /// How many of each rating, those it lives with left out.
+    pub counts: std::collections::BTreeMap<String, u64>,
+    /// How many it lives with.
+    pub waived: u64,
+}
+
+/// The public key that checks the provenance of the builds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceKey {
+    /// What the envelopes call it.
+    pub id: String,
+    /// The key, in PEM.
+    pub pem: String,
+}
+
 /// What answers before the instances of an application.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppEdge {
@@ -3025,11 +3330,13 @@ impl Default for AccessAsked {
 /// A key of the server, without its value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerKey {
-    /// What it protects: `secrets`, `identities`, `database`, `backups`.
+    /// What it protects: `secrets`, `identities`, `nodes`, `database`,
+    /// `backups`.
     pub key: String,
     /// The start of its SHA-256.
     pub id: String,
-    /// `active`, or `retired` once it was replaced.
+    /// `active`, `next` while it takes the place of the one in use, or
+    /// `retired` once it was replaced.
     pub state: String,
     /// Since when it is in use, or was replaced.
     pub since: Option<DateTime<Utc>>,
@@ -3037,6 +3344,13 @@ pub struct ServerKey {
     pub wraps: Option<usize>,
     /// Whether it can be replaced.
     pub rotates: bool,
+    /// When it ends, for the authority of the nodes.
+    #[serde(default)]
+    pub ends: Option<DateTime<Utc>>,
+    /// The nodes and the regions that do not have a certificate of the next
+    /// authority yet.
+    #[serde(default)]
+    pub awaited: Vec<String>,
 }
 
 /// A key replaced.
@@ -3050,6 +3364,9 @@ pub struct RotatedKey {
     pub before: String,
     /// How many keys were wrapped again.
     pub wrapped: usize,
+    /// The nodes and the regions still awaited, or left.
+    #[serde(default)]
+    pub awaited: Vec<String>,
 }
 
 /// A rule of access: what is asked of a request beside a role.

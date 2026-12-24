@@ -122,7 +122,7 @@ fn ticket(authority: &ClusterCa, id: u64, me: Peer) -> HostrixResult<Ticket> {
         id,
         me,
         identity: authority.issue_member(id)?,
-        authority: authority.cert_pem().to_owned(),
+        authority: authority.cert_pem(),
         revoked: Bytes(authority.crl()?.as_ref().to_vec()),
     })
 }

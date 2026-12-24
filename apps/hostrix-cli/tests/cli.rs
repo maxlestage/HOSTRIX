@@ -524,6 +524,53 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     let drained = run(&["regions", "--drain", "local"]).await;
     assert_ne!(drained.code, 0, "that of this server stays");
     assert!(ok!("edges").out.starts_with("No edge"));
+    let log = ok!("audit", "--action", "app.create", "--limit", "5").out;
+    assert!(log.contains("app.create"), "{log}");
+    assert!(
+        ok!("audit", "--region")
+            .out
+            .starts_with("Nothing collected")
+    );
+    let collection = ok!("audit", "--collection").out;
+    assert!(collection.starts_with("Sent nowhere"), "{collection}");
+    assert_eq!(ok!("security-incidents").out, "No security incident.\n");
+    let made = ok!("security-incidents", "open", "a laptop was lost").out;
+    assert!(made.starts_with("1 (open): a laptop was lost"), "{made}");
+    assert!(ok!("security-incidents").out.contains("a laptop was lost"));
+    let over = ok!("security-incidents", "close", "1", "found again").out;
+    assert!(over.contains("It was: found again"), "{over}");
+    assert_eq!(ok!("security-incidents").out, "No security incident.\n");
+    assert!(
+        ok!("security-incidents", "1")
+            .out
+            .contains("closed: found again")
+    );
+    assert_eq!(ok!("anomalies").out, "Nothing unusual.\n");
+    assert!(ok!("compliance").out.starts_with("Nothing is asked"));
+    let known = ok!("vulnerabilities", "shop").out;
+    assert!(known.starts_with("Nobody is asked"), "{known}");
+    let all = ok!("vulnerabilities").out;
+    assert!(all.starts_with("APP"), "{all}");
+    let look = run(&["vulnerabilities", "look", "shop"]).await;
+    assert_eq!(look.code, 6, "nobody to ask: {}", look.err);
+    let why = "never reached";
+    let accepted = ok!(
+        "vulnerabilities",
+        "accept",
+        "shop",
+        "CVE-1",
+        "--reason",
+        why
+    )
+    .out;
+    assert!(
+        accepted.starts_with("shop lives with CVE-1 until"),
+        "{accepted}"
+    );
+    let refused = ok!("vulnerabilities", "refuse", "shop", "CVE-1").out;
+    assert_eq!(refused, "shop no longer lives with CVE-1\n");
+    let twice = run(&["vulnerabilities", "refuse", "shop", "CVE-1"]).await;
+    assert_ne!(twice.code, 0);
     let edge = ok!("edge", "shop").out;
     assert!(edge.starts_with("Nothing asked for"), "{edge}");
     assert!(edge.contains("This server: 0 from the cache"), "{edge}");
@@ -1575,6 +1622,7 @@ async fn the_keys_of_the_server_are_replaced() {
     assert!(done && said.contains("takes the place of"), "{said}");
     assert!(run(&["keys"]).await.1.contains("retired"));
     assert!(!run(&["keys", "rotate", "database"]).await.0);
+    assert!(!run(&["keys", "rotate", "secrets", "--leave"]).await.0);
     assert!(!run(&["keys", "forget"]).await.0, "without --yes");
     let (done, said) = run(&["keys", "forget", "--yes"]).await;
     assert!(done && said.starts_with("1 forgotten"), "{said}");

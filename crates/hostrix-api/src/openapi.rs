@@ -508,26 +508,186 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ServerKey",
         object(
-            &["key", "id", "state", "since", "wraps", "rotates"],
+            &["key", "id", "state", "since", "wraps", "rotates", "ends", "awaited"],
             json!({
-                "key": { "type": "string", "enum": ["secrets", "identities", "database", "backups"], "description": "What it protects." },
+                "key": { "type": "string", "enum": ["secrets", "identities", "nodes", "database", "backups"], "description": "What it protects." },
                 "id": { "type": "string", "description": "The start of its SHA-256." },
-                "state": { "type": "string", "enum": ["active", "retired"] },
+                "state": { "type": "string", "enum": ["active", "next", "retired"], "description": "`next`: it takes the place of the one in use." },
                 "since": { "type": ["string", "null"], "format": "date-time", "description": "Since when it is in use, or was replaced." },
                 "wraps": { "type": ["integer", "null"], "description": "How many keys it protects." },
-                "rotates": { "type": "boolean", "description": "Whether it can be replaced here." }
+                "rotates": { "type": "boolean", "description": "Whether it can be replaced here." },
+                "ends": { "type": ["string", "null"], "format": "date-time", "description": "When the authority of the nodes ends; it is replaced by itself a year before." },
+                "awaited": { "type": "array", "items": { "type": "string" }, "description": "The nodes and the regions that do not have a certificate of the next authority yet." }
+            }),
+        ),
+    )
+    .schema(
+        "Vulnerability",
+        object(
+            &["part", "advisory", "fixed", "since", "waived"],
+            json!({
+                "part": { "type": "object", "required": ["from", "name", "version"], "properties": {
+                    "from": { "type": "string", "enum": ["npm", "cargo", "golang", "pypi"] },
+                    "name": { "type": "string" },
+                    "version": { "type": "string" }
+                } },
+                "advisory": { "type": "object", "required": ["id", "aliases", "summary", "rating", "url"], "properties": {
+                    "id": { "type": "string", "description": "Like `GHSA-…`, `RUSTSEC-…`." },
+                    "aliases": { "type": "array", "items": { "type": "string" }, "description": "Its other names, like `CVE-…`." },
+                    "summary": { "type": "string" },
+                    "rating": { "type": "string", "enum": ["unknown", "low", "medium", "high", "critical"] },
+                    "url": { "type": "string" }
+                } },
+                "fixed": { "type": ["string", "null"], "description": "The first version after this one without it." },
+                "since": { "type": "string", "format": "date-time", "description": "When it was first seen here." },
+                "waived": { "oneOf": [schema("VulnerabilityWaiver"), { "type": "null" }] }
+            }),
+        ),
+    )
+    .schema(
+        "Anomaly",
+        object(
+            &["id", "kind", "level", "message", "user", "ip", "entries", "at", "state", "incident", "decided_by", "decided_at"],
+            json!({
+                "id": { "type": "integer" },
+                "kind": { "type": "string", "enum": ["guessing", "guessed", "new_place", "odd_hour", "takeover", "many_removed", "new_action"] },
+                "level": { "type": "string", "enum": ["info", "warning", "critical"] },
+                "message": { "type": "string", "description": "What was seen, and what is usual." },
+                "user": { "type": ["string", "null"] },
+                "ip": { "type": ["string", "null"] },
+                "entries": { "type": "array", "items": { "type": "integer" }, "description": "The entries of the audit log it was read from." },
+                "at": { "type": "string", "format": DATE },
+                "state": { "type": "string", "enum": ["open", "expected", "incident"] },
+                "incident": { "type": ["integer", "null"], "description": "The security incident it is part of." },
+                "decided_by": { "type": ["string", "null"] },
+                "decided_at": { "type": ["string", "null"], "format": DATE }
+            }),
+        ),
+    )
+    .schema(
+        "SecurityMeasure",
+        object(
+            &["id", "measure", "why", "costs", "undone", "state", "asked_at", "expires_at", "decided_by", "decided_at", "outcome"],
+            json!({
+                "id": { "type": "integer" },
+                "measure": { "type": "string", "enum": ["close_sessions", "revoke_tokens", "lock_account"] },
+                "why": { "type": "string" },
+                "costs": { "type": "string", "description": "What it interrupts." },
+                "undone": { "type": "string", "description": "How to come back from it." },
+                "state": { "type": "string", "enum": ["asked", "done", "refused", "expired", "obsolete", "undone"] },
+                "asked_at": { "type": "string", "format": DATE },
+                "expires_at": { "type": "string", "format": DATE, "description": "Until when an answer counts." },
+                "decided_by": { "type": ["string", "null"] },
+                "decided_at": { "type": ["string", "null"], "format": DATE },
+                "outcome": { "type": ["string", "null"] }
+            }),
+        ),
+    )
+    .schema(
+        "SecurityIncident",
+        object(
+            &["id", "title", "user", "account", "state", "confidence", "timeline", "measures", "opened_at", "opened_by", "closed_at", "closed_by", "cause"],
+            json!({
+                "id": { "type": "integer" },
+                "title": { "type": "string" },
+                "user": { "type": ["string", "null"], "description": "The account it is about." },
+                "account": { "type": ["string", "null"], "description": "Its e-mail address." },
+                "state": { "type": "string", "enum": ["open", "closed"] },
+                "confidence": { "type": ["integer", "null"], "description": "How sure one is that it is an attack, in percent; null: someone opened it." },
+                "timeline": { "type": "array", "items": {
+                    "type": "object", "required": ["at", "by", "what"],
+                    "properties": {
+                        "at": { "type": "string", "format": DATE },
+                        "by": { "type": ["string", "null"] },
+                        "what": { "type": "string" }
+                    }
+                } },
+                "measures": list_of("SecurityMeasure"),
+                "opened_at": { "type": "string", "format": DATE },
+                "opened_by": { "type": ["string", "null"], "description": "Null: HOSTRIX." },
+                "closed_at": { "type": ["string", "null"], "format": DATE },
+                "closed_by": { "type": ["string", "null"] },
+                "cause": { "type": ["string", "null"], "description": "What it was." }
+            }),
+        ),
+    )
+    .schema(
+        "ComplianceRule",
+        object(
+            &["rule", "wanted", "state", "since", "findings"],
+            json!({
+                "rule": { "type": "string", "enum": ["second_factor", "tokens", "backups", "vulnerabilities", "audit"] },
+                "wanted": { "type": "string", "description": "What is asked, for people." },
+                "state": { "type": "string", "enum": ["ok", "unknown", "failing"] },
+                "since": { "type": ["string", "null"], "format": DATE, "description": "Since when it stands so, as last written; null: it changed since." },
+                "findings": { "type": "array", "items": {
+                    "type": "object", "required": ["subject", "why", "sure"],
+                    "properties": {
+                        "subject": { "type": "string" },
+                        "why": { "type": "string" },
+                        "sure": { "type": "boolean", "description": "False: it is not known." }
+                    }
+                } }
+            }),
+        ),
+    )
+    .schema(
+        "VulnerabilityWaiver",
+        object(
+            &["advisory", "reason", "until", "created_by"],
+            json!({
+                "advisory": { "type": "string" },
+                "reason": { "type": "string" },
+                "until": { "type": "string", "format": "date-time" },
+                "created_by": nullable("string")
+            }),
+        ),
+    )
+    .schema(
+        "AppVulnerabilities",
+        object(
+            &["source", "environments", "waivers"],
+            json!({
+                "source": { "type": ["string", "null"], "description": "Who is asked; null: nobody (`[security] vulnerabilities`)." },
+                "environments": { "type": "array", "items": {
+                    "type": "object",
+                    "required": ["environment", "build", "parts", "files", "looked_at", "vulnerabilities"],
+                    "properties": {
+                        "environment": { "type": "string" },
+                        "build": { "type": "string" },
+                        "parts": { "type": ["integer", "null"], "description": "How many libraries; null: built before they were read." },
+                        "files": { "type": "array", "items": { "type": "string" }, "description": "The lock files they were read in." },
+                        "looked_at": nullable_date(),
+                        "vulnerabilities": { "type": "array", "items": schema("Vulnerability"), "description": "The worst first." }
+                    }
+                } },
+                "waivers": { "type": "array", "items": schema("VulnerabilityWaiver"), "description": "Those over included." }
+            }),
+        ),
+    )
+    .schema(
+        "VulnerabilityCount",
+        object(
+            &["app", "name", "looked_at", "counts", "waived"],
+            json!({
+                "app": { "type": "string" },
+                "name": { "type": "string" },
+                "looked_at": nullable_date(),
+                "counts": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "How many of each rating." },
+                "waived": { "type": "integer", "description": "How many it lives with." }
             }),
         ),
     )
     .schema(
         "RotatedKey",
         object(
-            &["key", "id", "before", "wrapped"],
+            &["key", "id", "before", "wrapped", "awaited"],
             json!({
-                "key": { "type": "string", "enum": ["secrets", "identities"] },
+                "key": { "type": "string", "enum": ["secrets", "identities", "nodes"] },
                 "id": { "type": "string" },
                 "before": { "type": "string" },
-                "wrapped": { "type": "integer", "description": "How many keys were wrapped again." }
+                "wrapped": { "type": "integer", "description": "How many keys were wrapped again." },
+                "awaited": { "type": "array", "items": { "type": "string" }, "description": "The nodes and the regions still awaited, or left." }
             }),
         ),
     )
@@ -576,6 +736,47 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "details": {},
                 "ip": nullable("string"),
                 "hash": { "type": "string", "description": "SHA-256 chained to the previous entry." }
+            }),
+        ),
+    )
+    .schema(
+        "CollectedEntry",
+        object(
+            &["id", "cluster", "series", "entry"],
+            json!({
+                "id": { "type": "integer", "description": "Its number here: `before` pages back with it." },
+                "cluster": { "type": "string", "description": "The server of the region." },
+                "series": { "type": "integer", "description": "Which log of it: another one starts once it no longer goes on from what was collected." },
+                "entry": schema("AuditEntry")
+            }),
+        ),
+    )
+    .schema(
+        "AuditCollection",
+        object(
+            &["forward", "key", "regions"],
+            json!({
+                "forward": { "type": ["object", "null"], "description": "Where the logs are sent; null: they stay here.",
+                    "required": ["to", "upto", "waiting", "sent_at", "failing"],
+                    "properties": {
+                        "to": { "type": "string" },
+                        "upto": { "type": "integer", "description": "The last entry of this server that is there." },
+                        "waiting": { "type": "integer", "description": "How many of its entries are not yet." },
+                        "sent_at": nullable_date(),
+                        "failing": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Since when it does not go, and why." }
+                    } },
+                "key": { "type": ["object", "null"], "description": "The Ed25519 key that signs what is sent.",
+                    "required": ["id", "pem"],
+                    "properties": { "id": { "type": "string" }, "pem": { "type": "string" } } },
+                "regions": { "type": "array", "items": object(
+                    &["cluster", "series", "upto", "at"],
+                    json!({
+                        "cluster": { "type": "string" },
+                        "series": { "type": "integer" },
+                        "upto": { "type": "integer", "description": "The last entry collected." },
+                        "at": date()
+                    }),
+                ) }
             }),
         ),
     )
@@ -2909,6 +3110,7 @@ pub fn spec() -> OpenApi {
             .tag("auth", "Sessions, two-factor authentication and API tokens")
             .tag("users", "Users and the audit log")
             .tag("keys", "The keys of the server, and their replacement")
+            .tag("security", "What the builds are made of, and the vulnerabilities known in it")
             .tag("identities", "Service accounts, the programs they trust, and the rules of access")
             .tag("access", "Roles given on one application or environment")
             .tag("network", "What applications reach of each other on the internal network")
@@ -3709,12 +3911,188 @@ fn describe(method: &str, path: &str) -> Operation {
                 .path_param("id", "The trust", json!({ "type": "integer" }))
                 .response(204, "Done"),
         ),
+        ("GET", "/v1/vulnerabilities") => ok(
+            op.summary("How many vulnerabilities each application has")
+                .tag("security")
+                .operation_id("countVulnerabilities"),
+            "The applications, by name",
+            list_of("VulnerabilityCount"),
+        ),
+        ("GET", "/v1/apps/:id/vulnerabilities") => missing(ok(
+            app_id(
+                op.summary("The vulnerabilities known in what an application runs")
+                    .description(
+                        "For each environment, those of the libraries its lock files name, as \
+                         last looked up: each night, and after each deployment.",
+                    )
+                    .tag("security")
+                    .operation_id("getVulnerabilities"),
+            ),
+            "Its environments",
+            schema("AppVulnerabilities"),
+        )),
+        ("POST", "/v1/apps/:id/vulnerabilities/look") => missing(ok(
+            app_id(
+                op.summary("Looks the vulnerabilities of an application up now")
+                    .tag("security")
+                    .operation_id("lookVulnerabilitiesUp"),
+            )
+            .response_json(503, "Nobody is asked, or nobody answers", schema("Problem")),
+            "Its environments",
+            schema("AppVulnerabilities"),
+        )),
+        ("PUT", "/v1/apps/:id/vulnerabilities/waivers/:advisory") => missing(invalid(ok(
+            app_id(
+                op.summary("Lets an application live with a vulnerability")
+                    .description(
+                        "It is no longer told nor counted, until it is over. One is known by its \
+                         identifier or by one of its other names.",
+                    )
+                    .tag("security")
+                    .operation_id("waiveVulnerability"),
+            )
+            .path_param("advisory", "The vulnerability, like `CVE-2021-44906`", json!({ "type": "string" }))
+            .body(body(&["reason", "days"], json!({
+                "reason": { "type": "string", "maxLength": 500 },
+                "days": { "type": "integer", "minimum": 1, "maximum": 365 }
+            }))),
+            "It does",
+            schema("VulnerabilityWaiver"),
+        ))),
+        ("DELETE", "/v1/apps/:id/vulnerabilities/waivers/:advisory") => missing(ok(
+            app_id(
+                op.summary("No longer lets it")
+                    .tag("security")
+                    .operation_id("unwaiveVulnerability"),
+            )
+            .path_param("advisory", "The vulnerability", json!({ "type": "string" })),
+            "Which one",
+            object(&["removed"], json!({ "removed": { "type": "string" } })),
+        )),
+        ("GET", "/v1/apps/:id/builds/:build/sbom") => missing(ok(
+            app_id(
+                op.summary("What a build is made of")
+                    .description("A CycloneDX 1.6 bill of materials of the libraries its lock files name.")
+                    .tag("security")
+                    .operation_id("getBuildSbom"),
+            )
+            .path_param("build", "The build; `current`: the one production runs", json!({ "type": "string" })),
+            "The bill of materials",
+            json!({ "type": "object" }),
+        )),
+        ("GET", "/v1/apps/:id/builds/:build/provenance") => missing(ok(
+            app_id(
+                op.summary("What made a build, signed")
+                    .description(
+                        "A SLSA 1.0 provenance (an in-toto statement) in a DSSE envelope, signed \
+                         with the key of `GET /v1/provenance-key` (Ed25519).",
+                    )
+                    .tag("security")
+                    .operation_id("getBuildProvenance"),
+            )
+            .path_param("build", "The build; `current`: the one production runs", json!({ "type": "string" }))
+            .response_json(503, "This server keeps no key", schema("Problem")),
+            "The envelope",
+            object(&["payloadType", "payload", "signatures"], json!({
+                "payloadType": { "type": "string" },
+                "payload": { "type": "string", "description": "The statement, in base64." },
+                "signatures": { "type": "array", "items": { "type": "object", "required": ["keyid", "sig"], "properties": {
+                    "keyid": { "type": "string" }, "sig": { "type": "string" }
+                } } }
+            })),
+        )),
+        ("GET", "/v1/anomalies") => ok(
+            op.summary("What was unusual in the audit log")
+                .description("The latest first. `open=true`: only what nobody said was expected; `limit`: 50 unless said, 500 at most.")
+                .tag("security")
+                .operation_id("listAnomalies"),
+            "What was unusual",
+            list_of("Anomaly"),
+        ),
+        ("PUT", "/v1/anomalies/:id") => missing(invalid(ok(
+            op.summary("Say whether it was expected")
+                .tag("security")
+                .operation_id("answerAnomaly")
+                .body(body(&["expected"], json!({ "expected": { "type": "boolean" } }))),
+            "It, as it is now",
+            schema("Anomaly"),
+        ))),
+        ("GET", "/v1/security-incidents") => ok(
+            op.summary("The security incidents")
+                .description("The latest first, with what could contain them. `open=true`: only those that are not over; `limit`: 50 unless said, 500 at most.")
+                .tag("security")
+                .operation_id("listSecurityIncidents"),
+            "The incidents",
+            list_of("SecurityIncident"),
+        ),
+        ("POST", "/v1/security-incidents") => missing(invalid(created(
+            op.summary("Open one by hand")
+                .description("`account`: the e-mail address of the account it is about, for what could contain it.")
+                .tag("security")
+                .operation_id("openSecurityIncident")
+                .body(body(&["title"], json!({
+                    "title": { "type": "string", "maxLength": 500 },
+                    "account": { "type": ["string", "null"] }
+                }))),
+            "The incident",
+            "SecurityIncident",
+        ))),
+        ("GET", "/v1/security-incidents/:id") => missing(ok(
+            op.summary("One security incident")
+                .tag("security")
+                .operation_id("getSecurityIncident"),
+            "The incident",
+            schema("SecurityIncident"),
+        )),
+        ("POST", "/v1/security-incidents/:id/close") => missing(invalid(ok(
+            op.summary("Say what it was: it is over")
+                .tag("security")
+                .operation_id("closeSecurityIncident")
+                .body(body(&["cause"], json!({ "cause": { "type": "string", "maxLength": 500 } }))),
+            "The incident",
+            schema("SecurityIncident"),
+        ))),
+        ("POST", "/v1/security-incidents/:id/measures/:measure") => missing(invalid(ok(
+            op.summary("Answer what could contain it")
+                .description("What the situation asks for is checked again: an answer that comes too late, or for something done since, changes nothing (409). `undo` gives a locked account back, for who manages the users.")
+                .tag("security")
+                .operation_id("answerSecurityMeasure")
+                .body(body(&["decision"], json!({
+                    "decision": { "type": "string", "enum": ["approve", "refuse", "undo"] }
+                }))),
+            "The incident",
+            schema("SecurityIncident"),
+        ))),
+        ("GET", "/v1/compliance") => ok(
+            op.summary("What the installation asks of itself, and who does not follow it")
+                .description("What `[compliance]` says, checked now.")
+                .tag("security")
+                .operation_id("getCompliance"),
+            "The rules asked",
+            list_of("ComplianceRule"),
+        ),
+        ("POST", "/v1/compliance/look") => ok(
+            op.summary("The same, and what changed is told and written in the audit log")
+                .description("As each night.")
+                .tag("security")
+                .operation_id("lookAtCompliance"),
+            "The rules asked",
+            list_of("ComplianceRule"),
+        ),
+        ("GET", "/v1/provenance-key") => ok(
+            op.summary("The public key that checks the provenance of the builds")
+                .tag("security")
+                .operation_id("getProvenanceKey")
+                .response_json(503, "This server keeps no key", schema("Problem")),
+            "The key",
+            object(&["id", "pem"], json!({ "id": { "type": "string" }, "pem": { "type": "string" } })),
+        ),
         ("GET", "/v1/keys") => ok(
             op.summary("The keys of the server")
                 .description(
                     "Each one by its fingerprint, never by its value: `secrets` (the master key, \
                      and those it replaced), `identities` (what signs who enters the applications), \
-                     `database` and `backups` (made once).",
+                     `nodes` (the authority of the nodes and of the regions), `database` and `backups` (made once).",
                 )
                 .tag("keys")
                 .operation_id("listKeys"),
@@ -3727,16 +4105,21 @@ fn describe(method: &str, path: &str) -> Operation {
                     "`secrets`: a new master key, every key it protects wrapped again; nothing \
                      stops, no value changes, and the one before is kept for the backups made with \
                      it. `identities`: a new pair of keys; whoever is inside a protected \
-                     application signs in to it again.",
+                     application signs in to it again. `nodes`: a new authority, trusted beside the \
+                     one in use until each node and each region has its next certificate; those \
+                     `awaited` get theirs when they come back. `leave` ends it without them: they \
+                     are to be revoked and registered again.",
                 )
                 .tag("keys")
                 .operation_id("rotateKey")
                 .body(body(&["key"], json!({
-                    "key": { "type": "string", "enum": ["secrets", "identities"] }
+                    "key": { "type": "string", "enum": ["secrets", "identities", "nodes"] },
+                    "leave": { "type": "boolean", "description": "With `nodes`: ends without those still awaited." }
                 }))),
             "It is replaced",
             schema("RotatedKey"),
         ))
+        .response_json(409, "The authority of the nodes is being replaced already, or is not", schema("Problem"))
         .response_json(503, "This server keeps none", schema("Problem")),
         ("DELETE", "/v1/keys/retired") => ok(
             op.summary("Forgets the master keys replaced")
@@ -4211,6 +4594,24 @@ fn describe(method: &str, path: &str) -> Operation {
             "The entries",
             list_of("AuditEntry"),
         )),
+        ("GET", "/v1/audit/regions") => invalid(ok(
+            op.summary("The audit logs collected from the regions, newest first")
+                .tag("users")
+                .operation_id("listCollectedAudit")
+                .query("limit", "At most this many entries (1 to 500, 100 by default)", json!({ "type": "integer" }))
+                .query("before", "Entries before this `id`", json!({ "type": "integer" }))
+                .query("cluster", "The server of one region", json!({ "type": "string" }))
+                .query("action", "Actions starting with this (`app.`)", json!({ "type": "string" })),
+            "The entries",
+            list_of("CollectedEntry"),
+        )),
+        ("GET", "/v1/audit/collection") => ok(
+            op.summary("How far the audit logs were collected and sent on")
+                .tag("users")
+                .operation_id("getAuditCollection"),
+            "What was collected, and what was sent",
+            schema("AuditCollection"),
+        ),
         ("GET", "/v1/audit/integrity") => ok(
             op.summary("Whether the audit log is whole, and still the one that was copied")
                 .tag("users")

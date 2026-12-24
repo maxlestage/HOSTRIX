@@ -78,7 +78,14 @@ le serveur ; `--server` l'emporte sur eux.
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Les [programmes](operations.md#programmes-jetons-limités-règles-daccès) qui agissent seuls, leurs clés, et ceux qui n'en ont pas besoin |
 | `exchange <compte>` | Une clé d'une heure pour la CI qui prouve qui elle est |
 | `access-rules [set NOM … \| enable NOM [--off] \| delete NOM]` | Ce qui est demandé en plus d'un rôle : d'où, à quelles heures, avec un second facteur |
-| `keys [rotate secrets \| rotate identities \| forget --yes]` | Les [clés du serveur](operations.md#les-clés-du-serveur) : ce que chacune protège, son âge, et leur remplacement |
+| `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | Les [clés du serveur](operations.md#les-clés-du-serveur) : ce que chacune protège, son âge, et leur remplacement |
+| `audit [--action A] [--region [SERVER]] [--before N] [--limit N]`, `audit --collection` | Le [journal d'audit](operations.md#le-journal-daudit) : qui a fait quoi ; ceux [recueillis des régions](operations.md#un-seul-endroit-pour-tous-les-journaux) ; jusqu'où ils ont été recueillis et envoyés |
+| `anomalies [--all] [--expected NUMBER]` | [Ce que les personnes et les programmes ne font jamais](operations.md#ce-qui-est-inhabituel), d'après le journal d'audit ; `--all` avec ce qui était prévu, `--expected` pour dire que l'une l'était |
+| `security-incidents [NUMBER] [--all]` | Les [incidents de sécurité](operations.md#un-incident-de-sécurité) : l'un avec son numéro, `open TITRE [--account E-MAIL]`, `approve`, `refuse` ou `undo` une mesure, `close NUMÉRO CAUSE` ; `--all` avec ceux qui sont terminés |
+| `compliance [--look]` | Ce que [l'installation exige d'elle-même](operations.md#ce-que-linstallation-exige-delle-même), et qui ne le respecte pas ; sort avec 1 quand une règle n'est pas respectée |
+| `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Les [vulnérabilités](operations.md#ce-qui-tourne--bibliothèques-vulnérabilités-provenance) connues de ce que font tourner les applications ; `accept` vit avec une pour un temps |
+| `sbom APP [--build BUILD]` | De quoi est fait le build en production, ou un autre (CycloneDX) |
+| `provenance APP [--build BUILD]`, `provenance --key` | Ce qui l'a fait, signé (SLSA) ; `--key` : la clé publique qui le vérifie |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Ce qui répond devant une application](apps.md#devant-lapplication) ; vide son cache, partout |
 | `edges` | Les nœuds qui répondent aux visiteurs proches d'eux |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | L'état du serveur, ce qui s'est mal passé, le cluster, ses régions et leurs machines |

@@ -252,6 +252,7 @@ Quand ce serveur est celui d'une région d'un HOSTRIX global :
 | `enrollment` | aucune | Le fichier donné par le serveur global (`hostrix clusters NOM --register RÉGION --save FICHIER`) ; aucune : ce serveur est seul |
 | `control` | aucune | Où est le serveur global (`cloud.example.com:7443`) ; va avec `enrollment`. Plusieurs, séparées par des virgules, quand il est sur [plusieurs serveurs](servers.md#le-control-plane-sur-plusieurs-serveurs) |
 | `orders` | `true` | S'il peut déployer, redémarrer et mettre à l'échelle les applications de ce serveur ; sinon il les voit seulement |
+| `audit` | `false` | Si son [journal d'audit](operations.md#un-seul-endroit-pour-tous-les-journaux) lui est donné : qui a fait quoi ici, depuis où |
 
 ## `[compute]`
 
@@ -377,6 +378,41 @@ Combien de temps servent les [clés du serveur](operations.md#les-clés-du-serve
 | --- | --- | --- |
 | `rotate_secrets_days` | `0` | La clé maîtresse des secrets est remplacée quand elle a tant de jours ; `0` : seulement quand on le demande |
 | `keep_retired_days` | `400` | Combien de temps une clé remplacée est gardée, pour les sauvegardes faites avec elle |
+
+## `[compliance]`
+
+Ce que [l'installation exige d'elle-même](operations.md#ce-que-linstallation-exige-delle-même), vérifié chaque jour.
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `second_factor` | `[]` | Les rôles dont les personnes ont besoin d'un second facteur |
+| `token_days` | — | L'âge que peut avoir un jeton ou une clé de programme, en jours |
+| `backup_hours` | — | L'âge que peut avoir la dernière sauvegarde de ce qui tourne, en heures |
+| `vulnerabilities` | — | La moindre note des vulnérabilités à corriger ou accepter : `low`, `medium`, `high` ou `critical` |
+| `fix_days` | `30` | En combien de jours |
+| `block` | `false` | Refuse un build qui en apporterait une, ou en garderait une au-delà de son délai |
+| `audit_forwarded` | `false` | Le journal d'audit doit être envoyé ailleurs (`[audit]`) |
+
+## `[audit]`
+
+Où va le [journal d'audit](operations.md#un-seul-endroit-pour-tous-les-journaux) en plus de ce serveur.
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `forward_url` | — | L'adresse qui le prend, en lignes de JSON (`https://`) ; aucune : il reste ici |
+| `authorization_file` | — | Le fichier qui contient ce qui est envoyé là-bas comme `Authorization` |
+| `source` | son hôte | Le nom de ce serveur là-bas |
+
+## `[security]`
+
+Ce qui est su de [ce qui tourne](operations.md#ce-qui-tourne--bibliothèques-vulnérabilités-provenance).
+
+| Clé | Défaut | Sens |
+| --- | --- | --- |
+| `vulnerabilities` | `off` | Qui connaît les vulnérabilités des bibliothèques : `off` (personne n'est interrogé) ou `osv` (osv.dev : leurs noms et leurs versions quittent le serveur) |
+| `osv_url` | `https://api.osv.dev` | L'adresse d'OSV, ou d'un miroir (`https://`) |
+| `alert_from` | `high` | Le moins qui est annoncé : `low`, `medium`, `high` ou `critical` |
+| `anomalies` | `true` | Annonce [ce que les personnes et les programmes ne font jamais](operations.md#ce-qui-est-inhabituel), d'après le journal d'audit |
 
 ## `[log]`
 

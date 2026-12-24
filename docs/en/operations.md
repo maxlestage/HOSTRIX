@@ -197,7 +197,7 @@ lost. With no sound snapshot, restore a backup.
 Every change made on the server is written in its audit log: who (a user,
 GitHub, or a part of HOSTRIX), what (`app.create`, `secret.revoke`,
 `github.push`…), on what, from which address, and when. Read it with
-`GET /v1/audit` (`?app=` for one application).
+`hostrix audit` or `GET /v1/audit` (`?app=` for one application).
 
 - **Chained.** Each entry carries the SHA-256 hash of the one before it: an
   entry changed, removed or added in the middle breaks the chain from there,
@@ -237,6 +237,32 @@ The copy on the server protects against a database changed or replaced;
 whoever is root on the server can change both. The copy sent away is the one
 out of their reach: send it to a bucket that keeps the versions of what it
 receives (the file being filled is sent again as it grows).
+
+### One place for every log
+
+```toml
+[audit]
+forward_url = "https://logs.example.com/hostrix"
+authorization_file = "/etc/hostrix/logs.token"   # sent as `Authorization`, if it asks one
+source = "paris-1"                               # what this server is called there
+```
+
+- **Sent as it is written**, in order, to an address that takes lines of JSON
+  (`POST`, `application/x-ndjson`): Vector, Fluent Bit, Loki through one of them, or
+  a program of yours. What was written before is sent first.
+- **Nothing is lost**: how far it has gone moves only once the place answered 2xx. It
+  is asked again for as long as it takes, and an alert says so after an hour. An
+  entry may come twice after a cut: `source`, `series` and `seq` tell which it is.
+- **Signed**: `X-Hostrix-Signature: ed25519=…` signs the body as it is, with the key
+  that `hostrix audit --collection` shows. Each entry also carries its number, its
+  hash and the one before.
+- **The regions**: a server that is in a region of another gives it its log with
+  `[region] audit = true`. It is off by default: who did what, and from which
+  address, then leaves that server, maybe its country. `hostrix audit --region`
+  reads what was collected; it is sent on with the rest, and stays when the region
+  is removed.
+- What a region gives is checked entry by entry. A log that no longer goes on from
+  what was collected raises a critical alert, and is collected apart.
 
 ## How much one server carries
 
@@ -576,6 +602,7 @@ hostrix access-rules enable office --off          # stopped, still written
 hostrix keys                     # what each protects, its fingerprint, how old it is
 hostrix keys rotate secrets      # a new master key: nothing stops, no secret changes
 hostrix keys rotate identities   # what signs who enters the protected applications
+hostrix keys rotate nodes        # the authority of the nodes and of the regions
 hostrix keys forget --yes        # the master keys replaced, at once
 ```
 
@@ -593,10 +620,119 @@ SHA-256, to compare a copy kept elsewhere with what is in use.
 - **`identities`** signs who enters the
   [applications reserved to their people](apps.md#reserved-to-its-people).
   Replaced, whoever is inside goes in again through HOSTRIX, at once.
+- **`nodes`** is the authority that signs the certificates of the nodes and of the
+  regions. A certificate is replaced by itself, over the connection, a month
+  before it ends; the authority too, a year before (it lasts ten). Replacing it
+  leaves nobody out: the two are trusted until each node and each region has its
+  next certificate, at once for those connected. `hostrix keys` says who is
+  awaited; `hostrix keys rotate nodes --leave` ends without them, to revoke and
+  register again. If its key leaked, use it: the first one is trusted no more. A
+  node or a region older than this version is awaited until it is updated.
 - **`database` and `backups`** are made once: they are listed, not replaced.
 
 A master key that leaked **with** a copy of the database reveals the secrets of
 that day: replace the secrets themselves too.
+
+### What runs: libraries, vulnerabilities, provenance
+
+At each build HOSTRIX keeps the list of the libraries its lock files name:
+`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `go.mod`,
+`requirements.txt` (the versions fixed with `==`), `poetry.lock`, `uv.lock` and
+`Pipfile.lock`. The packages of the system in an image are not in it.
+
+```sh
+hostrix vulnerabilities                       # how many each application has
+hostrix vulnerabilities shop                  # those of what it runs, the worst first
+hostrix vulnerabilities look shop             # look them up now
+hostrix vulnerabilities accept shop CVE-2021-44906 --reason "never reached" --days 30
+hostrix sbom shop > shop.cdx.json             # what the build in production is made of
+hostrix provenance shop > shop.intoto.json    # what made it, signed
+hostrix provenance --key                      # the public key that checks it
+```
+
+- **Nobody is asked by default**: `[security] vulnerabilities = "osv"` asks
+  [osv.dev](https://osv.dev) each night and after each deployment, about what runs
+  now and not only about what is built. The names and the versions of the
+  libraries leave the server, nothing else.
+- **Each is told once** per application, from `alert_from` up, with the version
+  that fixes it. An application that has the same in another version of the
+  library is not told again.
+- **Accepted**, for a reason and for a year at most, one is neither told nor
+  counted; it is again once that is over. The audit log keeps who accepted it.
+- When osv.dev does not answer, what was known stays, and the next night asks
+  again. No deployment waits for it or fails because of it.
+- **The SBOM** is a CycloneDX 1.6 document. **The provenance** is a SLSA 1.0
+  statement (the repository, the commit, the SHA-256 of the artifact, the times)
+  in a DSSE envelope, signed in Ed25519 with a key that lives with the secrets of
+  the server. It says what this server did: whoever controls the server could
+  sign anything.
+- A build made before this version has no list until the next one.
+
+### What the installation asks of itself
+
+```toml
+[compliance]
+second_factor = ["owner", "admin"]   # their people need a second factor
+token_days = 180                     # no older token, nor key of a program
+backup_hours = 48                    # what runs has a backup of less than that
+vulnerabilities = "high"             # those rated so or worse are fixed or accepted…
+fix_days = 30                        # …within so many days
+block = true                         # and a build does not bring any
+audit_forwarded = true               # the audit log is sent outside
+```
+
+- `hostrix compliance` checks each rule now, and names who or what does not follow
+  it; it exits with 1 when one is not followed. The Users page shows it too. A rule
+  not written is not asked.
+- **Each night** what changed is told as an alert and written in the audit log
+  (`compliance.failing`, `compliance.ok`, `compliance.unknown`): what to show an
+  auditor.
+- **What is not known is said so**: someone who signs in at a provider may have a
+  second factor there; HOSTRIX does not see it.
+- **`block`** refuses, before it is built, what would bring a vulnerability of that
+  rating or keep one past `fix_days`; one that runs already leaves its time to be
+  fixed, so that another fix may go. A rollback is never refused. When osv.dev does not
+  answer within 20 seconds the build goes on, and the next night looks.
+- It is a help to follow your own rules, not a certification (ISO 27001, SOC 2…).
+
+### What is unusual
+
+HOSTRIX reads the audit log as it is written and tells what people and programs never
+do; `hostrix anomalies` and the Users page show it:
+
+| What | When |
+| --- | --- |
+| Passwords being guessed | five accounts tried from one address within 15 minutes |
+| A password perhaps guessed | a sign-in after five failures from there within 30 minutes |
+| A sign-in from a new place | another network and a device never seen, once someone signed in five times |
+| A sign-in at an unusual hour | a device never seen, at an hour someone never signed in around, after 30 sign-ins; shown, not told |
+| An account perhaps in other hands | a new token, program, access rule or password less than an hour after one of the two sign-ins above |
+| Many things removed | ten within ten minutes by the same person |
+| A program does something new | a kind of thing it never touched, after 30 actions over a week |
+
+- Each one names the entries of the audit log it was read from. No model guesses: the
+  rules are these.
+- **Nothing is stopped**: an alert is sent, and someone says it was expected (`hostrix
+  anomalies --expected 12`), or acts. The same thing is not told twice in a day. What
+  is critical opens a [security incident](#a-security-incident).
+- Nothing leaves the server. `[security] anomalies = false` turns it off.
+
+### A security incident
+
+What is critical above opens one, and what follows about the same account goes to it;
+someone opens one by hand too: `hostrix security-incidents open "a laptop was lost"
+--account ada@example.com`. The Users page shows those that are not over.
+
+- **What could contain it is proposed**: sign the account out everywhere, revoke its
+  tokens, lock it. Each one says why, what it interrupts and how to come back from it.
+- **Someone allows it**: `hostrix security-incidents approve 1 2`, or `refuse`. It takes
+  the right to lock the users; an owner is contained by an owner alone, and nobody
+  answers for their own account. The last owner is never locked out.
+- **Checked again when allowed**: an answer counts for 24 hours; later, the measure is
+  proposed anew. If there is nothing left to do, nothing is done, and it is said.
+- `undo` gives a locked account back, for who manages the users.
+- `hostrix security-incidents close 1 "a password used elsewhere"` says what it was. The
+  incident, its timeline and each answer stay, in the audit log too.
 
 ### Signing in with a provider
 

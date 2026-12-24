@@ -44,8 +44,9 @@ pub mod tls;
 ///   said as it changes, and what it uses ([`Message::Usage`]);
 /// - 4: the databases ([`Command::Database`], [`Command::OpenDatabase`]);
 /// - 5: the edges ([`Command::EdgeReport`], [`Command::EdgeConfig`],
-///   [`Command::EdgePurge`]).
-pub const VERSIONS: &[u16] = &[1, 2, 3, 4, 5];
+///   [`Command::EdgePurge`]);
+/// - 6: their next certificate ([`Command::Identity`]).
+pub const VERSIONS: &[u16] = &[1, 2, 3, 4, 5, 6];
 
 /// The first version whose nodes take the instances of the deployments.
 pub const TAKES_INSTANCES: u16 = 3;
@@ -55,6 +56,9 @@ pub const TAKES_DATABASES: u16 = 4;
 
 /// The first version whose nodes may be edges.
 pub const MAY_BE_AN_EDGE: u16 = 5;
+
+/// The first version whose nodes take their next certificate.
+pub const TAKES_IDENTITIES: u16 = 6;
 
 /// In the paths and the `PATH` of an instance sent to a node: the folder of
 /// the artifacts of that node (`{artifacts}/<app>/<build>`).
@@ -314,6 +318,16 @@ pub enum Command {
     },
     /// All of it was sent: the node checks it, then restarts on it.
     UpdateSwitch,
+    /// Takes its next certificate, and the authorities to trust from now on
+    /// (version 6): kept on its disk before it answers.
+    Identity {
+        /// The certificates of the authorities to trust.
+        ca_pem: String,
+        /// Its certificate.
+        cert_pem: String,
+        /// Its key.
+        key_pem: String,
+    },
     /// Makes an artifact ready on the node (version 3): done at once when it
     /// has it; else it opens a stream with `ticket`, reads the bundle there
     /// and checks it. Without a ticket, it only says whether it has it.

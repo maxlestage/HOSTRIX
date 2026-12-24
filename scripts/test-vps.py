@@ -468,6 +468,10 @@ def main():
         with contextlib.suppress(subprocess.CalledProcessError):
             old.sh("systemctl reboot")
         old.up(not_boot=boot)
+        # A circle in the order of the services: systemd drops one of them, not
+        # always the same.
+        circle = old.sh("journalctl -b -o cat --no-pager | grep -iE 'ordering cycle|found dependency on' || true")
+        assert "hostrix" not in circle, circle
         shop(old, ca, {"greeting": "again", "token": 16})
         published(old, ca)
         say("killed, then the machine restarted: the application answers again")

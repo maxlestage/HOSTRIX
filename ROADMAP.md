@@ -497,13 +497,13 @@ Objectif : une sécurité transversale.
 - [x] 44.3 Zero Trust
 - [x] 44.4 Autorisations contextuelles
 - [x] 44.5 Gestion centralisée des clés
-- [ ] 44.6 Rotation des certificats
-- [ ] 44.7 Analyse des vulnérabilités
-- [ ] 44.8 SBOM et provenance
-- [ ] 44.9 Audit centralisé
-- [ ] 44.10 Politiques de conformité
-- [ ] 44.11 Détection des comportements anormaux
-- [ ] 44.12 Gestion des incidents de sécurité
+- [x] 44.6 Rotation des certificats
+- [x] 44.7 Analyse des vulnérabilités
+- [x] 44.8 SBOM et provenance
+- [x] 44.9 Audit centralisé
+- [x] 44.10 Politiques de conformité
+- [x] 44.11 Détection des comportements anormaux
+- [x] 44.12 Gestion des incidents de sécurité
 
 ## Version 4.0 — Cloud Business et écosystème
 

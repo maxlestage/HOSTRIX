@@ -10,7 +10,7 @@ impl Dashboard {
         self.send(method, path, body, move |answer| Message::Data(key, answer));
     }
 
-    fn shown_app(&self) -> Option<String> {
+    pub(crate) fn shown_app(&self) -> Option<String> {
         match &self.screen {
             Screen::App(name) => Some(name.clone()),
             _ => None,
@@ -29,6 +29,7 @@ impl Dashboard {
             AppTab::Overview => {}
             AppTab::Backups => self.ask_backups(&name),
             AppTab::Executions => self.ask_executions(&name),
+            AppTab::Security => self.ask_vulnerabilities(&name),
             AppTab::Logs => self.search_logs(),
             AppTab::Metrics => {
                 self.app_metrics = Load::Loading;

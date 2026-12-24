@@ -89,6 +89,11 @@ impl Enrollment {
         key_from_hex(&self.protocol_key)
     }
 
+    /// What it proves itself with, never kept.
+    pub fn credentials(&self) -> Arc<identity::Credentials> {
+        Arc::new(identity::Credentials::fixed(self.identity(), &self.ca_pem))
+    }
+
     /// Its certificate and key, for the channel.
     pub fn identity(&self) -> Identity {
         Identity {
@@ -113,7 +118,8 @@ impl std::fmt::Debug for Enrollment {
 pub struct Registry {
     stores: Stores,
     ca: Arc<ClusterCa>,
-    control: Arc<Identity>,
+    /// What the Control Plane proves itself with.
+    control: Arc<std::sync::Mutex<Arc<Identity>>>,
     secret: [u8; 32],
     clock: SharedClock,
     events: Arc<dyn EventSink>,
@@ -141,6 +147,8 @@ pub struct Registry {
     clusters: Arc<clusters::Clusters>,
     /// The certificate of a cluster is replaced when it ends within this.
     renew_before: chrono::Duration,
+    /// Counts the changes of the authorities trusted.
+    turned: Arc<tokio::sync::watch::Sender<u64>>,
     /// The number this Control Plane gives to those it welcomes.
     fence: u64,
 }
@@ -255,7 +263,7 @@ impl Registry {
             standing: Arc::default(),
             origin: Arc::default(),
             stores,
-            control: Arc::new(control),
+            control: Arc::new(std::sync::Mutex::new(Arc::new(control))),
             ca: Arc::new(ca),
             secret: secret(dir)?,
             clock,
@@ -266,6 +274,7 @@ impl Registry {
             links: Arc::default(),
             clusters: Arc::default(),
             renew_before: clusters::RENEW_BEFORE,
+            turned: Arc::default(),
             fence: 0,
         })
     }
@@ -414,7 +423,7 @@ impl Registry {
         tracing::info!(node = %name, serial = identity.serial, "node registered");
         Ok(Enrollment {
             node: name.to_owned(),
-            ca_pem: self.ca.cert_pem().to_owned(),
+            ca_pem: self.ca.cert_pem(),
             cert_pem: identity.cert_pem,
             key_pem: identity.key_pem,
             protocol_key: hex(&self.key_of(name)),
@@ -542,7 +551,8 @@ impl Registry {
     /// What the Control Plane serves to the nodes, with the revocations of
     /// now.
     pub fn server_config(&self) -> HostrixResult<Arc<tokio_rustls::rustls::ServerConfig>> {
-        tls::server_config(self.ca.cert_pem(), &self.control, self.ca.crl()?)
+        let control = self.control_identity()?;
+        tls::server_config(&self.ca.cert_pem(), &control, self.ca.crls()?)
     }
 
     /// Marks lost the nodes online but not heard from for the timeout;
@@ -563,6 +573,9 @@ impl Registry {
                 self.publish(&node.name, "lost");
                 lost.push(node.name);
             }
+        }
+        if let Err(error) = self.follow_authority().await {
+            tracing::warn!(%error, "the authority of the nodes is not followed this time");
         }
         if let Err(error) = self.sweep_clusters(limit).await {
             tracing::warn!(%error, "the clusters of the regions are not followed this time");
@@ -597,11 +610,13 @@ impl Registry {
                         )
                     };
                     let node = match peer {
-                        tls::Peer::Node(node) => node,
-                        tls::Peer::Cluster(cluster, ends) => {
-                            let ends =
-                                chrono::DateTime::from_timestamp(ends, 0).unwrap_or_default();
-                            return registry.serve_cluster(&cluster, ends, stream).await;
+                        tls::Peer::Node(node, serial) => {
+                            registry.ca.holds(&tls::node_name(&node), serial)?;
+                            node
+                        }
+                        tls::Peer::Cluster(cluster, serial) => {
+                            registry.ca.holds(&tls::cluster_name(&cluster), serial)?;
+                            return registry.serve_cluster(&cluster, stream).await;
                         }
                         tls::Peer::Member(id) => {
                             return Err(HostrixError::Unauthenticated(format!(
@@ -634,6 +649,11 @@ impl Registry {
         let mut receiver = Receiver::new(key, node);
         let mut sender = Sender::new(key, CONTROL, HELLO)?;
         let mut welcomed = false;
+        // Its next certificate: the command it was given with, its number.
+        let mut given: Option<(u64, u64)> = None;
+        let mut spoken = 0u16;
+        let mut turned = self.turned.subscribe();
+        let mut care = tokio::time::interval(authority::CARE_EVERY);
         let (incoming_tx, mut incoming) = tokio::sync::mpsc::channel(64);
         let _reading = agent::AbortOnDrop(tokio::spawn(async move {
             loop {
@@ -649,12 +669,33 @@ impl Registry {
             std::collections::HashMap::new();
         let mut next_id = 1u64;
         let ended = loop {
+            let takes = spoken >= hostrix_agent_protocol::TAKES_IDENTITIES;
             let answer = tokio::select! {
                 Some(out) = outgoing.recv() => {
                     let id = next_id;
                     next_id += 1;
                     pending.insert(id, out.reply);
                     Some(Message::Command { id, command: out.command })
+                }
+                () = authority::due(&mut care, &mut turned), if takes => {
+                    match self.next_identity(&tls::node_name(node)) {
+                        Ok(Some(next)) => {
+                            let id = next_id;
+                            next_id += 1;
+                            given = Some((id, next.serial));
+                            let command = hostrix_agent_protocol::Command::Identity {
+                                ca_pem: self.ca.cert_pem(),
+                                cert_pem: next.cert_pem,
+                                key_pem: next.key_pem,
+                            };
+                            Some(Message::Command { id, command })
+                        }
+                        Ok(None) => None,
+                        Err(error) => {
+                            tracing::error!(node, %error, "no next certificate for a node");
+                            None
+                        }
+                    }
                 }
                 next = incoming.recv() => {
                     let envelope = match next {
@@ -678,6 +719,7 @@ impl Registry {
                                     tracing::warn!(node, %error, "its inventory is not kept");
                                 }
                                 welcomed = true;
+                                spoken = version;
                                 sender.speak(version);
                                 self.welcomed(node, version);
                                 self.links
@@ -719,6 +761,20 @@ impl Registry {
                         Message::Events { events } if welcomed => Some(Message::Ack {
                             upto: self.republish(node, events),
                         }),
+                        Message::Done { id, outcome }
+                            if given.is_some_and(|(asked, _)| asked == id) =>
+                        {
+                            let serial = given.take().map_or(0, |(_, serial)| serial);
+                            match outcome {
+                                Outcome::Ok => {
+                                    self.took(&tls::node_name(node), serial).await?;
+                                }
+                                other => {
+                                    tracing::warn!(node, ?other, "a node did not keep its next certificate");
+                                }
+                            }
+                            None
+                        }
                         Message::Done { id, outcome } if welcomed => {
                             if let Some(reply) = pending.remove(&id) {
                                 let _ = reply.send(outcome);
@@ -963,10 +1019,12 @@ impl Registry {
 }
 
 pub mod agent;
+mod authority;
 pub mod cluster;
 pub mod clusters;
 pub mod controls;
 pub mod edges;
+pub mod identity;
 pub mod journal;
 pub mod outpost;
 pub mod placement;

@@ -24,6 +24,29 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The keys of the server (`hostrix keys`): what each protects and how old it is; the master
   key of the secrets replaced without stopping anything, by itself if asked (`[keys]`), the one
   before kept for the backups made with it.
+- The certificates of the nodes are renewed over their connection (they ended after a year),
+  and the authority that signs them, and those of the regions, is replaced with nobody left
+  out (`hostrix keys rotate nodes`), by itself a year before it ends.
+- What the applications are made of: at each build the libraries of the lock files are kept;
+  the vulnerabilities known in what runs are looked up each night if asked
+  (`[security] vulnerabilities = "osv"`), told once, accepted for a reason and a time
+  (`hostrix vulnerabilities`, the Security tab).
+- The bill of materials of a build (`hostrix sbom`, CycloneDX) and its signed provenance
+  (`hostrix provenance`, SLSA).
+- One place for every audit log: sent as it is written, signed, to an address of yours
+  (`[audit] forward_url`), with those of the regions that give theirs (`[region] audit`).
+  `hostrix audit` reads them.
+- What the installation asks of itself (`[compliance]`): second factor, age of the keys,
+  backups, vulnerabilities, audit log sent outside; checked each night, kept in the audit
+  log (`hostrix compliance`). A build that would bring a vulnerability can be refused.
+- What people and programs never do is told, as the audit log says it: guessed passwords,
+  sign-ins from a new place, many things removed, a program that does something new
+  (`hostrix anomalies`). Nothing is stopped, nothing leaves the server.
+- Security incidents: opened by what is critical or by hand, with what could contain them
+  (sign out, revoke the tokens, lock the account), done once someone allows it
+  (`hostrix security-incidents`).
+- After a restart of a server with cloud-init (Ubuntu), hostrix-agent, and with it the
+  applications kept apart by systemd, might not start: a circle in the order of the services.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

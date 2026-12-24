@@ -3646,6 +3646,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "tracing",
  "x509-parser",
 ]
 
@@ -3718,6 +3719,7 @@ dependencies = [
  "hostrix-rollback",
  "hostrix-runtime",
  "hostrix-secrets",
+ "hostrix-security",
  "hostrix-snapshot",
  "hostrix-storage",
  "hostrix-templates",
@@ -4090,6 +4092,7 @@ dependencies = [
  "hostrix-rollback",
  "hostrix-runtime",
  "hostrix-secrets",
+ "hostrix-security",
  "hostrix-storage",
  "hostrix-supervisor",
  "hostrix-templates",
@@ -4838,6 +4841,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostrix-security"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "chrono",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "hostrix-snapshot"
 version = "0.2.0"
 dependencies = [
@@ -5040,6 +5064,7 @@ dependencies = [
  "hostrix-runtime",
  "hostrix-scheduler",
  "hostrix-secrets",
+ "hostrix-security",
  "hostrix-snapshot",
  "hostrix-ssl",
  "hostrix-storage",

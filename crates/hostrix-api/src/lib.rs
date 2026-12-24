@@ -112,6 +112,7 @@ pub mod repairs;
 pub mod reports;
 pub mod rules;
 pub mod secrets;
+pub mod security;
 pub mod status;
 pub mod templates;
 pub mod traces;
@@ -354,6 +355,49 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/access-rules/:name",
         Access::Needs(Permission::ManageUsers),
     ),
+    route("GET", "/v1/anomalies", Access::Needs(Permission::ViewAudit)),
+    route(
+        "PUT",
+        "/v1/anomalies/:id",
+        Access::Needs(Permission::LockUsers),
+    ),
+    route(
+        "GET",
+        "/v1/security-incidents",
+        Access::Needs(Permission::ViewAudit),
+    ),
+    route(
+        "POST",
+        "/v1/security-incidents",
+        Access::Needs(Permission::LockUsers),
+    ),
+    route(
+        "GET",
+        "/v1/security-incidents/:id",
+        Access::Needs(Permission::ViewAudit),
+    ),
+    route(
+        "POST",
+        "/v1/security-incidents/:id/close",
+        Access::Needs(Permission::LockUsers),
+    ),
+    route(
+        "POST",
+        "/v1/security-incidents/:id/measures/:measure",
+        Access::Needs(Permission::LockUsers),
+    ),
+    route("GET", "/v1/compliance", Access::Needs(Permission::ViewAudit)),
+    route("POST", "/v1/compliance/look", Access::Needs(Permission::ViewAudit)),
+    route("GET", "/v1/audit/collection", Access::Needs(Permission::ViewAudit)),
+    route("GET", "/v1/audit/regions", Access::Needs(Permission::ViewAudit)),
+    route("GET", "/v1/vulnerabilities", Access::Needs(Permission::ViewApps)),
+    route("GET", "/v1/apps/:id/vulnerabilities", Access::Needs(Permission::ViewApps)),
+    route("POST", "/v1/apps/:id/vulnerabilities/look", Access::Needs(Permission::Deploy)),
+    route("PUT", "/v1/apps/:id/vulnerabilities/waivers/:advisory", Access::Needs(Permission::ManageApps)),
+    route("DELETE", "/v1/apps/:id/vulnerabilities/waivers/:advisory", Access::Needs(Permission::ManageApps)),
+    route("GET", "/v1/apps/:id/builds/:build/sbom", Access::Needs(Permission::ViewApps)),
+    route("GET", "/v1/apps/:id/builds/:build/provenance", Access::Needs(Permission::ViewApps)),
+    route("GET", "/v1/provenance-key", Access::Needs(Permission::ViewApps)),
     route("GET", "/v1/keys", Access::Needs(Permission::ViewAudit)),
     route("POST", "/v1/keys/rotate", Access::Needs(Permission::ManageSettings)),
     route("DELETE", "/v1/keys/retired", Access::Needs(Permission::ManageSettings)),
@@ -1573,6 +1617,14 @@ pub struct ApiState {
     pub issuer: Option<Arc<hostrix_oidc::issuer::Issuer>>,
     /// Where the files of the keys are (`secrets/`), to list them.
     pub key_files: Option<std::path::PathBuf>,
+    /// The vulnerabilities known in what runs; `None`: nobody is asked.
+    pub watch: Option<hostrix_security::watch::Watch>,
+    /// The security incidents.
+    pub incidents: hostrix_security::incidents::Incidents,
+    /// What the installation asks of itself.
+    pub compliance: Option<Arc<hostrix_security::compliance::Compliance>>,
+    /// Who sends the audit log on; `None`: it stays here.
+    pub forwarder: Option<Arc<hostrix_security::forward::Forwarder>>,
     workloads: Arc<std::sync::OnceLock<hostrix_oidc::workload::Workloads>>,
     /// The secrets of the applications, when the server keeps them.
     pub secrets: Option<hostrix_secrets::Vault>,
@@ -1656,6 +1708,7 @@ impl ApiState {
         let started_at = stores.now();
         Self {
             auth: Auth::new(stores.clone()),
+            incidents: hostrix_security::incidents::Incidents::new(stores.clone()),
             stores,
             started_at,
             public_url: None,
@@ -1671,6 +1724,9 @@ impl ApiState {
             sign_on: None,
             issuer: None,
             key_files: None,
+            watch: None,
+            forwarder: None,
+            compliance: None,
             workloads: Arc::default(),
             secrets: None,
             domains: None,
@@ -2115,6 +2171,7 @@ pub fn app(state: ApiState) -> App {
     identities::routes(&mut app);
     doors::routes(&mut app);
     keys::routes(&mut app);
+    security::routes(&mut app);
     rules::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);
