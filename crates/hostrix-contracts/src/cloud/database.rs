@@ -1,0 +1,309 @@
+//! The managed databases: resources of the kind
+//! [`Database`](super::ResourceKind::Database), and what runs them.
+//!
+//! A database is an engine there is already (PostgreSQL, MariaDB, MySQL,
+//! Valkey, Redis), at an exact version, for one organisation. It is
+//! described by its [`DatabaseSpec`]: what its owner wants of it, and apart,
+//! in [`DatabaseSeen`], what the control plane last saw. What runs it is a
+//! [`DatabaseHost`]: containers on a server, or the simulator of the tests.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use hostrix_core::error::{HostrixError, HostrixResult};
+use hostrix_core::id::AppId;
+use hostrix_core::secret::Secret;
+use serde::{Deserialize, Serialize};
+
+use super::{Capacity, Power, ResourceId};
+
+/// The most applications a database is given to.
+const MAX_APPS: usize = 50;
+
+/// The name the server has in the address of a database: replaced, for each
+/// instance, by the one it reaches the server by.
+pub const SERVER_NAME: &str = "server.hostrix.internal";
+
+/// The password in the address of a database HOSTRIX gave, when `value` is
+/// one.
+pub fn password_in(value: &str) -> Option<&str> {
+    let (before, _) = value.split_once(&format!("@{SERVER_NAME}:"))?;
+    let (_, password) = before.rsplit_once(':')?;
+    Some(password)
+}
+
+/// What keeps the data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    /// PostgreSQL.
+    Postgresql,
+    /// MariaDB.
+    Mariadb,
+    /// MySQL.
+    Mysql,
+    /// Valkey, which goes on from Redis under a free license.
+    Valkey,
+    /// Redis.
+    Redis,
+}
+
+impl Engine {
+    /// Every engine.
+    pub const ALL: [Engine; 5] = [
+        Engine::Postgresql,
+        Engine::Mariadb,
+        Engine::Mysql,
+        Engine::Valkey,
+        Engine::Redis,
+    ];
+
+    /// Its name, for the commands and the database.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Engine::Postgresql => "postgresql",
+            Engine::Mariadb => "mariadb",
+            Engine::Mysql => "mysql",
+            Engine::Valkey => "valkey",
+            Engine::Redis => "redis",
+        }
+    }
+
+    /// Its name, for people.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Engine::Postgresql => "PostgreSQL",
+            Engine::Mariadb => "MariaDB",
+            Engine::Mysql => "MySQL",
+            Engine::Valkey => "Valkey",
+            Engine::Redis => "Redis",
+        }
+    }
+
+    /// The secret an application reads the address in, unless it is said
+    /// otherwise.
+    pub const fn variable(self) -> &'static str {
+        match self {
+            Engine::Valkey | Engine::Redis => "REDIS_URL",
+            _ => "DATABASE_URL",
+        }
+    }
+}
+
+impl fmt::Display for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
+impl FromStr for Engine {
+    type Err = HostrixError;
+
+    fn from_str(s: &str) -> HostrixResult<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|engine| engine.text() == s)
+            .ok_or_else(|| HostrixError::not_found("database engine", s))
+    }
+}
+
+/// What is particular to a database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSpec {
+    /// What keeps the data.
+    pub engine: Engine,
+    /// Its exact version (`18.7`): it changes when it is asked to.
+    pub version: String,
+    /// Whether it is to run.
+    #[serde(default)]
+    pub power: Power,
+    /// How many times it was asked to start again.
+    #[serde(default)]
+    pub restarts: u64,
+    /// How many times its password was replaced.
+    #[serde(default)]
+    pub password: u64,
+    /// The applications it is given to, and the secret each reads its
+    /// address in.
+    #[serde(default)]
+    pub apps: BTreeMap<AppId, String>,
+    /// What was last seen of it.
+    #[serde(default)]
+    pub seen: DatabaseSeen,
+}
+
+impl DatabaseSpec {
+    /// One to make.
+    pub fn new(engine: Engine, version: impl Into<String>) -> Self {
+        Self {
+            engine,
+            version: version.into(),
+            power: Power::On,
+            restarts: 0,
+            password: 0,
+            apps: BTreeMap::new(),
+            seen: DatabaseSeen::default(),
+        }
+    }
+
+    /// Checks what its owner wrote.
+    pub fn check(&self) -> HostrixResult<()> {
+        if self.apps.len() > MAX_APPS {
+            return Err(HostrixError::invalid(format!(
+                "a database is given to {MAX_APPS} applications at most"
+            )));
+        }
+        let fine = |name: &String| {
+            (1..=100).contains(&name.len())
+                && !name.starts_with(|c: char| c.is_ascii_digit())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        };
+        if let Some(name) = self.apps.values().find(|name| !fine(name)) {
+            return Err(HostrixError::invalid(format!(
+                "`{name}` is not the name of a secret: capital letters, digits and `_`"
+            )));
+        }
+        let version = &self.version;
+        let numbers = version
+            .split('.')
+            .all(|part| (1..=4).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()));
+        if !numbers || version.split('.').count() > 4 {
+            return Err(HostrixError::invalid(format!(
+                "`{version}` is not a version"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// What the control plane last saw of a database: never what is wanted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseSeen {
+    /// The host it is on, chosen once: its data is there.
+    pub host: Option<String>,
+    /// Whether it answers.
+    pub ready: bool,
+    /// The version that runs.
+    pub version: Option<String>,
+    /// The port of the server it is reached at.
+    pub port: Option<u16>,
+    /// How many of the [`restarts`](DatabaseSpec::restarts) asked were done.
+    pub restarts: u64,
+    /// Which of its [`password`](DatabaseSpec::password)s it has.
+    pub password: u64,
+    /// The applications that have its address, and the secret it is in.
+    pub given: BTreeMap<AppId, String>,
+    /// What it waits for, or why it is not as it should be.
+    pub note: Option<String>,
+}
+
+/// What a host needs to run a database.
+#[derive(Debug, Clone)]
+pub struct DatabasePlan {
+    /// The database.
+    pub id: ResourceId,
+    /// Its name, that of its user and of what it opens too.
+    pub name: String,
+    /// What keeps the data.
+    pub engine: Engine,
+    /// At which version.
+    pub version: String,
+    /// What it is given.
+    pub capacity: Capacity,
+    /// What opens it.
+    pub password: Secret<String>,
+}
+
+/// How a database is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatabaseState {
+    /// It answers.
+    Ready,
+    /// It starts, or does not answer yet.
+    Starting,
+    /// It does not run, its data is there.
+    Stopped,
+    /// It ended by itself, and what it said last.
+    Crashed(String),
+}
+
+/// What a host says of a database it keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseStatus {
+    /// The database.
+    pub id: ResourceId,
+    /// How it is.
+    pub state: DatabaseState,
+    /// Its version.
+    pub version: String,
+    /// What it was given.
+    pub capacity: Capacity,
+    /// The port it listens on, on the loopback of its host.
+    pub port: u16,
+}
+
+/// What a database takes now, and what it says of itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseUse {
+    /// Processor, in percent of one.
+    pub cpu_percent: f64,
+    /// Memory, in bytes.
+    pub memory_bytes: u64,
+    /// Its data on the disk, in bytes.
+    pub disk_bytes: u64,
+    /// The programs that are connected.
+    pub connections: Option<u64>,
+    /// The most that may be.
+    pub max_connections: Option<u64>,
+    /// What was asked of it since it started: transactions, queries or
+    /// commands.
+    pub queries: Option<u64>,
+    /// For how long it runs, in seconds.
+    pub up_secs: Option<u64>,
+    /// When this was looked at.
+    pub at: DateTime<Utc>,
+}
+
+/// What runs databases. Every call can be made again.
+#[async_trait]
+pub trait DatabaseHost: Send + Sync {
+    /// What it is, for people.
+    fn about(&self) -> String;
+
+    /// What it gives, all together.
+    async fn offers(&self) -> HostrixResult<Capacity>;
+
+    /// Where the containers of this server reach its ports: the bridge of
+    /// Docker. `None`: nowhere.
+    async fn bridge(&self) -> HostrixResult<Option<std::net::IpAddr>> {
+        Ok(None)
+    }
+
+    /// The databases it keeps.
+    async fn databases(&self) -> HostrixResult<Vec<DatabaseStatus>>;
+
+    /// Makes the place of a database, empty. Done already: nothing.
+    async fn prepare(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Starts it as `plan` says, on the data it has. It answers a moment
+    /// later. It does not run already.
+    async fn start(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Stops it, its data written. Stopped already: nothing.
+    async fn stop(&self, id: ResourceId, grace_secs: u32) -> HostrixResult<()>;
+
+    /// Gives it the password of `plan`, in place of the one before. It
+    /// answers.
+    async fn give_password(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Takes it away with its data. Gone already: nothing.
+    async fn remove(&self, id: ResourceId) -> HostrixResult<()>;
+
+    /// What it takes now.
+    async fn used(&self, id: ResourceId) -> HostrixResult<DatabaseUse>;
+}

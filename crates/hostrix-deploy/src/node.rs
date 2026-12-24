@@ -282,7 +282,8 @@ pub fn this_machine(
     if let Some(engine) = &engine {
         let mut containers =
             hostrix_container::ContainerRuntime::new(Arc::clone(engine), Arc::clone(&clock))
-                .kept_apart(apart);
+                .kept_apart(apart)
+                .with_logs(logs);
         if let Some(storage) = storage {
             containers = containers.with_storage(storage);
         }

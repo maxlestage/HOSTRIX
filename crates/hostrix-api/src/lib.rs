@@ -79,6 +79,7 @@ pub mod buckets;
 pub mod clusters;
 pub mod copies;
 pub mod dashboard;
+pub mod databases;
 pub mod disks;
 pub mod domains;
 pub mod environments;
@@ -839,6 +840,77 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore",
         Access::Needs(Permission::DeleteApps),
     ),
+    route("GET", "/v1/database-engines", Access::Signed),
+    route(
+        "GET",
+        "/v1/organizations/:org/databases",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/databases/:database",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/databases/:database",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/databases/:database",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/start",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/stop",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/restart",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/retry",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/databases/:database/apps/:app",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/databases/:database/apps/:app",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/password",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/address",
+        Access::Needs(Permission::ManageSecrets),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/databases/:database/usage",
+        Access::Needs(Permission::ViewApps),
+    ),
     route(
         "GET",
         "/v1/organizations/:org/disks",
@@ -1266,6 +1338,8 @@ pub struct ApiState {
     pub quorum: Option<Arc<hostrix_quorum::quorum::Leading>>,
     /// The virtual machines, when this server makes some.
     pub compute: Option<hostrix_compute::Compute>,
+    /// The databases of the applications, when this server runs some.
+    pub databases: Option<hostrix_databases::Databases>,
     /// The buckets, when this server has some.
     pub buckets: Option<buckets::Buckets>,
     /// The copies of the disks and of the buckets, when they go somewhere.
@@ -1327,6 +1401,7 @@ impl ApiState {
             uplink: None,
             quorum: None,
             compute: None,
+            databases: None,
             buckets: None,
             copies: None,
             updates: None,
@@ -1730,6 +1805,7 @@ pub fn app(state: ApiState) -> App {
     machines::routes(&mut app);
     disks::routes(&mut app);
     copies::routes(&mut app);
+    databases::routes(&mut app);
     buckets::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);

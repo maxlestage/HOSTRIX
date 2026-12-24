@@ -68,11 +68,16 @@ impl Apps {
         units: impl Into<PathBuf>,
         user_prefix: &str,
     ) -> Self {
+        let mut guarded = vec![
+            config.proxy.app_port_start..=config.proxy.app_port_end,
+            config.network.service_port_start..=config.network.service_port_end,
+        ];
+        if config.databases.enabled {
+            // Reached through the internal network only.
+            guarded.push(config.databases.port_start..=config.databases.port_end);
+        }
         let base = Segments {
-            guarded: vec![
-                config.proxy.app_port_start..=config.proxy.app_port_end,
-                config.network.service_port_start..=config.network.service_port_end,
-            ],
+            guarded,
             trusted_users: BTreeSet::from([hostrixd]),
             // Where containers come from: the bridge of the engine, and
             // those of its networks.

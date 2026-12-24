@@ -490,6 +490,7 @@ async fn delete_app(req: Request) -> Result<Response, ApiError> {
     }
     let state = state(&req);
     state.stores.apps().delete(app.id).await?;
+    crate::databases::left(&req, who.user.id, app.id).await;
     state.events.publish(Event::new(
         state.stores.clock().as_ref(),
         Some(app.id),

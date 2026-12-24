@@ -312,6 +312,21 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/organizations/:org/machines/:machine/snapshots` | manage_apps |
 | `DELETE /v1/organizations/:org/machines/:machine/snapshots/:snapshot` | delete_apps |
 | `POST /v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore` | delete_apps |
+| `GET /v1/database-engines` | con sesión |
+| `GET /v1/organizations/:org/databases` | view_apps |
+| `POST /v1/organizations/:org/databases` | manage_apps |
+| `GET /v1/organizations/:org/databases/:database` | view_apps |
+| `PUT /v1/organizations/:org/databases/:database` | manage_apps |
+| `DELETE /v1/organizations/:org/databases/:database` | delete_apps |
+| `POST /v1/organizations/:org/databases/:database/start` | manage_apps |
+| `POST /v1/organizations/:org/databases/:database/stop` | manage_apps |
+| `POST /v1/organizations/:org/databases/:database/restart` | manage_apps |
+| `POST /v1/organizations/:org/databases/:database/retry` | manage_apps |
+| `PUT /v1/organizations/:org/databases/:database/apps/:app` | manage_secrets |
+| `DELETE /v1/organizations/:org/databases/:database/apps/:app` | manage_secrets |
+| `POST /v1/organizations/:org/databases/:database/password` | manage_secrets |
+| `POST /v1/organizations/:org/databases/:database/address` | manage_secrets |
+| `GET /v1/organizations/:org/databases/:database/usage` | view_apps |
 | `GET /v1/organizations/:org/disks` | view_apps |
 | `POST /v1/organizations/:org/disks` | manage_apps |
 | `GET /v1/organizations/:org/disks/:disk` | view_apps |

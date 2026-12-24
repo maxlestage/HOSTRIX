@@ -266,6 +266,20 @@ change: `systemctl restart hostrix-machines hostrixd`.
 | `[[compute.images]]` | none | Images of your own, with cloud-init: `name`, `url` (HTTPS), `checksum` (SHA-256 or SHA-512), `user`, `arch` (`x86_64` by default) |
 | `[compute.providers.NAME]` | none | A [provider](servers.md#machines-at-a-provider) machines are asked from by this name, and paid to: `kind` (`hetzner`), `token` (better in `hostrix.env`), `location`, `arch` (`x86_64` by default), and at most, all together, `cpus`, `memory_mib`, `disk_mib` |
 
+## `[databases]`
+
+The databases of the applications: [Databases](storage.md#databases). Not `[database]`, which is
+the one of HOSTRIX itself. Needs Docker. After a change: `systemctl restart hostrixd`, and
+`hostrix-agent` too when applications are kept apart.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Whether this server runs databases |
+| `cpus` | `2` | The processors they have, all together |
+| `memory_mib` | `2048` | Their memory, all together |
+| `disk_mib` | `20480` | Their disk, all together |
+| `port_start`, `port_end` | `43000`, `43099` | The ports of the loopback they listen on, one for each |
+
 ## `[objects]`
 
 The buckets, for the programs that speak S3: [Buckets](storage.md#buckets).

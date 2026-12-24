@@ -41,6 +41,8 @@ impl Fake {
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
             ("/v1/organizations/acme/machines", "VirtualMachine"),
+            ("/v1/database-engines", "DatabaseEngine"),
+            ("/v1/organizations/acme/databases", "ManagedDatabase"),
             ("/v1/organizations/acme/buckets", "Bucket"),
             ("/v1/organizations/acme/object-keys", "ObjectKey"),
             ("/v1/incidents?limit=50", "Incident"),
@@ -1255,6 +1257,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("copies.rs"),
         include_str!("disks.rs"),
         include_str!("buckets.rs"),
+        include_str!("databases.rs"),
         include_str!("regions.rs"),
         include_str!("web.rs"),
     ];
@@ -1509,6 +1512,7 @@ fn everything_is_searched_from_one_field() {
             "Application",
             "Application",
             "Node",
+            "Page",
             "Page",
             "Page",
             "Page",
@@ -1906,6 +1910,124 @@ fn a_copy_is_made_then_put_back() {
         frame(&ctx, &mut dashboard);
     }
     assert!(dashboard.copies.off);
+}
+
+#[test]
+fn the_databases_have_their_page() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let engines = serde_json::json!([{
+        "engine": "postgresql", "title": "PostgreSQL", "secret": "DATABASE_URL",
+        "series": [{"name": "18", "newest": "18.7"}, {"name": "17", "newest": "17.12"}],
+        "min_memory_mib": 256, "min_disk_mib": 1024
+    }]);
+    let database = |given: bool| {
+        let shop = serde_json::json!({
+            "app": "app_1", "name": "shop", "secret": "DATABASE_URL", "given": true
+        });
+        serde_json::json!([{
+            "id": "dbs_1", "name": "store", "engine": "postgresql", "engine_version": "17.12",
+            "running_version": "17.12", "state": "active", "version": 4,
+            "capacity": {"cpu_millis": 1000, "memory_mib": 768, "disk_mib": 5120, "gpus": 0},
+            "power": "on", "ready": true, "host": "local-a", "port": 40001, "note": null,
+            "apps": if given { vec![shop] } else { Vec::new() },
+            "created_at": "2026-12-23T18:00:00Z"
+        }])
+    };
+    let all = "/v1/organizations/acme/databases";
+    fake.answer("/v1/organizations", Ok(organization.to_string()));
+    fake.ok("/v1/database-engines", engines);
+    fake.answer(all, Ok("[]".into()));
+    dashboard.open(Screen::Databases);
+    let frames = |dashboard: &mut Dashboard| (0..3).for_each(|_| frame(&ctx, dashboard));
+    frames(&mut dashboard);
+    assert_eq!(dashboard.databases.engines.len(), 1);
+    let sent = |path: &str, method: &str| -> serde_json::Value {
+        let calls = fake.asked.lock().unwrap();
+        let mut calls = calls.iter().rev();
+        let call = calls.find(|c| c.path == path && c.method == method);
+        let call = call.unwrap_or_else(|| panic!("{method} {path}"));
+        serde_json::from_str(call.body.as_deref().unwrap_or("null")).unwrap()
+    };
+    dashboard.databases.form.name = " store ".into();
+    dashboard.databases.form.series = 1;
+    fake.answer(all, Ok("{}".into()));
+    fake.ok(all, database(false));
+    dashboard.create_database();
+    assert_eq!(
+        sent(all, "POST"),
+        serde_json::json!({
+            "name": "store", "engine": "postgresql", "engine_version": "17",
+            "size": {"cpu_millis": 1000, "memory_mib": 768, "disk_mib": 5120}
+        })
+    );
+    frames(&mut dashboard);
+    assert!(matches!(&dashboard.databases.all, Load::Loaded(all) if all[0].ready));
+
+    // Given, taken back.
+    let given = format!("{all}/store/apps/shop");
+    dashboard.databases.form.giving = Some(("store".into(), " shop ".into()));
+    fake.answer(&given, Ok("{}".into()));
+    fake.ok(all, database(true));
+    dashboard.give_database();
+    frames(&mut dashboard);
+    sent(&given, "PUT");
+    assert!(matches!(&dashboard.databases.all, Load::Loaded(all) if all[0].apps.len() == 1));
+    fake.answer(&given, Ok("{}".into()));
+    fake.ok(all, database(false));
+    dashboard.take_database_back("store", "shop");
+    frames(&mut dashboard);
+    sent(&given, "DELETE");
+
+    let usage = format!("{all}/store/usage");
+    let now = serde_json::json!({
+        "cpu_percent": 3.0, "memory_bytes": 1, "disk_bytes": 1, "connections": 2,
+        "max_connections": 96, "queries": 5, "up_secs": 60, "at": "2026-12-23T18:00:00Z"
+    });
+    fake.ok(&usage, serde_json::json!({"now": now, "history": []}));
+    dashboard.measure_database("store");
+    frames(&mut dashboard);
+    let used = dashboard.databases.used.clone().unwrap().1;
+    assert!(matches!(used, Load::Loaded(used) if used.connections == Some(2)));
+
+    // Its address: on the page until something else is done, nowhere else.
+    let address = format!("{all}/store/address");
+    fake.ok(
+        &address,
+        serde_json::json!({"address": "postgresql://hush"}),
+    );
+    dashboard.show_database_address("store");
+    frames(&mut dashboard);
+    assert!(dashboard.databases.address.is_some());
+    assert!(!format!("{:?}", dashboard.databases).contains("hush"));
+    fake.answer(&format!("{all}/store/password"), Ok("{}".into()));
+    fake.ok(all, database(false));
+    dashboard.ask_of_database("store", "password");
+    frames(&mut dashboard);
+    assert!(dashboard.databases.address.is_none());
+
+    dashboard.databases.form.removing = Some("store".into());
+    fake.answer(&format!("{all}/store"), Ok("{}".into()));
+    fake.answer(all, Ok("[]".into()));
+    dashboard.remove_database();
+    frames(&mut dashboard);
+    assert!(dashboard.databases.form.removing.is_none());
+
+    // Without databases, the page says how to have some.
+    let off = Failure {
+        status: 503,
+        message: "{}".into(),
+    };
+    fake.answer("/v1/organizations", Ok(organization.to_string()));
+    fake.answer("/v1/database-engines", Err(off.clone()));
+    fake.answer(all, Err(off));
+    dashboard.open(Screen::Databases);
+    frames(&mut dashboard);
+    assert!(dashboard.databases.off);
 }
 
 #[test]

@@ -30,6 +30,7 @@ hostrix-build-isolation = { path = "crates/hostrix-build-isolation" }
 hostrix-buildpacks = { path = "crates/hostrix-buildpacks" }
 hostrix-compute = { path = "crates/hostrix-compute" }
 hostrix-objects = { path = "crates/hostrix-objects" }
+hostrix-databases = { path = "crates/hostrix-databases" }
 hostrix-config = { path = "crates/hostrix-config" }
 hostrix-container = { path = "crates/hostrix-container" }
 hostrix-core = { path = "crates/hostrix-core" }

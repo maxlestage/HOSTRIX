@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 mod certify;
 mod copies;
+mod databases;
 mod doctor;
 mod home;
 #[cfg(all(test, unix))]
@@ -2346,7 +2347,7 @@ async fn run(
         &events,
         Arc::clone(&clock),
         Parts {
-            secrets,
+            secrets: secrets.clone(),
             proxy: proxy.clone(),
             storage: storage.clone(),
             cgroups,
@@ -2487,6 +2488,19 @@ async fn run(
     if let Some(network) = &deployer.network {
         keep_apps_apart(&config, &stores, network).await?;
     }
+    // The databases, brought to the applications by that network.
+    let databases = databases::databases(
+        &config,
+        &stores,
+        &secrets,
+        deployer.network.clone(),
+        events.clone(),
+        Arc::clone(&clock),
+    )?;
+    if let Some(databases) = databases.clone() {
+        tokio::spawn(databases.run(stopped.clone()));
+    }
+    api_state.databases = databases;
     // Automatic scaling, as the policies say, on what the metrics measure.
     if let Some(metrics) = &metrics
         && config.autoscaling.enabled

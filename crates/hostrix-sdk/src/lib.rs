@@ -47,9 +47,10 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
     Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
-    Deploying, Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health,
-    Incident, IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
-    MachineSize, MachineSnapshot, MachineUsage, Me, NewApp, NewDisk, NewMachine, NewObjectKey,
+    DatabaseAddress, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk,
+    Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
+    LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot,
+    MachineUsage, ManagedDatabase, Me, NewApp, NewDatabase, NewDisk, NewMachine, NewObjectKey,
     Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins,
     QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
     RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange,
@@ -1309,6 +1310,110 @@ impl Client {
         self.send(Method::DELETE, &path, &[], NOTHING)
             .await
             .map(drop)
+    }
+
+    /// The engines of the databases, and their versions.
+    pub async fn database_engines(&self) -> Result<Vec<DatabaseEngine>> {
+        self.get(&["v1", "database-engines"], &[]).await
+    }
+
+    /// The databases of an organisation.
+    pub async fn databases(&self, organization: &str) -> Result<Vec<ManagedDatabase>> {
+        let path = ["v1", "organizations", organization, "databases"];
+        self.get(&path, &[]).await
+    }
+
+    /// A database, by its name or its identifier.
+    pub async fn database(&self, organization: &str, name: &str) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        self.get(&path, &[]).await
+    }
+
+    /// Makes a database: answered now, there in a moment.
+    pub async fn create_database(
+        &self,
+        organization: &str,
+        new: &NewDatabase,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases"];
+        self.call(Method::POST, &path, &[], Some(new)).await
+    }
+
+    /// Gives a database another size: it starts again with it; `version`:
+    /// the one it was decided on.
+    pub async fn resize_database(
+        &self,
+        organization: &str,
+        name: &str,
+        size: DatabaseSize,
+        version: Option<u64>,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let body = serde_json::json!({ "size": size, "version": version });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Asks a database to `start`, `stop`, `restart` or `retry`.
+    pub async fn ask_database(
+        &self,
+        organization: &str,
+        name: &str,
+        what: &str,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name, what];
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// Gives a database to an application: it reads the address in
+    /// `secret`, or in the one of the engine.
+    pub async fn give_database(
+        &self,
+        organization: &str,
+        name: &str,
+        app: &str,
+        secret: Option<&str>,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["apps", app]].concat();
+        let body = serde_json::json!({ "secret": secret });
+        self.call(Method::PUT, &path, &[], Some(&body)).await
+    }
+
+    /// Takes a database back from an application.
+    pub async fn take_database_back(
+        &self,
+        organization: &str,
+        name: &str,
+        app: &str,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["apps", app]].concat();
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// The address of a database, with its password, from the server
+    /// itself.
+    pub async fn database_address(
+        &self,
+        organization: &str,
+        name: &str,
+    ) -> Result<DatabaseAddress> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["address"]].concat();
+        self.call(Method::POST, &path, &[], NOTHING).await
+    }
+
+    /// What a database takes, now and since a day.
+    pub async fn database_usage(&self, organization: &str, name: &str) -> Result<DatabaseUsage> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["usage"]].concat();
+        self.get(&path, &[]).await
+    }
+
+    /// Removes a database and its data.
+    pub async fn remove_database(&self, organization: &str, name: &str) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        self.call(Method::DELETE, &path, &[], NOTHING).await
     }
 
     /// The buckets of an organisation.

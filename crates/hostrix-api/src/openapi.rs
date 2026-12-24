@@ -1819,6 +1819,96 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "DatabaseEngine",
+        object(
+            &["engine", "title", "series", "secret", "min_memory_mib", "min_disk_mib"],
+            json!({
+                "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+                "title": { "type": "string" },
+                "series": {
+                    "type": "array",
+                    "description": "The first is the one advised.",
+                    "items": object(&["name", "newest"], json!({
+                        "name": { "type": "string", "description": "`18`: the versions that read the same files." },
+                        "newest": { "type": "string", "description": "`18.7`: what the series stands for." }
+                    }))
+                },
+                "secret": { "type": "string", "description": "The secret an application reads its address in, unless said otherwise." },
+                "min_memory_mib": { "type": "integer" },
+                "min_disk_mib": { "type": "integer" }
+            }),
+        ),
+    )
+    .schema(
+        "DatabaseSize",
+        object(
+            &["cpu_millis", "memory_mib", "disk_mib"],
+            json!({
+                "cpu_millis": { "type": "integer", "minimum": 100, "description": "Thousandths of a processor." },
+                "memory_mib": { "type": "integer", "minimum": 64 },
+                "disk_mib": { "type": "integer", "minimum": 256, "description": "What it is to take at most: beyond 90 %, it is said." }
+            }),
+        ),
+    )
+    .schema(
+        "ManagedDatabase",
+        object(
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "created_at"],
+            json!({
+                "id": { "type": "string" },
+                "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
+                "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+                "engine_version": { "type": "string", "description": "The one asked for." },
+                "running_version": { "type": ["string", "null"], "description": "The one that runs." },
+                "state": { "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] },
+                "version": { "type": "integer" },
+                "capacity": schema("CloudSize"),
+                "power": { "type": "string", "enum": ["on", "off"], "description": "Whether it is to run." },
+                "ready": { "type": "boolean", "description": "Whether it answers." },
+                "host": { "type": ["string", "null"], "description": "Where it is." },
+                "port": { "type": ["integer", "null"], "description": "Where it answers on the server, on its loopback." },
+                "note": { "type": ["string", "null"], "description": "What it waits for, or why it is not as it should be." },
+                "apps": {
+                    "type": "array",
+                    "description": "The applications it is given to.",
+                    "items": object(&["app", "name", "secret", "given"], json!({
+                        "app": { "type": "string" },
+                        "name": { "type": ["string", "null"], "description": "Null once it is deleted." },
+                        "secret": { "type": "string", "description": "The secret it reads the address in." },
+                        "given": { "type": "boolean", "description": "Whether the secret is there: its instances have it from their next start." }
+                    }))
+                },
+                "created_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "DatabaseUse",
+        object(
+            &["cpu_percent", "memory_bytes", "disk_bytes", "connections", "max_connections", "queries", "up_secs", "at"],
+            json!({
+                "cpu_percent": { "type": "number", "description": "Of one processor." },
+                "memory_bytes": { "type": "integer" },
+                "disk_bytes": { "type": "integer", "description": "Its data." },
+                "connections": { "type": ["integer", "null"] },
+                "max_connections": { "type": ["integer", "null"] },
+                "queries": { "type": ["integer", "null"], "description": "Since it started: transactions of PostgreSQL, queries of MariaDB and MySQL, commands of Valkey and Redis." },
+                "up_secs": { "type": ["integer", "null"] },
+                "at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "DatabaseUsage",
+        object(
+            &["now", "history"],
+            json!({
+                "now": schema("DatabaseUse"),
+                "history": { "type": "array", "items": schema("DatabaseUse"), "description": "Each minute of the last day, the oldest first; forgotten when HOSTRIX starts again." }
+            }),
+        ),
+    )
+    .schema(
         "MachineSize",
         object(
             &["cpus", "memory_mib", "disk_mib"],
@@ -2241,6 +2331,7 @@ pub fn spec() -> OpenApi {
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
             .tag("machines", "Virtual machines, opened by SSH")
+            .tag("databases", "The databases of the applications")
             .tag("quorum", "The servers the Control Plane goes on with")
             .tag("regions", "The regions and their availability zones")
             .tag("plugins", "The external plugins: approved, run apart, stopped")
@@ -2449,6 +2540,25 @@ fn describe(method: &str, path: &str) -> Operation {
             )
             .response_json(202, "What is known of its copies now", schema("Copy"))
             .response_json(409, "Several things have this name", schema("Problem"))
+    };
+    let databases_off = |op: Operation| {
+        missing(org(op)).response_json(503, "This server runs no databases", schema("Problem"))
+    };
+    let of_database = |op: Operation| {
+        databases_off(op.tag("databases")).path_param(
+            "database",
+            "Its name or its identifier",
+            json!({ "type": "string" }),
+        )
+    };
+    let database_asked = |op: Operation| {
+        of_database(op)
+            .response_json(202, "The database, as it is now", schema("ManagedDatabase"))
+            .response_json(
+                409,
+                "It changed in the meantime, or cannot",
+                schema("Problem"),
+            )
     };
     let disk_asked = |op: Operation| {
         op.response_json(202, "The disk, as it is now", schema("Disk"))
@@ -4783,6 +4893,127 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response_json(503, "This server makes no machines", schema("Problem")),
             "The hosts",
             list_of("MachineHost"),
+        ),
+        ("GET", "/v1/database-engines") => ok(
+            op.summary("The engines of the databases, and their versions")
+                .description("As their publishers make them.")
+                .tag("databases")
+                .operation_id("listDatabaseEngines")
+                .response_json(503, "This server runs no databases", schema("Problem")),
+            "The engines",
+            list_of("DatabaseEngine"),
+        ),
+        ("GET", "/v1/organizations/:org/databases") => ok(
+            databases_off(
+                op.summary("The databases of an organisation")
+                    .tag("databases")
+                    .operation_id("listDatabases"),
+            ),
+            "The databases",
+            list_of("ManagedDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases") => invalid(databases_off(
+            op.summary("Makes a database")
+                .description(
+                    "Written and answered now, there in a moment: `ready` says it. It counts in \
+                     what the organisation may have. Audited.",
+                )
+                .tag("databases")
+                .operation_id("createDatabase")
+                .body(body(&["name", "engine", "size"], json!({
+                    "name": { "type": "string", "maxLength": 40 },
+                    "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+                    "engine_version": { "type": ["string", "null"], "description": "A series (`17`), a version of one (`17.12`), or none: the one advised." },
+                    "size": schema("DatabaseSize")
+                })))
+                .response_json(202, "The database, being made", schema("ManagedDatabase"))
+                .response_json(409, "The name is taken, or the organisation has no room", schema("Problem")),
+        )),
+        ("GET", "/v1/organizations/:org/databases/:database") => ok(
+            of_database(op.summary("A database").operation_id("readDatabase")),
+            "The database",
+            schema("ManagedDatabase"),
+        ),
+        ("PUT", "/v1/organizations/:org/databases/:database") => database_asked(invalid(
+            op.summary("Gives a database another size")
+                .description("It stops and starts again with it: a few seconds. Audited.")
+                .operation_id("resizeDatabase")
+                .body(body(&["size"], json!({
+                    "size": schema("DatabaseSize"),
+                    "version": { "type": ["integer", "null"], "description": "The `version` it was decided on." }
+                }))),
+        )),
+        ("DELETE", "/v1/organizations/:org/databases/:database") => database_asked(
+            op.summary("Removes a database and its data")
+                .description("Not while an application has it. Audited.")
+                .operation_id("deleteDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/start") => database_asked(
+            op.summary("Starts a database").description("Audited.").operation_id("startDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/stop") => database_asked(
+            op.summary("Stops a database")
+                .description("Its data is written, and kept. Audited.")
+                .operation_id("stopDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/restart") => database_asked(
+            op.summary("Stops then starts a database")
+                .description("Audited.")
+                .operation_id("restartDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/retry") => database_asked(
+            op.summary("Tries a database that failed again")
+                .description("Audited.")
+                .operation_id("retryDatabase"),
+        ),
+        ("PUT", "/v1/organizations/:org/databases/:database/apps/:app") => database_asked(invalid(
+            op.summary("Gives a database to an application")
+                .description(
+                    "One of the same organisation. Its address, password included, is kept as a \
+                     secret of the application, which reads it from its next deployment on; where \
+                     applications are kept apart, it is let through to it. Audited.",
+                )
+                .operation_id("giveDatabase")
+                .path_param("app", "The application: its name or its identifier", json!({ "type": "string" }))
+                .body(json!({
+                    "type": "object",
+                    "properties": {
+                        "secret": { "type": ["string", "null"], "description": "The name of the secret; without it, `DATABASE_URL`, or `REDIS_URL` for Valkey and Redis." }
+                    }
+                })),
+        )),
+        ("DELETE", "/v1/organizations/:org/databases/:database/apps/:app") => database_asked(
+            op.summary("Takes a database back from an application")
+                .description("The secret goes away. The instances that run know the address still: change the password. Audited.")
+                .operation_id("takeDatabaseBack")
+                .path_param("app", "The application: its name or its identifier", json!({ "type": "string" })),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/password") => database_asked(
+            op.summary("Gives a database another password")
+                .description(
+                    "The one before opens nothing any more. The applications it is given to have \
+                     the new one in their secret, and those in production start again with it. Audited.",
+                )
+                .operation_id("changeDatabasePassword"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/address") => ok(
+            of_database(
+                op.summary("The address of a database, for a person")
+                    .description("With its password, from the server itself (`ssh -L` from elsewhere). Audited.")
+                    .operation_id("showDatabaseAddress")
+                    .response_json(409, "It is not there yet", schema("Problem")),
+            ),
+            "Its address",
+            object(&["address"], json!({ "address": { "type": "string" } })),
+        ),
+        ("GET", "/v1/organizations/:org/databases/:database/usage") => ok(
+            of_database(
+                op.summary("What a database takes")
+                    .operation_id("readDatabaseUsage")
+                    .response_json(409, "It is not there yet", schema("Problem")),
+            ),
+            "Now, and since a day",
+            schema("DatabaseUsage"),
         ),
         ("GET", "/v1/organizations/:org/machines") => missing(ok(
             org(op.summary("The virtual machines of an organisation")

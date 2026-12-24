@@ -92,6 +92,8 @@ pub struct HostrixConfig {
     pub quorum: QuorumSettings,
     /// The virtual machines this server makes.
     pub compute: ComputeSettings,
+    /// The databases of the applications, when this server runs some.
+    pub databases: DatabasesSettings,
     /// The buckets, for the programs that speak S3.
     pub objects: ObjectsSettings,
     /// The copies of the disks and of the buckets, away from this server.
@@ -1249,6 +1251,38 @@ pub struct ComputeSettings {
     pub providers: BTreeMap<String, ProviderSettings>,
 }
 
+/// The databases of the applications: PostgreSQL, MariaDB, MySQL, Valkey and
+/// Redis, each in a container. That of HOSTRIX itself is `[database]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DatabasesSettings {
+    /// Whether this server runs any.
+    pub enabled: bool,
+    /// The processors they have, all together.
+    pub cpus: u32,
+    /// The memory they have, all together, in MiB.
+    pub memory_mib: u64,
+    /// The disk they have, all together, in MiB.
+    pub disk_mib: u64,
+    /// The first port of the loopback they listen on, one for each.
+    pub port_start: u16,
+    /// The last one.
+    pub port_end: u16,
+}
+
+impl Default for DatabasesSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cpus: 2,
+            memory_mib: 2048,
+            disk_mib: 20_480,
+            port_start: 43_000,
+            port_end: 43_099,
+        }
+    }
+}
+
 /// The buckets, for the programs that speak S3.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -2078,6 +2112,34 @@ impl HostrixConfig {
                 }
             }
         }
+        let d = &self.databases;
+        if d.enabled {
+            if d.cpus == 0 || d.memory_mib < 64 || d.disk_mib < 256 {
+                out.push(
+                    "[databases] gives too little for a database: cpus = 1, memory_mib = 64 and disk_mib = 256 at least"
+                        .into(),
+                );
+            }
+            let (from, to) = (d.port_start, d.port_end);
+            if from < 1024 || from > to {
+                out.push(format!(
+                    "the databases listen from databases.port_start ({from}) to databases.port_end ({to}): the start must be 1024 at least and not after the end"
+                ));
+            }
+            for (name, start, end) in [
+                ("proxy.app_port_*", p.app_port_start, p.app_port_end),
+                (
+                    "network.service_port_*",
+                    n.service_port_start,
+                    n.service_port_end,
+                ),
+                ("compute.ssh_port_*", c.ssh_port_start, c.ssh_port_end),
+            ] {
+                if from <= end && start <= to {
+                    out.push(format!("databases.port_* overlaps {name}"));
+                }
+            }
+        }
         let f = &self.firewall;
         if f.confirm_secs > 3600 {
             out.push(format!(
@@ -2542,6 +2604,23 @@ mod tests {
         let ports = "[compute]\nenabled = true\nssh_port_start = 80\n";
         let config = toml::from_str::<HostrixConfig>(ports).unwrap();
         assert!(config.validate().unwrap_err().to_string().contains("1024"));
+    }
+
+    #[test]
+    fn databases_have_room_and_ports_of_their_own() {
+        let said = |text: &str| {
+            let text = format!("[databases]\nenabled = true\n{text}");
+            let config = toml::from_str::<HostrixConfig>(&text).unwrap();
+            config.validate().err().map(|error| error.to_string())
+        };
+        assert_eq!(said(""), None);
+        for (wrong, why) in [
+            ("memory_mib = 1", "too little"),
+            ("port_start = 80", "1024"),
+            ("port_start = 40500", "overlaps"),
+        ] {
+            assert!(said(wrong).unwrap().contains(why), "{wrong}");
+        }
     }
 
     #[test]

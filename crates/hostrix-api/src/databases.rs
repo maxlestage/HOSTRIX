@@ -1,0 +1,471 @@
+//! The databases of the applications (`hostrix_databases`): PostgreSQL,
+//! MariaDB, MySQL, Valkey and Redis, looked after.
+//!
+//! - `GET /v1/database-engines`: what there is, at which versions;
+//! - `GET`, `POST /v1/organizations/:org/databases`: those of an
+//!   organisation, and one more;
+//! - `GET`, `PUT`, `DELETE /v1/organizations/:org/databases/:database`: one,
+//!   its size, its end (with its data);
+//! - `POST …/:database/start`, `stop`, `restart`, `retry`;
+//! - `PUT`, `DELETE …/:database/apps/:app`: the applications it is given to,
+//!   each reading its address in a secret;
+//! - `POST …/:database/password`: another password;
+//! - `POST …/:database/address`: its address, for a person;
+//! - `GET …/:database/usage`: what it takes, now and since a day.
+//!
+//! What is asked is written, answered, then done: `state`, `ready` and
+//! `note` say how far it is. A `POST` may carry `Idempotency-Key`. Without
+//! `[databases] enabled`, `503`. Audited.
+
+use std::collections::BTreeMap;
+
+use hostrix_contracts::cloud::{
+    Capacity, DatabaseSpec, DatabaseUse, Engine, Power, Resource, ResourceId, ResourceState,
+};
+use hostrix_contracts::prelude::*;
+use hostrix_database::audit::{Actor, NewEntry};
+use hostrix_database::models::Organization;
+use hostrix_databases::{Applied, Ask, Databases, NewDatabase, catalog, engines};
+use hostrix_permissions::Permission;
+use paquets::vitesse::{App, IntoResponse, Json, Request, Response};
+use serde::{Deserialize, Serialize};
+
+use crate::auth::{Caller, body, caller};
+use crate::openapi::operation;
+use crate::organizations::on_org;
+use crate::regions::key;
+use crate::{ApiError, record, state};
+
+fn databases(req: &Request) -> Result<Databases, ApiError> {
+    let databases = state(req).databases.clone();
+    Ok(databases.ok_or_else(|| {
+        HostrixError::Unavailable(
+            "this server runs no databases: [databases] enabled is off".into(),
+        )
+    })?)
+}
+
+#[derive(Serialize)]
+struct SeriesView {
+    name: &'static str,
+    newest: &'static str,
+}
+
+#[derive(Serialize)]
+struct EngineView {
+    engine: Engine,
+    title: &'static str,
+    /// The first is the one advised.
+    series: Vec<SeriesView>,
+    /// The secret an application reads its address in, unless said
+    /// otherwise.
+    secret: &'static str,
+    min_memory_mib: u64,
+    min_disk_mib: u64,
+}
+
+async fn list_engines(req: Request) -> Result<Json<Vec<EngineView>>, ApiError> {
+    caller(&req).await?;
+    databases(&req)?;
+    let view = |engine: Engine| {
+        let its = catalog::SERIES.iter().filter(|one| one.engine == engine);
+        let (min_memory_mib, min_disk_mib) = engines::least(engine);
+        EngineView {
+            engine,
+            title: engine.title(),
+            series: its
+                .map(|one| SeriesView {
+                    name: one.name,
+                    newest: one.newest,
+                })
+                .collect(),
+            secret: engine.variable(),
+            min_memory_mib,
+            min_disk_mib,
+        }
+    };
+    Ok(Json(Engine::ALL.into_iter().map(view).collect()))
+}
+
+#[derive(Serialize)]
+struct GivenView {
+    app: AppId,
+    /// Its name; null once it is deleted.
+    name: Option<String>,
+    /// The secret it reads the address in.
+    secret: String,
+    /// Whether it is there: its instances have it from their next start.
+    given: bool,
+}
+
+#[derive(Serialize)]
+struct DatabaseView {
+    id: ResourceId,
+    name: String,
+    engine: Engine,
+    /// The one asked for.
+    engine_version: String,
+    /// The one that runs.
+    running_version: Option<String>,
+    state: ResourceState,
+    version: u64,
+    capacity: Capacity,
+    /// Whether it is to run.
+    power: Power,
+    /// Whether it answers.
+    ready: bool,
+    host: Option<String>,
+    /// Where it answers, on the server.
+    port: Option<u16>,
+    /// What it waits for, or why it is not as it should be.
+    note: Option<String>,
+    apps: Vec<GivenView>,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn names(req: &Request) -> HostrixResult<BTreeMap<AppId, String>> {
+    let all = state(req).stores.apps().list().await?.into_iter();
+    Ok(all.map(|app| (app.id, app.name)).collect())
+}
+
+fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<DatabaseView> {
+    let spec: DatabaseSpec = database.spec()?;
+    let seen = spec.seen;
+    let apps = spec.apps.into_iter().map(|(app, secret)| GivenView {
+        name: names.get(&app).cloned(),
+        given: seen.given.get(&app) == Some(&secret),
+        app,
+        secret,
+    });
+    Ok(DatabaseView {
+        apps: apps.collect(),
+        id: database.id,
+        name: database.name,
+        engine: spec.engine,
+        engine_version: spec.version,
+        running_version: seen.version,
+        state: database.state,
+        version: database.version,
+        capacity: database.capacity,
+        power: spec.power,
+        ready: seen.ready,
+        host: seen.host,
+        port: seen.port,
+        note: seen.note,
+        created_at: database.audit.created_at,
+    })
+}
+
+/// Who asks, their organisation, and the database of the path.
+async fn database_of(
+    req: &Request,
+    permission: Permission,
+) -> Result<(Caller, Organization, Databases, Resource), ApiError> {
+    let (caller, organization) = on_org(req, permission).await?;
+    let databases = databases(req)?;
+    let wanted = req.param("database").unwrap_or_default();
+    let mut all = databases.list(Some(organization.id)).await?.into_iter();
+    let database = all
+        .find(|one| one.name == wanted || one.id.to_string() == wanted)
+        .ok_or_else(|| HostrixError::not_found("database", wanted))?;
+    Ok((caller, organization, databases, database))
+}
+
+async fn note(
+    req: &Request,
+    by: UserId,
+    action: &'static str,
+    of: (&Organization, &str),
+    details: serde_json::Value,
+) {
+    let entry = NewEntry::new(Actor::User(by), action)
+        .target(format!("{}/{}", of.0.name, of.1))
+        .details(details);
+    record(req, entry).await;
+}
+
+async fn list_databases(req: Request) -> Result<Json<Vec<DatabaseView>>, ApiError> {
+    let (_, organization) = on_org(&req, Permission::ViewApps).await?;
+    let all = databases(&req)?.list(Some(organization.id)).await?;
+    let names = names(&req).await?;
+    let views = all.into_iter().map(|one| view(&names, one));
+    Ok(Json(views.collect::<HostrixResult<_>>()?))
+}
+
+async fn show_database(req: Request) -> Result<Json<DatabaseView>, ApiError> {
+    let (_, _, _, database) = database_of(&req, Permission::ViewApps).await?;
+    Ok(Json(view(&names(&req).await?, database)?))
+}
+
+/// What a database is given.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Size {
+    cpu_millis: u64,
+    memory_mib: u64,
+    disk_mib: u64,
+}
+
+impl From<Size> for Capacity {
+    fn from(size: Size) -> Self {
+        Capacity {
+            cpu_millis: size.cpu_millis,
+            memory_mib: size.memory_mib,
+            disk_mib: size.disk_mib,
+            gpus: 0,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    name: String,
+    engine: Engine,
+    /// Its version or its series; none: the one advised.
+    #[serde(default)]
+    engine_version: Option<String>,
+    size: Size,
+}
+
+async fn create_database(req: Request) -> Result<Response, ApiError> {
+    let (caller, organization) = on_org(&req, Permission::ManageApps).await?;
+    let input: Wanted = body(&req).await?;
+    let databases = databases(&req)?;
+    let who = &caller.who;
+    let new = NewDatabase {
+        organization: organization.id,
+        name: input.name,
+        engine: input.engine,
+        version: input.engine_version,
+        capacity: input.size.into(),
+    };
+    let made = databases
+        .create(key(&req, who)?, Some(who.user.id), new)
+        .await?;
+    answer(&req, &caller, "database.create", &organization, made).await
+}
+
+/// Audits what was asked, and answers the database as it is now.
+async fn answer(
+    req: &Request,
+    caller: &Caller,
+    action: &'static str,
+    organization: &Organization,
+    done: Applied,
+) -> Result<Response, ApiError> {
+    let spec: DatabaseSpec = done.resource.spec()?;
+    let mut details = serde_json::json!({
+        "engine": spec.engine,
+        "engine_version": spec.version,
+        "capacity": done.resource.capacity,
+        "apps": spec.apps,
+    });
+    if done.again {
+        details["again"] = true.into();
+    }
+    let of = (organization, done.resource.name.as_str());
+    note(req, caller.who.user.id, action, of, details).await;
+    let view = view(&names(req).await?, done.resource)?;
+    Ok((202, Json(view)).into_response())
+}
+
+/// Asks something of the database of the path.
+async fn asked(
+    req: Request,
+    permission: Permission,
+    action: &'static str,
+    expect: Option<u64>,
+    ask: Ask,
+) -> Result<Response, ApiError> {
+    let (caller, organization, databases, database) = database_of(&req, permission).await?;
+    let who = &caller.who;
+    let done = databases
+        .ask(key(&req, who)?, Some(who.user.id), &database, expect, ask)
+        .await?;
+    answer(&req, &caller, action, &organization, done).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resized {
+    size: Size,
+    version: Option<u64>,
+}
+
+async fn resize_database(req: Request) -> Result<Response, ApiError> {
+    // Refused before the request is read.
+    database_of(&req, Permission::ManageApps).await?;
+    let input: Resized = body(&req).await?;
+    let ask = Ask::Resize(input.size.into());
+    let permission = Permission::ManageApps;
+    asked(req, permission, "database.resize", input.version, ask).await
+}
+
+async fn delete_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::DeleteApps;
+    asked(req, permission, "database.delete", None, Ask::Remove).await
+}
+
+async fn start_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    asked(req, permission, "database.start", None, Ask::Start).await
+}
+
+async fn stop_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    asked(req, permission, "database.stop", None, Ask::Stop).await
+}
+
+async fn restart_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    asked(req, permission, "database.restart", None, Ask::Restart).await
+}
+
+async fn retry_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    asked(req, permission, "database.retry", None, Ask::Retry).await
+}
+
+async fn change_password(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageSecrets;
+    asked(req, permission, "database.password", None, Ask::NewPassword).await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct GivenInput {
+    /// The secret it reads the address in; none: that of the engine.
+    secret: Option<String>,
+}
+
+async fn give_database(req: Request) -> Result<Response, ApiError> {
+    let (_, organization, _, database) = database_of(&req, Permission::ManageSecrets).await?;
+    let input: GivenInput = match req.header("content-length") {
+        None | Some("0") => GivenInput::default(),
+        Some(_) => body(&req).await?,
+    };
+    let stores = &state(&req).stores;
+    let wanted = req.param("app").unwrap_or_default();
+    let mut apps = stores.apps().list().await?.into_iter();
+    let app = apps.find(|app| app.name == wanted || app.id.to_string() == wanted);
+    let missing = || HostrixError::not_found("application of this organisation", wanted);
+    let app = app.ok_or_else(missing)?;
+    let homes = stores.organizations().apps_of(organization.id).await?;
+    if !homes.iter().any(|home| home.app == app.id) {
+        return Err(missing().into());
+    }
+    let spec: DatabaseSpec = database.spec()?;
+    let secret = input.secret;
+    let secret = secret.unwrap_or_else(|| spec.engine.variable().to_owned());
+    let permission = Permission::ManageSecrets;
+    let ask = Ask::Give(app.id, secret);
+    asked(req, permission, "database.give", None, ask).await
+}
+
+async fn take_database_back(req: Request) -> Result<Response, ApiError> {
+    let (_, _, _, database) = database_of(&req, Permission::ManageSecrets).await?;
+    let wanted = req.param("app").unwrap_or_default();
+    let spec: DatabaseSpec = database.spec()?;
+    let names = names(&req).await?;
+    // One that is deleted has its identifier only.
+    let mut given = spec.apps.into_keys();
+    let app = given
+        .find(|app| app.to_string() == wanted || names.get(app).is_some_and(|name| name == wanted))
+        .ok_or_else(|| HostrixError::not_found("application given it", wanted))?;
+    let permission = Permission::ManageSecrets;
+    let ask = Ask::TakeBack(app);
+    asked(req, permission, "database.take_back", None, ask).await
+}
+
+#[derive(Serialize)]
+struct AddressView {
+    /// With its password: it opens everything.
+    address: String,
+}
+
+async fn show_address(req: Request) -> Result<Json<AddressView>, ApiError> {
+    let (caller, organization, databases, database) =
+        database_of(&req, Permission::ManageSecrets).await?;
+    let address = databases.address(&database, "127.0.0.1").await?;
+    let of = (&organization, database.name.as_str());
+    let details = serde_json::json!({});
+    note(&req, caller.who.user.id, "database.address", of, details).await;
+    Ok(Json(AddressView {
+        address: address.expose().clone(),
+    }))
+}
+
+#[derive(Serialize)]
+struct UsageView {
+    now: DatabaseUse,
+    /// Each minute of the last day, the oldest first.
+    history: Vec<DatabaseUse>,
+}
+
+async fn database_usage(req: Request) -> Result<Json<UsageView>, ApiError> {
+    let (_, _, databases, database) = database_of(&req, Permission::ViewApps).await?;
+    Ok(Json(UsageView {
+        now: databases.used(&database).await?,
+        history: databases.history(database.id),
+    }))
+}
+
+/// An application goes away from its organisation, or altogether: the
+/// databases it was given are taken back.
+pub(crate) async fn left(req: &Request, by: UserId, app: AppId) {
+    let Some(databases) = &state(req).databases else {
+        return;
+    };
+    let taken = async {
+        for database in databases.list(None).await? {
+            let spec: DatabaseSpec = database.spec()?;
+            if spec.apps.contains_key(&app) {
+                let once = format!("{app} left {}@{}", database.id, database.version);
+                let ask = Ask::TakeBack(app);
+                databases.ask(once, Some(by), &database, None, ask).await?;
+            }
+        }
+        HostrixResult::Ok(())
+    };
+    if let Err(error) = taken.await {
+        tracing::warn!(%app, %error, "a database is still given to it: take it back");
+    }
+}
+
+/// Adds the routes.
+pub fn routes(app: &mut App) {
+    app.get("/v1/database-engines", list_engines)
+        .doc(operation("GET", "/v1/database-engines"));
+    let all = "/v1/organizations/:org/databases";
+    app.get(all, list_databases).doc(operation("GET", all));
+    app.post(all, create_database).doc(operation("POST", all));
+    let one = "/v1/organizations/:org/databases/:database";
+    app.get(one, show_database).doc(operation("GET", one));
+    app.put(one, resize_database).doc(operation("PUT", one));
+    app.delete(one, delete_database)
+        .doc(operation("DELETE", one));
+    let start = "/v1/organizations/:org/databases/:database/start";
+    app.post(start, start_database)
+        .doc(operation("POST", start));
+    let stop = "/v1/organizations/:org/databases/:database/stop";
+    app.post(stop, stop_database).doc(operation("POST", stop));
+    let restart = "/v1/organizations/:org/databases/:database/restart";
+    app.post(restart, restart_database)
+        .doc(operation("POST", restart));
+    let retry = "/v1/organizations/:org/databases/:database/retry";
+    app.post(retry, retry_database)
+        .doc(operation("POST", retry));
+    let given = "/v1/organizations/:org/databases/:database/apps/:app";
+    app.put(given, give_database).doc(operation("PUT", given));
+    app.delete(given, take_database_back)
+        .doc(operation("DELETE", given));
+    let password = "/v1/organizations/:org/databases/:database/password";
+    app.post(password, change_password)
+        .doc(operation("POST", password));
+    let address = "/v1/organizations/:org/databases/:database/address";
+    app.post(address, show_address)
+        .doc(operation("POST", address));
+    let usage = "/v1/organizations/:org/databases/:database/usage";
+    app.get(usage, database_usage).doc(operation("GET", usage));
+}

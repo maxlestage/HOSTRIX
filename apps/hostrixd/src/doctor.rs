@@ -335,7 +335,7 @@ pub fn examine(subject: &Subject<'_>, host: &dyn Host) -> Report {
     // Whether systemd says hostrixd runs; `None`: it cannot say.
     let running = systemd(&mut notes, host);
     ports(&mut notes, config, host, running);
-    docker(&mut notes, subject.base, host);
+    docker(&mut notes, subject.config, subject.base, host);
     storage(&mut notes, config, host);
     database(&mut notes, subject.base);
     certificates(&mut notes, subject.base, subject.now);
@@ -691,7 +691,7 @@ fn ports(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, running: Op
     }
 }
 
-fn docker(notes: &mut Notes, base: &Base, host: &dyn Host) {
+fn docker(notes: &mut Notes, config: &HostrixConfig, base: &Base, host: &dyn Host) {
     const AREA: &str = "docker";
     let containers = match base {
         Base::Sound(facts) => facts.containers,
@@ -718,6 +718,15 @@ fn docker(notes: &mut Notes, base: &Base, host: &dyn Host) {
             "engine",
             Verdict::Problem,
             format!("{found}, and {containers} application(s) run in a container"),
+            "start Docker (systemctl start docker) and let the user of hostrixd reach its socket \
+             (the docker group)",
+        );
+    } else if config.databases.enabled {
+        notes.advise(
+            AREA,
+            "engine",
+            Verdict::Problem,
+            format!("{found}, and the databases ([databases]) run in containers"),
             "start Docker (systemctl start docker) and let the user of hostrixd reach its socket \
              (the docker group)",
         );
@@ -1974,6 +1983,21 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
         assert_eq!(json["findings"][0]["verdict"], "ok");
         assert_eq!(json["findings"][0]["advice"], serde_json::Value::Null);
         assert_eq!(json["findings"][1]["verdict"], "warning");
+    }
+
+    #[test]
+    fn the_databases_need_docker() {
+        let config = config("[databases]\nenabled = true");
+        let subject = Subject {
+            config: &config,
+            file: None,
+            github_key: Ok(()),
+            base: &Base::Missing,
+            plugins: Ok(BTreeSet::new()),
+            now: now(),
+        };
+        let report = examine(&subject, &Simulated::default());
+        assert_eq!(found(&report, "docker", "engine").verdict, Verdict::Problem);
     }
 
     #[test]

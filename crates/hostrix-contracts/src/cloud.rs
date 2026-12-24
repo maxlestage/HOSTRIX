@@ -28,6 +28,7 @@
 mod capacity;
 mod contract;
 mod copies;
+mod database;
 mod machine;
 mod place;
 
@@ -46,6 +47,10 @@ use uuid::Uuid;
 pub use capacity::{Capacity, Exceeded, Meter, Quota, Usage};
 pub use contract::{Contract, ContractVersion, Envelope};
 pub use copies::{COPY_DISK, CopyFile, CopySource};
+pub use database::{
+    DatabaseHost, DatabasePlan, DatabaseSeen, DatabaseSpec, DatabaseState, DatabaseStatus,
+    DatabaseUse, Engine, SERVER_NAME, password_in,
+};
 pub use machine::{
     Checksum, Hypervisor, Image, MAX_VOLUMES, MachinePlan, MachineSnapshot, MachineSpec,
     MachineState, MachineStatus, MachineUse, Plugged, Power, Seen, VolumeSeen, VolumeSpec,

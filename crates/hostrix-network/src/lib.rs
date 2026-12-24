@@ -40,6 +40,15 @@ use tokio::task::JoinHandle;
 /// The name containers give to the server.
 pub const CONTAINER_HOST: &str = "host.docker.internal";
 
+/// The name of the server for an instance: in a container, or not.
+pub const fn server_for(container: bool) -> &'static str {
+    if container {
+        CONTAINER_HOST
+    } else {
+        "127.0.0.1"
+    }
+}
+
 /// The variable telling where `name` is: `HOSTRIX_SERVICE_<NAME>`, dashes
 /// as underscores.
 pub fn variable(name: &str) -> String {
@@ -145,7 +154,25 @@ struct Service {
     name: String,
     port: u16,
     upstreams: Arc<RwLock<Vec<SocketAddr>>>,
+    next: Arc<AtomicUsize>,
+    /// Where it listens besides, asked for this service.
+    besides: Option<IpAddr>,
     listeners: Vec<JoinHandle<()>>,
+}
+
+/// Forwards what arrives on `listener`, until it is stopped.
+async fn serve(
+    listener: TcpListener,
+    upstreams: Arc<RwLock<Vec<SocketAddr>>>,
+    next: Arc<AtomicUsize>,
+) {
+    loop {
+        let Ok((client, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        tokio::spawn(forward(client, Arc::clone(&upstreams), Arc::clone(&next)));
+    }
 }
 
 impl Drop for Service {
@@ -209,6 +236,8 @@ pub struct Network {
     /// The addresses of the containers of each application.
     addresses: Arc<RwLock<BTreeMap<AppId, BTreeSet<Ipv4Addr>>>>,
     enforcement: Arc<Enforcement>,
+    /// What is exposed without its name being told to the instances.
+    untold: Arc<RwLock<BTreeSet<AppId>>>,
 }
 
 impl std::fmt::Debug for Network {
@@ -262,6 +291,7 @@ impl Network {
             links: Arc::default(),
             addresses: Arc::default(),
             enforcement: Arc::default(),
+            untold: Arc::default(),
         }
     }
 
@@ -477,17 +507,11 @@ impl Network {
                     )));
                 }
             };
-            let upstreams = Arc::clone(&shared);
-            let next = Arc::clone(&next);
-            listeners.push(tokio::spawn(async move {
-                loop {
-                    let Ok((client, _)) = listener.accept().await else {
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                        continue;
-                    };
-                    tokio::spawn(forward(client, Arc::clone(&upstreams), Arc::clone(&next)));
-                }
-            }));
+            listeners.push(tokio::spawn(serve(
+                listener,
+                Arc::clone(&shared),
+                Arc::clone(&next),
+            )));
         }
         tracing::info!(%app, name, port, "service exposed");
         self.lock().insert(
@@ -496,10 +520,54 @@ impl Network {
                 name: name.to_owned(),
                 port,
                 upstreams: shared,
+                next,
+                besides: None,
                 listeners,
             },
         );
         self.enforce_soon();
+        Ok(port)
+    }
+
+    /// [`Network::expose`] for what is no application (a database): no
+    /// instance is told where it is but by who gives it. It listens on
+    /// `besides` too, the bridge of the containers, whose applications
+    /// would not reach it on the loopback.
+    pub async fn expose_apart(
+        &self,
+        id: AppId,
+        name: &str,
+        upstreams: Vec<SocketAddr>,
+        besides: Option<IpAddr>,
+    ) -> HostrixResult<u16> {
+        self.untold
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id);
+        let port = self.expose(id, name, upstreams).await?;
+        let everywhere = |ip: &IpAddr| ip.is_unspecified();
+        let Some(ip) = besides.filter(|ip| {
+            let listens = self.listen.contains(ip) || self.listen.iter().any(everywhere);
+            !listens && self.lock().get(&id).is_some_and(|s| s.besides != besides)
+        }) else {
+            return Ok(port);
+        };
+        let listener = TcpListener::bind((ip, port)).await.map_err(|e| {
+            HostrixError::Unavailable(format!("the service port {ip}:{port} of {name}: {e}"))
+        })?;
+        if let Some(service) = self.lock().get_mut(&id) {
+            // The one before listened where the bridge no longer is.
+            if service.besides.replace(ip).is_some()
+                && let Some(before) = service.listeners.pop()
+            {
+                before.abort();
+            }
+            service.listeners.push(tokio::spawn(serve(
+                listener,
+                Arc::clone(&service.upstreams),
+                Arc::clone(&service.next),
+            )));
+        }
         Ok(port)
     }
 
@@ -552,14 +620,11 @@ impl Network {
         container: bool,
         wanted: impl Fn(AppId) -> bool,
     ) -> BTreeMap<String, String> {
-        let host = if container {
-            CONTAINER_HOST
-        } else {
-            "127.0.0.1"
-        };
+        let host = server_for(container);
+        let untold = self.untold.read().unwrap_or_else(PoisonError::into_inner);
         self.lock()
             .iter()
-            .filter(|(app, _)| wanted(**app))
+            .filter(|(app, _)| wanted(**app) && !untold.contains(app))
             .map(|(_, s)| (variable(&s.name), format!("{host}:{}", s.port)))
             .collect()
     }

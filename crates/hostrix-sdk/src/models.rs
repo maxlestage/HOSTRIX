@@ -1230,6 +1230,148 @@ pub struct NewMachine {
     pub host: Option<String>,
 }
 
+/// `GET /v1/database-engines`: an engine of databases.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseEngine {
+    /// `postgresql`, `mariadb`, `mysql`, `valkey` or `redis`.
+    pub engine: String,
+    /// Its name, for people.
+    pub title: String,
+    /// Its versions, the one advised first.
+    pub series: Vec<DatabaseSeries>,
+    /// The secret an application reads its address in, unless said
+    /// otherwise.
+    pub secret: String,
+    /// The least memory one takes.
+    pub min_memory_mib: u64,
+    /// The least disk.
+    pub min_disk_mib: u64,
+}
+
+/// Versions of an engine that read the same files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSeries {
+    /// `18`.
+    pub name: String,
+    /// `18.7`.
+    pub newest: String,
+}
+
+/// What a database is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSize {
+    /// Processor, in thousandths of one.
+    pub cpu_millis: u64,
+    /// Memory.
+    pub memory_mib: u64,
+    /// The disk it is to take at most.
+    pub disk_mib: u64,
+}
+
+/// `POST /v1/organizations/:org/databases`: a database to make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDatabase {
+    /// Its name.
+    pub name: String,
+    /// What keeps the data.
+    pub engine: String,
+    /// Its version or its series; none: the one advised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    /// What it is given.
+    pub size: DatabaseSize,
+}
+
+/// A database of the applications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManagedDatabase {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What keeps the data.
+    pub engine: String,
+    /// The version asked for.
+    pub engine_version: String,
+    /// The one that runs.
+    pub running_version: Option<String>,
+    /// `active`, `pending`, `degraded`, `unreachable`, `failed`,
+    /// `deleting`.
+    pub state: String,
+    /// The version of what is written of it.
+    pub version: u64,
+    /// What it is given.
+    pub capacity: CloudSize,
+    /// Whether it is to run: `on` or `off`.
+    pub power: String,
+    /// Whether it answers.
+    pub ready: bool,
+    /// Where it is.
+    pub host: Option<String>,
+    /// Where it answers, on the server.
+    pub port: Option<u16>,
+    /// What it waits for, or why it is not as it should be.
+    pub note: Option<String>,
+    /// The applications it is given to.
+    pub apps: Vec<DatabaseGiven>,
+}
+
+/// An application a database is given to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseGiven {
+    /// Its identifier.
+    pub app: String,
+    /// Its name; none once it is deleted.
+    pub name: Option<String>,
+    /// The secret it reads the address in.
+    pub secret: String,
+    /// Whether the secret is there.
+    pub given: bool,
+}
+
+/// What a database takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseUse {
+    /// Processor, in percent of one.
+    pub cpu_percent: f64,
+    /// Memory.
+    pub memory_bytes: u64,
+    /// Its data.
+    pub disk_bytes: u64,
+    /// The programs that are connected.
+    pub connections: Option<u64>,
+    /// The most that may be.
+    pub max_connections: Option<u64>,
+    /// What was asked of it since it started.
+    pub queries: Option<u64>,
+    /// For how long it runs.
+    pub up_secs: Option<u64>,
+    /// When.
+    pub at: DateTime<Utc>,
+}
+
+/// `GET /v1/organizations/:org/databases/:database/usage`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseUsage {
+    /// Now.
+    pub now: DatabaseUse,
+    /// Each minute of the last day, the oldest first.
+    pub history: Vec<DatabaseUse>,
+}
+
+/// The address of a database: it opens everything in it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseAddress {
+    /// With its password.
+    pub address: String,
+}
+
+impl std::fmt::Debug for DatabaseAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatabaseAddress").finish_non_exhaustive()
+    }
+}
+
 /// What a bucket does with what it is given.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BucketSettings {
