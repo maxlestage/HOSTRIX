@@ -6,6 +6,8 @@
 //! them is a [`Hypervisor`]: QEMU on a server, a provider of servers, the
 //! simulator of the tests. HOSTRIX writes none of its own.
 
+use std::path::Path;
+
 use async_trait::async_trait;
 use hostrix_core::error::{HostrixError, HostrixResult};
 use hostrix_core::id::InstanceId;
@@ -386,5 +388,23 @@ pub trait Hypervisor: Send + Sync {
     /// Lets a snapshot go.
     async fn forget_snapshot(&self, _of: ResourceId, _name: &str) -> HostrixResult<()> {
         Err(not_here("takes no snapshot"))
+    }
+
+    /// Whether what its disks hold can be read out, for a copy elsewhere.
+    fn gives_copies(&self) -> bool {
+        false
+    }
+
+    /// Writes in the folder `to` a disk as it was at the snapshot `name`,
+    /// and all it takes to have it back, while its machine runs too.
+    async fn copy_out(&self, _of: ResourceId, _name: &str, _to: &Path) -> HostrixResult<()> {
+        Err(not_here("does not give what its disks hold"))
+    }
+
+    /// Puts back what [`copy_out`](Hypervisor::copy_out) wrote, in `from`,
+    /// in place of what the disk holds, its snapshots included; made again
+    /// when it is no longer there. A machine that runs has it: a conflict.
+    async fn copy_in(&self, _of: ResourceId, _from: &Path) -> HostrixResult<()> {
+        Err(not_here("does not take back what its disks held"))
     }
 }

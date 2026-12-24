@@ -400,11 +400,11 @@ Objectif : un véritable stockage cloud.
 - [x] 38.5 Block Storage
 - [x] 38.6 Volumes attachables
 - [x] 38.7 Snapshots incrémentaux
-- [ ] 38.8 Réplication entre nœuds
+- [x] 38.8 Réplication entre nœuds
 - [x] 38.9 Chiffrement et gestion des clés
 - [x] 38.10 Quotas et rétention
 - [x] 38.11 Vérification de l'intégrité
-- [ ] 38.12 Restauration automatisée et vérifiée
+- [x] 38.12 Restauration automatisée et vérifiée
 
 ### Phase 39 · Database Cloud
 Objectif : des bases de données managées, par des adaptateurs Rust autour des moteurs existants.

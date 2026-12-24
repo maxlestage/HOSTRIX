@@ -340,6 +340,7 @@ pub fn examine(subject: &Subject<'_>, host: &dyn Host) -> Report {
     database(&mut notes, subject.base);
     certificates(&mut notes, subject.base, subject.now);
     backups(&mut notes, config, host, subject.now);
+    copies(&mut notes, config);
     plugins(&mut notes, subject, host);
     agents(&mut notes, config, subject.base, host, subject.now);
     versions(&mut notes, host);
@@ -942,6 +943,34 @@ fn backups(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, now: Date
             "keys",
             Verdict::Ok,
             "sealed beside each backup with the passphrase".into(),
+        );
+    }
+}
+
+/// The disks and the buckets: in no backup of the server.
+fn copies(notes: &mut Notes, config: &HostrixConfig) {
+    let machines = config.compute.enabled && config.compute.cpus > 0;
+    let what = match (machines, config.objects.enabled) {
+        (false, false) => return,
+        (true, false) => "the disks of the machines",
+        (false, true) => "the buckets",
+        (true, true) => "the disks of the machines and the buckets",
+    };
+    if config.copies.to.is_empty() {
+        notes.advise(
+            "backups",
+            "copies",
+            Verdict::Warning,
+            format!("{what} are on this server only: no backup has them"),
+            "set [copies] to, with the name of a destination of [backups]",
+        );
+    } else {
+        let to = config.copies.to.join(", ");
+        notes.say(
+            "backups",
+            "copies",
+            Verdict::Ok,
+            format!("{what} are copied to: {to}"),
         );
     }
 }
@@ -1607,6 +1636,22 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
             Path::new("/var/lib/hostrix/secrets/database.key")
         );
         config
+    }
+
+    #[test]
+    fn disks_and_buckets_that_are_copied_nowhere_are_said() {
+        let said = |config: &HostrixConfig| {
+            let report = examined(config, &Base::Sound(facts()), &in_order());
+            let mut all = report.findings.into_iter();
+            all.find(|f| (f.area, f.what.as_str()) == ("backups", "copies"))
+        };
+        let mut config = config(CONFIG);
+        assert!(said(&config).is_none());
+        config.objects.enabled = true;
+        let nowhere = said(&config).unwrap();
+        assert_eq!(nowhere.verdict, Verdict::Warning);
+        config.copies.to = vec!["folder".into()];
+        assert_eq!(said(&config).unwrap().verdict, Verdict::Ok);
     }
 
     #[test]

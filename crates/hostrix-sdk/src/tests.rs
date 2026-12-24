@@ -987,6 +987,18 @@ fn every_model_reads_what_the_reference_promises() {
         ("get", "/v1/uplink", "200", "Uplink"),
         ("get", "/v1/quorum", "200", "Quorum"),
         ("post", "/v1/organizations/{org}/disks", "202", "Disk"),
+        (
+            "post",
+            "/v1/organizations/{org}/copies/{copy}",
+            "202",
+            "Copy",
+        ),
+        (
+            "post",
+            "/v1/organizations/{org}/copies/{copy}/restore",
+            "202",
+            "Copy",
+        ),
         ("get", "/v1/organizations/{org}/disks/{disk}", "200", "Disk"),
         ("put", "/v1/organizations/{org}/disks/{disk}", "202", "Disk"),
         (
@@ -1138,6 +1150,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/organizations/{org}/buckets", "Bucket"),
         ("/v1/organizations/{org}/object-keys", "ObjectKey"),
         ("/v1/organizations/{org}/disks", "Disk"),
+        ("/v1/organizations/{org}/copies", "Copy"),
         (
             "/v1/organizations/{org}/disks/{disk}/snapshots",
             "MachineSnapshot",

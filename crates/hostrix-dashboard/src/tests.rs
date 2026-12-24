@@ -1252,6 +1252,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("variables.rs"),
         include_str!("github.rs"),
         include_str!("machines.rs"),
+        include_str!("copies.rs"),
         include_str!("disks.rs"),
         include_str!("buckets.rs"),
         include_str!("regions.rs"),
@@ -1828,6 +1829,83 @@ fn the_disks_are_under_the_machines() {
         serde_json::from_str(made.unwrap().body.as_deref().unwrap()).unwrap();
     let expected = serde_json::json!({ "name": "more", "size_mib": 2048, "machine": null });
     assert_eq!(body, expected);
+}
+
+#[test]
+fn a_copy_is_made_then_put_back() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let at = ["2026-12-23T18:00:00Z", "2026-12-22T18:00:00Z"];
+    let copies = |doing: Option<&str>| {
+        let of = |id: &str, kind: &str, name: &str| {
+            serde_json::json!({
+                "id": id, "kind": kind, "name": name, "bytes": 2048,
+                "copies": [{ "at": at[0], "places": ["near"] }, { "at": at[1], "places": ["near"] }],
+                "same_at": at[0], "doing": doing, "error": null, "proved_at": at[0],
+                "proof_error": null, "restored_at": null, "restore_error": "no room",
+            })
+        };
+        serde_json::json!([of("vol_1", "disk", "data"), of("bkt_1", "bucket", "photos")])
+    };
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let all = "/v1/organizations/acme/copies";
+    // Asked by each of the two pages.
+    fake.ok("/v1/organizations", organization.clone());
+    fake.ok("/v1/organizations", organization);
+    for none in ["machine-images", "machine-hosts"] {
+        fake.ok(&format!("/v1/{none}"), serde_json::json!([]));
+    }
+    for none in ["machines", "disks", "buckets", "object-keys"] {
+        let path = format!("/v1/organizations/acme/{none}");
+        fake.ok(&path, serde_json::json!([]));
+    }
+    fake.ok(all, copies(None));
+    dashboard.open(Screen::Machines);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(matches!(&dashboard.copies.all, Load::Loaded(all) if all.len() == 2));
+
+    let one = format!("{all}/vol_1");
+    fake.answer(&one, Ok("{}".into()));
+    fake.ok(all, copies(Some("copying")));
+    dashboard.copy_now("vol_1");
+    frame(&ctx, &mut dashboard);
+    assert_eq!(last_call(&fake, &one).method, "POST");
+    frame(&ctx, &mut dashboard);
+    let Load::Loaded(now) = &dashboard.copies.all else {
+        panic!("{:?}", dashboard.copies.all)
+    };
+    assert_eq!(now[0].doing.as_deref(), Some("copying"));
+
+    // The one of the day before.
+    dashboard.copies.restoring = Some(("vol_1".into(), Some(at[1].into())));
+    frame(&ctx, &mut dashboard);
+    let back = format!("{one}/restore");
+    fake.answer(&back, Ok("{}".into()));
+    dashboard.restore_copy();
+    frame(&ctx, &mut dashboard);
+    let sent = last_call(&fake, &back).body.unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent, serde_json::json!({ "at": at[1] }));
+    assert!(dashboard.copies.restoring.is_none());
+
+    // Under the buckets too; and said when nothing is copied.
+    let off = Failure {
+        status: 503,
+        message: "nothing is copied elsewhere".into(),
+    };
+    for _ in 0..3 {
+        fake.answer(all, Err(off.clone()));
+    }
+    dashboard.open(Screen::Buckets);
+    for _ in 0..3 {
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(dashboard.copies.off);
 }
 
 #[test]

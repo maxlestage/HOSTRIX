@@ -18,18 +18,21 @@ repository variable `PUBLISH_RELEASES` is `true`
   of your own in HTTPS. Older versions kept, objects nobody can remove before a date,
   a limit for each bucket, keys that only read or reach one bucket, links good for a while,
   and every object read again each month: what was altered is said. Tried with boto3, the
-  AWS command line and s3cmd. Off by default; on one server, and in no backup of HOSTRIX
-  yet, but they follow the server to another VPS (`--move-out`).
+  AWS command line and s3cmd. Off by default; they follow the server to another VPS
+  (`--move-out`).
 - Virtual machines (`[compute]`, `hostrix machines`, the Machines page): a Linux of one's own
   beside the applications, opened by SSH, made from the images of Debian, Ubuntu,
   AlmaLinux, Rocky Linux and Arch Linux, checked. Run by QEMU with KVM, without any
   privilege, in a service of their own: an update of HOSTRIX stops none. Off by default.
-  Their disks are in no backup of HOSTRIX yet, but follow the server to another VPS
-  (`--move-out`). Their console, for the one SSH does not open; snapshots, to go back to;
+  Their disks follow the server to another VPS (`--move-out`). Their console, for the one SSH does not open; snapshots, to go back to;
   what each takes; and microVMs, if wanted (`microvm = true`).
 - Disks apart from the machines (`hostrix disks`, the Machines page): given to one, then to
   another, without stopping them; they grow while they are used, are kept as they are and
   put back, and outlive their machine.
+- Copies elsewhere (`[copies]`, `hostrix copies`): the disks of the machines, the disks apart
+  and the buckets, sent to the destinations of the backups, another HOSTRIX among them. Only
+  what changed leaves, encrypted; the newest copy is read again, whole, on its own; what is
+  altered is mended from it. One command, or a page, puts one back, on a new server too.
 - Machines at a provider (`[compute.providers.NAME]`, `--host NAME`): a server of Hetzner
   Cloud, made, resized and removed like the others. Never without being named, nor beyond
   what the section allows. Not yet tried with a real account.

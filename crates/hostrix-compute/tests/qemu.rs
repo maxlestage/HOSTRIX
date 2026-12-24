@@ -17,8 +17,8 @@ use hostrix_compute::moving::{bring_in, take_out};
 use hostrix_compute::qemu::{QemuHost, QemuSettings};
 use hostrix_compute::user_data;
 use hostrix_contracts::cloud::{
-    Capacity, Checksum, Hypervisor, Image, MachinePlan, MachineState, MachineStatus, Plugged,
-    ResourceId, ResourceKind,
+    COPY_DISK, Capacity, Checksum, Hypervisor, Image, MachinePlan, MachineState, MachineStatus,
+    Plugged, ResourceId, ResourceKind,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_dependency::install::Fetch;
@@ -440,6 +440,42 @@ async fn its_disks(w: &World, microvm: bool) {
     let there = host.volumes().await.unwrap();
     assert_eq!(there.len(), 1);
     assert_eq!((there[0].size_mib, there[0].machine), (2048, Some(id)));
+    copied_and_put_back(w, &data).await;
+}
+
+/// The disk of a machine and one apart, read out while it writes in them,
+/// then put back once changed, or lost.
+async fn copied_and_put_back(w: &World, data: &Plugged) {
+    let (host, id) = (&w.host, w.id);
+    let there = "echo here | sudo tee /root/before /mnt/before; sync; \
+                 sudo sh -c 'while true; do head -c 8M /dev/urandom > /mnt/noise; \
+                 head -c 8M /dev/urandom > /root/noise; sync; done' > /dev/null 2>&1 &";
+    w.inside(there).await;
+    let dir = tempfile::tempdir().unwrap();
+    let all: [(&str, ResourceId); 2] = [("machine", id.into()), ("disk", data.id)];
+    for (name, of) in all {
+        let to = dir.path().join(name);
+        std::fs::create_dir(&to).unwrap();
+        host.snapshot(of, "copied").await.unwrap();
+        host.copy_out(of, "copied", &to).await.unwrap();
+        host.forget_snapshot(of, "copied").await.unwrap();
+        assert!(to.join(COPY_DISK).is_file());
+    }
+    let (machine, disk) = (dir.path().join("machine"), dir.path().join("disk"));
+    let runs = host.copy_in(id.into(), &machine).await.unwrap_err();
+    assert_eq!(runs.kind(), ErrorKind::Conflict);
+    w.inside("sudo rm /root/before /mnt/before; sync").await;
+    host.stop(id, 0).await.unwrap();
+    // One changed, the other lost.
+    host.copy_in(id.into(), &machine).await.unwrap();
+    host.plug(id, &[]).await.unwrap();
+    host.remove_volume(data.id).await.unwrap();
+    host.copy_in(data.id, &disk).await.unwrap();
+    host.plug(id, std::slice::from_ref(data)).await.unwrap();
+    host.start(id).await.unwrap();
+    let read = "sudo cat /root/before; sudo mount /dev/disk/by-id/virtio-data /mnt; \
+                cat /mnt/before /mnt/kept";
+    assert_eq!(w.inside(read).await, "here\nhere\nkept");
 }
 
 /// The text a provider of servers is given, read by a real cloud-init: the

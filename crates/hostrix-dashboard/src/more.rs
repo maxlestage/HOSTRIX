@@ -349,6 +349,7 @@ impl Dashboard {
             | Key::MachineTyped
             | Key::MachineSnapshots(..)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
+            key @ (Key::Copies(_) | Key::CopyAsked) => self.copies_data(&key, &answer),
             key @ (Key::BucketOrganizations
             | Key::Buckets(_)
             | Key::BucketKeys(_)

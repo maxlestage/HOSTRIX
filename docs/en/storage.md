@@ -85,7 +85,60 @@ applications lets one see its buckets, managing them lets one write there; the k
 - **Checked**: each object is read again every `check_days` (30). One that was altered is
   never answered as if it were good: the reading stops, an alert is raised, and the page and
   `hostrix buckets` say which. Send it again, or take an older version back.
-- **On one server, once**: the files are in no backup of HOSTRIX yet, nor copied to another
-  server. For what you cannot lose, keep a copy elsewhere (`aws s3 sync`, `rclone`). For the
-  same reason `[objects]` and `[quorum]` are refused together. They do follow the server to
-  [another VPS](install.md#moving-to-another-vps).
+- **On one server, copied elsewhere if you say where**: see right below. As they are on one server
+  only, `[objects]` and `[quorum]` are refused together.
+
+## Copies elsewhere
+
+The backups of the server hold the database and the volumes of the applications. The buckets, the
+disks of the virtual machines and the disks apart, much heavier, are copied beside them, to the
+destinations of `[backups]` you name:
+
+```toml
+[[backups.destinations]]
+name = "offsite"
+s3.endpoint = "https://s3.example.com"
+s3.bucket = "hostrix"
+
+[copies]
+to = ["offsite"]
+```
+
+That destination can be another HOSTRIX server, with [buckets](#buckets) of its own: each can keep
+the copies of the other. Take a key made for that bucket alone there (`hostrix buckets add-key copies --bucket copies --write`).
+
+- **Only what changes leaves.** A bucket is looked at every 15 minutes, a disk every 24 hours. The
+  content is cut in pieces, and one that is there already is not sent again.
+- **Encrypted** with `data_dir/secrets/backup.key`, like the backups: the destination reads neither
+  the content nor the names. Without that key, they cannot be read.
+- **Disks are taken while they are used**, as if the power were cut at that moment. For a database
+  in a machine, keep its export too.
+- **Read again.** The newest one of each destination is read again, whole, every
+  `backups.check_every_hours`. A piece lost or altered is sent again, and an alert says so.
+- **An object altered on this server is mended by itself** from its copy.
+- **Kept**: the last 3, then the last one of each of 7 days and of 4 weeks. Those of what you
+  removed stay 30 days. All of this is set in [`[copies]`](configuration.md#copies).
+- **Not the machines of a provider**: their disks are there.
+
+```sh
+hostrix copies                              # all that is copied, and of when
+hostrix copies show data                    # each copy, and where it is
+hostrix copies now data                     # one copy now
+hostrix copies restore data --confirm data  # the newest, back in its place
+hostrix copies restore data --at 2026-12-20T03:00:00Z --into trial --confirm trial
+```
+
+The **Machines** and **Buckets** pages show them too, and put back the one you choose.
+
+- **In a bucket**, what is missing comes back, what is there stays. A removed bucket does not come
+  back: its key was destroyed with it.
+- **A disk is replaced**: what it holds since is lost, its snapshots too. Its copy is first brought
+  back whole and checked; if anything is missing, nothing changes. A machine that runs is stopped
+  for it, then started again. A disk apart is detached first, or its machine stopped.
+- **`--into`** puts the content in another disk apart, at least as large: to look before you
+  replace, or to take back what was in a removed machine.
+
+**The server is lost?** On the new one, restore the
+[backup of the server](operations.md#backups): its keys, and the list of what there was. Write the
+same `[copies]` section, start, then `hostrix copies` says what can come back, and
+`hostrix copies restore` puts back each machine, each disk and each bucket.

@@ -1455,6 +1455,45 @@ pub struct NewDisk {
     pub machine: Option<String>,
 }
 
+/// What is known of the copies of a machine, of a disk or of a bucket, away
+/// from the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopiesOf {
+    /// Its identifier.
+    pub id: String,
+    /// `machine`, `disk` or `bucket`.
+    pub kind: String,
+    /// Its name.
+    pub name: String,
+    /// What it held at its last copy.
+    pub bytes: u64,
+    /// Its copies, the newest first.
+    pub copies: Vec<CopyAt>,
+    /// When it was last as its newest copy says.
+    pub same_at: Option<String>,
+    /// `waiting`, `copying`, `checking`, `restoring`; none: nothing.
+    pub doing: Option<String>,
+    /// Why the last copy failed, or did not reach every destination.
+    pub error: Option<String>,
+    /// When its newest copy was last read again, whole.
+    pub proved_at: Option<String>,
+    /// What was wrong then.
+    pub proof_error: Option<String>,
+    /// When one was last put back.
+    pub restored_at: Option<String>,
+    /// Why the last one asked for was not.
+    pub restore_error: Option<String>,
+}
+
+/// A copy there is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyAt {
+    /// Of when.
+    pub at: String,
+    /// The destinations that have it.
+    pub places: Vec<String>,
+}
+
 /// An image virtual machines are made from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineImage {

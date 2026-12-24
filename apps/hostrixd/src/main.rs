@@ -20,6 +20,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 mod certify;
+mod copies;
 mod doctor;
 mod home;
 #[cfg(all(test, unix))]
@@ -1183,10 +1184,17 @@ fn backup_destinations(config: &HostrixConfig) -> HostrixResult<Vec<hostrix_back
     let built = destinations.iter().map(|said| {
         Ok(hostrix_backup::Destination {
             name: said.name.clone(),
-            target: DESTINATIONS.build(said.kind(), said, &without_plugins(config))?,
+            target: destination(config, said)?,
         })
     });
     built.collect()
+}
+
+fn destination(
+    config: &HostrixConfig,
+    said: &hostrix_config::DestinationSettings,
+) -> HostrixResult<Arc<dyn hostrix_backup::BackupTarget>> {
+    DESTINATIONS.build(said.kind(), said, &without_plugins(config))
 }
 
 /// The same places, for the backups of the whole server: all of them.
@@ -2178,6 +2186,20 @@ async fn run(
             objects,
             url: config.objects.url(),
         });
+    // Their copies elsewhere, and those of the disks.
+    let copies = copies::copies(
+        &config,
+        api_state.compute.as_ref(),
+        buckets.as_ref(),
+        |place| destination(&config, place),
+        events.clone(),
+        Arc::clone(&clock),
+    )?;
+    if let Some(copies) = copies.clone() {
+        tracing::info!(to = ?copies.places(), "the disks and the buckets are copied there");
+        tokio::spawn(copies.run(stopped.clone()));
+    }
+    api_state.copies = copies.clone();
     // Where the builds and the plugins are limited.
     let cgroups = cgroups();
     // The external plugins. Without what isolates them none runs, and
@@ -2779,6 +2801,7 @@ async fn run(
             }
             tokio::spawn(objects::look_after(
                 buckets,
+                copies,
                 config.objects.check_days,
                 events.clone(),
                 Arc::clone(&clock),

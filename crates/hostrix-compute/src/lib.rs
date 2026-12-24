@@ -18,11 +18,14 @@
 //!   publish, checked.
 //! - **Disks apart** ([`NewVolume`]): one machine has them, then another,
 //!   without being stopped; they outlive it.
+//! - **Copied elsewhere** ([`CopySource`](hostrix_contracts::cloud::CopySource)),
+//!   as they are at one moment, while the machines run.
 //! - **What costs money is asked for by name**: no machine goes to a
 //!   provider of servers ([`hetzner`]) unless its owner said so.
 
 pub mod catalog;
 mod console;
+mod copies;
 pub mod hetzner;
 pub mod images;
 pub mod launcher;
@@ -163,6 +166,16 @@ fn most(a: &Capacity, b: &Capacity) -> Capacity {
 
 fn instance(resource: &Resource) -> InstanceId {
     InstanceId::from_uuid(*resource.id.as_uuid())
+}
+
+/// Refuses the name of the snapshot the copies are made from.
+fn reserved(name: &str) -> HostrixResult<()> {
+    match name == copies::COPY {
+        true => Err(HostrixError::invalid(format!(
+            "`{name}` is the snapshot the copies are made from"
+        ))),
+        false => Ok(()),
+    }
 }
 
 /// Whether trying again would change nothing.
@@ -457,7 +470,9 @@ impl Compute {
     /// The snapshots of a machine, or of a disk, the oldest first.
     pub async fn snapshots(&self, of: &Resource) -> HostrixResult<Vec<MachineSnapshot>> {
         let (host, _) = self.on(of)?;
-        host.snapshots(of.id).await
+        let mut all = host.snapshots(of.id).await?;
+        all.retain(|snapshot| snapshot.name != copies::COPY);
+        Ok(all)
     }
 
     /// Nothing else is done to the machine meanwhile.
@@ -488,9 +503,10 @@ impl Compute {
                 "a snapshot is named with lower-case letters, digits and dashes, a letter first, 40 at most",
             ));
         }
+        reserved(name)?;
         let (host, id) = self.on(of)?;
         let _busy = self.alone(id).await?;
-        if host.snapshots(of.id).await?.len() >= MAX_SNAPSHOTS {
+        if self.snapshots(of).await?.len() >= MAX_SNAPSHOTS {
             return Err(HostrixError::LimitExceeded(format!(
                 "a disk has {MAX_SNAPSHOTS} snapshots at most: let one go"
             )));
@@ -502,6 +518,7 @@ impl Compute {
     /// it is to run. What it holds since is lost. A disk apart: its machine
     /// is to be stopped, or without it.
     pub async fn restore(&self, machine: &Resource, name: &str) -> HostrixResult<()> {
+        reserved(name)?;
         let (host, id) = self.on(machine)?;
         let _busy = self.alone(id).await?;
         // Before it is cut.
@@ -528,6 +545,7 @@ impl Compute {
 
     /// Lets a snapshot go.
     pub async fn forget_snapshot(&self, of: &Resource, name: &str) -> HostrixResult<()> {
+        reserved(name)?;
         let (host, id) = self.on(of)?;
         let _busy = self.alone(id).await?;
         host.forget_snapshot(of.id, name).await

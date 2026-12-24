@@ -367,6 +367,20 @@ listen = "127.0.0.1:9000"
 # Each object is read again after this many days, to find what was altered.
 check_days = 30
 
+[copies]
+# The disks of the machines, the disks apart and the buckets, copied to
+# destinations of [backups] by name (folder, bucket, or yours): only what
+# changed is sent, encrypted. See docs/en/storage.md.
+to = []
+buckets_every_minutes = 15
+disks_every_hours = 24
+# The newest kept of each, then the last one of each day and of each week.
+keep = 3
+keep_daily = 7
+keep_weekly = 4
+# How long the copies of what was removed are kept.
+keep_removed_days = 30
+
 [quorum]
 # The Control Plane on several servers (three, or five): one leads, another
 # goes on from the same state when it is lost. The first one needs no ticket;

@@ -174,7 +174,7 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, disk: &Disk, machines: &[String]) {
     let sending = d.machines.form.sending;
     let form = &mut d.machines.disk;
     if form.removing.as_ref() == Some(&disk.name) {
-        let text = t("What it holds goes with it: nothing keeps a copy.");
+        let text = t("What it holds goes with it: only a copy elsewhere stays, for a while.");
         ui.label(RichText::new(text).color(red()));
         ui.horizontal_wrapped(|ui| {
             let confirm = egui::Button::new(t("Confirm"));
