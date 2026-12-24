@@ -457,7 +457,14 @@ async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     for _ in 0..100 {
         world.databases.back_up().await;
         let (one, _) = world.get(id).await;
-        if !world.databases.backups(&one).await.unwrap().spans.is_empty() {
+        if !world
+            .databases
+            .backups(&one)
+            .await
+            .unwrap()
+            .spans
+            .is_empty()
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
