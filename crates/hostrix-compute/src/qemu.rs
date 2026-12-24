@@ -235,6 +235,15 @@ fn programs(
     };
     // What a device is plugged in.
     let bus = if settings.microvm { "device" } else { "pci" };
+    // A microVM has no MSI: an interrupt said once may be lost between KVM
+    // and QEMU, and its disk then waits for ever
+    // (https://gitlab.com/qemu-project/qemu/-/work_items/4816). Said for
+    // each answer, the next one makes up for it.
+    let told = if settings.microvm {
+        disks::EVERY_ANSWER
+    } else {
+        ""
+    };
     let (accel, cpu) = if kvm { ("kvm", "host") } else { ("tcg", "max") };
     let mac = seed::told(seed::public_mac(id));
     let private = seed::told(private_mac(id));
@@ -261,23 +270,23 @@ fn programs(
         "-blockdev",
         &format!("driver=qcow2,node-name=disk,discard=unmap,file.driver=file,file.filename={DISK}"),
         "-device",
-        &format!("virtio-blk-{bus},drive=disk,bootindex=0"),
+        &format!("virtio-blk-{bus},drive=disk,bootindex=0{told}"),
         "-blockdev",
         &format!("driver=raw,node-name=seed,read-only=on,file.driver=file,file.filename={SEED}"),
         "-device",
-        &format!("virtio-blk-{bus},drive=seed"),
+        &format!("virtio-blk-{bus},drive=seed{told}"),
         "-netdev",
         &format!("stream,id=net,server=off,addr.type=unix,addr.path={socket}"),
         "-device",
-        &format!("virtio-net-{bus},netdev=net,mac={mac}"),
+        &format!("virtio-net-{bus},netdev=net,mac={mac}{told}"),
         "-netdev",
         &format!(
             "dgram,id={CARD},local.type=unix,local.path={HERE},remote.type=unix,remote.path={WIRE}"
         ),
         "-device",
-        &format!("virtio-net-{bus},netdev={CARD},mac={private}"),
+        &format!("virtio-net-{bus},netdev={CARD},mac={private}{told}"),
         "-device",
-        &format!("virtio-rng-{bus}"),
+        &format!("virtio-rng-{bus}{told}"),
         "-chardev",
         &format!("socket,id=console,path={CONSOLE},server=on,wait=off"),
         "-serial",
