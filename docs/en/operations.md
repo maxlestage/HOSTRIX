@@ -576,6 +576,7 @@ hostrix access-rules enable office --off          # stopped, still written
 hostrix keys                     # what each protects, its fingerprint, how old it is
 hostrix keys rotate secrets      # a new master key: nothing stops, no secret changes
 hostrix keys rotate identities   # what signs who enters the protected applications
+hostrix keys rotate nodes        # the authority of the nodes and of the regions
 hostrix keys forget --yes        # the master keys replaced, at once
 ```
 
@@ -593,6 +594,14 @@ SHA-256, to compare a copy kept elsewhere with what is in use.
 - **`identities`** signs who enters the
   [applications reserved to their people](apps.md#reserved-to-its-people).
   Replaced, whoever is inside goes in again through HOSTRIX, at once.
+- **`nodes`** is the authority that signs the certificates of the nodes and of the
+  regions. A certificate is replaced by itself, over the connection, a month
+  before it ends; the authority too, a year before (it lasts ten). Replacing it
+  leaves nobody out: the two are trusted until each node and each region has its
+  next certificate, at once for those connected. `hostrix keys` says who is
+  awaited; `hostrix keys rotate nodes --leave` ends without them, to revoke and
+  register again. If its key leaked, use it: the first one is trusted no more. A
+  node or a region older than this version is awaited until it is updated.
 - **`database` and `backups`** are made once: they are listed, not replaced.
 
 A master key that leaked **with** a copy of the database reveals the secrets of

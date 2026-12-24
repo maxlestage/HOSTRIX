@@ -426,7 +426,7 @@ versions = [
       ["44.3" true false "Zero Trust"]
       ["44.4" true false "Autorisations contextuelles"]
       ["44.5" true false "Gestion centralisée des clés"]
-      ["44.6" false false "Rotation des certificats"]
+      ["44.6" true false "Rotation des certificats"]
       ["44.7" false false "Analyse des vulnérabilités"]
       ["44.8" false false "SBOM et provenance"]
       ["44.9" false false "Audit centralisé"]

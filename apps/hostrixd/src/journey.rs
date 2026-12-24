@@ -250,7 +250,7 @@ async fn cluster(
     )
     .unwrap();
     let control = hostrix_nodes::controls::Controls::parse(&listen.to_string()).unwrap();
-    let dialer = Dialer::new(control, &enrollment).unwrap();
+    let dialer = Dialer::new(control, enrollment.credentials());
     let gives = hostrix_contracts::cloud::Capacity {
         cpu_millis: 4000,
         memory_mib: 4096,
@@ -273,6 +273,7 @@ async fn cluster(
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,
+        credentials: enrollment.credentials(),
         edge: None,
         databases: Some(Arc::new(NodeOnes(hostrix_databases::remote::Served::new(
             Arc::new(databases.clone()),

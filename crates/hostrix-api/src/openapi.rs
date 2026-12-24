@@ -508,26 +508,29 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ServerKey",
         object(
-            &["key", "id", "state", "since", "wraps", "rotates"],
+            &["key", "id", "state", "since", "wraps", "rotates", "ends", "awaited"],
             json!({
-                "key": { "type": "string", "enum": ["secrets", "identities", "database", "backups"], "description": "What it protects." },
+                "key": { "type": "string", "enum": ["secrets", "identities", "nodes", "database", "backups"], "description": "What it protects." },
                 "id": { "type": "string", "description": "The start of its SHA-256." },
-                "state": { "type": "string", "enum": ["active", "retired"] },
+                "state": { "type": "string", "enum": ["active", "next", "retired"], "description": "`next`: it takes the place of the one in use." },
                 "since": { "type": ["string", "null"], "format": "date-time", "description": "Since when it is in use, or was replaced." },
                 "wraps": { "type": ["integer", "null"], "description": "How many keys it protects." },
-                "rotates": { "type": "boolean", "description": "Whether it can be replaced here." }
+                "rotates": { "type": "boolean", "description": "Whether it can be replaced here." },
+                "ends": { "type": ["string", "null"], "format": "date-time", "description": "When the authority of the nodes ends; it is replaced by itself a year before." },
+                "awaited": { "type": "array", "items": { "type": "string" }, "description": "The nodes and the regions that do not have a certificate of the next authority yet." }
             }),
         ),
     )
     .schema(
         "RotatedKey",
         object(
-            &["key", "id", "before", "wrapped"],
+            &["key", "id", "before", "wrapped", "awaited"],
             json!({
-                "key": { "type": "string", "enum": ["secrets", "identities"] },
+                "key": { "type": "string", "enum": ["secrets", "identities", "nodes"] },
                 "id": { "type": "string" },
                 "before": { "type": "string" },
-                "wrapped": { "type": "integer", "description": "How many keys were wrapped again." }
+                "wrapped": { "type": "integer", "description": "How many keys were wrapped again." },
+                "awaited": { "type": "array", "items": { "type": "string" }, "description": "The nodes and the regions still awaited, or left." }
             }),
         ),
     )
@@ -3714,7 +3717,7 @@ fn describe(method: &str, path: &str) -> Operation {
                 .description(
                     "Each one by its fingerprint, never by its value: `secrets` (the master key, \
                      and those it replaced), `identities` (what signs who enters the applications), \
-                     `database` and `backups` (made once).",
+                     `nodes` (the authority of the nodes and of the regions), `database` and `backups` (made once).",
                 )
                 .tag("keys")
                 .operation_id("listKeys"),
@@ -3727,16 +3730,21 @@ fn describe(method: &str, path: &str) -> Operation {
                     "`secrets`: a new master key, every key it protects wrapped again; nothing \
                      stops, no value changes, and the one before is kept for the backups made with \
                      it. `identities`: a new pair of keys; whoever is inside a protected \
-                     application signs in to it again.",
+                     application signs in to it again. `nodes`: a new authority, trusted beside the \
+                     one in use until each node and each region has its next certificate; those \
+                     `awaited` get theirs when they come back. `leave` ends it without them: they \
+                     are to be revoked and registered again.",
                 )
                 .tag("keys")
                 .operation_id("rotateKey")
                 .body(body(&["key"], json!({
-                    "key": { "type": "string", "enum": ["secrets", "identities"] }
+                    "key": { "type": "string", "enum": ["secrets", "identities", "nodes"] },
+                    "leave": { "type": "boolean", "description": "With `nodes`: ends without those still awaited." }
                 }))),
             "It is replaced",
             schema("RotatedKey"),
         ))
+        .response_json(409, "The authority of the nodes is being replaced already, or is not", schema("Problem"))
         .response_json(503, "This server keeps none", schema("Problem")),
         ("DELETE", "/v1/keys/retired") => ok(
             op.summary("Forgets the master keys replaced")

@@ -612,7 +612,15 @@ impl Client {
         self.get(&["v1", "keys"], &[]).await
     }
 
-    /// Replaces the key `secrets` or `identities`.
+    /// Ends the replacement of the authority of the nodes without those still
+    /// awaited: they are to be revoked and registered again.
+    pub async fn leave_awaited_nodes(&self) -> Result<RotatedKey> {
+        let body = serde_json::json!({ "key": "nodes", "leave": true });
+        let path = ["v1", "keys", "rotate"];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Replaces the key `secrets`, `identities` or `nodes`.
     pub async fn rotate_key(&self, key: &str) -> Result<RotatedKey> {
         let body = serde_json::json!({ "key": key });
         let path = ["v1", "keys", "rotate"];

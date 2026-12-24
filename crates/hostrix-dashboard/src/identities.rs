@@ -167,6 +167,9 @@ pub struct ServerKey {
     pub since: Option<String>,
     /// Whether it can be replaced here.
     pub rotates: bool,
+    /// Who does not have a certificate of the next authority yet.
+    #[serde(default)]
+    pub awaited: Vec<String>,
 }
 
 impl ServerKey {
@@ -175,6 +178,7 @@ impl ServerKey {
         match self.key.as_str() {
             "secrets" => t("The secrets"),
             "identities" => t("Who enters the applications"),
+            "nodes" => t("The nodes and the regions"),
             "database" => t("The database of HOSTRIX"),
             "backups" => t("The backups"),
             other => other,
@@ -378,6 +382,9 @@ fn keys_of(d: &mut Dashboard, ui: &mut egui::Ui, keys: &[ServerKey]) {
             if key.state == "retired" {
                 ui.label(RichText::new(tw("retired")).color(amber()));
             }
+            if key.state == "next" {
+                ui.label(RichText::new(tw("next")).color(accent()));
+            }
             if let Some(since) = &key.since {
                 let since = fill(t("since {}"), &[&day_time(since)]);
                 ui.label(RichText::new(since).color(muted()));
@@ -386,6 +393,10 @@ fn keys_of(d: &mut Dashboard, ui: &mut egui::Ui, keys: &[ServerKey]) {
                 d.replace_key(&key.key);
             }
         });
+        if !key.awaited.is_empty() {
+            let text = fill(t("Awaited: {}"), &[&key.awaited.join(", ")]);
+            ui.label(RichText::new(text).color(muted()));
+        }
     }
 }
 

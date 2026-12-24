@@ -3,8 +3,9 @@
 //!
 //! - `GET /v1/keys`: each key, by a fingerprint, never by its value.
 //! - `POST /v1/keys/rotate`: replaces `secrets` (the master key: every data
-//!   key is wrapped again, nothing stops) or `identities` (what signs who
-//!   enters the applications).
+//!   key is wrapped again, nothing stops), `identities` (what signs who
+//!   enters the applications) or `nodes` (the authority of the nodes and of
+//!   the regions: the two are trusted until each has its next certificate).
 //! - `DELETE /v1/keys/retired`: forgets the master keys replaced, kept until
 //!   then for the backups made with them.
 //!
@@ -42,6 +43,8 @@ enum KeyKind {
     Database,
     /// The backups.
     Backups,
+    /// The certificates of the nodes and of the regions.
+    Nodes,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,7 +52,8 @@ struct KeyView {
     key: KeyKind,
     /// The start of its SHA-256.
     id: String,
-    /// `active`, or `retired` once it was replaced.
+    /// `active`, `next` while it takes the place of the one in use, or
+    /// `retired` once it was replaced.
     state: &'static str,
     /// Since when; null when it is not known.
     since: Option<DateTime<Utc>>,
@@ -57,12 +61,37 @@ struct KeyView {
     wraps: Option<usize>,
     /// Whether `POST /v1/keys/rotate` replaces it.
     rotates: bool,
+    /// When it ends, for the authority of the nodes: it is replaced by itself
+    /// a year before.
+    ends: Option<DateTime<Utc>>,
+    /// The nodes and the regions that do not have a certificate of the next
+    /// one yet.
+    awaited: Vec<String>,
+}
+
+impl KeyView {
+    fn new(key: KeyKind, id: String) -> Self {
+        Self {
+            key,
+            id,
+            state: "active",
+            since: None,
+            wraps: None,
+            rotates: false,
+            ends: None,
+            awaited: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RotateBody {
     key: KeyKind,
+    /// Ends the replacement of the authority of the nodes without those still
+    /// awaited.
+    #[serde(default)]
+    leave: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +102,12 @@ struct RotatedView {
     before: String,
     /// How many keys were wrapped again.
     wrapped: usize,
+    /// The nodes and the regions still awaited, or left.
+    awaited: Vec<String>,
+}
+
+fn at(seconds: i64) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp(seconds, 0)
 }
 
 fn vault(state: &ApiState) -> HostrixResult<&Vault> {
@@ -93,13 +128,10 @@ fn on_disk(kind: KeyKind, file: &Path) -> Option<KeyView> {
     let text = std::fs::read(file).ok()?;
     let digest = Sha256::digest(text.trim_ascii());
     let since = file.metadata().and_then(|m| m.modified()).ok();
+    let id = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
     Some(KeyView {
-        key: kind,
-        id: digest[..8].iter().map(|b| format!("{b:02x}")).collect(),
-        state: "active",
         since: since.map(DateTime::from),
-        wraps: None,
-        rotates: false,
+        ..KeyView::new(kind, id)
     })
 }
 
@@ -110,24 +142,37 @@ async fn list(req: Request) -> Result<Json<Vec<KeyView>>, ApiError> {
     if let Some(vault) = &state.secrets {
         let masters = vault.master_keys().await?.into_iter();
         out.extend(masters.map(|key| KeyView {
-            key: KeyKind::Secrets,
             state: if key.active { "active" } else { "retired" },
             since: Some(key.since),
             wraps: Some(key.wraps),
             rotates: key.active,
-            id: key.id,
+            ..KeyView::new(KeyKind::Secrets, key.id)
         }));
     }
     if let Some(issuer) = &state.issuer {
         let made = state.stores.objects().data_key(IDENTITIES).await?;
         out.push(KeyView {
-            key: KeyKind::Identities,
-            id: issuer.id(),
-            state: "active",
             since: made.map(|key| key.created_at),
-            wraps: None,
             rotates: true,
+            ..KeyView::new(KeyKind::Identities, issuer.id())
         });
+    }
+    if let Some(nodes) = &state.nodes {
+        let authority = nodes.authority().await?;
+        let of = |one: hostrix_agent_protocol::tls::Described| KeyView {
+            since: at(one.since),
+            ends: at(one.ends),
+            ..KeyView::new(KeyKind::Nodes, one.id)
+        };
+        out.push(KeyView {
+            rotates: authority.next.is_none(),
+            ..of(authority.active)
+        });
+        out.extend(authority.next.map(|next| KeyView {
+            state: "next",
+            awaited: authority.awaited,
+            ..of(next)
+        }));
     }
     if let Some(dir) = state.key_files.clone() {
         let read = move || {
@@ -149,6 +194,9 @@ async fn rotate(req: Request) -> Result<Json<RotatedView>, ApiError> {
     let who = require(&req, Permission::ManageSettings).await?;
     let asked: RotateBody = body(&req).await?;
     let state = state(&req);
+    if asked.leave && asked.key != KeyKind::Nodes {
+        return Err(HostrixError::invalid("`leave` is for the key `nodes`").into());
+    }
     let rotated = match asked.key {
         KeyKind::Secrets => {
             let done = vault(state)?.rotate_master_key(None).await?;
@@ -157,6 +205,7 @@ async fn rotate(req: Request) -> Result<Json<RotatedView>, ApiError> {
                 id: done.id,
                 before: done.before,
                 wrapped: done.wrapped,
+                awaited: Vec::new(),
             }
         }
         KeyKind::Identities => {
@@ -172,11 +221,31 @@ async fn rotate(req: Request) -> Result<Json<RotatedView>, ApiError> {
                 id: issuer.id(),
                 before,
                 wrapped: 0,
+                awaited: Vec::new(),
+            }
+        }
+        KeyKind::Nodes => {
+            let none = "this server has no nodes (`[cluster] listen`)";
+            let nodes = state.nodes.as_ref();
+            let nodes = nodes.ok_or_else(|| HostrixError::Unavailable(none.into()))?;
+            let before = nodes.authority().await?.active.id;
+            let awaited = if asked.leave {
+                nodes.leave_behind().await?
+            } else {
+                nodes.replace_authority().await?.awaited
+            };
+            let now = nodes.authority().await?;
+            RotatedView {
+                key: asked.key,
+                id: now.next.unwrap_or(now.active).id,
+                before,
+                wrapped: 0,
+                awaited,
             }
         }
         KeyKind::Database | KeyKind::Backups => {
             return Err(HostrixError::invalid(
-                "this key is made once: only `secrets` and `identities` are replaced",
+                "this key is made once: only `secrets`, `identities` and `nodes` are replaced",
             )
             .into());
         }
@@ -184,10 +253,12 @@ async fn rotate(req: Request) -> Result<Json<RotatedView>, ApiError> {
     let entry = NewEntry::new(Actor::User(who.user.id), "key.rotate")
         .target(match asked.key {
             KeyKind::Secrets => "secrets",
+            KeyKind::Nodes => "nodes",
             _ => IDENTITIES,
         })
         .details(json!({
             "id": rotated.id, "before": rotated.before, "wrapped": rotated.wrapped,
+            "awaited": rotated.awaited, "leave": asked.leave,
         }));
     record(&req, entry).await;
     Ok(Json(rotated))

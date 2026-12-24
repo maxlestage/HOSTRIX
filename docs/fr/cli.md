@@ -78,7 +78,7 @@ le serveur ; `--server` l'emporte sur eux.
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | Les [programmes](operations.md#programmes-jetons-limités-règles-daccès) qui agissent seuls, leurs clés, et ceux qui n'en ont pas besoin |
 | `exchange <compte>` | Une clé d'une heure pour la CI qui prouve qui elle est |
 | `access-rules [set NOM … \| enable NOM [--off] \| delete NOM]` | Ce qui est demandé en plus d'un rôle : d'où, à quelles heures, avec un second facteur |
-| `keys [rotate secrets \| rotate identities \| forget --yes]` | Les [clés du serveur](operations.md#les-clés-du-serveur) : ce que chacune protège, son âge, et leur remplacement |
+| `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | Les [clés du serveur](operations.md#les-clés-du-serveur) : ce que chacune protège, son âge, et leur remplacement |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Ce qui répond devant une application](apps.md#devant-lapplication) ; vide son cache, partout |
 | `edges` | Les nœuds qui répondent aux visiteurs proches d'eux |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | L'état du serveur, ce qui s'est mal passé, le cluster, ses régions et leurs machines |

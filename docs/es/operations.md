@@ -589,6 +589,7 @@ hostrix access-rules enable oficina --off         # suspendida, sigue escrita
 hostrix keys                     # lo que protege cada una, su huella, su edad
 hostrix keys rotate secrets      # una nueva clave maestra: nada se detiene, ningún secreto cambia
 hostrix keys rotate identities   # lo que firma quién entra en las aplicaciones protegidas
+hostrix keys rotate nodes        # la autoridad de los nodos y de las regiones
 hostrix keys forget --yes        # las claves maestras reemplazadas, enseguida
 ```
 
@@ -607,6 +608,15 @@ se usa.
 - **`identities`** firma quién entra en las
   [aplicaciones reservadas a los suyos](apps.md#reservada-a-los-suyos).
   Reemplazada, quienes están dentro vuelven a pasar por HOSTRIX, enseguida.
+- **`nodes`** es la autoridad que firma los certificados de los nodos y de las
+  regiones. Un certificado se reemplaza solo, por la conexión, un mes antes de su
+  fin; la autoridad también, un año antes (dura diez). Reemplazarla no deja a
+  nadie fuera: se reconocen las dos hasta que cada nodo y cada región tiene su
+  certificado siguiente, enseguida para los que están conectados. `hostrix keys`
+  dice a quién se espera; `hostrix keys rotate nodes --leave` termina sin ellos,
+  para revocarlos y registrarlos de nuevo. Si su clave se filtró, hágalo: la
+  primera ya no se reconoce. Un nodo o una región anterior a esta versión se
+  espera hasta que se actualiza.
 - **`database` y `backups`** se hacen una vez: se listan, no se reemplazan.
 
 Una clave maestra filtrada **con** una copia de la base de datos revela los

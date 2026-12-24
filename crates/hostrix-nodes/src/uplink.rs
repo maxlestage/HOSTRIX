@@ -29,7 +29,6 @@ use hostrix_agent_protocol::region::{
     self, Answer, EVENTS_PART, Ending, MAX_APPS, Order, RegionEvent, RegionMessage, RegionNode,
     Report, RunningApp, VERSIONS, Work,
 };
-use hostrix_agent_protocol::tls::Identity;
 use hostrix_agent_protocol::{Capacity, HELLO, Receiver, Sender, frame, tls};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -45,6 +44,7 @@ use crate::CONTROL;
 use crate::agent::{CapacityProbe, Ended};
 use crate::clusters::ClusterEnrollment;
 use crate::controls::Controls;
+use crate::identity::Credentials;
 use crate::journal::{self, Journal};
 
 /// The events said to the global Control Plane: what becomes of the
@@ -135,21 +135,12 @@ struct Begun {
     until: DateTime<Utc>,
 }
 
-/// The certificate given over the link, and the one it replaces.
-#[derive(Serialize, Deserialize, Default)]
-struct Renewed {
-    /// The certificate of the enrollment: another enrollment, and this one
-    /// is no longer used.
-    enrolled: String,
-    cert_pem: String,
-    key_pem: String,
-}
-
 /// The link of this server with the global Control Plane.
 pub struct Uplink {
     enrollment: ClusterEnrollment,
     key: [u8; 32],
     control: Controls,
+    credentials: Credentials,
     dir: PathBuf,
     journal: Journal,
     orders: Option<Mutex<BTreeMap<String, Begun>>>,
@@ -197,6 +188,7 @@ impl Uplink {
         let begun = journal::read(&dir.join("orders.json"))?;
         Ok(Uplink {
             key: enrollment.protocol_key()?,
+            credentials: Credentials::open(dir, enrollment.identity(), &enrollment.ca_pem)?,
             enrollment,
             control: Controls::parse(&options.control)?,
             dir: dir.to_owned(),
@@ -254,35 +246,6 @@ impl Uplink {
         self.changed.notify_one();
     }
 
-    /// The certificate and the key of the channel: the last given.
-    fn identity(&self) -> HostrixResult<Identity> {
-        let mut identity = self.enrollment.identity();
-        let renewed: Renewed = journal::read(&self.dir.join("identity.json"))?;
-        if renewed.enrolled == self.enrollment.cert_pem {
-            identity.cert_pem = renewed.cert_pem;
-            identity.key_pem = renewed.key_pem;
-        }
-        Ok(identity)
-    }
-
-    fn renew(&self, cert_pem: String, key_pem: String) -> HostrixResult<()> {
-        let next = Identity {
-            cert_pem: cert_pem.clone(),
-            key_pem: key_pem.clone(),
-            ..self.enrollment.identity()
-        };
-        // One that does not go together would leave this server out.
-        tls::client_config(&self.enrollment.ca_pem, &next)?;
-        let renewed = Renewed {
-            enrolled: self.enrollment.cert_pem.clone(),
-            cert_pem,
-            key_pem,
-        };
-        journal::write(&self.dir.join("identity.json"), &renewed)?;
-        tracing::info!("the certificate of this server was renewed by the global Control Plane");
-        Ok(())
-    }
-
     /// Stays connected until `stop`, whatever happens to the link.
     pub async fn follow(&self, mut stop: tokio::sync::watch::Receiver<bool>) {
         let going = async {
@@ -330,8 +293,7 @@ impl Uplink {
 
     /// Connects once, and talks until the connection ends.
     pub async fn connect(&self) -> HostrixResult<Ended> {
-        let config = tls::client_config(&self.enrollment.ca_pem, &self.identity()?)?;
-        let connector = tokio_rustls::TlsConnector::from(config);
+        let connector = tokio_rustls::TlsConnector::from(self.credentials.client()?);
         let connecting = async {
             let socket = tokio::net::TcpStream::connect(self.control.current()).await?;
             socket.set_nodelay(true)?;
@@ -456,9 +418,14 @@ impl Uplink {
                             let id = order.id;
                             out.say(&RegionMessage::Answered { id, answer }).await?;
                         }
-                        RegionMessage::Certificate { cert_pem, key_pem } => {
-                            if let Err(error) = self.renew(cert_pem, key_pem) {
-                                tracing::error!(%error, "the next certificate of this server is not kept");
+                        RegionMessage::Certificate { cert_pem, key_pem, ca_pem } => {
+                            let answered = ca_pem.is_some();
+                            match self.credentials.take(ca_pem, cert_pem, key_pem) {
+                                Ok(()) if answered => out.say(&RegionMessage::Kept).await?,
+                                Ok(()) => {}
+                                Err(error) => {
+                                    tracing::error!(%error, "the next certificate of this server is not kept");
+                                }
                             }
                         }
                         RegionMessage::Refused { reason } => return Ok(Ended::Refused(reason)),

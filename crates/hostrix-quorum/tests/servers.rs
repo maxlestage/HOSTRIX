@@ -44,7 +44,7 @@ impl Server {
                     address,
                 },
                 identity: authority.issue_member(id).unwrap(),
-                authority: authority.cert_pem().to_owned(),
+                authority: authority.cert_pem(),
                 revoked: Bytes(authority.crl().unwrap().as_ref().to_vec()),
             },
             running: None,

@@ -534,10 +534,15 @@ fn said(rule: &AccessRule) -> [String; 2] {
 pub enum Keys {
     /// Replaces one: nothing stops, no secret changes.
     Rotate {
-        /// `secrets` (the master key), or `identities` (what signs who
-        /// enters the protected applications: they sign in again).
-        #[arg(value_parser = ["secrets", "identities"])]
+        /// `secrets` (the master key), `identities` (what signs who enters
+        /// the protected applications: they sign in again), or `nodes` (the
+        /// authority of the nodes and of the regions).
+        #[arg(value_parser = ["secrets", "identities", "nodes"])]
         key: String,
+        /// Ends the replacement of `nodes` without those still awaited: they
+        /// are to be revoked and registered again.
+        #[arg(long)]
+        leave: bool,
     },
     /// Forgets now the master keys replaced, when one leaked: the secrets of
     /// a backup made with one of them open no more.
@@ -546,6 +551,15 @@ pub enum Keys {
         #[arg(long)]
         yes: bool,
     },
+}
+
+/// Who holds the replacement of the authority back.
+fn awaited(names: &[String]) -> String {
+    format!(
+        "Until they have their next certificate, both are trusted: {}. `hostrix keys rotate nodes \
+         --leave` ends it without them.\n",
+        names.join(", ")
+    )
 }
 
 /// The keys of the server.
@@ -564,9 +578,25 @@ pub async fn server_keys(hostrix: &Client, out: &Out, action: Option<Keys>) -> D
                     ]
                 })
                 .collect();
-            table(&["KEY", "ID", "", "SINCE", "PROTECTS"], &rows)
+            let mut said = table(&["KEY", "ID", "", "SINCE", "PROTECTS"], &rows);
+            for key in keys.iter().filter(|key| !key.awaited.is_empty()) {
+                said.push_str(&awaited(&key.awaited));
+            }
+            said
         }),
-        Some(Keys::Rotate { key }) => out.show(&hostrix.rotate_key(&key).await?, |done| {
+        Some(Keys::Rotate { key, leave: true }) if key != "nodes" => {
+            Err(Failure::usage("--leave is for `nodes`"))
+        }
+        Some(Keys::Rotate { leave: true, .. }) => {
+            out.show(&hostrix.leave_awaited_nodes().await?, |done| {
+                let left = match done.awaited.join(", ") {
+                    none if none.is_empty() => "nobody is left".to_owned(),
+                    left => format!("revoke and register again: {left}"),
+                };
+                format!("nodes: {} is the only one now; {left}\n", done.id)
+            })
+        }
+        Some(Keys::Rotate { key, .. }) => out.show(&hostrix.rotate_key(&key).await?, |done| {
             let mut said = format!(
                 "{}: {} takes the place of {}\n",
                 done.key, done.id, done.before
@@ -577,6 +607,9 @@ pub async fn server_keys(hostrix: &Client, out: &Out, action: Option<Keys>) -> D
                      again.\n",
                     done.wrapped
                 ));
+            }
+            if !done.awaited.is_empty() {
+                said.push_str(&awaited(&done.awaited));
             }
             said
         }),

@@ -240,7 +240,7 @@ async fn attend(
     socket.set_nodelay(true)?;
     let identity = credentials.identity().await?;
     let revoked = credentials.revoked().await?;
-    let config = tls::server_config(&credentials.ticket.authority, &identity, revoked)?;
+    let config = tls::server_config(&credentials.ticket.authority, &identity, [revoked])?;
     let accepted = TlsAcceptor::from(config).accept(socket);
     let mut stream: server::TlsStream<TcpStream> = tokio::time::timeout(HANDSHAKE, accepted)
         .await

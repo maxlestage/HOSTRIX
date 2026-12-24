@@ -23,7 +23,15 @@ use serde::{Deserialize, Serialize};
 use crate::{Capacity, Envelope, Receiver, Sender};
 
 /// The versions spoken between regions, the newest last.
-pub const VERSIONS: &[u16] = &[1];
+///
+/// - 1: what runs, the orders, the events, the next certificate;
+/// - 2: the next certificate given with the authorities to trust
+///   ([`RegionMessage::Certificate`]), and answered
+///   ([`RegionMessage::Kept`]).
+pub const VERSIONS: &[u16] = &[1, 2];
+
+/// The first version whose regions take the authorities to trust.
+pub const TAKES_AUTHORITIES: u16 = 2;
 
 /// The most applications of a report.
 pub const MAX_APPS: usize = 2000;
@@ -250,7 +258,13 @@ pub enum RegionMessage {
         cert_pem: String,
         /// Its key.
         key_pem: String,
+        /// The certificates of the authorities to trust from now on
+        /// (version 2); `None`: the same as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_pem: Option<String>,
     },
+    /// The region keeps the certificate it was given (version 2).
+    Kept,
     /// A message this build does not know (a newer peer's): not answered.
     #[serde(other)]
     Unknown,

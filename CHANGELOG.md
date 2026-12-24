@@ -24,6 +24,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - The keys of the server (`hostrix keys`): what each protects and how old it is; the master
   key of the secrets replaced without stopping anything, by itself if asked (`[keys]`), the one
   before kept for the backups made with it.
+- The certificates of the nodes are renewed over their connection (they ended after a year),
+  and the authority that signs them, and those of the regions, is replaced with nobody left
+  out (`hostrix keys rotate nodes`), by itself a year before it ends.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

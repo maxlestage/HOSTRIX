@@ -7669,6 +7669,13 @@
       },
       "RotatedKey": {
         "properties": {
+          "awaited": {
+            "description": "The nodes and the regions still awaited, or left.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "before": {
             "type": "string"
           },
@@ -7678,7 +7685,8 @@
           "key": {
             "enum": [
               "secrets",
-              "identities"
+              "identities",
+              "nodes"
             ],
             "type": "string"
           },
@@ -7691,7 +7699,8 @@
           "key",
           "id",
           "before",
-          "wrapped"
+          "wrapped",
+          "awaited"
         ],
         "type": "object"
       },
@@ -8054,6 +8063,21 @@
       },
       "ServerKey": {
         "properties": {
+          "awaited": {
+            "description": "The nodes and the regions that do not have a certificate of the next authority yet.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ends": {
+            "description": "When the authority of the nodes ends; it is replaced by itself a year before.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "The start of its SHA-256.",
             "type": "string"
@@ -8063,6 +8087,7 @@
             "enum": [
               "secrets",
               "identities",
+              "nodes",
               "database",
               "backups"
             ],
@@ -8081,8 +8106,10 @@
             ]
           },
           "state": {
+            "description": "`next`: it takes the place of the one in use.",
             "enum": [
               "active",
+              "next",
               "retired"
             ],
             "type": "string"
@@ -8101,7 +8128,9 @@
           "state",
           "since",
           "wraps",
-          "rotates"
+          "rotates",
+          "ends",
+          "awaited"
         ],
         "type": "object"
       },
@@ -23794,7 +23823,7 @@
     },
     "/v1/keys": {
       "get": {
-        "description": "Each one by its fingerprint, never by its value: `secrets` (the master key, and those it replaced), `identities` (what signs who enters the applications), `database` and `backups` (made once).",
+        "description": "Each one by its fingerprint, never by its value: `secrets` (the master key, and those it replaced), `identities` (what signs who enters the applications), `nodes` (the authority of the nodes and of the regions), `database` and `backups` (made once).",
         "operationId": "listKeys",
         "responses": {
           "200": {
@@ -23957,7 +23986,7 @@
     },
     "/v1/keys/rotate": {
       "post": {
-        "description": "`secrets`: a new master key, every key it protects wrapped again; nothing stops, no value changes, and the one before is kept for the backups made with it. `identities`: a new pair of keys; whoever is inside a protected application signs in to it again.",
+        "description": "`secrets`: a new master key, every key it protects wrapped again; nothing stops, no value changes, and the one before is kept for the backups made with it. `identities`: a new pair of keys; whoever is inside a protected application signs in to it again. `nodes`: a new authority, trusted beside the one in use until each node and each region has its next certificate; those `awaited` get theirs when they come back. `leave` ends it without them: they are to be revoked and registered again.",
         "operationId": "rotateKey",
         "requestBody": {
           "content": {
@@ -23968,9 +23997,14 @@
                   "key": {
                     "enum": [
                       "secrets",
-                      "identities"
+                      "identities",
+                      "nodes"
                     ],
                     "type": "string"
+                  },
+                  "leave": {
+                    "description": "With `nodes`: ends without those still awaited.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -24022,6 +24056,16 @@
               }
             },
             "description": "No role held allows it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The authority of the nodes is being replaced already, or is not"
           },
           "429": {
             "content": {

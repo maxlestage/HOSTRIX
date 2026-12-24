@@ -3410,7 +3410,8 @@ fn the_programs_and_the_rules_are_under_the_users() {
         let key = |what: &str, state: &str| {
             serde_json::json!({
                 "key": what, "id": "0123456789abcdef", "state": state,
-                "since": "2026-12-20T18:00:00Z", "wraps": 3, "rotates": state == "active"
+                "since": "2026-12-20T18:00:00Z", "wraps": 3, "rotates": state == "active",
+                "ends": null, "awaited": if state == "next" { vec!["lyon"] } else { vec![] }
             })
         };
         fake.ok(
@@ -3421,6 +3422,8 @@ fn the_programs_and_the_rules_are_under_the_users() {
                 key("identities", "active"),
                 key("database", "active"),
                 key("backups", "active"),
+                key("nodes", "active"),
+                key("nodes", "next"),
             ]),
         );
     };
@@ -3463,12 +3466,12 @@ fn the_programs_and_the_rules_are_under_the_users() {
     frame(&ctx, &mut d);
     assert_eq!(d.identities.rule, Default::default());
     again(true);
-    let done = serde_json::json!({ "key": "secrets", "id": "a", "before": "b", "wrapped": 3 });
+    let done = serde_json::json!({ "key": "secrets", "id": "a", "before": "b", "wrapped": 3, "awaited": [] });
     fake.ok("/v1/keys/rotate", done);
     d.replace_key("secrets");
     frame(&ctx, &mut d);
     frame(&ctx, &mut d);
-    assert!(matches!(&d.identities.server, Load::Loaded(keys) if keys.len() == 5));
+    assert!(matches!(&d.identities.server, Load::Loaded(keys) if keys.len() == 7));
     let asked = fake.asked.lock().unwrap();
     let sent = |path: &str| -> serde_json::Value {
         let call = asked.iter().find(|c| c.method == "PUT" && c.path == path);

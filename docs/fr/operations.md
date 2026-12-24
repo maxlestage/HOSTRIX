@@ -604,6 +604,7 @@ hostrix access-rules enable bureau --off          # suspendue, toujours écrite
 hostrix keys                     # ce que chacune protège, son empreinte, son âge
 hostrix keys rotate secrets      # une nouvelle clé maîtresse : rien ne s'arrête, aucun secret ne change
 hostrix keys rotate identities   # ce qui signe qui entre dans les applications protégées
+hostrix keys rotate nodes        # l'autorité des nœuds et des régions
 hostrix keys forget --yes        # les clés maîtresses remplacées, tout de suite
 ```
 
@@ -623,6 +624,15 @@ qui sert.
 - **`identities`** signe qui entre dans les
   [applications réservées aux leurs](apps.md#réservée-aux-siens). Remplacée,
   ceux qui sont à l'intérieur repassent par HOSTRIX, tout de suite.
+- **`nodes`** est l'autorité qui signe les certificats des nœuds et des régions.
+  Un certificat est remplacé tout seul, par la connexion, un mois avant sa fin ;
+  l'autorité aussi, un an avant (elle dure dix ans). La remplacer ne laisse
+  personne dehors : les deux sont reconnues jusqu'à ce que chaque nœud et chaque
+  région ait son certificat suivant, tout de suite pour ceux qui sont connectés.
+  `hostrix keys` dit qui est attendu ; `hostrix keys rotate nodes --leave` termine
+  sans eux, à révoquer et à enregistrer de nouveau. Si sa clé a fuité, faites-le :
+  la première n'est plus reconnue. Un nœud ou une région plus ancien que cette
+  version est attendu jusqu'à sa mise à jour.
 - **`database` et `backups`** sont faites une fois : elles sont listées, pas
   remplacées.
 

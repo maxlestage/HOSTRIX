@@ -1575,6 +1575,7 @@ async fn the_keys_of_the_server_are_replaced() {
     assert!(done && said.contains("takes the place of"), "{said}");
     assert!(run(&["keys"]).await.1.contains("retired"));
     assert!(!run(&["keys", "rotate", "database"]).await.0);
+    assert!(!run(&["keys", "rotate", "secrets", "--leave"]).await.0);
     assert!(!run(&["keys", "forget"]).await.0, "without --yes");
     let (done, said) = run(&["keys", "forget", "--yes"]).await;
     assert!(done && said.starts_with("1 forgotten"), "{said}");

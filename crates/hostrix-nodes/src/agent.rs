@@ -33,6 +33,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
 use crate::CONTROL;
+use crate::identity::Credentials;
 use crate::journal::Journal;
 use crate::outpost::Outpost;
 use crate::software::Software;
@@ -127,6 +128,9 @@ pub async fn execute(node: &dyn DataPlane, command: Command) -> Outcome {
                 error: "this node does not update by itself".into(),
             }
         }
+        Command::Identity { .. } => Outcome::Failed {
+            error: "this node keeps no certificate".into(),
+        },
     }
 }
 
@@ -152,6 +156,8 @@ pub struct NodeAgent {
     pub journal: Arc<Journal>,
     /// How its own program is replaced; `None`: it is not.
     pub updates: Option<Arc<Software>>,
+    /// What it proves itself with, replaced when the Control Plane says so.
+    pub credentials: Arc<Credentials>,
     /// What it runs the instances of the deployments with; `None`: it
     /// takes none.
     pub outpost: Option<Arc<Outpost>>,
@@ -383,6 +389,18 @@ impl NodeAgent {
                             if switched {
                                 break Ok(Ended::Updated);
                             }
+                        }
+                        Message::Command {
+                            id,
+                            command: Command::Identity { ca_pem, cert_pem, key_pem },
+                        } => {
+                            let kept = self.credentials.take(Some(ca_pem), cert_pem, key_pem);
+                            let outcome = match kept {
+                                Ok(()) => Outcome::Ok,
+                                Err(error) => Outcome::Failed { error: error.to_string() },
+                            };
+                            let answer = Message::Done { id, outcome };
+                            frame::write(&mut writer, &sender.seal(&answer, self.now_ms())?).await?;
                         }
                         Message::Command { id, mut command } => {
                             self.resolve(&mut command);

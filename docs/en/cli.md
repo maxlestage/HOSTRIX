@@ -77,7 +77,7 @@ server; `--server` wins over them.
 | `service-accounts [create \| show \| set \| delete \| add-key \| revoke-key \| trust \| distrust]` | The [programs](operations.md#programs-limited-tokens-rules-of-access) that act by themselves, their keys, and those that need none |
 | `exchange <account>` | A key of an hour for the CI that proves who it is |
 | `access-rules [set NAME … \| enable NAME [--off] \| delete NAME]` | What is asked beside a role: from where, at which hours, with a second factor |
-| `keys [rotate secrets \| rotate identities \| forget --yes]` | The [keys of the server](operations.md#the-keys-of-the-server): what each protects, how old it is, and their replacement |
+| `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | The [keys of the server](operations.md#the-keys-of-the-server): what each protects, how old it is, and their replacement |
 | `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [What answers before an application](apps.md#before-the-application); asks it again for what its cache kept, everywhere |
 | `edges` | The nodes that answer the visitors near them |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | How the server is, what went wrong, the cluster, its regions and their machines |

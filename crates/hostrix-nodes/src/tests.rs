@@ -65,6 +65,17 @@ async fn world() -> World {
     }
 }
 
+/// Those of no one: the pipes of these tests prove nothing.
+fn credentials() -> Arc<crate::identity::Credentials> {
+    let none = tls::Identity {
+        name: String::new(),
+        cert_pem: String::new(),
+        key_pem: String::new(),
+        serial: 0,
+    };
+    Arc::new(crate::identity::Credentials::fixed(none, ""))
+}
+
 /// The node side of a connection: says what it is given, reads answers.
 struct Node {
     stream: DuplexStream,
@@ -499,7 +510,7 @@ mod agent {
 
     /// A Data Plane that answers at once, but waits for health.
     #[derive(Default)]
-    struct Fake {
+    pub(super) struct Fake {
         reserved: AtomicUsize,
     }
 
@@ -562,6 +573,7 @@ mod agent {
                     .unwrap(),
             ),
             updates: None,
+            credentials: credentials(),
             outpost: None,
             databases: None,
             edge: None,
@@ -916,6 +928,7 @@ mod alone {
             software: "test".into(),
             journal,
             updates: None,
+            credentials: credentials(),
             outpost: None,
             databases: None,
             edge: None,

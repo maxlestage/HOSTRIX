@@ -11792,4 +11792,60 @@ async fn the_keys_of_the_server_are_listed_and_replaced() {
     let gone: Value = res.json();
     assert_eq!(gone["forgotten"], serde_json::json!([before[0]["id"]]));
     assert_eq!(seen(&list().await).len(), 3);
+    assert_eq!(rotate(Role::Owner, "nodes").await.0, 503, "it has none");
+}
+
+#[tokio::test]
+async fn the_authority_of_the_nodes_is_replaced_and_says_who_is_awaited() {
+    let (dir, mut state, roles) = state_with_every_role().await;
+    let owner = roles.iter().find(|(r, _)| *r == Role::Owner);
+    let owner = owner.unwrap().1.clone();
+    let stores = state.stores.clone();
+    let registry = hostrix_nodes::Registry::open(
+        &dir.path().join("cluster"),
+        stores.clone(),
+        stores.clock().clone(),
+        state.events.clone(),
+        std::time::Duration::from_secs(30),
+    );
+    let registry = registry.unwrap();
+    state.nodes = Some(registry.clone());
+    let client = TestClient::new(app(state));
+    let list = async || -> Vec<Value> {
+        let res = client.get("/v1/keys").header("authorization", &owner);
+        let all: Vec<Value> = res.await.json();
+        all.into_iter().filter(|k| k["key"] == "nodes").collect()
+    };
+    let rotate = async |body: Value| -> (u16, Value) {
+        let post = client.post("/v1/keys/rotate");
+        let res = post.header("authorization", &owner).json(&body).await;
+        (res.status().into(), res.json())
+    };
+    let nodes = |leave: bool| serde_json::json!({ "key": "nodes", "leave": leave });
+    registry.register("lyon", None).await.unwrap();
+    let first = list().await;
+    assert_eq!((first.len(), &first[0]["rotates"]), (1, &Value::Bool(true)));
+    assert_eq!(rotate(nodes(true)).await.0, 409, "nothing to end");
+    let secrets = serde_json::json!({ "key": "secrets", "leave": true });
+    assert_eq!(rotate(secrets).await.0, 400);
+
+    let (status, begun) = rotate(nodes(false)).await;
+    assert_eq!(
+        (status, &begun["awaited"]),
+        (200, &serde_json::json!(["lyon"]))
+    );
+    let both = list().await;
+    let states: Vec<_> = both.iter().map(|k| k["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["active", "next"]);
+    assert_eq!(both[0]["id"], first[0]["id"]);
+    assert_eq!(both[1]["id"], begun["id"]);
+    assert_eq!(both[1]["awaited"], serde_json::json!(["lyon"]));
+    assert_eq!(rotate(nodes(false)).await.0, 409, "one at a time");
+    let (status, ended) = rotate(nodes(true)).await;
+    assert_eq!((status, &ended["id"]), (200, &begun["id"]));
+    let last = list().await;
+    assert_eq!((last.len(), &last[0]["id"]), (1, &begun["id"]));
+    let kept = stores.audit().list(&Default::default()).await.unwrap();
+    let kept = kept.iter().filter(|e| e.action == "key.rotate").count();
+    assert_eq!(kept, 2);
 }

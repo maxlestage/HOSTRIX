@@ -393,13 +393,14 @@ fn node(dir: &Path, given: &Value, control: &str) -> Arc<dyn hostrix_contracts::
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,
+        credentials: given.credentials(),
         databases: None,
         edge: None,
         outpost: Some(Arc::new(Outpost::new(
             hostrix_artifacts::ArtifactStore::new(dir.join("artifacts"), clock),
             dir.join("runtimes"),
             dir.join("logs"),
-            Dialer::new(control.clone(), &given).unwrap(),
+            Dialer::new(control.clone(), given.credentials()),
         ))),
     };
     let running = Arc::clone(&agent.node);

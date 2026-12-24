@@ -3025,11 +3025,13 @@ impl Default for AccessAsked {
 /// A key of the server, without its value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerKey {
-    /// What it protects: `secrets`, `identities`, `database`, `backups`.
+    /// What it protects: `secrets`, `identities`, `nodes`, `database`,
+    /// `backups`.
     pub key: String,
     /// The start of its SHA-256.
     pub id: String,
-    /// `active`, or `retired` once it was replaced.
+    /// `active`, `next` while it takes the place of the one in use, or
+    /// `retired` once it was replaced.
     pub state: String,
     /// Since when it is in use, or was replaced.
     pub since: Option<DateTime<Utc>>,
@@ -3037,6 +3039,13 @@ pub struct ServerKey {
     pub wraps: Option<usize>,
     /// Whether it can be replaced.
     pub rotates: bool,
+    /// When it ends, for the authority of the nodes.
+    #[serde(default)]
+    pub ends: Option<DateTime<Utc>>,
+    /// The nodes and the regions that do not have a certificate of the next
+    /// authority yet.
+    #[serde(default)]
+    pub awaited: Vec<String>,
 }
 
 /// A key replaced.
@@ -3050,6 +3059,9 @@ pub struct RotatedKey {
     pub before: String,
     /// How many keys were wrapped again.
     pub wrapped: usize,
+    /// The nodes and the regions still awaited, or left.
+    #[serde(default)]
+    pub awaited: Vec<String>,
 }
 
 /// A rule of access: what is asked of a request beside a role.

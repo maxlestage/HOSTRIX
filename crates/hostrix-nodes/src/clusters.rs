@@ -233,7 +233,7 @@ impl Registry {
         Ok(ClusterEnrollment {
             cluster: name.to_owned(),
             region: region.to_owned(),
-            ca_pem: self.ca.cert_pem().to_owned(),
+            ca_pem: self.ca.cert_pem(),
             cert_pem: identity.cert_pem,
             key_pem: identity.key_pem,
             protocol_key: hex(&self.cluster_key(name)),
@@ -399,14 +399,9 @@ impl Registry {
         Ok(())
     }
 
-    /// Talks with the cluster `name` (proved by its channel, by a certificate
-    /// that ends at `ends`) on `stream`, until one of the two leaves.
-    pub async fn serve_cluster<S>(
-        &self,
-        name: &str,
-        ends: DateTime<Utc>,
-        stream: S,
-    ) -> HostrixResult<()>
+    /// Talks with the cluster `name` (proved by its channel) on `stream`,
+    /// until one of the two leaves.
+    pub async fn serve_cluster<S>(&self, name: &str, stream: S) -> HostrixResult<()>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -467,15 +462,26 @@ impl Registry {
             fence: self.fence,
         };
         out.say(&welcome).await?;
-        if ends - Utc::now() < self.renew_before {
-            let next = self.ca.issue_cluster(name)?;
+        let proved = tls::cluster_name(name);
+        let takes = version >= region::TAKES_AUTHORITIES;
+        // One too old for the authorities is given its certificate alone.
+        let ends = || {
+            self.ca
+                .ends_within(&proved, self.renew_before.num_seconds())
+        };
+        if !takes && ends() {
+            let next = self.ca.renew(&proved, true)?;
             tracing::info!(cluster = %name, serial = next.serial, "certificate renewed");
             let certificate = RegionMessage::Certificate {
                 cert_pem: next.cert_pem,
                 key_pem: next.key_pem,
+                ca_pem: None,
             };
             out.say(&certificate).await?;
         }
+        let mut given = None;
+        let mut turned = self.turned.subscribe();
+        let mut care = tokio::time::interval(crate::authority::CARE_EVERY);
 
         let (link, mut told) = mpsc::channel(1);
         // The one it had before ends: its sender goes.
@@ -513,6 +519,18 @@ impl Registry {
                         Some(Err(error)) => return Err(error),
                         Some(Ok(None)) | None => return Ok(()),
                     },
+                    () = crate::authority::due(&mut care, &mut turned), if takes => {
+                        if let Some(next) = self.next_identity(&proved)? {
+                            given = Some(next.serial);
+                            let certificate = RegionMessage::Certificate {
+                                cert_pem: next.cert_pem,
+                                key_pem: next.key_pem,
+                                ca_pem: Some(self.ca.cert_pem()),
+                            };
+                            out.say(&certificate).await?;
+                        }
+                        continue;
+                    }
                     () = tokio::time::sleep_until(alive) => return Err(silent(name)),
                 };
                 alive = tokio::time::Instant::now() + self.timeout;
@@ -552,6 +570,11 @@ impl Registry {
                     }
                     RegionMessage::Answered { id, answer } => {
                         self.answered(name, &id, answer).await?;
+                    }
+                    RegionMessage::Kept => {
+                        if let Some(serial) = given.take() {
+                            self.took(&proved, serial).await?;
+                        }
                     }
                     _ => {}
                 }
