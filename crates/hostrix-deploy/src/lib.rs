@@ -54,6 +54,7 @@ use hostrix_container::{ContainerEngine, image};
 use hostrix_contracts::cloud::{
     LOCAL_REGION, RegionSpec, ResourceKind, ResourceStore as _, SERVER_NAME,
 };
+use hostrix_contracts::edge::{EdgePolicy, Purge};
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity, StepStatus};
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, KeptIn, Placement, Route, RouteChange, Routing,
@@ -131,6 +132,22 @@ fn static_server(output: Option<&str>) -> String {
     // Quoted for the shell: the folder comes from the repository.
     let quoted = format!("'{}'", folder.replace('\'', "'\\''"));
     format!("python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory {quoted}")
+}
+
+/// What stands before the instances of a release.
+#[derive(Debug, Clone, Default)]
+struct Front {
+    routing: Routing,
+    edge: EdgePolicy,
+}
+
+impl Front {
+    fn of(release: &ReleaseConfig) -> Self {
+        Front {
+            routing: release.routing,
+            edge: release.edge.clone(),
+        }
+    }
 }
 
 /// What a deployment needs.
@@ -1639,7 +1656,7 @@ impl Deployer {
                 environment,
                 release,
                 strategy,
-                frozen.routing,
+                &Front::of(frozen),
                 &started,
             )
             .await
@@ -1667,6 +1684,7 @@ impl Deployer {
                         return Err(error);
                     }
                 }
+                self.answers_changed(proxy.as_ref(), app).await;
                 t.done();
             }
         }
@@ -1764,14 +1782,14 @@ impl Deployer {
         environment: EnvironmentId,
         release: &hostrix_database::models::Release,
         strategy: hostrix_contracts::model::Strategy,
-        routing: Routing,
+        front: &Front,
         started: &[(InstanceId, u16)],
     ) -> HostrixResult<Switch> {
         let place = self.stores.environments().get(environment).await?;
         let new: Vec<InstanceId> = started.iter().map(|(instance, _)| *instance).collect();
         let upstreams: Vec<String> = started.iter().map(|(_, port)| local(*port)).collect();
         let routes = self
-            .routes_to(app, environment, &upstreams, &[], routing)
+            .routes_to(app, environment, &upstreams, &[], front)
             .await?;
         let previous = self.alive_in(app, environment, &new).await?;
         let before = place.current_release;
@@ -1826,10 +1844,29 @@ impl Deployer {
                 format!("the routes could not be put back: {error}"),
             );
         }
+        if let Some(proxy) = &self.proxy {
+            self.answers_changed(proxy.as_ref(), app).await;
+        }
         if production && !serving.is_empty() {
             self.expose(app, serving).await;
         }
         tokio::time::sleep(self.drain).await;
+    }
+
+    /// Another release answers for `app`: what was kept of the one before is
+    /// not given any more, here nor at the edges.
+    async fn answers_changed(&self, proxy: &dyn Proxy, app: AppId) {
+        match proxy.purge(app, &Purge::everything()).await {
+            Ok(0) => {}
+            Ok(answers) => {
+                tracing::debug!(%app, answers, "the cache of the release before is gone")
+            }
+            Err(error) => self.alert(
+                app,
+                Severity::Warning,
+                format!("answers of the release before may still be given: {error}"),
+            ),
+        }
     }
 
     /// The routes of the domains of `environment` to `upstreams`. HTTPS is
@@ -1841,7 +1878,7 @@ impl Deployer {
         environment: EnvironmentId,
         upstreams: &[String],
         weights: &[u32],
-        routing: Routing,
+        front: &Front,
     ) -> HostrixResult<Vec<Route>> {
         let mut routes = Vec::new();
         for domain in self.stores.domains().of_app(app).await? {
@@ -1867,8 +1904,9 @@ impl Deployer {
                 force_https,
                 weights: weights.to_vec(),
                 paths: Vec::new(),
-                balance: routing.balance,
-                sticky: routing.sticky,
+                balance: front.routing.balance,
+                sticky: front.routing.sticky,
+                edge: front.edge.clone(),
             });
         }
         Ok(routes)
@@ -2273,7 +2311,7 @@ impl Deployer {
             if production {
                 self.expose(app, &ports).await;
             }
-            let routing = match environment.current_release {
+            let front = match environment.current_release {
                 Some(current) => self
                     .stores
                     .releases()
@@ -2281,13 +2319,13 @@ impl Deployer {
                     .await
                     .ok()
                     .and_then(|r| ReleaseConfig::parse(&r.config).ok())
-                    .map(|c| c.routing)
+                    .map(|c| Front::of(&c))
                     .unwrap_or_default(),
-                None => Routing::default(),
+                None => Front::default(),
             };
             let upstreams: Vec<String> = ports.iter().map(|port| local(*port)).collect();
             let set = self
-                .routes_to(app, environment.id, &upstreams, &[], routing)
+                .routes_to(app, environment.id, &upstreams, &[], &front)
                 .await?;
             if set.is_empty() {
                 continue;
@@ -2403,11 +2441,11 @@ impl Deployer {
         let ids: Vec<InstanceId> = standby.instances.iter().map(|(id, _)| *id).collect();
         let ports: Vec<u16> = standby.instances.iter().map(|(_, p)| *p).collect();
         let upstreams: Vec<String> = ports.iter().map(|port| local(*port)).collect();
-        let routing = ReleaseConfig::parse(&release.config)
-            .map(|c| c.routing)
+        let front = ReleaseConfig::parse(&release.config)
+            .map(|c| Front::of(&c))
             .unwrap_or_default();
         let set = self
-            .routes_to(app, environment, &upstreams, &[], routing)
+            .routes_to(app, environment, &upstreams, &[], &front)
             .await?;
         let production = self.stores.environments().get(environment).await?.name == "production";
         let left = self.alive_in(app, environment, &ids).await?;
@@ -2419,6 +2457,7 @@ impl Deployer {
                     remove: Vec::new(),
                 };
                 undo = Some(proxy.apply(change).await?);
+                self.answers_changed(proxy.as_ref(), app).await;
                 t.done();
             }
             _ => t.skip("no route to switch"),

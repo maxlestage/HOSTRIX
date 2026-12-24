@@ -4241,6 +4241,7 @@ async fn the_requests_the_proxy_counted_for_an_application() {
             paths: Vec::new(),
             balance: Default::default(),
             sticky: false,
+            edge: Default::default(),
         })
         .await
         .unwrap();
@@ -5686,6 +5687,106 @@ async fn nodes_are_registered_listed_and_revoked() {
         log.iter()
             .all(|e| !e.details.to_string().contains("PRIVATE KEY")),
         "never the keys"
+    );
+}
+
+#[tokio::test]
+async fn what_answers_before_an_application_is_shown_and_emptied() {
+    use hostrix_contracts::edge::EdgePolicy;
+    use hostrix_contracts::model::Route;
+    use hostrix_contracts::ports::Proxy as _;
+    use hostrix_database::stores::NewApp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+    o.sync = false;
+    let db = Database::open(o).unwrap();
+    migrations::migrate(&db).await.unwrap();
+    let stores = Stores::new(Arc::new(db), Arc::new(ManualClock::default()));
+    let mut state = ApiState::new(stores.clone());
+    state
+        .auth
+        .bootstrap_owner("max@example.com", "Max", PASSWORD)
+        .await
+        .unwrap();
+    let session = state
+        .auth
+        .sign_in(hostrix_auth::SignIn::new("max@example.com", PASSWORD))
+        .await
+        .unwrap();
+    let token = format!("Bearer {}", session.token.expose());
+    let shop = stores.apps().create(NewApp::new("shop")).await.unwrap();
+
+    // Without a proxy: said so.
+    let client = TestClient::new(app(state.clone()));
+    let get = async |client: &TestClient, path: &str| {
+        let res = client.get(path).header("authorization", &token).await;
+        (res.status(), res.json::<Value>())
+    };
+    assert_eq!(get(&client, "/v1/apps/shop/edge").await.0, 503);
+    assert_eq!(
+        get(&client, "/v1/edges").await,
+        (200.try_into().unwrap(), serde_json::json!([]))
+    );
+
+    let proxy = hostrix_proxy::HttpProxy::new();
+    proxy
+        .set_route(Route {
+            domain: "shop.example.com".into(),
+            app: shop.id,
+            upstreams: vec!["127.0.0.1:4000".into()],
+            force_https: false,
+            weights: Vec::new(),
+            paths: Vec::new(),
+            balance: Default::default(),
+            sticky: false,
+            edge: EdgePolicy {
+                cache: true,
+                block: vec!["203.0.113.0/24".into()],
+                ..EdgePolicy::default()
+            },
+        })
+        .await
+        .unwrap();
+    state.proxy = Some(edge::Front(Arc::new(proxy)));
+    let client = TestClient::new(app(state));
+    let (status, seen) = get(&client, "/v1/apps/shop/edge").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        seen["policy"],
+        serde_json::json!({ "cache": true, "block": ["203.0.113.0/24"] })
+    );
+    assert_eq!(seen["here"]["hits"], 0);
+    assert_eq!(seen["regions"], serde_json::json!([]));
+
+    let purge = async |body: Value| {
+        client
+            .post("/v1/apps/shop/edge/purge")
+            .header("authorization", &token)
+            .json(&body)
+            .await
+    };
+    // Nothing said, a path that is not one, a word it does not know.
+    for wrong in [
+        serde_json::json!({}),
+        serde_json::json!({ "paths": ["news"] }),
+        serde_json::json!({ "all": true }),
+    ] {
+        let res = purge(wrong.clone()).await;
+        assert_eq!(res.status(), 400, "{wrong}: {}", res.text());
+    }
+    let res = purge(serde_json::json!({ "prefixes": ["/news/"] })).await;
+    assert_eq!(res.status(), 200, "{}", res.text());
+    assert_eq!(
+        res.json::<Value>(),
+        serde_json::json!({ "removed": 0, "waiting": [] })
+    );
+    let (_, log) = get(&client, "/v1/audit?action=app.purge").await;
+    let entry = log.as_array().unwrap();
+    assert_eq!(entry.len(), 1, "{log}");
+    assert_eq!(
+        entry[0]["details"]["purge"]["prefixes"],
+        serde_json::json!(["/news/"])
     );
 }
 

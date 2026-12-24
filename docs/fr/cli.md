@@ -74,6 +74,8 @@ le serveur ; `--server` l'emporte sur eux.
 | `backups <app> check [<nom>]` | L'une d'elles (la dernière) restaurée à part, pour savoir qu'elle peut l'être |
 | `backups <app> restorable`, `backups <app> restore <nom> --confirm <app>` | Les sauvegardes dont elle peut être restaurée ; ses volumes ramenés, ou un seul (`--volume`), ce qu'ils remplacent étant d'abord sauvegardé |
 | `recovery [<app>] [--rpo <heures>] [--rto <minutes>]` | Ce qui serait perdu et le temps d'une restauration, mesurés face aux objectifs ; règle ceux d'une application (`--as-server` les oublie) |
+| `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Ce qui répond devant une application](apps.md#devant-lapplication) ; vide son cache, partout |
+| `edges` | Les nœuds qui répondent aux visiteurs proches d'eux |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | L'état du serveur, ce qui s'est mal passé, le cluster, ses régions et leurs machines |
 | `clusters [NOM] [--register RÉGION --save FICHIER] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDRE] [--remove]`, `clusters --uplink` | Les serveurs des autres régions, ce qu'ils font tourner et ce qu'on leur demande ; la liaison de ce serveur avec un serveur global |
 | `machines [--org ORG] [images \| hosts \| create NOM --image IMAGE --key FICHIER [--host HÔTE] \| start \| stop \| restart \| retry \| resize \| usage \| console \| snapshot \| snapshots \| restore \| forget \| remove NOM]` | Les machines virtuelles : leur état et comment les ouvrir ; en crée une, la démarre, l'arrête, change sa taille, montre sa console, garde son disque tel quel et le remet, la supprime |

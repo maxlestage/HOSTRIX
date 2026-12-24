@@ -102,6 +102,7 @@ pub(crate) fn app_metrics(d: &mut Dashboard, ui: &mut egui::Ui) {
     app_resources(d, ui);
     ui.add_space(8.0);
     app_traffic(d, ui);
+    crate::edge::section(d, ui);
     ui.add_space(8.0);
     app_usage(d, ui);
 }

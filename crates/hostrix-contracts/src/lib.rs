@@ -5,7 +5,8 @@
 //! the layers ([`model`]), the events they publish ([`events`]) and the
 //! interfaces between them ([`ports`]), the resources of the cloud and the
 //! operations on them ([`cloud`]), which applications are used or sleep
-//! ([`activity`]), what is installed from the catalogue ([`installation`]),
+//! ([`activity`]), what is done before the instances and by the edges
+//! ([`edge`]), what is installed from the catalogue ([`installation`]),
 //! and the boundary between the Control
 //! Plane and the Data Plane ([`node`]). A crate imports both with
 //! `use hostrix_contracts::prelude::*;`.
@@ -14,6 +15,7 @@ pub mod activity;
 pub mod cloud;
 #[cfg(feature = "db")]
 mod db;
+pub mod edge;
 pub mod events;
 pub mod execution;
 pub mod function;

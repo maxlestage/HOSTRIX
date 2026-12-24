@@ -146,6 +146,9 @@ pub struct Plan {
     pub strategy: hostrix_contracts::model::Strategy,
     /// How the proxy spreads its requests.
     pub routing: hostrix_contracts::model::Routing,
+    /// What is done before its instances.
+    #[serde(default)]
+    pub edge: hostrix_contracts::edge::EdgePolicy,
     /// Where its instances run, in a cluster.
     #[serde(default)]
     pub placement: hostrix_contracts::model::Placement,
@@ -401,6 +404,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         auto_deploy: m.deploy.auto,
         strategy: m.deploy.strategy.unwrap_or_default(),
         routing: m.routing,
+        edge: edge_of(m),
         placement: m.placement.clone(),
         triggers: m.triggers(),
         sleep_after_secs: m.run.sleep_after_secs,
@@ -410,6 +414,16 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         confidence,
         warnings,
     })
+}
+
+/// What is done before the instances of `m`: its data stays in the
+/// countries it says, at the edges too.
+fn edge_of(m: &Manifest) -> hostrix_contracts::edge::EdgePolicy {
+    let mut edge = m.edge.clone();
+    if edge.nodes && edge.countries.is_empty() {
+        edge.countries.clone_from(&m.placement.countries);
+    }
+    edge
 }
 
 /// Reads `hostrix.toml` in the checkout at `dir`, analyzes the project it

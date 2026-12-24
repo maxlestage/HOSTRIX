@@ -30,6 +30,9 @@
 //!   carried by streams ([`streams`]) the nodes open.
 //! - **Updated** ([`rollout`]): given the program of a new release, one
 //!   after the other, before the Control Plane itself.
+//! - **Edges** ([`edges`]): those that answer the visitors near them are
+//!   given the domains, the certificates and the purges they need, and say
+//!   what they answered.
 //! - **In regions** ([`clusters`], [`uplink`]): a region may be a server of
 //!   HOSTRIX of its own; it connects to this one, says what it runs, is given
 //!   orders, and needs none of it to go on.
@@ -128,6 +131,8 @@ pub struct Registry {
     awaited: Arc<streams::Awaited>,
     /// The streams the nodes open as often as they like.
     standing: Arc<streams::Standing>,
+    /// What answers the edges.
+    origin: Arc<streams::Origin>,
     /// The connections of the nodes, to send them commands.
     links: Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio::sync::mpsc::Sender<Outgoing>>>,
@@ -194,6 +199,12 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The SHA-256 of `bytes`, in hexadecimal.
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    hex(&Sha256::digest(bytes))
+}
+
 /// Reads or makes the secret the protocol keys derive from.
 fn secret(dir: &Path) -> HostrixResult<[u8; 32]> {
     let file = dir.join("protocol.key");
@@ -242,6 +253,7 @@ impl Registry {
             opened: (clock.now(), tokio::time::Instant::now()),
             awaited: Arc::default(),
             standing: Arc::default(),
+            origin: Arc::default(),
             stores,
             control: Arc::new(control),
             ca: Arc::new(ca),
@@ -318,6 +330,16 @@ impl Registry {
             let seen = self.seen();
             let version = seen.get(node).map(|s| s.version);
             version.is_some_and(|v| v >= hostrix_agent_protocol::TAKES_DATABASES)
+        };
+        self.connected_nodes().into_iter().filter(speaks).collect()
+    }
+
+    /// The nodes connected now that may be edges.
+    pub(crate) fn may_be_edges(&self) -> Vec<String> {
+        let speaks = |node: &String| {
+            let seen = self.seen();
+            let version = seen.get(node).map(|s| s.version);
+            version.is_some_and(|v| v >= hostrix_agent_protocol::MAY_BE_AN_EDGE)
         };
         self.connected_nodes().into_iter().filter(speaks).collect()
     }
@@ -944,6 +966,7 @@ pub mod agent;
 pub mod cluster;
 pub mod clusters;
 pub mod controls;
+pub mod edges;
 pub mod journal;
 pub mod outpost;
 pub mod placement;

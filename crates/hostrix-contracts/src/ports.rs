@@ -178,6 +178,27 @@ pub trait Proxy: Send + Sync {
     > {
         Ok(None)
     }
+
+    /// No longer gives from its cache what `purge` says of `app`; how many
+    /// answers it held of it. A proxy without a cache has nothing to do.
+    async fn purge(
+        &self,
+        app: hostrix_core::id::AppId,
+        purge: &crate::edge::Purge,
+    ) -> HostrixResult<u64> {
+        let _ = (app, purge);
+        Ok(0)
+    }
+
+    /// What its cache and its limits did for `app` since it started
+    /// counting; `None` from a proxy that has none.
+    async fn cache_counts(
+        &self,
+        app: hostrix_core::id::AppId,
+    ) -> HostrixResult<Option<crate::edge::CacheCounts>> {
+        let _ = app;
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
@@ -242,6 +263,7 @@ mod tests {
                 paths: Vec::new(),
                 balance: Default::default(),
                 sticky: false,
+                edge: Default::default(),
             })
             .await
             .unwrap();

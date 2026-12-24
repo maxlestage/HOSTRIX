@@ -1,0 +1,22 @@
+# The ports of the web (80 and 443) of a machine of the cluster that answers
+# the visitors near it: /etc/systemd/system/hostrix-edge.socket.
+#
+# systemd opens them and hands them to hostrix-node, which needs no
+# privilege for them, and keeps them open while it starts again (an update):
+# a client connecting meanwhile waits. /etc/hostrix/node.env then says
+# HOSTRIX_NODE_EDGE_HTTP=[::]:80 and HOSTRIX_NODE_EDGE_HTTPS=[::]:443.
+
+[Unit]
+Description=HOSTRIX edge: the ports of the web, kept open across restarts
+Documentation=https://github.com/maxlestage/HOSTRIX
+
+[Socket]
+ListenStream=80
+ListenStream=443
+BindIPv6Only=both
+Backlog=4096
+NoDelay=true
+Service=hostrix-node.service
+
+[Install]
+WantedBy=sockets.target

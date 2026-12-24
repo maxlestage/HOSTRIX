@@ -1399,6 +1399,64 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "{} processeur(s), {} Gio de mémoire, {} Gio de disque",
         "{} procesador(es), {} GiB de memoria, {} GiB de disco",
     ),
+    (
+        "{}% from the cache ({})",
+        "{} % depuis le cache ({})",
+        "{} % desde la caché ({})",
+    ),
+    (
+        "Nothing was asked that may be kept.",
+        "Rien de ce qui a été demandé ne peut être gardé.",
+        "Nada de lo pedido se puede guardar.",
+    ),
+    (
+        "{} request(s) refused",
+        "{} requête(s) refusée(s)",
+        "{} petición(es) rechazada(s)",
+    ),
+    (
+        "{} request(s) in the last hour",
+        "{} requête(s) dans la dernière heure",
+        "{} petición(es) en la última hora",
+    ),
+    (
+        "95% within {} ms",
+        "95 % en moins de {} ms",
+        "95 % en menos de {} ms",
+    ),
+    ("{} error(s)", "{} erreur(s)", "{} error(es)"),
+    (
+        "The cache is empty.",
+        "Le cache est vide.",
+        "La caché está vacía.",
+    ),
+    (
+        "The cache is not empty yet at {}.",
+        "Le cache n'est pas encore vide chez {}.",
+        "La caché aún no está vacía en {}.",
+    ),
+    (
+        "Before the application",
+        "Devant l'application",
+        "Delante de la aplicación",
+    ),
+    (
+        "Its hostrix.toml may give it a cache, limits and answers near its visitors.",
+        "Son hostrix.toml peut lui donner un cache, des limites et des réponses près de ses visiteurs.",
+        "Su hostrix.toml puede darle una caché, límites y respuestas cerca de sus visitantes.",
+    ),
+    ("Empty the cache", "Vider le cache", "Vaciar la caché"),
+    (
+        "Answers the visitors near it",
+        "Répond aux visiteurs proches",
+        "Responde a los visitantes cercanos",
+    ),
+    ("up to date", "à jour", "al día"),
+    (
+        "not up to date yet",
+        "pas encore à jour",
+        "aún no está al día",
+    ),
     ("Executions", "Exécutions", "Ejecuciones"),
     (
         "Asked: refresh to see how it goes.",

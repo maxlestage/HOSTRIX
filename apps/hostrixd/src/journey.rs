@@ -60,7 +60,8 @@ struct Journey {
 }
 
 /// `shop`, whose version `v1` is live at `shop.com`, watched and healed as
-/// `healing` says; the instances take their ports from `ports`.
+/// `healing` says; the instances take their ports from `ports`, forty at
+/// the most: two journeys at once are not to share any.
 async fn journey(ports: u16, healing: &str) -> Journey {
     journey_on(ports, healing, false).await
 }
@@ -119,6 +120,7 @@ async fn journey_on(ports: u16, healing: &str, on_a_node: bool) -> Journey {
             storage: storage_of(&config),
             cgroups: None,
             nodes,
+            edges: None,
         },
     )
     .unwrap();
@@ -271,6 +273,7 @@ async fn cluster(
         software: env!("CARGO_PKG_VERSION").to_owned(),
         journal,
         updates: None,
+        edge: None,
         databases: Some(Arc::new(NodeOnes(hostrix_databases::remote::Served::new(
             Arc::new(databases.clone()),
             Arc::new(NodeDial(dialer.clone())),
@@ -339,11 +342,20 @@ impl Journey {
     async fn goes_live(&mut self, version: &str) {
         self.origin.commit("VERSION", version);
         let commit = self.origin.commits.last().unwrap().clone();
-        self.deployer
-            .deploy(self.app, &commit, Trigger::Manual)
-            .await
-            .unwrap();
+        let deployed = self.deployer.deploy(self.app, &commit, Trigger::Manual);
+        if let Err(error) = deployed.await {
+            panic!("{version}: {error}\n{}", self.wrote());
+        }
         assert_eq!(self.page().await.as_deref(), Some(version));
+    }
+
+    /// What the instances wrote.
+    fn wrote(&self) -> String {
+        let logs = std::fs::read_dir(self.dir.path().join("logs"));
+        logs.into_iter()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
+            .collect()
     }
 
     /// What a visitor of `shop.com` gets, in time.
@@ -707,7 +719,7 @@ async fn an_application_nobody_uses_sleeps_until_it_is_asked() {
     use hostrix_contracts::execution::{Attempts, ExecutionState};
     use hostrix_executions::{Asked, Executions, Http};
 
-    let j = journey(24_500, "[healing.policy.process]\nafter_secs = 0\n").await;
+    let j = journey(24_520, "[healing.policy.process]\nafter_secs = 0\n").await;
     j.deployer.activity.woken_by(Arc::new(j.deployer.clone()));
     // Its release does not ask for it.
     assert!(!j.deployer.sleep(j.app, None).await.unwrap());

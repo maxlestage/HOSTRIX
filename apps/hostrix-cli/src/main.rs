@@ -28,6 +28,7 @@ mod config;
 mod copies;
 mod databases;
 mod disks;
+mod edge;
 mod executions;
 mod machines;
 mod networks;
@@ -273,6 +274,27 @@ enum Command {
         /// The application.
         app: String,
     },
+    /// What answers before the instances of an application: its cache, its
+    /// limits, its edges.
+    Edge {
+        /// The application.
+        app: String,
+    },
+    /// Asks an application again for what its cache kept, here and at every
+    /// edge: all of it, unless you say what.
+    Purge {
+        /// The application.
+        app: String,
+        /// This path, as asked: `/news?page=2`.
+        #[arg(long = "path", value_name = "PATH")]
+        paths: Vec<String>,
+        /// What starts so: `/news/`.
+        #[arg(long = "prefix", value_name = "PREFIX")]
+        prefixes: Vec<String>,
+        /// What it answered with this tag (`Cache-Tag`).
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+    },
     /// Gives an environment more or fewer instances, memory or CPU.
     Scale {
         /// The application.
@@ -379,6 +401,8 @@ enum Command {
     },
     /// The nodes of the cluster.
     Nodes,
+    /// The nodes that answer the visitors near them.
+    Edges,
     /// The regions, their machines and what these have free.
     Regions {
         /// Takes this region out of placement, for a maintenance.
@@ -1327,6 +1351,23 @@ async fn served(session: &Session, command: Command) -> Done {
                 &rows,
             )
         }),
+        Command::Edges => edge::list(&hostrix, out).await,
+        Command::Edge { app } => edge::of(&hostrix, out, &app).await,
+        Command::Purge {
+            app,
+            paths,
+            prefixes,
+            tags,
+        } => {
+            let everything = paths.is_empty() && prefixes.is_empty() && tags.is_empty();
+            let what = hostrix_sdk::models::Purge {
+                everything,
+                paths,
+                prefixes,
+                tags,
+            };
+            edge::purge(&hostrix, out, &app, &what).await
+        }
         Command::Clusters(asked) => clusters::run(&hostrix, out, asked).await,
         Command::Machines(asked) => machines::run(&hostrix, out, asked).await,
         Command::Networks(asked) => networks::run(&hostrix, out, asked).await,

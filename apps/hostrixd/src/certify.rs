@@ -255,6 +255,7 @@ mod tests {
                 paths: Vec::new(),
                 balance: Default::default(),
                 sticky: false,
+                edge: Default::default(),
             })
             .await
             .unwrap();

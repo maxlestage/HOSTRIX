@@ -29,6 +29,7 @@ pub mod buckets;
 pub mod copies;
 pub mod databases;
 pub mod disks;
+pub mod edge;
 pub mod executions;
 pub mod github;
 pub mod i18n;
@@ -300,6 +301,10 @@ pub(crate) enum Key {
     VariablesChanged(String, String),
     Backups(String),
     Recovery(String),
+    /// What answers before the instances of an application.
+    AppEdge(String),
+    Purged(String),
+    Edges,
     Triggers(String),
     Executions(String),
     Execution(String),
@@ -491,6 +496,10 @@ pub struct Dashboard {
     pub backups: Load<backups::Backups>,
     /// What would be lost of it, and how long it would take to be back.
     pub recovery: Load<backups::Recovery>,
+    /// What answers before the instances of the application shown.
+    pub app_edge: Load<edge::AppEdge>,
+    /// The machines that answer the visitors near them.
+    pub edges: Vec<edge::Edge>,
     /// What calls the application shown by itself.
     pub triggers: Load<executions::Triggers>,
     /// What was called of it.
@@ -666,6 +675,8 @@ impl Dashboard {
             app_usage: Load::NotAsked,
             backups: Load::NotAsked,
             recovery: Load::NotAsked,
+            app_edge: Load::NotAsked,
+            edges: Vec::new(),
             triggers: Load::NotAsked,
             executions: Load::NotAsked,
             execution: Load::NotAsked,
@@ -842,6 +853,8 @@ impl Dashboard {
         self.app_usage = Load::NotAsked;
         self.backups = Load::NotAsked;
         self.recovery = Load::NotAsked;
+        self.app_edge = Load::NotAsked;
+        self.edges.clear();
         self.triggers = Load::NotAsked;
         self.executions = Load::NotAsked;
         self.execution = Load::NotAsked;

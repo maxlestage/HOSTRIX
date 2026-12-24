@@ -1798,6 +1798,64 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "EdgeHour",
+        object(
+            &["requests", "errors", "p50_ms", "p95_ms", "cache"],
+            json!({
+                "requests": { "type": "integer", "minimum": 0 },
+                "errors": { "type": "integer", "minimum": 0, "description": "Those answered 5xx." },
+                "p50_ms": { "type": ["integer", "null"], "description": "Half of them were answered within this." },
+                "p95_ms": { "type": ["integer", "null"], "description": "95% of them were." },
+                "cache": schema("CacheCounts")
+            }),
+        ),
+    )
+    .schema(
+        "CacheCounts",
+        object(
+            &["hits", "stale", "misses", "passed", "refused", "bytes"],
+            json!({
+                "hits": { "type": "integer", "minimum": 0, "description": "Given from the cache, within their time." },
+                "stale": { "type": "integer", "minimum": 0, "description": "Given past their time: while asked again, or because the application did not answer." },
+                "misses": { "type": "integer", "minimum": 0, "description": "Asked of the application." },
+                "passed": { "type": "integer", "minimum": 0, "description": "Requests the cache has nothing to do with." },
+                "refused": { "type": "integer", "minimum": 0, "description": "Too many, or from a network refused." },
+                "bytes": { "type": "integer", "minimum": 0, "description": "Given from the cache." }
+            }),
+        ),
+    )
+    .schema(
+        "Edge",
+        object(
+            &["node", "region", "country", "connected", "synchronized", "synchronized_at", "problems", "hour"],
+            json!({
+                "node": { "type": "string" },
+                "region": { "type": "string" },
+                "country": { "type": ["string", "null"], "description": "Two capital letters, as `FR`." },
+                "connected": { "type": "boolean" },
+                "synchronized": { "type": "boolean", "description": "Whether what it answers for is what it should." },
+                "synchronized_at": { "type": ["string", "null"], "format": "date-time" },
+                "problems": { "type": "array", "items": { "type": "string" } },
+                "hour": schema("EdgeHour")
+            }),
+        ),
+    )
+    .schema(
+        "AppEdge",
+        object(
+            &["policy", "here", "regions"],
+            json!({
+                "policy": { "type": "object", "description": "`[edge]` of its release in production: `cache`, `rules`, `limit`, `block`, `nodes`, `regions`, `countries`; what is not asked for is not there." },
+                "here": schema("CacheCounts"),
+                "regions": { "type": "array", "items": object(&["region", "edges", "hour"], json!({
+                    "region": { "type": "string" },
+                    "edges": { "type": "array", "items": { "type": "string" } },
+                    "hour": schema("EdgeHour")
+                })) }
+            }),
+        ),
+    )
+    .schema(
         "Region",
         object(
             &["id", "name", "title", "country", "state", "version", "free", "zones", "elsewhere"],
@@ -5017,6 +5075,59 @@ fn describe(method: &str, path: &str) -> Operation {
                 .response_json(201, "Revoked", schema("PluginRevocation"))
                 .response_json(503, "This server does not run external plugins, or cannot now: why", schema("Problem")),
         ),
+        ("GET", "/v1/edges") => ok(
+            op.summary("The edges")
+                .description(
+                    "The nodes that answer the visitors near them (`hostrix-node --edge-http`): \
+                     where they are, whether they answer for what they should, what they could \
+                     not apply, what they answered in the last hour.",
+                )
+                .tag("nodes")
+                .operation_id("listEdges"),
+            "The edges, by name",
+            list_of("Edge"),
+        ),
+        ("GET", "/v1/apps/:id/edge") => missing(ok(
+            app_id(
+                op.summary("What answers before the instances of an application")
+                    .description(
+                        "What `[edge]` of its release in production asked for, what the cache of \
+                         this server did since it started, and what the edges of each region \
+                         answered in the last hour.",
+                    )
+                    .tag("apps")
+                    .operation_id("getAppEdge"),
+            )
+            .response_json(503, "This server has no proxy", schema("Problem")),
+            "What answers before its instances",
+            schema("AppEdge"),
+        )),
+        ("POST", "/v1/apps/:id/edge/purge") => missing(invalid(ok(
+            app_id(
+                op.summary("Empties the cache of an application")
+                    .description(
+                        "What was kept is asked of the application again, on this server and at \
+                         every edge: all of it, or some paths, what starts so, or what it \
+                         answered with a tag (`Cache-Tag`). Each deployment does it by itself. \
+                         An edge that is away does it as soon as it is back: until then, it goes on \
+                         with what it kept. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("purgeApp")
+                    .body(body(&[], json!({
+                        "everything": { "type": "boolean" },
+                        "paths": { "type": "array", "items": { "type": "string" }, "description": "As asked: `/news?page=2`." },
+                        "prefixes": { "type": "array", "items": { "type": "string" }, "description": "`/news/`" },
+                        "tags": { "type": "array", "items": { "type": "string" } }
+                    }))),
+            )
+            .response_json(503, "This server has no proxy", schema("Problem")),
+            "What this server removed, and the edges that have not done it yet",
+            object(&["removed", "waiting"], json!({
+                "removed": { "type": "integer", "minimum": 0 },
+                "waiting": { "type": "array", "items": { "type": "string" } }
+            })),
+        ))),
         ("GET", "/v1/nodes") => ok(
             op.summary("The nodes of the cluster")
                 .description(

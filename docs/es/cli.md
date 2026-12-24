@@ -73,6 +73,8 @@ servidor; `--server` gana sobre ellos.
 | `backups <app> check [<nombre>]` | Una de ellas (la última) restaurada aparte, para saber que se puede |
 | `backups <app> restorable`, `backups <app> restore <nombre> --confirm <app>` | Las copias desde las que se puede restaurar; sus volúmenes traídos de vuelta, o uno (`--volume`), copiando primero lo que sustituyen |
 | `recovery [<app>] [--rpo <horas>] [--rto <minutos>]` | Lo que se perdería y lo que tarda una restauración, medidos frente a los objetivos; fija los de una aplicación (`--as-server` los olvida) |
+| `edge <app>`, `purge <app> [--path] [--prefix] [--tag]` | [Lo que responde delante de una aplicación](apps.md#delante-de-la-aplicación); vacía su caché, en todas partes |
+| `edges` | Los nodos que responden a los visitantes cercanos |
 | `status`, `incidents [--app] [--open]`, `nodes`, `regions [--drain R] [--reintegrate R]` | El estado del servidor, lo que fue mal, el clúster, sus regiones y sus máquinas |
 | `clusters [NOMBRE] [--register REGIÓN --save ARCHIVO] [--deploy APP] [--restart APP] [--scale APP --instances N] [--cancel ORDEN] [--remove]`, `clusters --uplink` | Los servidores de las otras regiones, lo que ejecutan y lo que se les pide; el enlace de este servidor con uno global |
 | `machines [--org ORG] [images \| hosts \| create NOMBRE --image IMAGEN --key ARCHIVO [--host HOST] \| start \| stop \| restart \| retry \| resize \| usage \| console \| snapshot \| snapshots \| restore \| forget \| remove NOMBRE]` | Las máquinas virtuales: su estado y cómo abrirlas; crea una, la arranca, la detiene, cambia su tamaño, muestra su consola, guarda su disco tal cual y lo devuelve, la elimina |

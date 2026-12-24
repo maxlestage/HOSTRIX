@@ -277,6 +277,9 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `GET /v1/apps/:id/previews` | view_apps |
 | `GET /v1/templates` | view_apps |
 | `GET /v1/templates/:name` | view_apps |
+| `GET /v1/edges` | manage_settings |
+| `GET /v1/apps/:id/edge` | view_apps |
+| `POST /v1/apps/:id/edge/purge` | deploy |
 | `GET /v1/nodes` | manage_settings |
 | `POST /v1/nodes` | manage_settings |
 | `DELETE /v1/nodes/:name` | manage_settings |

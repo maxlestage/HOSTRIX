@@ -87,6 +87,12 @@ pub struct ReleaseConfig {
     /// How the proxy spreads its requests.
     #[serde(default)]
     pub routing: hostrix_contracts::model::Routing,
+    /// What is done before its instances.
+    #[serde(
+        default,
+        skip_serializing_if = "hostrix_contracts::edge::EdgePolicy::is_empty"
+    )]
+    pub edge: hostrix_contracts::edge::EdgePolicy,
     /// Where its instances run, in a cluster.
     #[serde(default)]
     pub placement: hostrix_contracts::model::Placement,
@@ -142,6 +148,7 @@ impl ReleaseConfig {
             branch: origin.branch,
             strategy: plan.strategy,
             routing: plan.routing,
+            edge: plan.edge.clone(),
             placement: plan.placement.clone(),
             canary: plan.canary.clone(),
             triggers: plan.triggers.clone(),

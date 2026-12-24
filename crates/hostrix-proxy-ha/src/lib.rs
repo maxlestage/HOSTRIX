@@ -30,6 +30,9 @@ pub fn limits(settings: &ProxySettings) -> Limits {
         max_connections: usize::try_from(settings.max_connections).unwrap_or(usize::MAX),
         header_timeout: Duration::from_secs(u64::from(settings.header_timeout_secs)),
         upstream_timeout: Duration::from_secs(u64::from(settings.upstream_timeout_secs)),
+        cache: u64::from(settings.cache_mib) * 1024 * 1024,
+        cache_object: u64::from(settings.cache_object_mib) * 1024 * 1024,
+        connections_per_address: settings.connections_per_address,
         ..Limits::default()
     }
 }

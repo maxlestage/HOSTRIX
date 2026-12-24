@@ -319,6 +319,9 @@ pub struct Route {
     /// Whether a client keeps the same upstream (a cookie says which).
     #[serde(default)]
     pub sticky: bool,
+    /// What is done before the upstreams: the cache, the limits, the edges.
+    #[serde(default, skip_serializing_if = "crate::edge::EdgePolicy::is_empty")]
+    pub edge: crate::edge::EdgePolicy,
 }
 
 /// How a canary release takes the traffic: a share first, watched, then
@@ -734,6 +737,9 @@ pub enum Balance {
     RoundRobin,
     /// The one with the fewest requests under way.
     LeastConnections,
+    /// The one that answers the fastest, as measured on the requests before
+    /// (the way to it counted: an instance in another region is farther).
+    Latency,
 }
 
 /// How to tell that an instance is healthy.

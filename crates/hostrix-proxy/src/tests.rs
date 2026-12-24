@@ -6,6 +6,8 @@ use tokio::net::TcpStream;
 
 use super::*;
 
+mod edge;
+
 /// An instance: answers `name host path`, echoes what is posted, waits a
 /// long time on `/slow`, shows what the proxy told it on `/headers`,
 /// answers text on `/text` and `/small`, 500 on `/broken`, 404 on
@@ -175,6 +177,7 @@ fn route(domain: &str, upstreams: &[SocketAddr]) -> Route {
         paths: Vec::new(),
         balance: Default::default(),
         sticky: false,
+        edge: Default::default(),
     }
 }
 

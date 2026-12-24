@@ -45,19 +45,20 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    App, AppBackups, AppChange, AppDetail, BackupPolicy, BroughtPlugin, Bucket, BucketListing,
-    BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail, ClusterEnrollment,
-    ClusterOrder, ClusterWork, CopiesOf, CreatedToken, DatabaseAddress, DatabaseBackups,
-    DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk, Domain,
-    DomainChecked, Enrollment, EnvironmentDetail, Execution, ExecutionQuery, Health, Incident,
-    IncidentQuery, Info, Installation, Installed, JoinNetwork, LogLine, LogQuery, MachineConsole,
-    MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me,
-    NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation,
-    NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery,
-    Organization, Plugin, PluginOffer, PluginRevocation, Plugins, PrivateNetwork, QuorumState,
-    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
-    Scale, SignedIn, StartExecution, Status, Token, Triggers, Updates, Uplink, Variables,
-    VariablesChange, VariablesChanged, VirtualMachine, WholeExecution, WholeInstallation,
+    App, AppBackups, AppChange, AppDetail, AppEdge, BackupPolicy, BroughtPlugin, Bucket,
+    BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
+    ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken, DatabaseAddress,
+    DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk,
+    Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Execution, ExecutionQuery, Health,
+    Incident, IncidentQuery, Info, Installation, Installed, JoinNetwork, LogLine, LogQuery,
+    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
+    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
+    NewDisk, NewInstallation, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey,
+    ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer, PluginRevocation, Plugins,
+    PrivateNetwork, Purge, Purged, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region,
+    Release, Restarting, Restorable, RollingBack, Scale, SignedIn, StartExecution, Status, Token,
+    Triggers, Updates, Uplink, Variables, VariablesChange, VariablesChanged, VirtualMachine,
+    WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1020,6 +1021,26 @@ impl Client {
         )
         .await
         .map(drop)
+    }
+
+    // What answers before the instances.
+
+    /// The nodes that answer the visitors near them.
+    pub async fn edges(&self) -> Result<Vec<Edge>> {
+        self.get(&["v1", "edges"], &[]).await
+    }
+
+    /// What answers before the instances of an application: what it asked
+    /// for, its cache, its edges.
+    pub async fn app_edge(&self, app: &str) -> Result<AppEdge> {
+        self.get(&["v1", "apps", app, "edge"], &[]).await
+    }
+
+    /// What was kept of an application is asked of it again, here and at
+    /// every edge.
+    pub async fn purge(&self, app: &str, purge: &Purge) -> Result<Purged> {
+        let path = ["v1", "apps", app, "edge", "purge"];
+        self.call(Method::POST, &path, &[], Some(purge)).await
     }
 
     // Nodes.

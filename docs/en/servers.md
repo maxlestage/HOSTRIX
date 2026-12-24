@@ -131,6 +131,47 @@ region **drained** takes no instance, for the time of a maintenance. A region no
 of whose nodes answers is **unreachable**: an alert says so, and its instances
 start in another region allowed.
 
+### Edges
+
+A node can answer the visitors near it, on the ports of the web of its machine.
+On that machine, already a node, as root:
+
+```sh
+install -m 0644 hostrix-edge.socket /etc/systemd/system/
+cat >> /etc/hostrix/node.env <<END
+HOSTRIX_NODE_EDGE_HTTP=[::]:80
+HOSTRIX_NODE_EDGE_HTTPS=[::]:443
+HOSTRIX_NODE_EDGE_CACHE_MIB=512
+END
+systemctl daemon-reload && systemctl stop hostrix-node
+systemctl enable --now hostrix-edge.socket && systemctl start hostrix-node
+```
+
+It answers for the applications with [`[edge] nodes = true`](apps.md#before-the-application),
+in the regions and the countries they accept (those of `[placement]` when `[edge]`
+says none). For each request, it takes what its cache has; else an instance it runs
+itself; else it asks the server, through the mutual TLS it opens.
+
+- **Its settings come to it**: the domains, their limits, their certificates and
+  each renewal, within a few seconds. It keeps them on its disk, readable by its
+  account only.
+- **A purge**, and so each deployment, reaches every edge before the command
+  answers. An edge that is away takes those it missed when it is back; until then,
+  it goes on giving what it kept.
+- **Without the server**, it goes on with what it knows: its cache, the
+  instances it runs.
+- `hostrix edges`, and the Regions page: whether each is up to date, what it
+  answered in the last hour, how fast, how much of it from its cache. `hostrix edge
+  <app>` says it by region, for one application.
+
+An edge has the private keys of the certificates of the domains it answers for:
+make one only of a machine you trust as the server itself.
+
+**Which edge a visitor reaches is up to the DNS**, not to HOSTRIX: give the domain
+the address of the server and of its edges, by country or by region with a provider
+of DNS that does it, or in turn otherwise. The certificates are still asked
+by the server: Let's Encrypt may ask an edge, which passes it on.
+
 ### A whole server for each region
 
 A node decides nothing: far from its server, it keeps what runs, no more. A region

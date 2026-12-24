@@ -119,7 +119,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-plugin-protocol` | the signed package of a plugin, what it declares, and the messages it exchanges with hostrixd | `core`, `update` | `cli`, `fuzz`, `plugins` |
 | `hostrix-plugins` | the registry of the adapters built in, and external plugins, signed, approved, isolated, revocable | `alerts`, `backup`, `build-isolation`, `config`, `contracts`, `core`, `database`, `plugin-protocol`, `ssl`, `update` | `api`, `hostrixd` |
 | `hostrix-process` | signals to processes and groups, graceful stops, ports handed out automatically | `contracts`, `core` | `deploy`, `native`, `hostrixd` |
-| `hostrix-proxy` | HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits, requests counted by application | `contracts`, `core`, `ssl` | `proxy-ha`, `hostrixd` |
+| `hostrix-proxy` | HTTP/1.1 and HTTP/2 (hyper), HTTPS (rustls, SNI), routing by domain, WebSockets, X-Forwarded headers, gzip, limits, requests counted by application | `contracts`, `core`, `ssl` | `node`, `proxy-ha`, `hostrixd` |
 | `hostrix-proxy-ha` | hot reload of its configuration, process replaced on a shared port | `config`, `contracts`, `core`, `proxy`, `ssl` | `hostrixd` |
 | `hostrix-quorum` | several global Control Planes that elect one leader (Raft) and keep a copy of its state, each in its own database | `agent-protocol`, `artifacts`, `contracts`, `core`, `database` | `api`, `hostrixd` |
 | `hostrix-recovery` | after a restart, fails what was cut short, removes leftover containers and starts every current release again | `container`, `contracts`, `core`, `database`, `deploy` | `hostrixd` |
@@ -131,7 +131,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-sdk` | the Rust client of the API, typed (sign-in and tokens, applications, deployments, logs, monitoring, domains, nodes) | — | `cli`, `mobile-core` |
 | `hostrix-secrets` | envelope encryption (XChaCha20-Poly1305), versions, master key rotation, values only for deployments | `contracts`, `core`, `database` | `api`, `databases`, `deploy`, `marketplace`, `objects`, `hostrixd` |
 | `hostrix-snapshot` | the database and every volume at one moment, applications frozen while archived, checked and restorable | `container`, `contracts`, `core`, `database`, `storage` | `backup`, `hostrixd` |
-| `hostrix-ssl` | Let's Encrypt (ACME, HTTP-01), certificate store, SNI resolver for rustls, automatic renewal | `contracts`, `core` | `plugins`, `proxy`, `proxy-ha`, `hostrixd` |
+| `hostrix-ssl` | Let's Encrypt (ACME, HTTP-01), certificate store, SNI resolver for rustls, automatic renewal | `contracts`, `core` | `node`, `plugins`, `proxy`, `proxy-ha`, `hostrixd` |
 | `hostrix-storage` | persistent volumes per application, kept on the server, measured against a quota | `contracts`, `core` | `api`, `backup`, `container`, `deploy`, `marketplace`, `metrics`, `node`, `snapshot`, `hostrixd` |
 | `hostrix-supervisor` | restarts crashed instances with a growing delay, detects crash loops | `contracts`, `core`, `runtime` | `deploy`, `monitor`, `hostrixd` |
 | `hostrix-tasks` | a persistent queue of background work with priorities, cancellation, time limits and retries | `contracts`, `core` | `hostrixd` |
@@ -142,7 +142,7 @@ resources and the quotas of phase 34 are in `hostrix-contracts` (the rules),
 | `hostrix-webhooks` | GitHub deliveries, their HMAC signature and their identity | `contracts`, `core` | `api`, `fuzz` |
 | `hostrix-agent` | the firewall of the server and the updates of HOSTRIX itself | `agent-protocol`, `config`, `contracts`, `core`, `firewall`, `native`, `update` | — |
 | `hostrix-cli` | signs in to one or several servers, deploys, rolls back, reads logs and status, from a terminal or a script | `core`, `plugin-protocol`, `sdk`, `templates`, `update` | — |
-| `hostrix-node` | it dials out to the Control Plane over mutual TLS and runs instances with the same runtime as hostrixd | `agent-protocol`, `artifacts`, `container`, `contracts`, `core`, `databases`, `dependency`, `deploy`, `functions`, `metrics`, `nodes`, `storage`, `update` | — |
+| `hostrix-node` | it dials out to the Control Plane over mutual TLS and runs instances with the same runtime as hostrixd | `agent-protocol`, `artifacts`, `container`, `contracts`, `core`, `databases`, `dependency`, `deploy`, `functions`, `metrics`, `nodes`, `proxy`, `ssl`, `storage`, `update` | — |
 | `hostrixd` | deploys, runs and manages the applications of a VPS | `agent-protocol`, `alerts`, `api`, `artifacts`, `auth`, `backup`, `build`, `build-isolation`, `buildpacks`, `compute`, `config`, `container`, `contracts`, `core`, `database`, `databases`, `dependency`, `deploy`, `domains`, `events`, `executions`, `functions`, `github`, `healing`, `logs`, `marketplace`, `metrics`, `monitor`, `native`, `network`, `nodes`, `objects`, `oidc`, `plugins`, `process`, `proxy`, `proxy-ha`, `quorum`, `recovery`, `repository`, `runtime`, `scheduler`, `secrets`, `snapshot`, `ssl`, `storage`, `supervisor`, `tasks`, `templates`, `traces`, `update` | — |
 
 <!-- end -->

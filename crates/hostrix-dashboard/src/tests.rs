@@ -38,6 +38,8 @@ impl Fake {
             ("/v1/clusters", "Cluster"),
             ("/v1/uplink", "Uplink"),
             ("/v1/quorum", "Quorum"),
+            ("/v1/edges", "Edge"),
+            ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/organizations", "Organization"),
             ("/v1/machine-images", "MachineImage"),
             ("/v1/organizations/acme/machines", "VirtualMachine"),
@@ -880,6 +882,61 @@ fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
     assert_eq!(d.recovery, Load::NotAsked);
 }
 
+fn edge_hour(requests: u64) -> serde_json::Value {
+    serde_json::json!({
+        "requests": requests, "errors": 1, "p50_ms": 25, "p95_ms": 100,
+        "cache": { "hits": 8, "stale": 1, "misses": 3, "passed": 0, "refused": 2, "bytes": 4096 }
+    })
+}
+
+#[test]
+fn what_answers_before_an_application_is_shown_and_emptied() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let shown = |policy: serde_json::Value| {
+        serde_json::json!({
+            "policy": policy, "here": edge_hour(1)["cache"],
+            "regions": [{ "region": "paris", "edges": ["p 1"], "hour": edge_hour(12) }]
+        })
+    };
+    // Nothing asked for, then a cache.
+    for policy in [serde_json::json!({}), serde_json::json!({ "cache": true })] {
+        fake.ok("/v1/apps/shop/edge", shown(policy));
+        d.open_tab(AppTab::Metrics);
+        frame(&ctx, &mut d);
+        frame(&ctx, &mut d);
+    }
+    assert!(matches!(&d.app_edge, Load::Loaded(e) if e.regions[0].hour.requests == 12));
+
+    let purge = "/v1/apps/shop/edge/purge";
+    for (waiting, done) in [(vec![], true), (vec!["p 1"], false)] {
+        fake.ok(
+            purge,
+            serde_json::json!({ "removed": 9, "waiting": waiting }),
+        );
+        d.empty_cache();
+        let call = last_call(&fake, purge);
+        assert_eq!(call.method, "POST");
+        assert_eq!(call.body.as_deref(), Some(r#"{"everything":true}"#));
+        frame(&ctx, &mut d);
+        assert!(
+            matches!(&d.said, Some((ok, _)) if *ok == done),
+            "{:?}",
+            d.said
+        );
+    }
+    fake.answer(
+        purge,
+        Err(Failure {
+            status: 403,
+            message: "you may not".into(),
+        }),
+    );
+    d.empty_cache();
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("may not")));
+}
+
 #[test]
 fn what_is_called_of_an_application_is_shown_tried_again_and_stopped() {
     let fake = server();
@@ -1312,6 +1369,7 @@ fn every_text_has_its_french_and_its_spanish() {
     use crate::i18n::{TEXTS, WORDS};
     let sources = [
         include_str!("backups.rs"),
+        include_str!("edge.rs"),
         include_str!("executions.rs"),
         include_str!("lib.rs"),
         include_str!("model.rs"),
@@ -1653,8 +1711,21 @@ fn the_regions_and_their_machines_are_managed_from_their_page() {
         )
     ]);
     fake.ok("/v1/regions", all.clone());
-    dashboard.open(Screen::Regions);
-    frame(&ctx, &mut dashboard);
+    let edge = |connected: bool, synchronized: bool| {
+        serde_json::json!({
+            "node": "p 1", "region": "paris", "country": "FR", "connected": connected,
+            "synchronized": synchronized, "synchronized_at": null,
+            "problems": ["shop.com: no certificate"], "hour": edge_hour(12)
+        })
+    };
+    // The last asked is that shown.
+    for one in [edge(false, false), edge(true, false), edge(true, true)] {
+        fake.ok("/v1/regions", all.clone());
+        fake.ok("/v1/edges", serde_json::json!([one]));
+        dashboard.open(Screen::Regions);
+        frame(&ctx, &mut dashboard);
+    }
+    assert!(dashboard.edges[0].synchronized, "{:?}", dashboard.edges);
     let Load::Loaded(regions) = dashboard.regions.clone() else {
         panic!("{:?}", dashboard.regions)
     };

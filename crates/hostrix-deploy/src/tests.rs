@@ -3409,12 +3409,17 @@ async fn canary_world(
     observe_secs: u32,
     min_requests: u32,
 ) -> (World, Deployer, Deployed, hostrix_proxy::HttpProxy, Clients) {
+    proxied_world(&canary_manifest(observe_secs, min_requests)).await
+}
+
+/// The same, as `manifest` says.
+async fn proxied_world(
+    manifest: &str,
+) -> (World, Deployer, Deployed, hostrix_proxy::HttpProxy, Clients) {
     let mut world = world().await;
     world.origin.commit("server.py", CANARY_SERVER);
     world.origin.commit("VERSION", "v1");
-    world
-        .origin
-        .commit("hostrix.toml", &canary_manifest(observe_secs, min_requests));
+    world.origin.commit("hostrix.toml", manifest);
     let production = world
         .stores
         .environments()
@@ -3501,6 +3506,38 @@ async fn a_healthy_canary_takes_the_traffic_step_by_step() {
         .bus
         .history(&Filter::all().app(world.app).kind("canary_step"));
     assert_eq!(steps.len(), 2, "at once ({:?})", started.elapsed());
+    clients.task.abort();
+    world
+        .instances
+        .stop_app(world.app, Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn what_was_kept_of_a_release_goes_with_it() {
+    let manifest = canary_manifest(1, 1).replace("\"canary\"", "\"zero_downtime\"")
+        + "[edge]\ncache = true\n[[edge.rules]]\npath = \"/\"\nseconds = 3600\n";
+    let (mut world, deployer, _, proxy, clients) = proxied_world(&manifest).await;
+    let settled = async |version: &str| {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        clients.take();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let seen = clients.take();
+        assert_eq!(seen.keys().collect::<Vec<_>>(), [version], "{seen:?}");
+    };
+    settled("v1").await;
+    let counts = proxy.cache_counts(world.app).await.unwrap().unwrap();
+    assert!(counts.hits > 10 && counts.misses == 1, "{counts:?}");
+    world.origin.commit("VERSION", "v2");
+    let commit = world.origin.commits.last().unwrap().clone();
+    deployer
+        .deploy(world.app, &commit, Trigger::Manual)
+        .await
+        .unwrap();
+    settled("v2").await;
+    deployer.rollback(world.app, None).await.unwrap();
+    settled("v1").await;
     clients.task.abort();
     world
         .instances

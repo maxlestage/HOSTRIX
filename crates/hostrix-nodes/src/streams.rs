@@ -44,6 +44,9 @@ pub(crate) type Standing = std::sync::Mutex<
     std::collections::HashMap<(String, ResourceId), (String, std::net::SocketAddr)>,
 >;
 
+/// What takes the streams of the edges to this server.
+pub(crate) type Origin = std::sync::OnceLock<Box<dyn Fn(Stream) + Send + Sync>>;
+
 fn random_ticket() -> HostrixResult<String> {
     let mut random = [0u8; TICKET / 2];
     getrandom::fill(&mut random)
@@ -102,6 +105,17 @@ impl Registry {
             .await
             .map_err(|_| HostrixError::Timeout(format!("{node} opened a stream for nothing")))??;
         let ticket = String::from_utf8_lossy(&ticket).into_owned();
+        if ticket == self.origin_ticket(node) {
+            return match self.origin.get() {
+                Some(origin) => {
+                    origin(stream);
+                    Ok(())
+                }
+                None => Err(HostrixError::Unavailable(format!(
+                    "{node} asks for its server, which answers no edge"
+                ))),
+            };
+        }
         let to = {
             let standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
             let mut of_it = standing.iter().filter(|((of, _), _)| of == node);
@@ -128,6 +142,41 @@ impl Registry {
             let _ = waiting.send(stream);
         }
         Ok(())
+    }
+
+    /// What `node`, as an edge, opens its streams to this server with: the
+    /// same after a restart, for the edge to go on with what it knows.
+    pub(crate) fn origin_ticket(&self, node: &str) -> String {
+        crate::hex(&self.derived(b"hostrix edge origin\n", node))
+    }
+
+    /// Gives the streams of the edges to `serve`, once for all.
+    pub fn answer_edges(&self, serve: impl Fn(Stream) + Send + Sync + 'static) {
+        if self.origin.set(Box::new(serve)).is_err() {
+            tracing::warn!("the edges are answered already");
+        }
+    }
+
+    /// Sends `bytes` to `node`, which reads them on the stream it opens
+    /// when it is asked what `command` says of its ticket.
+    pub(crate) async fn send(
+        &self,
+        node: &str,
+        bytes: Vec<u8>,
+        command: impl FnOnce(String) -> Command,
+    ) -> HostrixResult<()> {
+        let (ticket, stream) = self.ticket(node)?;
+        let _sending = crate::agent::AbortOnDrop(tokio::spawn(async move {
+            if let Ok(mut stream) = stream.await {
+                // Cut short, the node refuses it.
+                if let Err(error) = stream.write_all(&bytes).await {
+                    tracing::warn!(%error, "what was sent to a node did not go whole");
+                }
+                let _ = stream.shutdown().await;
+            }
+        }));
+        let command = command(ticket.text.clone());
+        done(self.command(node, command, OPEN_WITHIN * 4).await?).map(drop)
     }
 
     /// What `node` opens streams to `to`, here, with, for `what`: the same

@@ -24,9 +24,11 @@ use hostrix_agent_protocol::{
     TAKES_INSTANCES, VERSIONS, frame,
 };
 use hostrix_contracts::cloud::ResourceId;
+use hostrix_contracts::edge::{EdgeConfig, EdgeReport, Purge};
 use hostrix_contracts::node::{DataPlane, NodeInfo, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::clock::SharedClock;
+use hostrix_core::id::AppId;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
@@ -114,6 +116,11 @@ pub async fn execute(node: &dyn DataPlane, command: Command) -> Outcome {
         Command::Database { .. } | Command::OpenDatabase { .. } => Outcome::Failed {
             error: "this node runs no database".into(),
         },
+        Command::EdgeReport | Command::EdgeConfig { .. } | Command::EdgePurge { .. } => {
+            Outcome::Failed {
+                error: "this node is not an edge".into(),
+            }
+        }
         // Taken by the node itself, in its session.
         Command::UpdateOffer { .. } | Command::UpdateChunk { .. } | Command::UpdateSwitch => {
             Outcome::Failed {
@@ -150,6 +157,22 @@ pub struct NodeAgent {
     pub outpost: Option<Arc<Outpost>>,
     /// Its databases; `None`: it runs none.
     pub databases: Option<Arc<dyn NodeDatabases>>,
+    /// What answers the visitors near them; `None`: it is not an edge.
+    pub edge: Option<Arc<dyn NodeEdge>>,
+}
+
+/// What a node does as an edge.
+#[async_trait::async_trait]
+pub trait NodeEdge: Send + Sync {
+    /// What it does now.
+    async fn report(&self) -> EdgeReport;
+
+    /// Applies `config`, whose digest is `digest`, from the next request,
+    /// and keeps it for its next start.
+    async fn apply(&self, digest: &str, config: EdgeConfig) -> HostrixResult<()>;
+
+    /// No longer gives `purges` from its cache; nothing at all when `all`.
+    async fn purge(&self, all: bool, purges: Vec<(AppId, Purge)>) -> HostrixResult<()>;
 }
 
 /// The databases of a node.
@@ -437,6 +460,32 @@ impl NodeAgent {
                 },
                 None => {
                     let command = Command::OpenDatabase { id, ticket };
+                    return execute(self.node.as_ref(), command).await;
+                }
+            },
+            Command::EdgeReport => match &self.edge {
+                Some(edge) => Ok(Outcome::Edge {
+                    report: Box::new(edge.report().await),
+                }),
+                None => return execute(self.node.as_ref(), Command::EdgeReport).await,
+            },
+            Command::EdgeConfig { digest, ticket } => match &self.edge {
+                Some(edge) => {
+                    let applied = async {
+                        let config = outpost.edge_config(&digest, &ticket).await?;
+                        edge.apply(&digest, config).await
+                    };
+                    applied.await.map(|()| Outcome::Ok)
+                }
+                None => {
+                    let command = Command::EdgeConfig { digest, ticket };
+                    return execute(self.node.as_ref(), command).await;
+                }
+            },
+            Command::EdgePurge { all, purges } => match &self.edge {
+                Some(edge) => edge.purge(all, purges).await.map(|()| Outcome::Ok),
+                None => {
+                    let command = Command::EdgePurge { all, purges };
                     return execute(self.node.as_ref(), command).await;
                 }
             },

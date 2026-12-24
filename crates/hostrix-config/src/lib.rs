@@ -277,6 +277,14 @@ pub struct ProxySettings {
     pub header_timeout_secs: u32,
     /// How long an instance has to answer, in seconds.
     pub upstream_timeout_secs: u32,
+    /// The memory for the answers kept, of the applications that ask for it
+    /// (`[edge] cache = true`), in mebibytes; 0: none is kept.
+    pub cache_mib: u32,
+    /// The largest answer kept, in mebibytes.
+    pub cache_object_mib: u32,
+    /// How many connections an address may hold at once; 0: as many as it
+    /// likes.
+    pub connections_per_address: u32,
 }
 
 impl Default for ProxySettings {
@@ -292,6 +300,9 @@ impl Default for ProxySettings {
             max_connections: 10_000,
             header_timeout_secs: 10,
             upstream_timeout_secs: 60,
+            cache_mib: 128,
+            cache_object_mib: 8,
+            connections_per_address: 1000,
         }
     }
 }

@@ -469,6 +469,28 @@ fn the_routing_says_how_requests_spread() {
 }
 
 #[test]
+fn what_is_done_before_the_instances_is_checked() {
+    let manifest = Manifest::parse(
+        "[placement]\nnodes = true\ncountries = [\"FR\"]\n[routing]\nbalance = \"latency\"\n\
+         [edge]\ncache = true\nnodes = true\nlimit = { per_second = 20, burst = 100 }\n\
+         block = [\"203.0.113.0/24\"]\n\
+         [[edge.rules]]\npath = \"/assets/*\"\nseconds = 86400\nstale_seconds = 600\n",
+    )
+    .unwrap();
+    assert_eq!(manifest.edge.rule("/assets/a.css").unwrap().seconds, 86400);
+    assert_eq!(manifest.edge.limit.unwrap().burst, 100);
+    let error = Manifest::parse(
+        "[edge]\nblock = [\"here\"]\n[[edge.rules]]\npath = \"assets\"\nseconds = 1\n",
+    )
+    .unwrap_err()
+    .to_string();
+    for said in ["edge.block", "is not a path", "edge.cache = true"] {
+        assert!(error.contains(said), "{error}");
+    }
+    assert!(Manifest::parse("[edge]\nttl = 3\n").is_err());
+}
+
+#[test]
 fn a_canary_is_checked_before_it_is_deployed() {
     let manifest =
         Manifest::parse("[canary]\ninitial_percent = 5\nsteps = [20, 60]\nmax_p95_ms = 500\n")

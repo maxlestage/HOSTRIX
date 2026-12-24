@@ -2749,3 +2749,108 @@ pub struct BroughtPlugin {
     /// What to approve it with.
     pub digest: String,
 }
+
+/// What a cache and the limits did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheCounts {
+    /// Answers given from the cache, within their time.
+    pub hits: u64,
+    /// Those given past their time.
+    pub stale: u64,
+    /// Those asked of the application.
+    pub misses: u64,
+    /// Requests the cache has nothing to do with.
+    pub passed: u64,
+    /// Requests refused.
+    pub refused: u64,
+    /// The bytes given from the cache.
+    pub bytes: u64,
+}
+
+impl CacheCounts {
+    /// The share of the answers that came from the cache, in percent.
+    pub fn from_cache(&self) -> Option<u64> {
+        let given = self.hits + self.stale;
+        (given * 100).checked_div(given + self.misses)
+    }
+}
+
+/// What was answered in the last hour.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeHour {
+    /// The requests.
+    pub requests: u64,
+    /// Those answered 5xx.
+    pub errors: u64,
+    /// Half of them were answered within this, in milliseconds.
+    pub p50_ms: Option<u64>,
+    /// 95% of them were.
+    pub p95_ms: Option<u64>,
+    /// The cache and the limits.
+    pub cache: CacheCounts,
+}
+
+/// A node that answers the visitors near it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edge {
+    /// Its node.
+    pub node: String,
+    /// Its region.
+    pub region: String,
+    /// The country of its region.
+    pub country: Option<String>,
+    /// Whether it is connected.
+    pub connected: bool,
+    /// Whether what it answers for is what it should.
+    pub synchronized: bool,
+    /// When it took what it answers for.
+    pub synchronized_at: Option<DateTime<Utc>>,
+    /// What is wrong.
+    pub problems: Vec<String>,
+    /// What it answered in the last hour.
+    pub hour: EdgeHour,
+}
+
+/// What a region answered for an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeRegion {
+    /// Its name.
+    pub region: String,
+    /// Its edges that answer for the application.
+    pub edges: Vec<String>,
+    /// What they answered in the last hour.
+    pub hour: EdgeHour,
+}
+
+/// What answers before the instances of an application.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppEdge {
+    /// What `[edge]` of its release in production asked for.
+    pub policy: Value,
+    /// What the cache of the server did since it started.
+    pub here: CacheCounts,
+    /// What each region with edges answered.
+    pub regions: Vec<EdgeRegion>,
+}
+
+/// What to ask of an application again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Purge {
+    /// All of it.
+    pub everything: bool,
+    /// These paths, as asked.
+    pub paths: Vec<String>,
+    /// What starts so.
+    pub prefixes: Vec<String>,
+    /// What it answered with one of these tags (`Cache-Tag`).
+    pub tags: Vec<String>,
+}
+
+/// What a purge did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Purged {
+    /// How many answers the server no longer gives.
+    pub removed: u64,
+    /// The edges that have not done it yet.
+    pub waiting: Vec<String>,
+}

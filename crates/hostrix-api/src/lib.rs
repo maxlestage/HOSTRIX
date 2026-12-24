@@ -82,6 +82,7 @@ pub mod dashboard;
 pub mod databases;
 pub mod disks;
 pub mod domains;
+pub mod edge;
 pub mod environments;
 pub mod events;
 pub mod executions;
@@ -711,6 +712,21 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "PUT",
         "/v1/apps/:id/autoscaling",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "GET",
+        "/v1/edges",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/edge",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/edge/purge",
         Access::Needs(Permission::Deploy),
     ),
     route(
@@ -1487,6 +1503,10 @@ pub struct ApiState {
     pub backups: Option<hostrix_backup::AppBackups>,
     /// The nodes of the cluster, when the server has one.
     pub nodes: Option<hostrix_nodes::Registry>,
+    /// Those that answer the visitors near them, when it has a cluster.
+    pub edges: Option<hostrix_nodes::edges::Edges>,
+    /// What answers before the instances, here and at the edges.
+    pub proxy: Option<edge::Front>,
     /// The link with a global Control Plane, when this server is in one of
     /// its regions.
     pub uplink: Option<Arc<hostrix_nodes::uplink::Uplink>>,
@@ -1560,6 +1580,8 @@ impl ApiState {
             storage: None,
             backups: None,
             nodes: None,
+            edges: None,
+            proxy: None,
             uplink: None,
             quorum: None,
             compute: None,
@@ -1966,6 +1988,7 @@ pub fn app(state: ApiState) -> App {
     environments::routes(&mut app);
     templates::routes(&mut app);
     nodes::routes(&mut app);
+    edge::routes(&mut app);
     clusters::routes(&mut app);
     machines::routes(&mut app);
     disks::routes(&mut app);

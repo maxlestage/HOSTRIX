@@ -82,6 +82,9 @@ where
         .bootstrap_owner("owner@example.com", "Owner", PASSWORD)
         .await
         .unwrap();
+    state.proxy = Some(hostrix_api::edge::Front(Arc::new(
+        hostrix_testkit::MemoryProxy::default(),
+    )));
     let logs = hostrix_logs::LogStore::new(dir.path().join("logs"));
     state.logs = Some(logs.clone());
     let dns = hostrix_domains::MemoryResolver::new();
@@ -520,6 +523,13 @@ async fn a_person_works_on_a_server_from_a_terminal() {
     );
     let drained = run(&["regions", "--drain", "local"]).await;
     assert_ne!(drained.code, 0, "that of this server stays");
+    assert!(ok!("edges").out.starts_with("No edge"));
+    let edge = ok!("edge", "shop").out;
+    assert!(edge.starts_with("Nothing asked for"), "{edge}");
+    assert!(edge.contains("This server: 0 from the cache"), "{edge}");
+    let purged = ok!("purge", "shop", "--path", "/news?page=2").out;
+    assert_eq!(purged, "shop: 0 answers no longer kept here\n");
+    assert_eq!(ok!("purge", "shop").out, purged);
     let nodes = run(&["nodes"]).await;
     assert_eq!(nodes.code, 6, "a server without a cluster cannot answer");
     assert!(

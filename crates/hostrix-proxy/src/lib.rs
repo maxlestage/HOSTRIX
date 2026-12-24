@@ -40,6 +40,14 @@
 //!   instance answered, time to answer, requests under way and upgraded
 //!   connections open), which the metrics keep.
 //!
+//! - it **keeps** the answers that may be shared and gives them again, for
+//!   the applications that ask for it (`cache.rs`: `Cache-Control`, rules by
+//!   path, variants, purges);
+//! - it **slows down** who asks too much, and refuses the networks an
+//!   application refuses (`abuse.rs`);
+//! - it is the proxy of the **edges** too ([`Origin`]): the same routes,
+//!   cache and limits near the visitors, the rest asked of the server.
+//!
 //! An unknown domain is answered 404, an instance that cannot be reached
 //! 502, one that does not answer in time 504, with a short page.
 
@@ -55,6 +63,7 @@ use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 use std::collections::HashMap;
 
+use hostrix_contracts::edge::{CacheCounts, Purge};
 use hostrix_contracts::model::{AppTraffic, LATENCY_BUCKETS_MS, Route, RouteChange, UpstreamStats};
 use hostrix_contracts::ports::Proxy;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -73,10 +82,14 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
+mod abuse;
+mod cache;
 mod home;
+mod origin;
 mod routes;
 mod traffic;
 
+pub use origin::{ORIGIN, Origin, Stream};
 pub use routes::{Routes, normalize_host};
 
 /// An error of a body.
@@ -118,6 +131,12 @@ pub struct Limits {
     pub upstream_timeout: Duration,
     /// Answers smaller than this are not compressed, in bytes.
     pub compress_from: u64,
+    /// What the answers kept may take, in bytes.
+    pub cache: u64,
+    /// The largest answer kept, in bytes.
+    pub cache_object: u64,
+    /// How many connections an address may hold; 0: as many as it likes.
+    pub connections_per_address: u32,
 }
 
 impl Default for Limits {
@@ -128,6 +147,9 @@ impl Default for Limits {
             header_timeout: Duration::from_secs(10),
             upstream_timeout: Duration::from_secs(60),
             compress_from: 1024,
+            cache: 128 * 1024 * 1024,
+            cache_object: 8 * 1024 * 1024,
+            connections_per_address: 1000,
         }
     }
 }
@@ -136,7 +158,7 @@ impl Default for Limits {
 #[derive(Clone)]
 pub struct HttpProxy {
     routes: Routes,
-    client: Client<HttpConnector, Body>,
+    client: Client<origin::Connector, Body>,
     limits: Arc<std::sync::RwLock<Limits>>,
     slots: Arc<Slots>,
     https: bool,
@@ -152,6 +174,14 @@ pub struct HttpProxy {
     spans: Option<Arc<dyn SpanSink>>,
     /// The address of HOSTRIX itself, once published.
     homes: Arc<std::sync::RwLock<Vec<Arc<home::Home>>>>,
+    /// The answers kept.
+    cache: cache::Cache,
+    /// The requests of each address.
+    asking: abuse::Asking,
+    /// The connections of each address.
+    holding: abuse::Holding,
+    /// Whether it answers an edge, whose word is taken for the visitor.
+    behind_edge: bool,
 }
 
 /// How the proxy traces the requests.
@@ -297,6 +327,16 @@ fn too_large(error: &(dyn StdError + 'static)) -> bool {
     false
 }
 
+/// What asks the instances, and the origin of an edge.
+fn client(origin: Option<Arc<dyn Origin>>) -> Client<origin::Connector, Body> {
+    let mut http = HttpConnector::new();
+    http.set_connect_timeout(Some(Duration::from_secs(5)));
+    http.set_nodelay(true);
+    Client::builder(TokioExecutor::new())
+        .pool_idle_timeout(Duration::from_secs(90))
+        .build(origin::Connector { http, origin })
+}
+
 impl HttpProxy {
     /// A proxy with no route, serving plain HTTP, with the default limits.
     pub fn new() -> Self {
@@ -305,15 +345,9 @@ impl HttpProxy {
 
     /// The same, with `limits`.
     pub fn with_limits(limits: Limits) -> Self {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_secs(5)));
-        connector.set_nodelay(true);
-        let client = Client::builder(TokioExecutor::new())
-            .pool_idle_timeout(Duration::from_secs(90))
-            .build(connector);
         HttpProxy {
             routes: Routes::default(),
-            client,
+            client: client(None),
             slots: Arc::new(Slots::new(limits.max_connections)),
             limits: Arc::new(std::sync::RwLock::new(limits)),
             https: false,
@@ -326,6 +360,10 @@ impl HttpProxy {
             tracing: Arc::default(),
             spans: None,
             homes: Arc::default(),
+            cache: cache::Cache::default(),
+            asking: abuse::Asking::default(),
+            holding: abuse::Holding::default(),
+            behind_edge: false,
         }
     }
 
@@ -493,6 +531,7 @@ impl HttpProxy {
     /// connections and requests under way are not touched.
     pub fn reload(&self, limits: Limits) {
         self.slots.resize(limits.max_connections);
+        self.cache.shrink(limits.cache);
         *self
             .limits
             .write()
@@ -546,10 +585,23 @@ impl HttpProxy {
         let Some(host) = host else {
             return page(StatusCode::BAD_REQUEST, "no host in the request");
         };
-        if let Some(home) = self.home(&host) {
+        // An edge says who asked it, and how.
+        let (peer, https) = if self.behind_edge {
+            origin::told(request.headers(), peer)
+        } else {
+            (peer, self.https)
+        };
+        if !self.behind_edge
+            && let Some(home) = self.home(&host)
+        {
             return self.at_home(&home, request, host, peer).await;
         }
-        let Some(entry) = self.routes.find(&host) else {
+        // It reaches what the edges answer for, nothing else.
+        let found = self
+            .routes
+            .find(&host)
+            .filter(|entry| !self.behind_edge || entry.route.edge.nodes);
+        let Some(entry) = found else {
             return page(
                 StatusCode::NOT_FOUND,
                 &format!("no application at {}", normalize_host(&host)),
@@ -561,7 +613,7 @@ impl HttpProxy {
             .map_or("/", |p| p.as_str())
             .to_owned();
 
-        if entry.route.force_https && !self.https && !path_and_query.starts_with(ACME_CHALLENGE) {
+        if entry.route.force_https && !https && !path_and_query.starts_with(ACME_CHALLENGE) {
             let mut response = page(StatusCode::PERMANENT_REDIRECT, "moved to HTTPS");
             if let Ok(location) = HeaderValue::from_str(&format!(
                 "https://{}{path_and_query}",
@@ -570,6 +622,12 @@ impl HttpProxy {
                 response.headers_mut().insert(header::LOCATION, location);
             }
             return response;
+        }
+
+        if !self.behind_edge
+            && let Some(refused) = self.refused(&entry, peer)
+        {
+            return refused;
         }
 
         // The body: within the limit, said or streamed.
@@ -639,18 +697,10 @@ impl HttpProxy {
             peer,
             limits,
             app,
+            https,
+            kept: false,
         };
-        // Asleep, it starts first; its instances are new ones.
-        let entry = if self.traffic.activity.asleep(app) {
-            if self.traffic.activity.ready(app).await {
-                self.routes.find(&asked.host).unwrap_or(entry)
-            } else {
-                entry
-            }
-        } else {
-            entry
-        };
-        let mut response = self.routed(&entry, request, asked).await;
+        let mut response = self.answered(entry, request, asked).await;
         let took = started.elapsed();
         let unanswered =
             response.status().is_server_error() && response.extensions().get::<ByProxy>().is_some();
@@ -680,6 +730,250 @@ impl HttpProxy {
         })
     }
 
+    /// The answer to who asks too much of the application of `entry`, or
+    /// comes from a network it refuses.
+    fn refused(&self, entry: &routes::Entry, peer: SocketAddr) -> Option<Response<Body>> {
+        let (route, ip) = (&entry.route, peer.ip().to_canonical());
+        if entry.blocked.iter().any(|network| network.contains(&ip)) {
+            self.cache.count(route.app, |c| c.refused += 1);
+            return Some(page(
+                StatusCode::FORBIDDEN,
+                "your network is refused by this application",
+            ));
+        }
+        let wait = self.asking.allows(route.app, ip, route.edge.limit?).err()?;
+        self.cache.count(route.app, |c| c.refused += 1);
+        let mut response = page(StatusCode::TOO_MANY_REQUESTS, "too many requests");
+        let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(secs));
+        Some(response)
+    }
+
+    /// Sends `request` to an instance; when the application is asleep it
+    /// starts first, and its instances are new ones.
+    async fn asked(
+        &self,
+        entry: Arc<routes::Entry>,
+        request: Request<Body>,
+        asked: Asked,
+    ) -> Response<Body> {
+        let entry = if self.traffic.activity.asleep(asked.app)
+            && self.traffic.activity.ready(asked.app).await
+        {
+            self.routes.find(&asked.host).unwrap_or(entry)
+        } else {
+            entry
+        };
+        self.routed(&entry, request, asked).await
+    }
+
+    /// Answers `request` from what is kept, or asks the application and
+    /// keeps what may be.
+    async fn answered(
+        &self,
+        entry: Arc<routes::Entry>,
+        mut request: Request<Body>,
+        asked: Asked,
+    ) -> Response<Body> {
+        let policy = &entry.route.edge;
+        let path = asked.path();
+        if !policy.cache || asked.app != entry.route.app {
+            return self.asked(entry, request, asked).await;
+        }
+        let app = asked.app;
+        let rule = policy.rule(path).cloned();
+        let head = request.method() == Method::HEAD;
+        let headers = request.headers();
+        let simple = (head || request.method() == Method::GET)
+            && request.body().is_end_stream()
+            && upgrade_of(headers).is_none()
+            && !headers.contains_key(header::AUTHORIZATION)
+            && !headers.contains_key(header::RANGE)
+            // Those of the certificates are asked each time.
+            && !request.uri().path().starts_with(ACME_CHALLENGE)
+            && rule.as_ref().is_none_or(|r| r.seconds > 0);
+        if !simple {
+            self.cache.count(app, |c| c.passed += 1);
+            let mut response = self.asked(entry, request, asked).await;
+            cache::say(response.headers_mut(), "fwd=bypass");
+            return response;
+        }
+        if rule.is_some() {
+            // What is kept is what anybody would get.
+            request.headers_mut().remove(header::COOKIE);
+        }
+        let key = cache::Key {
+            app,
+            https: asked.https,
+            host: asked.host.to_ascii_lowercase(),
+            path: asked.path_and_query.clone(),
+        };
+        let id = self.id_of(request.headers());
+        let until = tokio::time::Instant::now() + WAITED_FOR;
+        let given = |kept: &cache::Kept, status: &str| {
+            let response = kept.answer(head, request.headers(), status);
+            let bytes = if response.status() == StatusCode::NOT_MODIFIED || head {
+                0
+            } else {
+                kept.len()
+            };
+            (with_request_id(response, id.clone()), bytes)
+        };
+        loop {
+            match self.cache.look(&key, request.headers()) {
+                cache::Found::Fresh(kept) => {
+                    let (response, bytes) = given(&kept, "hit");
+                    self.cache.count(app, |c| {
+                        c.hits += 1;
+                        c.bytes += bytes;
+                    });
+                    return response;
+                }
+                cache::Found::Stale(kept, coming) => {
+                    let (response, bytes) = given(&kept, "hit; detail=stale");
+                    self.cache.count(app, |c| {
+                        c.stale += 1;
+                        c.bytes += bytes;
+                    });
+                    if let Some(coming) = coming {
+                        self.ask_again(entry, &request, asked, rule, (coming, kept));
+                    }
+                    return response;
+                }
+                cache::Found::Ask(coming, before) if !head => {
+                    self.cache.count(app, |c| c.misses += 1);
+                    return self
+                        .filled(entry, request, asked, rule, coming, before)
+                        .await;
+                }
+                cache::Found::Wait(mut coming) if !head => {
+                    // Closed once the answer is there, or will not be.
+                    if tokio::time::timeout_at(until, coming.changed())
+                        .await
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            self.cache.count(app, |c| c.misses += 1);
+            let mut response = self.asked(entry, request, asked).await;
+            cache::say(response.headers_mut(), "fwd=miss");
+            return response;
+        }
+    }
+
+    /// Asks the application, for this request and those that wait for the
+    /// same answer, which is kept when it may be.
+    async fn filled(
+        &self,
+        entry: Arc<routes::Entry>,
+        mut request: Request<Body>,
+        mut asked: Asked,
+        rule: Option<hostrix_contracts::edge::CacheRule>,
+        coming: cache::Coming,
+        before: Option<Arc<cache::Kept>>,
+    ) -> Response<Body> {
+        let theirs = request.headers().clone();
+        let id = self.id_of(&theirs);
+        let headers = request.headers_mut();
+        // The whole answer, whatever this client has already.
+        for name in [
+            header::IF_NONE_MATCH,
+            header::IF_MODIFIED_SINCE,
+            header::IF_MATCH,
+            header::IF_UNMODIFIED_SINCE,
+            header::IF_RANGE,
+        ] {
+            headers.remove(name);
+        }
+        for (name, value) in before.iter().flat_map(|kept| kept.validators()) {
+            headers.insert(name, value);
+        }
+        asked.kept = true;
+        let (app, limits) = (asked.app, asked.limits);
+        let room = cache::Room {
+            all: limits.cache,
+            one: limits.cache_object.min(limits.cache),
+        };
+        let response = self.asked(entry, request, asked).await;
+        if let Some(kept) = &before {
+            if response.status().is_server_error() && kept.saves() {
+                coming.failed();
+                self.cache.count(app, |c| c.stale += 1);
+                let status = format!("fwd=stale; fwd-status={}", response.status().as_u16());
+                return with_request_id(kept.answer(false, &theirs, &status), id);
+            }
+            if response.status() == StatusCode::NOT_MODIFIED {
+                let kept = coming.confirm(kept, response.headers(), rule.as_ref(), room.all);
+                let status = "fwd=stale; fwd-status=304; stored";
+                return with_request_id(kept.answer(false, &theirs, status), id);
+            }
+        }
+        let declared = response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        let times = cache::times(response.status(), response.headers(), rule.as_ref())
+            .filter(|_| declared.is_none_or(|n| n <= room.one));
+        let mut response = match times {
+            Some(times) => coming.keeping(response, &theirs, times, room),
+            None => {
+                coming.passed();
+                response
+            }
+        };
+        let status = if times.is_some() {
+            "fwd=miss; stored"
+        } else {
+            "fwd=miss"
+        };
+        cache::say(response.headers_mut(), status);
+        if response.status() == StatusCode::OK && cache::has_it(&theirs, response.headers()) {
+            // This client has it; what is kept is read to its end.
+            let (mut parts, body) = response.into_parts();
+            tokio::spawn(read(body));
+            parts.status = StatusCode::NOT_MODIFIED;
+            parts.headers.remove(header::CONTENT_LENGTH);
+            response = Response::from_parts(parts, full(Bytes::new()));
+        }
+        response
+    }
+
+    /// Asks again, apart, an answer past its time that was given.
+    fn ask_again(
+        &self,
+        entry: Arc<routes::Entry>,
+        request: &Request<Body>,
+        asked: Asked,
+        rule: Option<hostrix_contracts::edge::CacheRule>,
+        (coming, kept): (cache::Coming, Arc<cache::Kept>),
+    ) {
+        let mut again = Request::new(full(Bytes::new()));
+        *again.uri_mut() = request.uri().clone();
+        *again.headers_mut() = request.headers().clone();
+        let proxy = self.clone();
+        tokio::spawn(async move {
+            let response = proxy
+                .filled(entry, again, asked, rule, coming, Some(kept))
+                .await;
+            read(response.into_body()).await;
+        });
+    }
+
+    /// The number of a request: its own, or a new one.
+    fn id_of(&self, headers: &HeaderMap) -> Option<HeaderValue> {
+        headers
+            .get(&X_REQUEST_ID)
+            .filter(|v| !v.is_empty() && v.len() <= 200)
+            .cloned()
+            .or_else(|| HeaderValue::from_str(&self.request_id()).ok())
+    }
+
     /// Sends `request` to an instance of the application `entry` routes it
     /// to, and answers what it answered.
     async fn routed(
@@ -694,7 +988,11 @@ impl HttpProxy {
             peer,
             limits,
             app,
+            https,
+            kept,
         } = asked;
+        // What is kept is for everybody: it says nothing of the instance.
+        let sticky = entry.route.sticky && !kept;
         let upgrade = upgrade_of(request.headers());
         let client_upgrade = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
         let gzip = request.method() != Method::HEAD
@@ -704,12 +1002,7 @@ impl HttpProxy {
                 .get(header::ACCEPT_ENCODING)
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(accepts_gzip);
-        let request_id = request
-            .headers()
-            .get(&X_REQUEST_ID)
-            .filter(|v| !v.is_empty() && v.len() <= 200)
-            .cloned()
-            .or_else(|| HeaderValue::from_str(&self.request_id()).ok());
+        let request_id = self.id_of(request.headers());
 
         // To the instance: HTTP/1.1, the host the client asked for, who
         // asked.
@@ -719,12 +1012,12 @@ impl HttpProxy {
             headers.insert(header::HOST, value.clone());
             headers.insert(X_FORWARDED_HOST, value);
         }
-        if let Ok(value) = HeaderValue::from_str(&peer.ip().to_string()) {
+        if let Ok(value) = HeaderValue::from_str(&peer.ip().to_canonical().to_string()) {
             headers.insert(X_FORWARDED_FOR, value);
         }
         headers.insert(
             X_FORWARDED_PROTO,
-            HeaderValue::from_static(if self.https { "https" } else { "http" }),
+            HeaderValue::from_static(if https { "https" } else { "http" }),
         );
         if let Some(id) = &request_id {
             headers.insert(X_REQUEST_ID, id.clone());
@@ -738,9 +1031,7 @@ impl HttpProxy {
         let path = path_and_query
             .split_once('?')
             .map_or(path_and_query.as_str(), |(p, _)| p);
-        let affinity = entry
-            .route
-            .sticky
+        let affinity = sticky
             .then(|| cookie(&cookies_of(&request), routes::AFFINITY_COOKIE))
             .flatten();
         let upstreams = entry.order_for(path, affinity.as_deref());
@@ -769,6 +1060,7 @@ impl HttpProxy {
             match tokio::time::timeout(limits.upstream_timeout, self.client.request(attempt)).await
             {
                 Ok(Ok(response)) => {
+                    entry.measured(&upstream, started.elapsed());
                     self.record(
                         &upstream,
                         started.elapsed(),
@@ -796,8 +1088,8 @@ impl HttpProxy {
                         }),
                     };
                     let chosen = routes::affinity_of(&upstream);
-                    if entry.route.sticky && affinity.as_deref() != Some(chosen.as_str()) {
-                        let secure = if self.https { "; Secure" } else { "" };
+                    if sticky && affinity.as_deref() != Some(chosen.as_str()) {
+                        let secure = if https { "; Secure" } else { "" };
                         if let Ok(value) = HeaderValue::from_str(&format!(
                             "{}={chosen}; Path=/; HttpOnly; SameSite=Lax{secure}",
                             routes::AFFINITY_COOKIE
@@ -873,8 +1165,7 @@ impl HttpProxy {
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
-        let compress = gzip
-            && parts.status == StatusCode::OK
+        let compressed = parts.status == StatusCode::OK
             && !headers.contains_key(header::CONTENT_ENCODING)
             && !headers.contains_key(header::CONTENT_RANGE)
             && headers
@@ -886,16 +1177,20 @@ impl HttpProxy {
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.to_ascii_lowercase().contains("no-transform"))
             && size.is_none_or(|n| n >= self.limits().compress_from);
-        if !compress {
+        if compressed {
+            // Said to those that do not take it too: what keeps it knows
+            // that others get something else.
+            parts
+                .headers
+                .append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        }
+        if !(compressed && gzip) {
             return Response::from_parts(parts, body.map_err(BoxError::from).boxed());
         }
         parts.headers.remove(header::CONTENT_LENGTH);
         parts
             .headers
             .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-        parts
-            .headers
-            .append(header::VARY, HeaderValue::from_static("accept-encoding"));
         // Strong validators describe the bytes before compression.
         if let Some(etag) = parts.headers.get(header::ETAG).cloned()
             && let Ok(text) = etag.to_str()
@@ -976,6 +1271,12 @@ impl HttpProxy {
                 }
             };
             let _ = stream.set_nodelay(true);
+            // One that holds too many already: closed at once.
+            let most = self.limits().connections_per_address;
+            let Some(held) = self.holding.one_more(peer.ip(), most) else {
+                tracing::debug!(%peer, "too many connections of this address");
+                continue;
+            };
             let proxy = self.clone();
             // The limits of now, for this connection.
             let header_timeout = proxy.limits().header_timeout;
@@ -1005,7 +1306,7 @@ impl HttpProxy {
                         }
                     }
                 }
-                drop(slot);
+                drop((slot, held));
             });
         }
         // No more connection accepted. Those accepted just before may not
@@ -1128,6 +1429,14 @@ fn cookie(cookies: &str, name: &str) -> Option<String> {
     })
 }
 
+/// How long a request waits for an answer another one asked.
+const WAITED_FOR: Duration = Duration::from_secs(10);
+
+/// Reads `body` to its end, for what is done as it goes.
+async fn read(mut body: Body) {
+    while let Some(Ok(_)) = body.frame().await {}
+}
+
 /// What `routed` needs to know of a request, beside the request itself.
 struct Asked {
     /// The host asked for.
@@ -1140,6 +1449,19 @@ struct Asked {
     limits: Limits,
     /// The application it is for.
     app: AppId,
+    /// Whether it came over HTTPS.
+    https: bool,
+    /// Whether its answer may be kept, for others.
+    kept: bool,
+}
+
+impl Asked {
+    /// The path, without its query.
+    fn path(&self) -> &str {
+        self.path_and_query
+            .split_once('?')
+            .map_or(self.path_and_query.as_str(), |(path, _)| path)
+    }
 }
 
 /// A body that keeps its request counted as under way until it ends.
@@ -1269,10 +1591,19 @@ impl Proxy for HttpProxy {
             .flat_map(|route| std::iter::once(route.app).chain(route.paths.iter().map(|p| p.app)))
             .collect();
         self.traffic.retain(|app| routed.contains(&app));
+        self.cache.retain(|app| routed.contains(&app));
         let mut counted = self.traffic.all();
         // Open sockets of the dashboard are no application's.
         counted.retain(|app, _| routed.contains(app));
         Ok(Some(counted))
+    }
+
+    async fn purge(&self, app: AppId, purge: &Purge) -> HostrixResult<u64> {
+        Ok(self.cache.purge(app, purge))
+    }
+
+    async fn cache_counts(&self, app: AppId) -> HostrixResult<Option<CacheCounts>> {
+        Ok(Some(self.cache.counts(app)))
     }
 }
 

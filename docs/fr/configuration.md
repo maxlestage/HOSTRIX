@@ -49,6 +49,9 @@ défaut : un fichier vide fonctionne. L'exemple commenté est
 | `max_connections` | `10000` | Connexions clientes simultanées ; les suivantes attendent |
 | `header_timeout_secs` | `10` | Temps laissé à un client pour envoyer ses en-têtes |
 | `upstream_timeout_secs` | `60` | Temps laissé à une instance pour répondre |
+| `cache_mib` | `128` | La mémoire pour les réponses gardées, de toutes les applications ([`[edge]`](apps.md#devant-lapplication)) ; `0` : aucune |
+| `cache_object_mib` | `8` | La plus grande réponse gardée |
+| `connections_per_address` | `1000` | Connexions simultanées d'une adresse ; les suivantes sont fermées (`0` : pas de limite) |
 
 ## `[builds]`
 

@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
 use hostrix_contracts::cloud::ResourceId;
+use hostrix_contracts::edge::{EdgeReport, Purge};
 use hostrix_contracts::model::InstanceSpec;
 use hostrix_contracts::node::{HealthWatch, NodeInfo, NodeInstance};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
@@ -41,14 +42,19 @@ pub mod tls;
 /// - 3: the instances of the deployments: artifacts, tunnels and logs
 ///   ([`Command::Fetch`], [`Command::Open`], [`Command::Logs`]), what runs
 ///   said as it changes, and what it uses ([`Message::Usage`]);
-/// - 4: the databases ([`Command::Database`], [`Command::OpenDatabase`]).
-pub const VERSIONS: &[u16] = &[1, 2, 3, 4];
+/// - 4: the databases ([`Command::Database`], [`Command::OpenDatabase`]);
+/// - 5: the edges ([`Command::EdgeReport`], [`Command::EdgeConfig`],
+///   [`Command::EdgePurge`]).
+pub const VERSIONS: &[u16] = &[1, 2, 3, 4, 5];
 
 /// The first version whose nodes take the instances of the deployments.
 pub const TAKES_INSTANCES: u16 = 3;
 
 /// The first version whose nodes may run databases.
 pub const TAKES_DATABASES: u16 = 4;
+
+/// The first version whose nodes may be edges.
+pub const MAY_BE_AN_EDGE: u16 = 5;
 
 /// In the paths and the `PATH` of an instance sent to a node: the folder of
 /// the artifacts of that node (`{artifacts}/<app>/<build>`).
@@ -348,6 +354,26 @@ pub enum Command {
         /// What the stream starts with.
         ticket: String,
     },
+    /// What the node does as an edge (version 5); one that is not an edge
+    /// fails.
+    EdgeReport,
+    /// Gives an edge all it answers for (version 5): it opens a stream with
+    /// `ticket`, reads there an [`EdgeConfig`] in JSON and applies it.
+    ///
+    /// [`EdgeConfig`]: hostrix_contracts::edge::EdgeConfig
+    EdgeConfig {
+        /// The SHA-256 of what is read, in hexadecimal.
+        digest: String,
+        /// What the stream starts with.
+        ticket: String,
+    },
+    /// An edge no longer gives these from its cache (version 5).
+    EdgePurge {
+        /// All it holds, whatever the application.
+        all: bool,
+        /// What of each application.
+        purges: Vec<(AppId, Purge)>,
+    },
 }
 
 /// The most bytes of logs in one answer.
@@ -384,6 +410,11 @@ pub enum Outcome {
     Database {
         /// As `hostrix-databases` writes it.
         answer: serde_json::Value,
+    },
+    /// What an edge does.
+    Edge {
+        /// As it says it.
+        report: Box<EdgeReport>,
     },
     /// Failed.
     Failed {

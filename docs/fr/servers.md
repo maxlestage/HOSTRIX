@@ -135,6 +135,49 @@ région **vidée** ne prend plus d'instance, le temps d'une maintenance. Une ré
 dont aucun nœud ne répond est **injoignable** : une alerte le dit, et ses instances
 démarrent dans une autre région permise.
 
+### Des bordures
+
+Un nœud peut répondre aux visiteurs proches de lui, sur les ports du web de sa
+machine. Sur cette machine, déjà un nœud, en root :
+
+```sh
+install -m 0644 hostrix-edge.socket /etc/systemd/system/
+cat >> /etc/hostrix/node.env <<END
+HOSTRIX_NODE_EDGE_HTTP=[::]:80
+HOSTRIX_NODE_EDGE_HTTPS=[::]:443
+HOSTRIX_NODE_EDGE_CACHE_MIB=512
+END
+systemctl daemon-reload && systemctl stop hostrix-node
+systemctl enable --now hostrix-edge.socket && systemctl start hostrix-node
+```
+
+Elle répond pour les applications qui ont [`[edge] nodes = true`](apps.md#devant-lapplication),
+dans les régions et les pays qu'elles acceptent (ceux de `[placement]` quand
+`[edge]` n'en dit aucun). Pour chaque requête, elle prend ce que son cache a ;
+sinon une instance qu'elle fait tourner elle-même ; sinon elle interroge le serveur,
+par le TLS mutuel qu'elle ouvre.
+
+- **Ses réglages viennent à elle** : les domaines, leurs limites, leurs certificats
+  et chaque renouvellement, en quelques secondes. Elle les garde sur son disque,
+  lisibles par son compte seulement.
+- **Une purge**, donc chaque déploiement, atteint chaque bordure avant que la
+  commande réponde. Une bordure absente prend celles qu'elle a manquées à son
+  retour ; d'ici là, elle continue de donner ce qu'elle a gardé.
+- **Sans le serveur**, elle continue avec ce qu'elle sait : son cache, les
+  instances qu'elle fait tourner.
+- `hostrix edges`, et la page Régions : si chacune est à jour, ce qu'elle a répondu
+  dans la dernière heure, à quelle vitesse, et la part venue de son cache. `hostrix
+  edge <app>` le dit par région, pour une application.
+
+Une bordure a les clés privées des certificats des domaines pour lesquels elle
+répond : n'en faites une que d'une machine aussi sûre que le serveur lui-même.
+
+**La bordure qu'un visiteur atteint dépend du DNS**, pas de HOSTRIX : donnez au
+domaine l'adresse du serveur et de ses bordures, par pays ou par région chez un
+fournisseur de DNS qui sait le faire, ou à tour de rôle sinon. Les certificats sont
+toujours demandés par le serveur : Let's Encrypt peut interroger une bordure, qui
+transmet.
+
 ### Un serveur complet par région
 
 Un nœud ne décide de rien : loin de son serveur, il garde ce qui tourne, sans plus.

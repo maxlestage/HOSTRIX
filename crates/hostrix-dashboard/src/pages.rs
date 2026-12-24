@@ -52,6 +52,7 @@ impl Dashboard {
                     format!("/v1/apps/{name}/usage?days=7&by=day"),
                     None,
                 );
+                self.ask_edge(&name);
             }
             AppTab::Domains => {
                 self.domains = Load::Loading;

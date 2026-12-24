@@ -48,6 +48,9 @@ file works. The commented example is
 | `max_connections` | `10000` | Client connections at once; the next ones wait |
 | `header_timeout_secs` | `10` | Time for a client to send its headers |
 | `upstream_timeout_secs` | `60` | Time for an instance to answer |
+| `cache_mib` | `128` | The memory for the answers kept, of all the applications ([`[edge]`](apps.md#before-the-application)); `0`: none |
+| `cache_object_mib` | `8` | The largest answer kept |
+| `connections_per_address` | `1000` | Connections at once of one address; the next ones are closed (`0`: no limit) |
 
 ## `[builds]`
 

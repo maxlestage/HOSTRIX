@@ -51,6 +51,9 @@ archivo vacío funciona. El ejemplo comentado es
 | `max_connections` | `10000` | Conexiones de clientes simultáneas; las siguientes esperan |
 | `header_timeout_secs` | `10` | Tiempo de un cliente para enviar sus cabeceras |
 | `upstream_timeout_secs` | `60` | Tiempo de una instancia para responder |
+| `cache_mib` | `128` | La memoria para las respuestas guardadas, de todas las aplicaciones ([`[edge]`](apps.md#delante-de-la-aplicación)); `0`: ninguna |
+| `cache_object_mib` | `8` | La respuesta más grande guardada |
+| `connections_per_address` | `1000` | Conexiones simultáneas de una dirección; las siguientes se cierran (`0`: sin límite) |
 
 ## `[builds]`
 

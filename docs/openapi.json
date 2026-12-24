@@ -476,6 +476,48 @@
           }
         ]
       },
+      "AppEdge": {
+        "properties": {
+          "here": {
+            "$ref": "#/components/schemas/CacheCounts"
+          },
+          "policy": {
+            "description": "`[edge]` of its release in production: `cache`, `rules`, `limit`, `block`, `nodes`, `regions`, `countries`; what is not asked for is not there.",
+            "type": "object"
+          },
+          "regions": {
+            "items": {
+              "properties": {
+                "edges": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "hour": {
+                  "$ref": "#/components/schemas/EdgeHour"
+                },
+                "region": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "region",
+                "edges",
+                "hour"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy",
+          "here",
+          "regions"
+        ],
+        "type": "object"
+      },
       "AppLink": {
         "properties": {
           "app": {
@@ -1224,6 +1266,49 @@
         "required": [
           "public",
           "versions"
+        ],
+        "type": "object"
+      },
+      "CacheCounts": {
+        "properties": {
+          "bytes": {
+            "description": "Given from the cache.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hits": {
+            "description": "Given from the cache, within their time.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "misses": {
+            "description": "Asked of the application.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passed": {
+            "description": "Requests the cache has nothing to do with.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "refused": {
+            "description": "Too many, or from a network refused.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stale": {
+            "description": "Given past their time: while asked again, or because the application did not answer.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hits",
+          "stale",
+          "misses",
+          "passed",
+          "refused",
+          "bytes"
         ],
         "type": "object"
       },
@@ -2790,6 +2875,95 @@
           "expected",
           "found",
           "hint"
+        ],
+        "type": "object"
+      },
+      "Edge": {
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "country": {
+            "description": "Two capital letters, as `FR`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hour": {
+            "$ref": "#/components/schemas/EdgeHour"
+          },
+          "node": {
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "region": {
+            "type": "string"
+          },
+          "synchronized": {
+            "description": "Whether what it answers for is what it should.",
+            "type": "boolean"
+          },
+          "synchronized_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "node",
+          "region",
+          "country",
+          "connected",
+          "synchronized",
+          "synchronized_at",
+          "problems",
+          "hour"
+        ],
+        "type": "object"
+      },
+      "EdgeHour": {
+        "properties": {
+          "cache": {
+            "$ref": "#/components/schemas/CacheCounts"
+          },
+          "errors": {
+            "description": "Those answered 5xx.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "p50_ms": {
+            "description": "Half of them were answered within this.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p95_ms": {
+            "description": "95% of them were.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "requests": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "errors",
+          "p50_ms",
+          "p95_ms",
+          "cache"
         ],
         "type": "object"
       },
@@ -12459,6 +12633,275 @@
         ]
       }
     },
+    "/v1/apps/{id}/edge": {
+      "get": {
+        "description": "What `[edge]` of its release in production asked for, what the cache of this server did since it started, and what the edges of each region answered in the last hour.",
+        "operationId": "getAppEdge",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppEdge"
+                }
+              }
+            },
+            "description": "What answers before its instances"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server has no proxy"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What answers before the instances of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/apps/{id}/edge/purge": {
+      "post": {
+        "description": "What was kept is asked of the application again, on this server and at every edge: all of it, or some paths, what starts so, or what it answered with a tag (`Cache-Tag`). Each deployment does it by itself. An edge that is away does it as soon as it is back: until then, it goes on with what it kept. Audited.",
+        "operationId": "purgeApp",
+        "parameters": [
+          {
+            "description": "The application: its id or its name",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "everything": {
+                    "type": "boolean"
+                  },
+                  "paths": {
+                    "description": "As asked: `/news?page=2`.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "prefixes": {
+                    "description": "`/news/`",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "waiting": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "removed",
+                    "waiting"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "What this server removed, and the edges that have not done it yet"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server has no proxy"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Empties the cache of an application",
+        "tags": [
+          "apps"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "deploy",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/apps/{id}/environments": {
       "get": {
         "description": "Production and the others (`staging`, `preview-42`…), by name, each with the release it runs and what it changes for its deployments.",
@@ -20971,6 +21414,78 @@
         "summary": "The engines of the databases, and their versions",
         "tags": [
           "databases"
+        ]
+      }
+    },
+    "/v1/edges": {
+      "get": {
+        "description": "The nodes that answer the visitors near them (`hostrix-node --edge-http`): where they are, whether they answer for what they should, what they could not apply, what they answered in the last hour.",
+        "operationId": "listEdges",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Edge"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The edges, by name"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The edges",
+        "tags": [
+          "nodes"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
         ]
       }
     },

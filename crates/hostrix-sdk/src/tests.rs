@@ -932,6 +932,10 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<Incident>(&doc, "Incident", &named("Incident"));
     reads::<Node>(&doc, "Node", &named("Node"));
     reads::<Region>(&doc, "Region", &named("Region"));
+    reads::<Edge>(&doc, "Edge", &named("Edge"));
+    reads::<AppEdge>(&doc, "AppEdge", &named("AppEdge"));
+    let purged = answered("post", "/v1/apps/{id}/edge/purge", "200");
+    reads::<Purged>(&doc, "Purged", &purged);
     reads::<Enrollment>(&doc, "Enrollment", &named("Enrollment"));
     reads::<Cluster>(&doc, "Cluster", &named("Cluster"));
     reads::<ClusterDetail>(&doc, "ClusterDetail", &named("ClusterDetail"));
@@ -1276,6 +1280,7 @@ fn every_model_reads_what_the_reference_promises() {
         ),
         ("post", "/v1/quorum/servers", "201", "QuorumTicket"),
         ("delete", "/v1/nodes/{name}", "200", "Node"),
+        ("get", "/v1/apps/{id}/edge", "200", "AppEdge"),
         ("post", "/v1/regions/{region}/drain", "200", "Region"),
         ("post", "/v1/regions/{region}/reintegrate", "200", "Region"),
         ("post", "/v1/nodes/{name}/drain", "200", "Node"),
@@ -1301,6 +1306,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/incidents", "Incident"),
         ("/v1/nodes", "Node"),
         ("/v1/regions", "Region"),
+        ("/v1/edges", "Edge"),
         ("/v1/organizations/{org}/machines", "VirtualMachine"),
         (
             "/v1/organizations/{org}/machines/{machine}/snapshots",

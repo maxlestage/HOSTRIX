@@ -776,6 +776,8 @@ struct Parts {
     /// The nodes of the cluster, when there is one, and what stops the
     /// server.
     nodes: Option<(hostrix_nodes::Registry, watch::Receiver<bool>)>,
+    /// Those that answer the visitors near them.
+    edges: Option<hostrix_nodes::edges::Edges>,
 }
 
 /// The internal network of the applications; kept apart when the
@@ -863,6 +865,7 @@ fn deployer(
         storage,
         cgroups,
         nodes,
+        edges,
     } = parts;
     let paths = &config.paths;
     let logs = paths.logs().join("instances");
@@ -901,6 +904,9 @@ fn deployer(
             },
         );
         tokio::spawn(cluster.clone().follow(stopped));
+        if let Some(edges) = &edges {
+            edges.with_instances_of(cluster.clone());
+        }
         native = Some(Arc::new(cluster));
     }
     let hostrix_deploy::node::ThisMachine { node, engine } = hostrix_deploy::node::this_machine(
@@ -946,7 +952,11 @@ fn deployer(
         default_grace: std::time::Duration::from_secs(60),
         probe: Arc::new(hostrix_dependency::choice::SystemProbe),
         engine,
-        proxy: Some(Arc::new(proxy)),
+        // Its routes and its purges go to the edges too.
+        proxy: Some(match edges {
+            Some(edges) => Arc::new(edges),
+            None => Arc::new(proxy),
+        }),
         turns: Arc::default(),
         drain: std::time::Duration::from_secs(5),
         secrets: Some(secrets),
@@ -2392,6 +2402,16 @@ async fn run(
             stopped.clone(),
         )?);
     }
+    // The nodes that answer the visitors near them.
+    let edges = api_state
+        .nodes
+        .as_ref()
+        .map(|registry| edges(registry, &proxy, certificates.as_ref(), &stopped));
+    api_state.edges = edges.clone();
+    api_state.proxy = Some(hostrix_api::edge::Front(match &edges {
+        Some(edges) => Arc::new(edges.clone()),
+        None => Arc::new(proxy.clone()),
+    }));
     // Pushes marked to deploy become running applications.
     let (mut deployer, node) = deployer(
         &config,
@@ -2408,6 +2428,7 @@ async fn run(
                 .nodes
                 .clone()
                 .map(|nodes| (nodes, stopped.clone())),
+            edges: edges.clone(),
         },
     )?;
     // The backups of the whole server, when a destination is configured.
@@ -2768,6 +2789,10 @@ async fn run(
             ),
             Err(error) => tracing::error!(%error, "the recovery failed"),
         }
+        // The routes are what they were: the edges kept theirs until now.
+        if let Some(edges) = edges {
+            edges.ready();
+        }
     });
     // SIGHUP: the configuration of the proxy is read again and applied
     // without closing a connection, the certificates and routes with it.
@@ -3120,6 +3145,43 @@ async fn start_cluster(
         }
     });
     Ok(registry)
+}
+
+/// The edges among the nodes of `registry`: told what they answer for, with
+/// its certificates; what they do not have is asked of `proxy`.
+fn edges(
+    registry: &hostrix_nodes::Registry,
+    proxy: &hostrix_proxy::HttpProxy,
+    certificates: Option<&hostrix_ssl::Certificates>,
+    stopped: &watch::Receiver<bool>,
+) -> hostrix_nodes::edges::Edges {
+    let answering = proxy.clone();
+    registry.answer_edges(move |stream| {
+        tokio::spawn(answering.clone().serve_edge(stream));
+    });
+    let store = certificates.map(|c| c.store().clone());
+    let certificate = move |domain: &str| {
+        // Its own, or that of all the sub-domains of its parent.
+        let parent = domain
+            .split_once('.')
+            .map(|(_, parent)| format!("*.{parent}"));
+        let store = store.as_ref()?;
+        let (of, issued) = std::iter::once(domain.to_owned())
+            .chain(parent)
+            .find_map(|of| Some((of.clone(), store.load(&of).ok().flatten()?.1)))?;
+        Some(hostrix_contracts::edge::EdgeCertificate {
+            domain: of,
+            chain_pem: issued.chain_pem,
+            key_pem: issued.key_pem,
+        })
+    };
+    let edges = hostrix_nodes::edges::Edges::new(
+        registry.clone(),
+        Arc::new(proxy.clone()),
+        Arc::new(certificate),
+    );
+    tokio::spawn(edges.clone().follow(stopped.clone()));
+    edges
 }
 
 /// The link with the global Control Plane this server is in a region of:
