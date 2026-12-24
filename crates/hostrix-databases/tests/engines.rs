@@ -25,7 +25,21 @@ fn wanted() -> Vec<Engine> {
         .collect()
 }
 
-fn server(dir: &Path, docker: &Arc<DockerEngine>) -> Arc<Server> {
+/// Docker, with the network of the databases: the tests run together, and
+/// one alone makes it.
+async fn docker() -> Arc<DockerEngine> {
+    static NETWORK: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    let docker = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
+    let made = NETWORK.get_or_init(async || {
+        let made = docker.ensure_network("hostrix-databases", true).await;
+        made.unwrap();
+    });
+    made.await;
+    docker
+}
+
+/// A server whose databases have the twenty ports from `port` on.
+fn server(dir: &Path, docker: &Arc<DockerEngine>, port: u16) -> Arc<Server> {
     let settings = ServerSettings {
         folder: dir.join("databases"),
         offers: Capacity {
@@ -34,7 +48,7 @@ fn server(dir: &Path, docker: &Arc<DockerEngine>) -> Arc<Server> {
             disk_mib: 20_000,
             gpus: 0,
         },
-        ports: 43_900..=43_919,
+        ports: port..=port + 19,
     };
     let engine = Arc::clone(docker) as Arc<dyn ContainerEngine>;
     Arc::new(Server::new(settings, engine).unwrap())
@@ -109,7 +123,7 @@ async fn settled(world: &World, id: ResourceId) {
 
 async fn lives(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let world = World::new(dir.path(), server(dir.path(), docker), None).await;
+    let world = World::new(dir.path(), server(dir.path(), docker, 43_900), None).await;
     let id = world.make("my-shop", engine).await;
     settled(&world, id).await;
     let shop = world.app("shop").await;
@@ -379,7 +393,7 @@ fn docker_kill(name: &str) {
 /// before.
 async fn follows(engine: Engine, docker: &Arc<DockerEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let here = server(dir.path(), docker);
+    let here = server(dir.path(), docker, 43_920);
     let world = World::new(dir.path(), here.clone(), None).await;
     let versions: &[&str] = match engine {
         Engine::Postgresql => &["17.11", "17.12", "18.7"],
@@ -493,7 +507,7 @@ async fn each_engine_lives_its_whole_life() {
         println!("skipped: HOSTRIX_DATABASES says no engine");
         return;
     }
-    let docker = Arc::new(DockerEngine::connect(DOCKER_SOCKET).unwrap());
+    let docker = docker().await;
     for engine in wanted {
         lives(engine, &docker).await;
     }
@@ -506,7 +520,7 @@ async fn each_engine_goes_to_a_later_version() {
         eprintln!("HOSTRIX_DATABASES is not set: no real engine is tried");
         return;
     }
-    let docker = Arc::new(DockerEngine::connect(hostrix_container::DOCKER_SOCKET).unwrap());
+    let docker = docker().await;
     for engine in wanted {
         follows(engine, &docker).await;
     }
