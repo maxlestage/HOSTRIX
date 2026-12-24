@@ -19,6 +19,10 @@ ignore = [
     "RUSTSEC-2026-0580",
     "RUSTSEC-2026-0581",
     "RUSTSEC-2026-0582",
+    # curve25519-dalek 4.1.3 (through boringtun, the VPN): wrong only on its
+    # AVX-512 backend, on nightly, and never for X25519. Gone when boringtun
+    # takes x25519-dalek 3.
+    "RUSTSEC-2026-0620",
 ]
 
 [output]

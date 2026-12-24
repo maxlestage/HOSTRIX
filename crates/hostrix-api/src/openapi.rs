@@ -2175,6 +2175,107 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "PrivateNetwork",
+        object(
+            &["id", "name", "state", "version", "range", "subnets", "groups", "routes", "entrances", "names", "members", "peers", "vpn", "created_at"],
+            json!({
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "state": { "type": "string", "enum": ["pending", "active", "degraded", "unreachable", "draining", "failed", "deleting"] },
+                "version": { "type": "integer" },
+                "range": { "type": "string", "description": "All of its addresses, chosen once (`10.1.0.0/16`)." },
+                "subnets": { "type": "array", "items": object(&["name", "range", "router"], json!({
+                    "name": { "type": "string" },
+                    "range": { "type": "string" },
+                    "router": { "type": "string", "description": "Its first address: it routes, gives the addresses and answers the names." }
+                })) },
+                "groups": { "type": "array", "items": schema("SecurityGroup") },
+                "routes": { "type": "array", "items": schema("NetworkRoute") },
+                "entrances": { "type": "array", "items": object(&["name", "listen", "protocol", "to", "port", "from", "open", "note", "machines"], json!({
+                    "name": { "type": "string" },
+                    "listen": { "type": "string", "description": "The address of the server and the port." },
+                    "protocol": { "type": "string", "enum": ["tcp", "udp"] },
+                    "to": { "type": "string", "description": "A machine, or a group (`group:web`)." },
+                    "port": { "type": "integer", "description": "That of the machines." },
+                    "from": { "type": "array", "items": { "type": "string" }, "description": "Who may come in, by address; empty: everyone." },
+                    "open": { "type": "boolean" },
+                    "note": { "type": ["string", "null"], "description": "Why it is not open." },
+                    "machines": { "type": "array", "items": object(&["machine", "answers"], json!({
+                        "machine": { "type": "string" },
+                        "answers": { "type": ["boolean", "null"], "description": "Whether it answers; nobody knows in UDP." }
+                    })) }
+                })) },
+                "names": { "type": "array", "items": schema("NetworkName") },
+                "members": { "type": "array", "items": object(&["machine", "address", "subnet", "groups", "name", "plugged", "note"], json!({
+                    "machine": { "type": "string" },
+                    "address": { "type": "string", "description": "Its own for as long as it is in the network." },
+                    "subnet": { "type": ["string", "null"] },
+                    "groups": { "type": "array", "items": { "type": "string" } },
+                    "name": { "type": "string", "description": "Its name for the others (`web.internal`)." },
+                    "plugged": { "type": "boolean", "description": "Whether its card is plugged in the network." },
+                    "note": { "type": ["string", "null"], "description": "Why it is not." }
+                })) },
+                "peers": { "type": "array", "description": "Who comes in by WireGuard: devices, and other networks.", "items": object(&["name", "address", "groups", "key", "endpoint", "heard_secs", "from"], json!({
+                    "name": { "type": "string" },
+                    "address": { "type": "string" },
+                    "groups": { "type": "array", "items": { "type": "string" } },
+                    "key": { "type": "string", "description": "What it is known by; no secret." },
+                    "endpoint": { "type": ["string", "null"], "description": "Where it is, when it is another network." },
+                    "heard_secs": { "type": ["integer", "null"], "description": "How long ago it said it was there; at most about two minutes while it speaks." },
+                    "from": { "type": ["string", "null"], "description": "From where." }
+                })) },
+                "vpn": { "oneOf": [{ "type": "null" }, object(&["link", "open", "note"], json!({
+                    "link": { "type": "string", "description": "What the network says of itself to another one, to be linked; no secret." },
+                    "open": { "type": "boolean" },
+                    "note": { "type": ["string", "null"], "description": "Why it is not." }
+                }))], "description": "How it is reached by WireGuard; null without `[compute] vpn`." },
+                "created_at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "SecurityGroup",
+        object(
+            &["name"],
+            json!({
+                "name": { "type": "string" },
+                "inbound": { "type": "array", "items": schema("SecurityRule"), "description": "What comes in; nothing else does, but the answers. None by default." },
+                "outbound": { "type": "array", "items": schema("SecurityRule"), "description": "What goes out. Everything by default." }
+            }),
+        ),
+    )
+    .schema(
+        "SecurityRule",
+        object(
+            &[],
+            json!({
+                "protocol": { "type": "string", "enum": ["any", "tcp", "udp", "icmp"], "description": "`any` by default." },
+                "ports": { "type": "string", "description": "`443`, or `8000-8100`; all by default. For tcp and udp." },
+                "with": { "type": "string", "description": "`any` (by default), addresses (`10.1.2.0/24`), or the members of a group (`group:web`)." }
+            }),
+        ),
+    )
+    .schema(
+        "NetworkName",
+        object(
+            &["name", "to"],
+            json!({
+                "name": { "type": "string", "description": "`api`: `api.internal`; or a whole one (`api.example.com`), which is then this one for the machines of the network." },
+                "to": { "type": "string", "description": "A machine, a group (`group:web`) or an address." }
+            }),
+        ),
+    )
+    .schema(
+        "NetworkRoute",
+        object(
+            &["to", "via"],
+            json!({
+                "to": { "type": "string", "description": "Addresses out of the network (`192.168.7.0/24`)." },
+                "via": { "type": "string", "description": "The machine of the network, or who comes in by WireGuard, that passes them on." }
+            }),
+        ),
+    )
+    .schema(
         "Disk",
         object(
             &["id", "name", "state", "version", "size_mib", "machine", "attached", "device", "host", "note", "created_at"],
@@ -2407,6 +2508,7 @@ pub fn spec() -> OpenApi {
             .tag("templates", "Projects ready to deploy")
             .tag("nodes", "The nodes of the cluster")
             .tag("machines", "Virtual machines, opened by SSH")
+            .tag("networks", "Private networks of the virtual machines")
             .tag("databases", "The databases of the applications")
             .tag("quorum", "The servers the Control Plane goes on with")
             .tag("regions", "The regions and their availability zones")
@@ -2601,6 +2703,35 @@ fn describe(method: &str, path: &str) -> Operation {
             .response_json(
                 409,
                 "A machine that runs has it, or something is being done to it",
+                schema("Problem"),
+            )
+    };
+    let networks_off = |op: Operation| {
+        missing(org(op.tag("networks"))).response_json(
+            503,
+            "This server makes no machines",
+            schema("Problem"),
+        )
+    };
+    let of_network = |op: Operation| {
+        networks_off(op).path_param(
+            "network",
+            "Its name or its identifier",
+            json!({ "type": "string" }),
+        )
+    };
+    let of_member = |op: Operation| {
+        of_network(op).path_param(
+            "machine",
+            "Its name or its identifier",
+            json!({ "type": "string" }),
+        )
+    };
+    let network_changed = |op: Operation| {
+        op.response_json(200, "The network, as it is now", schema("PrivateNetwork"))
+            .response_json(
+                409,
+                "It changed in the meantime, or what is in it does not allow it",
                 schema("Problem"),
             )
     };
@@ -5307,6 +5438,126 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response(204, "Put back"),
             )
         }
+        ("GET", "/v1/organizations/:org/networks") => ok(
+            networks_off(op.summary("The private networks of an organisation")
+                .description("Two networks never meet, even with the same addresses.")
+                .operation_id("listNetworks")),
+            "The networks",
+            list_of("PrivateNetwork"),
+        ),
+        ("POST", "/v1/organizations/:org/networks") => networks_off(invalid(
+            op.summary("Makes a private network")
+                .description(
+                    "With one subnet, `main`, and one group, `default`, whose members talk to \
+                     each other. It counts in what the organisation may have. Audited.",
+                )
+                .operation_id("createNetwork")
+                .body(body(&["name", "range"], json!({
+                    "name": { "type": "string" },
+                    "range": { "type": "string", "description": "In 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 100.64.0.0/10, between a /8 and a /28." }
+                })))
+                .response_json(201, "The network", schema("PrivateNetwork"))
+                .response_json(409, "Its name is taken, or the organisation has all it may have", schema("Problem")),
+        )),
+        ("GET", "/v1/organizations/:org/networks/:network") => ok(
+            of_network(op.summary("A private network").operation_id("readNetwork")),
+            "The network",
+            schema("PrivateNetwork"),
+        ),
+        ("PUT", "/v1/organizations/:org/networks/:network") => network_changed(of_network(invalid(
+            op.summary("Changes what a private network is")
+                .description(
+                    "All of it at once: what is not given is not there any more. It takes effect \
+                     at once; what was open and is still allowed is not cut. Audited.",
+                )
+                .operation_id("changeNetwork")
+                .body(body(&["subnets", "groups"], json!({
+                    "subnets": { "type": "array", "maxItems": 64, "items": object(&["name", "range"], json!({
+                        "name": { "type": "string" },
+                        "range": { "type": "string", "description": "In the network, a /29 at least; the first address is that of the router." }
+                    })) },
+                    "groups": { "type": "array", "maxItems": 64, "items": schema("SecurityGroup"), "description": "`default` stays." },
+                    "routes": { "type": "array", "maxItems": 64, "items": schema("NetworkRoute") },
+                    "entrances": { "type": "array", "maxItems": 64, "description": "Where one comes in from outside, where `[compute] entrances` lets it be.", "items": object(&["name", "listen", "to", "port"], json!({
+                        "name": { "type": "string" },
+                        "listen": { "type": "string", "description": "An address of the server and a port (`203.0.113.5:80`, `0.0.0.0:20080`)." },
+                        "protocol": { "type": "string", "enum": ["tcp", "udp"], "description": "`tcp` by default." },
+                        "to": { "type": "string", "description": "A machine, or a group (`group:web`): each its turn, among those that answer." },
+                        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "That of the machines." },
+                        "from": { "type": "array", "maxItems": 100, "items": { "type": "string" }, "description": "Who may come in, by address (`203.0.113.0/24`); everyone by default. The rules of the groups are not asked." }
+                    })) },
+                    "names": { "type": "array", "maxItems": 64, "items": schema("NetworkName") },
+                    "version": { "type": ["integer", "null"], "description": "The version it was decided on." }
+                }))),
+        ))),
+        ("DELETE", "/v1/organizations/:org/networks/:network") => network_changed(of_network(
+            op.summary("Removes a private network")
+                .description("Refused while a machine is in it. Audited.")
+                .operation_id("deleteNetwork"),
+        )),
+        ("GET", "/v1/organizations/:org/networks/:network/check") => ok(
+            of_network(invalid(op.summary("Whether a machine may reach another")
+                .description("Read in the rules, without sending anything.")
+                .operation_id("checkNetwork")
+                .query("from", "The machine that begins", json!({ "type": "string" }))
+                .query("to", "The name of a member, or an address", json!({ "type": "string" }))
+                .query("protocol", "`tcp` by default", json!({ "type": "string", "enum": ["tcp", "udp", "icmp"] }))
+                .query("port", "Needed for tcp and udp", json!({ "type": "integer", "minimum": 1, "maximum": 65535 })))),
+            "What the rules say",
+            object(&["allowed", "why"], json!({
+                "allowed": { "type": "boolean" },
+                "why": { "type": ["string", "null"], "description": "What refuses it." }
+            })),
+        ),
+        ("PUT", "/v1/organizations/:org/networks/:network/members/:machine") => network_changed(of_member(invalid(
+            op.summary("Puts a machine in a private network")
+                .description(
+                    "Running or not: its second card is plugged, and it asks for its address. \
+                     In one network at a time. Asked again, changes how it is there. Audited.",
+                )
+                .operation_id("joinNetwork")
+                .response_json(501, "Its host has no private network: a provider of servers", schema("Problem"))
+                .body(body(&[], json!({
+                    "subnet": { "type": ["string", "null"], "description": "The first with an address left, by default." },
+                    "address": { "type": ["string", "null"], "description": "The first nobody has, by default." },
+                    "groups": { "type": ["array", "null"], "items": { "type": "string" }, "description": "`default`, by default." }
+                }))),
+        ))),
+        ("DELETE", "/v1/organizations/:org/networks/:network/members/:machine") => network_changed(of_member(
+            op.summary("Takes a machine out of a private network")
+                .description("Its card is unplugged, its address is for another. Refused while a route goes through it. Audited.")
+                .operation_id("leaveNetwork"),
+        )),
+        ("POST", "/v1/organizations/:org/networks/:network/peers") => of_network(invalid(
+            op.summary("Lets a device or another network in by WireGuard")
+                .description(
+                    "Without `key` nor `link`, a key is made and told this once, in the file the \
+                     device gives WireGuard. With `link`, what another network says of itself \
+                     (its `vpn.link`), the two are linked once the other one is told the same of \
+                     this one. The rules are for it as for a machine. Audited.",
+                )
+                .operation_id("addNetworkPeer")
+                .body(body(&["name"], json!({
+                    "name": { "type": "string", "description": "Lower-case letters, digits and dashes, a letter first." },
+                    "key": { "type": ["string", "null"], "description": "Its public key, when it made its own." },
+                    "link": { "type": ["string", "null"], "description": "`<key>@paris.example.com:51820/10.80.0.0/16`." },
+                    "routes": { "type": "array", "items": { "type": "string" }, "description": "More addresses that are beyond it." },
+                    "subnet": { "type": ["string", "null"], "description": "The first with an address left, by default." },
+                    "address": { "type": ["string", "null"], "description": "The first nobody has, by default." },
+                    "groups": { "type": ["array", "null"], "items": { "type": "string" }, "description": "`default`, by default." }
+                })))
+                .response_json(201, "It may come in", object(&["network", "file"], json!({
+                    "network": schema("PrivateNetwork"),
+                    "file": { "type": ["string", "null"], "description": "For WireGuard on the device, its key in it: told this once. None when it has its key." }
+                })))
+                .response_json(409, "Its name or its key is taken", schema("Problem")),
+        )),
+        ("DELETE", "/v1/organizations/:org/networks/:network/peers/:peer") => network_changed(of_network(
+            op.summary("Lets a device or another network in no more")
+                .description("At once, and the routes to what is beyond it with it. Audited.")
+                .operation_id("removeNetworkPeer")
+                .path_param("peer", "Its name", json!({ "type": "string" })),
+        )),
         ("GET", "/v1/organizations/:org/disks") => ok(
             disks_off(op.summary("The disks apart of an organisation")
                 .description("Given to a virtual machine, then to another, with what they hold.")

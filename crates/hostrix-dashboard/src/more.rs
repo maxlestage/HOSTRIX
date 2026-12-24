@@ -345,6 +345,7 @@ impl Dashboard {
             | Key::MachineHosts
             | Key::Machines(_)
             | Key::Disks(_)
+            | Key::Networks(_)
             | Key::MachineChanged
             | Key::MachineConsole(_)
             | Key::MachineTyped

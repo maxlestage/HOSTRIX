@@ -4300,6 +4300,40 @@
         ],
         "type": "object"
       },
+      "NetworkName": {
+        "properties": {
+          "name": {
+            "description": "`api`: `api.internal`; or a whole one (`api.example.com`), which is then this one for the machines of the network.",
+            "type": "string"
+          },
+          "to": {
+            "description": "A machine, a group (`group:web`) or an address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "to"
+        ],
+        "type": "object"
+      },
+      "NetworkRoute": {
+        "properties": {
+          "to": {
+            "description": "Addresses out of the network (`192.168.7.0/24`).",
+            "type": "string"
+          },
+          "via": {
+            "description": "The machine of the network, or who comes in by WireGuard, that passes them on.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "via"
+        ],
+        "type": "object"
+      },
       "NewObjectKey": {
         "properties": {
           "bucket": {
@@ -4896,6 +4930,315 @@
           "error",
           "updated_at",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "PrivateNetwork": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entrances": {
+            "items": {
+              "properties": {
+                "from": {
+                  "description": "Who may come in, by address; empty: everyone.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "listen": {
+                  "description": "The address of the server and the port.",
+                  "type": "string"
+                },
+                "machines": {
+                  "items": {
+                    "properties": {
+                      "answers": {
+                        "description": "Whether it answers; nobody knows in UDP.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "machine": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "machine",
+                      "answers"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "note": {
+                  "description": "Why it is not open.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "open": {
+                  "type": "boolean"
+                },
+                "port": {
+                  "description": "That of the machines.",
+                  "type": "integer"
+                },
+                "protocol": {
+                  "enum": [
+                    "tcp",
+                    "udp"
+                  ],
+                  "type": "string"
+                },
+                "to": {
+                  "description": "A machine, or a group (`group:web`).",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "listen",
+                "protocol",
+                "to",
+                "port",
+                "from",
+                "open",
+                "note",
+                "machines"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityGroup"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "properties": {
+                "address": {
+                  "description": "Its own for as long as it is in the network.",
+                  "type": "string"
+                },
+                "groups": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "machine": {
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Its name for the others (`web.internal`).",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "Why it is not.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "plugged": {
+                  "description": "Whether its card is plugged in the network.",
+                  "type": "boolean"
+                },
+                "subnet": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "machine",
+                "address",
+                "subnet",
+                "groups",
+                "name",
+                "plugged",
+                "note"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkName"
+            },
+            "type": "array"
+          },
+          "peers": {
+            "description": "Who comes in by WireGuard: devices, and other networks.",
+            "items": {
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "endpoint": {
+                  "description": "Where it is, when it is another network.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "from": {
+                  "description": "From where.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "groups": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "heard_secs": {
+                  "description": "How long ago it said it was there; at most about two minutes while it speaks.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "description": "What it is known by; no secret.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "address",
+                "groups",
+                "key",
+                "endpoint",
+                "heard_secs",
+                "from"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "range": {
+            "description": "All of its addresses, chosen once (`10.1.0.0/16`).",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkRoute"
+            },
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "active",
+              "degraded",
+              "unreachable",
+              "draining",
+              "failed",
+              "deleting"
+            ],
+            "type": "string"
+          },
+          "subnets": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "range": {
+                  "type": "string"
+                },
+                "router": {
+                  "description": "Its first address: it routes, gives the addresses and answers the names.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "range",
+                "router"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "vpn": {
+            "description": "How it is reached by WireGuard; null without `[compute] vpn`.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "link": {
+                    "description": "What the network says of itself to another one, to be linked; no secret.",
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "Why it is not.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "open": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "link",
+                  "open",
+                  "note"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "version",
+          "range",
+          "subnets",
+          "groups",
+          "routes",
+          "entrances",
+          "names",
+          "members",
+          "peers",
+          "vpn",
+          "created_at"
         ],
         "type": "object"
       },
@@ -6300,6 +6643,55 @@
         "minItems": 1,
         "type": "array",
         "uniqueItems": true
+      },
+      "SecurityGroup": {
+        "properties": {
+          "inbound": {
+            "description": "What comes in; nothing else does, but the answers. None by default.",
+            "items": {
+              "$ref": "#/components/schemas/SecurityRule"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "outbound": {
+            "description": "What goes out. Everything by default.",
+            "items": {
+              "$ref": "#/components/schemas/SecurityRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SecurityRule": {
+        "properties": {
+          "ports": {
+            "description": "`443`, or `8000-8100`; all by default. For tcp and udp.",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "`any` by default.",
+            "enum": [
+              "any",
+              "tcp",
+              "udp",
+              "icmp"
+            ],
+            "type": "string"
+          },
+          "with": {
+            "description": "`any` (by default), addresses (`10.1.2.0/24`), or the members of a group (`group:web`).",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
       },
       "Session": {
         "properties": {
@@ -30422,6 +30814,1564 @@
         ]
       }
     },
+    "/v1/organizations/{org}/networks": {
+      "get": {
+        "description": "Two networks never meet, even with the same addresses.",
+        "operationId": "listNetworks",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PrivateNetwork"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The networks"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The private networks of an organisation",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "With one subnet, `main`, and one group, `default`, whose members talk to each other. It counts in what the organisation may have. Audited.",
+        "operationId": "createNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "range": {
+                    "description": "In 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 100.64.0.0/10, between a /8 and a /28.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "range"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its name is taken, or the organisation has all it may have"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Makes a private network",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}": {
+      "delete": {
+        "description": "Refused while a machine is in it. Audited.",
+        "operationId": "deleteNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network, as it is now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or what is in it does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Removes a private network",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      },
+      "get": {
+        "operationId": "readNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A private network",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "All of it at once: what is not given is not there any more. It takes effect at once; what was open and is still allowed is not cut. Audited.",
+        "operationId": "changeNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrances": {
+                    "description": "Where one comes in from outside, where `[compute] entrances` lets it be.",
+                    "items": {
+                      "properties": {
+                        "from": {
+                          "description": "Who may come in, by address (`203.0.113.0/24`); everyone by default. The rules of the groups are not asked.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 100,
+                          "type": "array"
+                        },
+                        "listen": {
+                          "description": "An address of the server and a port (`203.0.113.5:80`, `0.0.0.0:20080`).",
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "port": {
+                          "description": "That of the machines.",
+                          "maximum": 65535,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "protocol": {
+                          "description": "`tcp` by default.",
+                          "enum": [
+                            "tcp",
+                            "udp"
+                          ],
+                          "type": "string"
+                        },
+                        "to": {
+                          "description": "A machine, or a group (`group:web`): each its turn, among those that answer.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "listen",
+                        "to",
+                        "port"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
+                  "groups": {
+                    "description": "`default` stays.",
+                    "items": {
+                      "$ref": "#/components/schemas/SecurityGroup"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
+                  "names": {
+                    "items": {
+                      "$ref": "#/components/schemas/NetworkName"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
+                  "routes": {
+                    "items": {
+                      "$ref": "#/components/schemas/NetworkRoute"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
+                  "subnets": {
+                    "items": {
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "range": {
+                          "description": "In the network, a /29 at least; the first address is that of the router.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "range"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 64,
+                    "type": "array"
+                  },
+                  "version": {
+                    "description": "The version it was decided on.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "subnets",
+                  "groups"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or what is in it does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Changes what a private network is",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}/check": {
+      "get": {
+        "description": "Read in the rules, without sending anything.",
+        "operationId": "checkNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The machine that begins",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of a member, or an address",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`tcp` by default",
+            "in": "query",
+            "name": "protocol",
+            "required": false,
+            "schema": {
+              "enum": [
+                "tcp",
+                "udp",
+                "icmp"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Needed for tcp and udp",
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "why": {
+                      "description": "What refuses it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "allowed",
+                    "why"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "What the rules say"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Whether a machine may reach another",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}/members/{machine}": {
+      "delete": {
+        "description": "Its card is unplugged, its address is for another. Refused while a route goes through it. Audited.",
+        "operationId": "leaveNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network, as it is now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or what is in it does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Takes a machine out of a private network",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      },
+      "put": {
+        "description": "Running or not: its second card is plugged, and it asks for its address. In one network at a time. Asked again, changes how it is there. Audited.",
+        "operationId": "joinNetwork",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "The first nobody has, by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "groups": {
+                    "description": "`default`, by default.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "subnet": {
+                    "description": "The first with an address left, by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or what is in it does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its host has no private network: a provider of servers"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Puts a machine in a private network",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}/peers": {
+      "post": {
+        "description": "Without `key` nor `link`, a key is made and told this once, in the file the device gives WireGuard. With `link`, what another network says of itself (its `vpn.link`), the two are linked once the other one is told the same of this one. The rules are for it as for a machine. Audited.",
+        "operationId": "addNetworkPeer",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "The first nobody has, by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "groups": {
+                    "description": "`default`, by default.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "key": {
+                    "description": "Its public key, when it made its own.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "link": {
+                    "description": "`<key>@paris.example.com:51820/10.80.0.0/16`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "description": "Lower-case letters, digits and dashes, a letter first.",
+                    "type": "string"
+                  },
+                  "routes": {
+                    "description": "More addresses that are beyond it.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "subnet": {
+                    "description": "The first with an address left, by default.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file": {
+                      "description": "For WireGuard on the device, its key in it: told this once. None when it has its key.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "network": {
+                      "$ref": "#/components/schemas/PrivateNetwork"
+                    }
+                  },
+                  "required": [
+                    "network",
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "It may come in"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its name or its key is taken"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a device or another network in by WireGuard",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/networks/{network}/peers/{peer}": {
+      "delete": {
+        "description": "At once, and the routes to what is beyond it with it. Audited.",
+        "operationId": "removeNetworkPeer",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "network",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "peer",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateNetwork"
+                }
+              }
+            },
+            "description": "The network, as it is now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or what is in it does not allow it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server makes no machines"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Lets a device or another network in no more",
+        "tags": [
+          "networks"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/object-keys": {
       "get": {
         "operationId": "listObjectKeys",
@@ -35899,6 +37849,10 @@
     {
       "description": "Virtual machines, opened by SSH",
       "name": "machines"
+    },
+    {
+      "description": "Private networks of the virtual machines",
+      "name": "networks"
     },
     {
       "description": "The databases of the applications",

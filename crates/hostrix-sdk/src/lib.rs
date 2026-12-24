@@ -49,12 +49,13 @@ use models::{
     Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
     DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
     Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
-    IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
-    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NewApp, NewDatabase, NewDisk, NewMachine,
-    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation,
-    Plugins, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting,
-    Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink, Variables,
-    VariablesChange, VariablesChanged, VirtualMachine,
+    IncidentQuery, Info, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
+    MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
+    NetworkWelcome, NewApp, NewDatabase, NewDisk, NewMachine, NewNetworkPeer, NewObjectKey, Node,
+    ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins,
+    PrivateNetwork, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release,
+    Restarting, Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink,
+    Variables, VariablesChange, VariablesChanged, VirtualMachine,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1269,6 +1270,117 @@ impl Client {
         let path = ["v1", "organizations", organization, "disks", name];
         let path = [&path[..], &["snapshots", snapshot, "restore"]].concat();
         self.send(Method::POST, &path, &[], NOTHING).await.map(drop)
+    }
+
+    /// The private networks of an organisation.
+    pub async fn networks(&self, organization: &str) -> Result<Vec<PrivateNetwork>> {
+        let path = ["v1", "organizations", organization, "networks"];
+        self.get(&path, &[]).await
+    }
+
+    /// A private network, by its name or its identifier.
+    pub async fn network(&self, organization: &str, name: &str) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        self.get(&path, &[]).await
+    }
+
+    /// Makes a private network of these addresses (`10.1.0.0/16`).
+    pub async fn create_network(
+        &self,
+        organization: &str,
+        name: &str,
+        range: &str,
+    ) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks"];
+        let body = serde_json::json!({ "name": name, "range": range });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Changes what a private network is, all of it at once.
+    pub async fn change_network(
+        &self,
+        organization: &str,
+        name: &str,
+        wanted: &NetworkChange,
+    ) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        self.call(Method::PUT, &path, &[], Some(wanted)).await
+    }
+
+    /// Removes a private network nobody is in.
+    pub async fn remove_network(&self, organization: &str, name: &str) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// Puts a machine in a private network, or changes how it is there.
+    pub async fn join_network(
+        &self,
+        organization: &str,
+        name: &str,
+        machine: &str,
+        how: &JoinNetwork,
+    ) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["members", machine]].concat();
+        self.call(Method::PUT, &path, &[], Some(how)).await
+    }
+
+    /// Takes a machine out of a private network.
+    pub async fn leave_network(
+        &self,
+        organization: &str,
+        name: &str,
+        machine: &str,
+    ) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["members", machine]].concat();
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// Lets a device or another network in a private network by WireGuard.
+    pub async fn add_network_peer(
+        &self,
+        organization: &str,
+        name: &str,
+        peer: &NewNetworkPeer,
+    ) -> Result<NetworkWelcome> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["peers"]].concat();
+        self.call(Method::POST, &path, &[], Some(peer)).await
+    }
+
+    /// Lets it in no more.
+    pub async fn remove_network_peer(
+        &self,
+        organization: &str,
+        name: &str,
+        peer: &str,
+    ) -> Result<PrivateNetwork> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["peers", peer]].concat();
+        self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    /// Whether the rules let the machine `from` reach `to`, a name or an
+    /// address, by `protocol` (`tcp`, `udp`, `icmp`) on `port`.
+    pub async fn check_network(
+        &self,
+        organization: &str,
+        name: &str,
+        (from, to): (&str, &str),
+        protocol: &str,
+        port: Option<u16>,
+    ) -> Result<NetworkChecked> {
+        let path = ["v1", "organizations", organization, "networks", name];
+        let path = [&path[..], &["check"]].concat();
+        let mut asked = vec![
+            ("from", from.to_owned()),
+            ("to", to.to_owned()),
+            ("protocol", protocol.to_owned()),
+        ];
+        asked.extend(port.map(|port| ("port", port.to_string())));
+        self.get(&path, &asked).await
     }
 
     /// The copies of the disks and of the buckets, away from the server.

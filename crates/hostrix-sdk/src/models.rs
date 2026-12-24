@@ -1703,6 +1703,271 @@ pub struct NewDisk {
     pub machine: Option<String>,
 }
 
+/// A private network of the virtual machines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivateNetwork {
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its version, one more at each change.
+    pub version: u64,
+    /// All of its addresses (`10.1.0.0/16`).
+    pub range: String,
+    /// Its parts.
+    pub subnets: Vec<Subnet>,
+    /// Who may talk to whom.
+    pub groups: Vec<SecurityGroup>,
+    /// What is reached through one of its machines.
+    pub routes: Vec<NetworkRoute>,
+    /// Where one comes in from outside.
+    #[serde(default)]
+    pub entrances: Vec<Entrance>,
+    /// More names than those of its machines.
+    #[serde(default)]
+    pub names: Vec<NetworkName>,
+    /// Who is in it.
+    #[serde(default)]
+    pub members: Vec<NetworkMember>,
+    /// The devices and the other networks that come in by WireGuard.
+    #[serde(default)]
+    pub peers: Vec<NetworkPeer>,
+    /// How it is reached by WireGuard; none: the server does not say where.
+    #[serde(default)]
+    pub vpn: Option<NetworkVpn>,
+}
+
+/// A part of a private network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subnet {
+    /// Its name.
+    pub name: String,
+    /// Its addresses.
+    pub range: String,
+    /// The address of the router in it; not given for a change.
+    #[serde(default, skip_serializing)]
+    pub router: String,
+}
+
+/// What the machines that are in it may receive and send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityGroup {
+    /// Its name.
+    pub name: String,
+    /// What comes in; nothing else does, but the answers.
+    #[serde(default)]
+    pub inbound: Vec<SecurityRule>,
+    /// What goes out; nothing else does, but the answers.
+    #[serde(default)]
+    pub outbound: Vec<SecurityRule>,
+}
+
+/// One thing that is let through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityRule {
+    /// `any`, `tcp`, `udp` or `icmp`.
+    pub protocol: String,
+    /// `443`, or `8000-8100`; none: all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<String>,
+    /// `any`, addresses (`10.1.2.0/24`) or a group (`group:web`).
+    pub with: String,
+}
+
+/// Addresses out of a private network, and the machine that leads there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkRoute {
+    /// Which addresses.
+    pub to: String,
+    /// The machine.
+    pub via: String,
+}
+
+/// A port of the server where one comes in a private network.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entrance {
+    /// Its name.
+    pub name: String,
+    /// The address of the server and the port (`203.0.113.5:80`).
+    pub listen: String,
+    /// `tcp` or `udp`.
+    pub protocol: String,
+    /// Who answers: a machine, or a group (`group:web`), each its turn.
+    pub to: String,
+    /// On which port.
+    pub port: u16,
+    /// Who may come in, by address; none: everyone.
+    #[serde(default)]
+    pub from: Vec<String>,
+    /// Whether it is open; not given for a change, as what follows.
+    #[serde(default, skip_serializing)]
+    pub open: bool,
+    /// Why it is not.
+    #[serde(default, skip_serializing)]
+    pub note: Option<String>,
+    /// The machines behind it.
+    #[serde(default, skip_serializing)]
+    pub machines: Vec<EntranceMachine>,
+}
+
+/// A machine behind an entrance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntranceMachine {
+    /// Its name.
+    pub machine: String,
+    /// Whether it answers; none: nobody knows, in UDP.
+    pub answers: Option<bool>,
+}
+
+/// A name of a private network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkName {
+    /// `api`, for `api.internal`; or a whole one (`api.example.com`).
+    pub name: String,
+    /// A machine, a group (`group:web`) or an address.
+    pub to: String,
+}
+
+/// A device or another network, which comes in by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkPeer {
+    /// Its name.
+    pub name: String,
+    /// Its address.
+    pub address: String,
+    /// Its groups.
+    pub groups: Vec<String>,
+    /// What it is known by.
+    pub key: String,
+    /// Where it is, when it is another network.
+    pub endpoint: Option<String>,
+    /// How many seconds ago it was heard; at most about two minutes while
+    /// it speaks.
+    pub heard_secs: Option<u64>,
+    /// From where.
+    pub from: Option<String>,
+}
+
+/// How a private network is reached by WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkVpn {
+    /// What the network says of itself to another one, to be linked.
+    pub link: String,
+    /// Whether the port is open.
+    pub open: bool,
+    /// Why it is not.
+    pub note: Option<String>,
+}
+
+/// Who is to come in a private network by WireGuard.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NewNetworkPeer {
+    /// Its name.
+    pub name: String,
+    /// Its public key, when it made its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// What another network says of itself ([`NetworkVpn::link`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// More addresses that are beyond it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<String>,
+    /// How it is in the network.
+    #[serde(flatten)]
+    pub how: JoinNetwork,
+}
+
+/// What a device that is let in is given.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkWelcome {
+    /// The network, as it is now.
+    pub network: PrivateNetwork,
+    /// What to give WireGuard on the device, its key in it: told this once.
+    pub file: Option<String>,
+}
+
+impl std::fmt::Debug for NetworkWelcome {
+    /// Without the file, which holds a key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut told = f.debug_struct("NetworkWelcome");
+        told.field("network", &self.network).finish_non_exhaustive()
+    }
+}
+
+/// A machine in a private network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkMember {
+    /// The machine.
+    pub machine: String,
+    /// Its address.
+    pub address: String,
+    /// The subnet it is in.
+    pub subnet: Option<String>,
+    /// Its groups.
+    pub groups: Vec<String>,
+    /// Its name for the others (`web.internal`).
+    pub name: String,
+    /// Whether its card is plugged.
+    pub plugged: bool,
+    /// Why it is not.
+    pub note: Option<String>,
+}
+
+/// All that is wanted of a private network: what is not in it goes away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NetworkChange {
+    /// Its parts.
+    pub subnets: Vec<Subnet>,
+    /// Who may talk to whom; `default` stays.
+    pub groups: Vec<SecurityGroup>,
+    /// What is reached through one of its machines.
+    pub routes: Vec<NetworkRoute>,
+    /// Where one comes in from outside.
+    pub entrances: Vec<Entrance>,
+    /// More names than those of its machines.
+    pub names: Vec<NetworkName>,
+    /// The version it was decided on.
+    pub version: Option<u64>,
+}
+
+impl From<PrivateNetwork> for NetworkChange {
+    /// What it is now, to be changed.
+    fn from(now: PrivateNetwork) -> Self {
+        Self {
+            subnets: now.subnets,
+            groups: now.groups,
+            routes: now.routes,
+            entrances: now.entrances,
+            names: now.names,
+            version: Some(now.version),
+        }
+    }
+}
+
+/// How a machine is to be in a private network; what is not said is chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct JoinNetwork {
+    /// The subnet its address is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
+    /// Its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Its groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<String>>,
+}
+
+/// What the rules of a private network say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkChecked {
+    /// Whether it passes.
+    pub allowed: bool,
+    /// What refuses it.
+    pub why: Option<String>,
+}
+
 /// What is known of the copies of a machine, of a disk or of a bucket, away
 /// from the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

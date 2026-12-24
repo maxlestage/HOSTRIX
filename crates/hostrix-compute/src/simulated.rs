@@ -10,9 +10,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hostrix_contracts::cloud::{
     COPY_DISK, Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus,
-    MachineUse, Plugged, ResourceId, ResourceKind, VolumeStatus,
+    MachineUse, Plugged, ResourceId, ResourceKind, VolumeStatus, Wire,
 };
 use hostrix_contracts::prelude::*;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// A host in memory. A clone is the same one.
 #[derive(Clone)]
@@ -36,8 +37,45 @@ struct Kept {
     /// What the disks hold, and held at their snapshots.
     disks: BTreeMap<ResourceId, Vec<u8>>,
     held: BTreeMap<(ResourceId, String), Vec<u8>>,
+    /// The private cards: what each is plugged in, and its machine's end.
+    networks: BTreeMap<InstanceId, String>,
+    cards: BTreeMap<InstanceId, SimulatedCard>,
     slow: Duration,
     next_port: u16,
+}
+
+/// The end of a private card that the machine has.
+#[derive(Debug)]
+pub struct SimulatedCard {
+    /// What it sends.
+    pub sends: UnboundedSender<Vec<u8>>,
+    /// What it receives.
+    pub receives: UnboundedReceiver<Vec<u8>>,
+}
+
+struct SimulatedWire {
+    sends: UnboundedSender<Vec<u8>>,
+    receives: tokio::sync::Mutex<UnboundedReceiver<Vec<u8>>>,
+}
+
+#[async_trait]
+impl Wire for SimulatedWire {
+    async fn receive(&self, frame: &mut Vec<u8>) -> std::io::Result<()> {
+        match self.receives.lock().await.recv().await {
+            Some(sent) => *frame = sent,
+            None => std::future::pending().await,
+        }
+        Ok(())
+    }
+
+    fn send(&self, frame: &[u8]) {
+        let _ = self.sends.send(frame.to_vec());
+    }
+
+    /// Its machine is no more, or has another one.
+    fn is_there(&self) -> bool {
+        !self.sends.is_closed()
+    }
 }
 
 impl SimulatedHost {
@@ -86,6 +124,16 @@ impl SimulatedHost {
         let kept = self.kept();
         let all = kept.plugged.get(&id).into_iter().flatten();
         all.map(|volume| volume.name.clone()).collect()
+    }
+
+    /// What the private card of a machine is plugged in.
+    pub fn network(&self, id: InstanceId) -> Option<String> {
+        self.kept().networks.get(&id).cloned()
+    }
+
+    /// The end a machine has of its private card; taken once.
+    pub fn card(&self, id: InstanceId) -> Option<SimulatedCard> {
+        self.kept().cards.remove(&id)
     }
 
     /// Something is written on a disk, in place of what it holds.
@@ -263,6 +311,42 @@ impl Hypervisor for SimulatedHost {
         kept.machines.remove(&id);
         kept.snapshots.remove(&id.into());
         kept.plugged.remove(&id);
+        kept.networks.remove(&id);
+        kept.cards.remove(&id);
+        Ok(())
+    }
+
+    fn wires(&self) -> bool {
+        !self.paid
+    }
+
+    async fn wire(&self, id: InstanceId) -> HostrixResult<Arc<dyn Wire>> {
+        self.change(id, |_| Ok(()))?;
+        self.call("wire", id).await?;
+        let (to_network, from_machine) = unbounded_channel();
+        let (to_machine, from_network) = unbounded_channel();
+        let card = SimulatedCard {
+            sends: to_network,
+            receives: from_network,
+        };
+        self.kept().cards.insert(id, card);
+        Ok(Arc::new(SimulatedWire {
+            sends: to_machine,
+            receives: tokio::sync::Mutex::new(from_machine),
+        }))
+    }
+
+    async fn connect(&self, id: InstanceId, to: Option<&str>) -> HostrixResult<()> {
+        self.change(id, |_| Ok(()))?;
+        if self.network(id).as_deref() == to {
+            return Ok(());
+        }
+        self.call("connect", id).await?;
+        let mut kept = self.kept();
+        match to {
+            Some(to) => kept.networks.insert(id, to.to_owned()),
+            None => kept.networks.remove(&id),
+        };
         Ok(())
     }
 

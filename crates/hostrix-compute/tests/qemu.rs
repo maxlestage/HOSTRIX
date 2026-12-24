@@ -198,7 +198,7 @@ async fn a_machine(microvm: bool, ports: std::ops::RangeInclusive<u16>) {
     let port = private.local_addr().unwrap().port();
     let gateway = "$(ip route | awk '/default/ {print $3; exit}')";
     let reach = format!(
-        "for a in {gateway} 10.0.2.2 127.0.0.1; do timeout 5 bash -c \"echo > /dev/tcp/$a/{port}\" 2>/dev/null && echo reached $a; done; echo end"
+        "for a in {gateway} 100.127.255.1 127.0.0.1; do timeout 5 bash -c \"echo > /dev/tcp/$a/{port}\" 2>/dev/null && echo reached $a; done; echo end"
     );
     assert_eq!(w.inside(&reach).await, "end");
     // What the server gives to everyone does, by its address.

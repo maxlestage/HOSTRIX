@@ -1239,6 +1239,14 @@ pub struct ComputeSettings {
     pub ssh_port_start: u16,
     /// The last one.
     pub ssh_port_end: u16,
+    /// Where their private networks may have entrances: addresses of this
+    /// server, with ports or not (`203.0.113.5`, `0.0.0.0:20000-29999`);
+    /// none: no network has any.
+    pub entrances: Vec<String>,
+    /// Where phones, computers and other networks find this server to come
+    /// in a private network by WireGuard: its name or its address, and a
+    /// port in UDP (`cloud.example.com:51820`); none: nobody does.
+    pub vpn: Option<String>,
     /// Run them without KVM too: many times slower, for a try.
     pub emulate: bool,
     /// Whether they are microVMs: less of QEMU for a machine to attack, and
@@ -1397,6 +1405,8 @@ impl Default for ComputeSettings {
             memory_mib: 4096,
             disk_mib: 40_960,
             listen: std::net::Ipv4Addr::LOCALHOST.into(),
+            entrances: Vec::new(),
+            vpn: None,
             ssh_port_start: 42_000,
             ssh_port_end: 42_099,
             emulate: false,
@@ -1404,6 +1414,22 @@ impl Default for ComputeSettings {
             images: Vec::new(),
             providers: BTreeMap::new(),
         }
+    }
+}
+
+impl ComputeSettings {
+    /// The port of `vpn`; none: it is not one that may be written there.
+    pub fn vpn_port(&self) -> Option<u16> {
+        let (host, port) = self.vpn.as_deref()?.rsplit_once(':')?;
+        let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+        let fine = match bare {
+            Some(address) => address.parse::<std::net::Ipv6Addr>().is_ok(),
+            None => {
+                let name = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'.';
+                !host.is_empty() && host.bytes().all(name)
+            }
+        };
+        port.parse().ok().filter(|port| fine && *port > 0)
     }
 }
 
@@ -2089,6 +2115,17 @@ impl HostrixConfig {
                 if from <= end && start <= to {
                     out.push(format!("compute.ssh_port_* overlaps {name}"));
                 }
+            }
+            for entrance in &c.entrances {
+                if let Err(error) = entrance.parse::<hostrix_contracts::cloud::Opening>() {
+                    out.push(format!("compute.entrances: {error}"));
+                }
+            }
+            if c.vpn.is_some() && c.vpn_port().is_none() {
+                out.push(
+                    "compute.vpn is a name or an address, and a port (`cloud.example.com:51820`)"
+                        .into(),
+                );
             }
             for (name, provider) in &c.providers {
                 let at = format!("compute.providers.{name}");

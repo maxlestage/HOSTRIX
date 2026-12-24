@@ -7,6 +7,7 @@ use serde::Deserialize;
 use crate::copies;
 use crate::disks::{self, Disk, DiskForm};
 use crate::i18n::{fill, t, tw};
+use crate::networks::{self, Network, NetworkForm};
 use crate::ui::{accent, amber, loading, muted, red, said};
 use crate::ui_pages::title;
 use crate::{Answer, Dashboard, Failure, Key, Load, Screen, model, parse, problem};
@@ -243,6 +244,10 @@ pub struct Machines {
     pub all: Load<Vec<Virtual>>,
     /// Its disks apart.
     pub disks: Load<Vec<Disk>>,
+    /// Its private networks.
+    pub networks: Load<Vec<Network>>,
+    /// What is typed about them.
+    pub network: NetworkForm,
     /// What is typed about them.
     pub disk: DiskForm,
     /// The images.
@@ -270,6 +275,8 @@ impl Default for Machines {
             organization: String::new(),
             all: Load::NotAsked,
             disks: Load::NotAsked,
+            networks: Load::NotAsked,
+            network: NetworkForm::default(),
             disk: DiskForm::default(),
             images: Vec::new(),
             hosts: Vec::new(),
@@ -289,6 +296,7 @@ impl Machines {
             || matches!(self.organizations, Load::Loading)
             || matches!(self.all, Load::Loading)
             || matches!(self.disks, Load::Loading)
+            || matches!(self.networks, Load::Loading)
     }
 }
 
@@ -313,6 +321,7 @@ impl Dashboard {
         organization.clone_into(&mut self.machines.organization);
         self.machines.all = Load::Loading;
         self.machines.disks = Load::Loading;
+        self.machines.networks = Load::Loading;
         self.read_machines();
     }
 
@@ -322,6 +331,7 @@ impl Dashboard {
         self.ask_copies(&organization);
         self.ask(Key::Machines(organization), "GET", path, None);
         self.read_disks();
+        self.read_networks();
     }
 
     pub(crate) fn change_machine(
@@ -534,10 +544,13 @@ impl Dashboard {
             Key::Disks(of) if *of == self.machines.organization => {
                 self.machines.disks = parse(answer);
             }
+            Key::Networks(of) if *of == self.machines.organization => {
+                self.machines.networks = parse(answer);
+            }
             Key::MachineChanged => {
                 self.machines.form.sending = false;
                 match answer {
-                    Ok(_) => {
+                    Ok(body) => {
                         let form = &mut self.machines.form;
                         form.name.clear();
                         // What costs money is chosen each time.
@@ -546,6 +559,7 @@ impl Dashboard {
                         form.resizing = None;
                         form.removing = None;
                         self.machines.disk = DiskForm::default();
+                        self.machines.network.done(body);
                         if let Some(open) = &mut self.machines.snapshots {
                             open.name.clear();
                             open.restoring = None;
@@ -679,6 +693,7 @@ pub(crate) fn page(d: &mut Dashboard, ui: &mut egui::Ui) {
     new_machine(d, ui);
     let names: Vec<String> = machines.into_iter().map(|machine| machine.name).collect();
     disks::part(d, ui, &names);
+    networks::part(d, ui, &names);
     copies::part(d, ui, &["machine", "disk"]);
 }
 

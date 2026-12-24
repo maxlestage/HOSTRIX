@@ -12,9 +12,10 @@ non cochée, dans l'ordre du fichier. Une ligne qui commence par `⏸` est mise 
 (`cargo clippy -D warnings`), le format (`cargo fmt`), pas de `unsafe`, pas de `unwrap`
 hors des tests, la documentation des fonctions publiques.
 
-**Langues :** le code nouveau est en Rust (la plateforme : `crates/`, `apps/`), en
-**Rythme 4** (la version de `.rythme-version` : le site, les outils de `tools/`) ou en
-Python. Ce qui existe déjà n'est pas réécrit.
+**Langues :** le code nouveau est en **Rust**, en **Rythme 4** (la version de
+`.rythme-version`), en **Python** ou en **Go**, pour la plateforme comme pour ses outils.
+Rust reste la langue des crates (`crates/`, `apps/`), Rythme 4 celle du site. Ce qui
+existe déjà n'est pas réécrit.
 
 **Critères de fusion (2.0) :** en plus des règles ci-dessus, la documentation (FR, EN, ES)
 et `CHANGELOG.md` sont à jour, et une fonction nouvelle a son test d'intégration.
@@ -427,18 +428,18 @@ Objectif : des bases de données managées, par des adaptateurs Rust autour des 
 ### Phase 40 · Network Cloud
 Objectif : un réseau cloud programmable.
 
-- [ ] 40.1 VPC
-- [ ] 40.2 Sous-réseaux
-- [ ] 40.3 Gestion des adresses (IPAM)
-- [ ] 40.4 IP publiques et privées
-- [ ] 40.5 Security Groups
-- [ ] 40.6 Routage
-- [ ] 40.7 Load Balancer managé
-- [ ] 40.8 DNS managé
-- [ ] 40.9 VPN
-- [ ] 40.10 Réseau inter-régions
-- [ ] 40.11 Isolation entre organisations
-- [ ] 40.12 Tests de connectivité et de segmentation
+- [x] 40.1 VPC (`hostrix networks create office 10.1.0.0/16` : une seconde carte dans chaque machine, dont HOSTRIX porte les paquets lui-même, sans privilège ni règle dans le noyau ; essayé avec de vraies machines, voir 40.12)
+- [x] 40.2 Sous-réseaux (`networks subnet` ; aucun ne chevauche un autre, aucun ne part tant qu'une machine y est)
+- [x] 40.3 Gestion des adresses (IPAM) (la première libre ou celle demandée, gardée par la machine ; deux demandes à la fois ne donnent jamais la même, éprouvé)
+- [x] 40.4 IP publiques et privées (`networks open` : un port, ou une adresse de plus du serveur, mène à une machine, en TCP et en UDP, là où `[compute] entrances` le permet ; `--from` dit qui peut entrer)
+- [x] 40.5 Security Groups (`networks allow`, `revoke`, et `check` qui dit ce qui refuse ; les réponses passent, une règle retirée arrête ce qui est en cours)
+- [x] 40.6 Routage (`networks route` : vers d'autres adresses, par une machine du réseau)
+- [x] 40.7 Load Balancer managé (une entrée mène à un groupe : à la machine qui répond et a le moins de connexions ; celle qui tombe est laissée de côté, sans que le visiteur le voie)
+- [x] 40.8 DNS managé (`networks name` : `api.internal` pour une machine, un groupe ou une adresse, et des noms entiers, pour le réseau ; chaque machine a déjà le sien)
+- [x] 40.9 VPN (`networks device` : un téléphone ou un ordinateur entre par WireGuard, avec un code à scanner ; sa clé est montrée une fois et gardée nulle part, les règles valent pour lui)
+- [x] 40.10 Réseau inter-régions (`networks link` : les réseaux de deux serveurs se relient par WireGuard, chacun garde ses règles et continue seul ; jamais essayé encore entre deux serveurs éloignés)
+- [x] 40.11 Isolation entre organisations (deux réseaux ne se rencontrent jamais, même avec les mêmes adresses ; une machine ne prend ni l'adresse, ni la carte, ni le nom d'une autre)
+- [x] 40.12 Tests de connectivité et de segmentation (chaque machine simulée a une vraie pile TCP/IP au bout de sa carte ; et de vraies machines Debian 13, Ubuntu 24.04 et AlmaLinux 10, avec leur adresse, leurs noms, leurs règles et un redémarrage)
 
 ### Phase 41 · Serverless et workflows
 Objectif : exécuter du code sans gérer de serveur.

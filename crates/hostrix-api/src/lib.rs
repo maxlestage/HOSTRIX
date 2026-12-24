@@ -93,6 +93,7 @@ pub mod machines;
 pub mod metrics;
 pub mod needs;
 pub mod network;
+pub mod networks;
 pub mod nodes;
 pub mod oidc;
 pub mod openapi;
@@ -943,6 +944,56 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/organizations/:org/networks",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/networks",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/networks/:network",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/networks/:network",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/networks/:network",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/networks/:network/check",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "PUT",
+        "/v1/organizations/:org/networks/:network/members/:machine",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/networks/:network/members/:machine",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/networks/:network/peers",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/networks/:network/peers/:peer",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
         "/v1/organizations/:org/disks",
         Access::Needs(Permission::ViewApps),
     ),
@@ -1368,6 +1419,8 @@ pub struct ApiState {
     pub quorum: Option<Arc<hostrix_quorum::quorum::Leading>>,
     /// The virtual machines, when this server makes some.
     pub compute: Option<hostrix_compute::Compute>,
+    /// Their private networks.
+    pub networks: Option<hostrix_network::private::Networks>,
     /// The databases of the applications, when this server runs some.
     pub databases: Option<hostrix_databases::Databases>,
     /// The buckets, when this server has some.
@@ -1431,6 +1484,7 @@ impl ApiState {
             uplink: None,
             quorum: None,
             compute: None,
+            networks: None,
             databases: None,
             buckets: None,
             copies: None,
@@ -1834,6 +1888,7 @@ pub fn app(state: ApiState) -> App {
     clusters::routes(&mut app);
     machines::routes(&mut app);
     disks::routes(&mut app);
+    networks::routes(&mut app);
     copies::routes(&mut app);
     databases::routes(&mut app);
     buckets::routes(&mut app);

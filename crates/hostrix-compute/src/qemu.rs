@@ -24,13 +24,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hostrix_contracts::cloud::{
     Capacity, Hypervisor, MachinePlan, MachineSnapshot, MachineState, MachineStatus, MachineUse,
-    Plugged, ResourceId, VolumeStatus,
+    Plugged, ResourceId, VolumeStatus, Wire, private_mac,
 };
 use hostrix_contracts::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
 
+#[path = "cards.rs"]
+mod cards;
 #[path = "copied.rs"]
 mod copied;
 #[path = "disks.rs"]
@@ -40,6 +42,7 @@ use crate::console::Consoles;
 use crate::images::{Images, qemu_img};
 use crate::launcher::{Launcher, PROGRAMS, Program, Ready};
 use crate::{qmp, seed};
+use cards::{CARD, HERE, WIRE};
 
 /// The record of a machine: there, it is made.
 pub(crate) const RECORD: &str = "machine.json";
@@ -52,6 +55,9 @@ pub(crate) const DISK: &str = "disk.qcow2";
 pub(crate) const SEED: &str = "seed.iso";
 const QMP: &str = "qmp.sock";
 const CONSOLE: &str = "console.sock";
+/// The public address of a machine, and its way out: in what no private
+/// network has ([`OUTSIDE`](hostrix_contracts::cloud::OUTSIDE)).
+const OUTSIDE_ADDRESS: (&str, &str) = ("100.127.255.15", "100.127.255.1");
 const NETWORK_PID: &str = "net.pid";
 const PID: &str = "qemu.pid";
 const LOG: &str = "qemu.log";
@@ -203,11 +209,11 @@ fn programs(
         // An address of its own: with that of the server, which passt gives
         // otherwise, it could not reach the sites of the server.
         "--address",
-        "10.0.2.15",
+        OUTSIDE_ADDRESS.0,
         "--netmask",
         "255.255.255.0",
         "--gateway",
-        "10.0.2.2",
+        OUTSIDE_ADDRESS.1,
         "--tcp-ports",
         &ports,
         "--udp-ports",
@@ -230,11 +236,8 @@ fn programs(
     // What a device is plugged in.
     let bus = if settings.microvm { "device" } else { "pci" };
     let (accel, cpu) = if kvm { ("kvm", "host") } else { ("tcg", "max") };
-    let tail = id.as_uuid().as_bytes();
-    let mac = format!(
-        "52:54:00:{:02x}:{:02x}:{:02x}",
-        tail[13], tail[14], tail[15]
-    );
+    let mac = seed::told(seed::public_mac(id));
+    let private = seed::told(private_mac(id));
     let mut qemu: Vec<String> = [
         program().as_str(),
         "-nodefaults",
@@ -267,6 +270,12 @@ fn programs(
         &format!("stream,id=net,server=off,addr.type=unix,addr.path={socket}"),
         "-device",
         &format!("virtio-net-{bus},netdev=net,mac={mac}"),
+        "-netdev",
+        &format!(
+            "dgram,id={CARD},local.type=unix,local.path={HERE},remote.type=unix,remote.path={WIRE}"
+        ),
+        "-device",
+        &format!("virtio-net-{bus},netdev={CARD},mac={private}"),
         "-device",
         &format!("virtio-rng-{bus}"),
         "-chardev",
@@ -680,7 +689,10 @@ impl Hypervisor for QemuHost {
         let programs = programs(id, &record, &self.settings, has_kvm())?;
         keep(&folder, PROGRAMS, &programs)?;
         std::fs::write(folder.join(RUNNING), boot())?;
-        let launched = self.launcher.launch(&folder).await;
+        let mut launched = self.launcher.launch(&folder).await;
+        if launched.is_ok() {
+            launched = cards::settle(&folder).await;
+        }
         match launched {
             Ok(()) => self.consoles.read(id, &folder.join(CONSOLE), true).await,
             Err(_) => forget(&folder, RUNNING)?,
@@ -758,6 +770,20 @@ impl Hypervisor for QemuHost {
     async fn type_in(&self, id: InstanceId, text: &[u8]) -> HostrixResult<()> {
         self.made(id)?;
         self.consoles.type_in(id, text).await
+    }
+
+    fn wires(&self) -> bool {
+        true
+    }
+
+    async fn wire(&self, id: InstanceId) -> HostrixResult<Arc<dyn Wire>> {
+        let (folder, _) = self.made(id)?;
+        Ok(Arc::new(cards::Served::new(&folder)?))
+    }
+
+    async fn connect(&self, id: InstanceId, to: Option<&str>) -> HostrixResult<()> {
+        let (folder, _) = self.made(id)?;
+        cards::plug(&folder, to).await
     }
 
     fn keeps_volumes(&self) -> bool {

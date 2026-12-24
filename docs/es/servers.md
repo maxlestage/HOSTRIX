@@ -379,6 +379,98 @@ sudo mkdir -p /data && sudo mount /data
   [otro VPS](install.md#cambiar-de-vps), sea cual sea su arquitectura, sin sus instantáneas.
   Las máquinas de un proveedor no tienen.
 
+### Redes privadas
+
+Las máquinas de una misma red se alcanzan por su dirección y por su nombre, lejos de
+internet, sea cual sea su sistema. En la página **Máquinas**, o:
+
+```bash
+hostrix networks create office 10.1.0.0/16
+hostrix networks group office data                    # quién puede hablar con quién
+hostrix networks allow office data tcp:5432 --with group:default
+hostrix networks join office web
+hostrix networks join office db --group data          # en marcha o no
+hostrix networks check office web db tcp:22           # qué lo rechaza, si algo lo hace
+hostrix networks show office
+```
+
+Desde `web`, la otra es `db.internal`: `psql -h db.internal`.
+
+- **Las direcciones** las elige usted (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+  100.64.0.0/10). Cada máquina conserva la suya, dada por HOSTRIX o pedida
+  (`--address`). `hostrix networks subnet` las reparte.
+- **Los grupos** dicen qué entra y qué sale; las respuestas pasan siempre. En `default`,
+  entra toda la red, y nada más. Una regla retirada
+  detiene lo que está en curso.
+- **Una ruta** lleva a direcciones más allá, por una de las máquinas
+  (`hostrix networks route office 192.168.7.0/24 gate`): una VPN suya, por ejemplo.
+- **Una entrada** deja venir de fuera: un puerto del servidor, y una máquina o un grupo
+  detrás (`hostrix networks open office web 0.0.0.0:20080 80 --to group:web`). Cada una
+  tiene su turno, las que ya no responden quedan aparte hasta que lo hagan; `--from` dice
+  quién puede entrar, `--udp` es para UDP. Las máquinas ven la dirección de su router, no
+  la del visitante. Diga primero dónde puede haber entradas: `entrances` en
+  [`[compute]`](configuration.md#compute), y abra los puertos en el cortafuegos. Una
+  dirección más, dada por su proveedor, funciona igual: `203.0.113.5:80`.
+  Lo que lleva no se lee: HTTPS es asunto de las máquinas.
+- **Más nombres**: `hostrix networks name office api group:web` da `api.internal`, todas las
+  máquinas del grupo por turno; `api.example.com` también vale, y entonces es ese solo para
+  las máquinas de la red.
+- **Dos redes nunca se encuentran**, de la misma organización o no, y pueden tener las
+  mismas direcciones. Una máquina no puede tomar ni la dirección ni el nombre de otra.
+  Está en una sola red a la vez.
+- **Internet sigue en su otra tarjeta**: la red privada no lleva nada allí. Es IPv4, sin
+  difusión.
+- HOSTRIX lleva los paquetes él mismo, sin privilegios ni reglas en el núcleo: toma algo
+  del procesador cuando pasa mucho. Mientras `hostrixd` se reinicia, las máquinas vuelven a
+  enviar lo perdido; nada se corta.
+- Las máquinas de un proveedor no están en ella.
+- Probado de verdad entre dos máquinas Debian 13, Ubuntu 24.04 y AlmaLinux 10, en x86_64,
+  sin KVM: su velocidad en un servidor real aún no está medida.
+
+### Desde un teléfono, o desde otra región
+
+Un teléfono, un ordenador u otra red entra en una red privada por WireGuard, desde
+cualquier lugar. Diga primero dónde se encuentra este servidor, en
+[`[compute]`](configuration.md#compute), y abra ese puerto en el cortafuegos, **en UDP**:
+
+```toml
+[compute]
+vpn = "cloud.example.com:51820"
+```
+
+```bash
+hostrix networks device office phone              # un código que el teléfono escanea
+hostrix networks device office laptop --file laptop.conf
+hostrix networks unlink office phone              # perdido: fuera al instante
+```
+
+- En la página **Máquinas**, « Dejar entrar un dispositivo » muestra el mismo código, y
+  guarda el archivo cuando el teléfono es el que tiene en la mano. La aplicación que hay que
+  instalar es WireGuard misma.
+- **La clave del dispositivo se hace aquí, se muestra una vez y no se guarda en ninguna
+  parte.** La que un dispositivo hizo se queda en él: dé lo que lo identifica con `--key`.
+- El dispositivo es un miembro como los demás: una dirección, un nombre (`phone.internal`),
+  grupos. Las reglas valen para él, en ambos sentidos. Solo la red pasa por la VPN, no el
+  resto de su internet.
+- **Dos regiones, dos servidores**: cada uno dice lo que es, y aprende lo que es el otro.
+  Nada de ello es un secreto.
+
+  ```bash
+  paris$ hostrix networks link office             # dice qué escribir en Tokio
+  tokyo$ hostrix networks link office paris 'CLAVE@paris.example.com:51820/10.1.0.0/16'
+  ```
+
+  Luego lo mismo de Tokio a París. Las dos redes tienen direcciones diferentes. Las máquinas
+  se alcanzan por dirección en cuanto las reglas dejan entrar la otra red:
+  `hostrix networks allow office default tcp:5432 --with 10.1.0.0/16`. Para un nombre, dé uno
+  a la dirección: `hostrix networks name office db-paris 10.1.0.3`. Cada región guarda sus
+  reglas, y sigue sola cuando la otra no está.
+- Las máquinas aprenden una ruta nueva en dos minutos como máximo.
+- Las claves siguen al servidor cuando se muda; si su nombre no cambia, los dispositivos no
+  notan nada.
+- Probado con el WireGuard de sus autores, y entre dos redes, en una misma máquina; nunca
+  todavía con un teléfono en mano, ni entre dos servidores alejados.
+
 ### Máquinas en un proveedor
 
 HOSTRIX también puede pedir un servidor a un proveedor y ocuparse de él como de los demás: la

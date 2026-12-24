@@ -34,6 +34,7 @@ hostrix-metrics = { workspace = true }
 hostrix-traces = { workspace = true }
 hostrix-monitor = { workspace = true }
 hostrix-network = { workspace = true }
+ipnet = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-secrets = { workspace = true }
 hostrix-storage = { workspace = true }

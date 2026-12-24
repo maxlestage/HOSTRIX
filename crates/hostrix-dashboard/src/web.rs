@@ -172,6 +172,21 @@ impl Platform for Browser {
         web_sys::window()?.navigator().language()
     }
 
+    fn save(&self, name: &str, text: &str) {
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        let give = || -> Result<(), JsValue> {
+            let link: web_sys::HtmlElement = document.create_element("a")?.dyn_into()?;
+            let text = crate::model::encode(text);
+            link.set_attribute("href", &format!("data:application/octet-stream,{text}"))?;
+            link.set_attribute("download", name)?;
+            link.click();
+            Ok(())
+        };
+        let _ = give();
+    }
+
     fn leave(&self, url: &str, ticket: &str) {
         if let (Some(window), Some(storage)) = (web_sys::window(), storage()) {
             let _ = storage.set_item(TICKET_KEY, ticket);

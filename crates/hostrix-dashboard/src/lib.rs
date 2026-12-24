@@ -34,6 +34,7 @@ pub mod i18n;
 pub mod machines;
 pub mod model;
 mod more;
+pub mod networks;
 mod pages;
 pub mod regions;
 mod ui;
@@ -159,6 +160,8 @@ pub trait Platform: Send + Sync {
     fn language(&self) -> Option<String> {
         None
     }
+    /// Gives `text` as a file, `name`, to who looks.
+    fn save(&self, _name: &str, _text: &str) {}
     /// Leaves for `url`, where one signs in with a provider; the tab keeps
     /// `ticket` for the way back.
     fn leave(&self, _url: &str, _ticket: &str) {}
@@ -310,6 +313,8 @@ pub(crate) enum Key {
     Machines(String),
     /// Of an organisation, apart from its machines.
     Disks(String),
+    /// The private networks of an organisation.
+    Networks(String),
     MachineChanged,
     /// The console opened that many times ago, counted.
     MachineConsole(u64),

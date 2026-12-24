@@ -345,6 +345,16 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/organizations/:org/disks/:disk/snapshots` | manage_apps |
 | `DELETE /v1/organizations/:org/disks/:disk/snapshots/:snapshot` | delete_apps |
 | `POST /v1/organizations/:org/disks/:disk/snapshots/:snapshot/restore` | delete_apps |
+| `GET /v1/organizations/:org/networks` | view_apps |
+| `POST /v1/organizations/:org/networks` | manage_apps |
+| `GET /v1/organizations/:org/networks/:network` | view_apps |
+| `PUT /v1/organizations/:org/networks/:network` | manage_apps |
+| `DELETE /v1/organizations/:org/networks/:network` | delete_apps |
+| `GET /v1/organizations/:org/networks/:network/check` | view_apps |
+| `PUT /v1/organizations/:org/networks/:network/members/:machine` | manage_apps |
+| `DELETE /v1/organizations/:org/networks/:network/members/:machine` | manage_apps |
+| `POST /v1/organizations/:org/networks/:network/peers` | manage_apps |
+| `DELETE /v1/organizations/:org/networks/:network/peers/:peer` | manage_apps |
 | `GET /v1/organizations/:org/copies` | view_apps |
 | `POST /v1/organizations/:org/copies/:copy` | manage_apps |
 | `POST /v1/organizations/:org/copies/:copy/restore` | delete_apps |

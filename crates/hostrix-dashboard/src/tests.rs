@@ -1256,6 +1256,7 @@ fn every_text_has_its_french_and_its_spanish() {
         include_str!("machines.rs"),
         include_str!("copies.rs"),
         include_str!("disks.rs"),
+        include_str!("networks.rs"),
         include_str!("buckets.rs"),
         include_str!("databases.rs"),
         include_str!("regions.rs"),
@@ -1836,6 +1837,175 @@ fn the_disks_are_under_the_machines() {
 }
 
 #[test]
+fn the_private_networks_are_under_the_machines() {
+    let fake = server();
+    let (mut dashboard, ctx) = with_apps(&fake);
+    let organization = serde_json::json!([{
+        "id": "org_1", "name": "acme", "title": "acme", "created_at": "2026-12-23T18:00:00Z",
+        "quotas": {}
+    }]);
+    let subnets =
+        serde_json::json!([{ "name": "main", "range": "10.0.0.0/24", "router": "10.0.0.1" }]);
+    let network = |members: serde_json::Value| {
+        serde_json::json!([{
+            "id": "net_1", "name": "office", "state": "active", "version": 7,
+            "range": "10.0.0.0/16", "subnets": subnets, "routes": [], "members": members,
+            "names": [{ "name": "api", "to": "web" }],
+            "peers": [{ "name": "phone", "address": "10.0.0.9", "groups": ["default"],
+                "key": "k", "endpoint": null, "heard_secs": 5, "from": "192.0.2.7:9" }],
+            "vpn": { "link": "k@paris.example.com:51820/10.0.0.0/16", "open": true, "note": null },
+            "entrances": [{ "name": "ssh", "listen": "0.0.0.0:20022", "protocol": "tcp",
+                "to": "web", "port": 22, "from": [], "open": true, "note": null,
+                "machines": [{ "machine": "web", "answers": false }] }],
+            "groups": [{ "name": "default",
+                "inbound": [{ "protocol": "any", "ports": null, "with": "group:default" }],
+                "outbound": [{ "protocol": "any", "ports": null, "with": "any" }] }],
+        }])
+    };
+    let all = "/v1/organizations/acme/networks";
+    let web = serde_json::json!([{
+        "machine": "web", "address": "10.0.0.2", "subnet": "main", "groups": ["default"],
+        "name": "web.internal", "plugged": false, "note": "on its way",
+    }]);
+    fake.ok("/v1/organizations", organization);
+    for none in ["machine-images", "machine-hosts"] {
+        fake.ok(&format!("/v1/{none}"), serde_json::json!([]));
+    }
+    for none in ["machines", "disks"] {
+        let path = format!("/v1/organizations/acme/{none}");
+        fake.ok(&path, serde_json::json!([]));
+    }
+    fake.ok(all, network(web.clone()));
+    dashboard.open(Screen::Machines);
+    frame(&ctx, &mut dashboard);
+    frame(&ctx, &mut dashboard);
+    let Load::Loaded(read) = dashboard.machines.networks.clone() else {
+        panic!("{:?}", dashboard.machines.networks)
+    };
+    assert_eq!(read[0].members[0].name, "web.internal");
+    let sent = |path: &str| {
+        let call = last_call(&fake, path);
+        let body = call.body.as_deref().unwrap_or("null");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        (call.method, body)
+    };
+
+    // A rule more: the rest is sent as it was read, with its version.
+    let one = format!("{all}/office");
+    dashboard.machines.network.ruling = Some(("office".into(), "default".into()));
+    dashboard.machines.network.rule = "tcp:443".into();
+    frame(&ctx, &mut dashboard);
+    let mut changed = read[0].clone();
+    let rule = crate::networks::Rule::typed("tcp:443").unwrap();
+    changed.groups[0].inbound.push(rule);
+    let entrance = crate::networks::Entrance {
+        name: "web".into(),
+        listen: "0.0.0.0:20080".into(),
+        ..read[0].entrances[0].clone()
+    };
+    dashboard.machines.network.opening = Some(("office".into(), entrance.clone()));
+    frame(&ctx, &mut dashboard);
+    changed.entrances.push(entrance);
+    fake.answer(&one, Ok("{}".into()));
+    dashboard.change_network(&changed);
+    dashboard.receive();
+    let (method, body) = sent(&one);
+    assert_eq!((method, &body["version"]), ("PUT", &7.into()));
+    assert_eq!(body["subnets"], subnets);
+    let rule = serde_json::json!({ "protocol": "tcp", "ports": "443", "with": "any" });
+    assert_eq!(body["groups"][0]["inbound"][1], rule);
+    let entrance = serde_json::json!({
+        "name": "web", "listen": "0.0.0.0:20080", "protocol": "tcp", "to": "web", "port": 22,
+        "from": [],
+    });
+    assert_eq!(body["entrances"][1], entrance);
+    assert_eq!(body["names"][0]["to"], "web");
+    assert!(dashboard.machines.network.ruling.is_none());
+
+    let member = format!("{one}/members/web");
+    for (is_in, method) in [(true, "PUT"), (false, "DELETE")] {
+        dashboard.machines.network.joining = Some("office".into());
+        frame(&ctx, &mut dashboard);
+        fake.answer(&member, Ok("{}".into()));
+        dashboard.member("office", "web", is_in);
+        dashboard.receive();
+        assert_eq!(sent(&member).0, method);
+    }
+
+    // Another network, then a phone: what is for it is shown until closed.
+    let peers = format!("{one}/peers");
+    let link = "k@tokyo.example.com:51820/10.2.0.0/16";
+    let file = "[Interface]\nPrivateKey = abc\n";
+    for (name, linked, answer) in [
+        ("tokyo", true, "{\"file\":null}".to_owned()),
+        (
+            "laptop",
+            false,
+            serde_json::json!({ "file": file }).to_string(),
+        ),
+    ] {
+        let form = &mut dashboard.machines.network;
+        form.welcoming = Some(("office".into(), linked));
+        form.peer = format!(" {name} ");
+        form.link = link.into();
+        frame(&ctx, &mut dashboard);
+        fake.answer(&peers, Ok(answer));
+        dashboard.welcome();
+        dashboard.receive();
+        let mut expected = serde_json::json!({ "name": name });
+        if linked {
+            expected["link"] = link.into();
+        }
+        assert_eq!(sent(&peers), ("POST", expected));
+        let shown = (!linked).then(|| (name.to_owned(), file.to_owned()));
+        assert_eq!(dashboard.machines.network.given, shown);
+        assert!(dashboard.machines.network.welcoming.is_none());
+    }
+    frame(&ctx, &mut dashboard);
+    let phone = format!("{peers}/phone");
+    fake.answer(&phone, Ok("{}".into()));
+    dashboard.dismiss("office", "phone");
+    dashboard.receive();
+    assert_eq!(sent(&phone).0, "DELETE");
+    assert!(dashboard.machines.network.given.is_some());
+
+    dashboard.machines.network.removing = Some("office".into());
+    frame(&ctx, &mut dashboard);
+    fake.answer(&one, Ok("{}".into()));
+    dashboard.remove_network();
+    dashboard.receive();
+    assert_eq!(sent(&one).0, "DELETE");
+
+    dashboard.machines.network.name = " more ".into();
+    fake.answer(all, Ok("{}".into()));
+    dashboard.create_network();
+    dashboard.receive();
+    let calls = fake.asked.lock().unwrap();
+    let mut calls = calls.iter();
+    let made = calls.rfind(|c| c.path == all && c.method == "POST");
+    let body = made.unwrap().body.as_deref().unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    let expected = serde_json::json!({ "name": "more", "range": "10.0.0.0/16" });
+    assert_eq!(body, expected);
+}
+
+#[test]
+fn a_rule_is_read_as_it_is_told() {
+    use crate::networks::Rule;
+    for rule in [
+        "tcp:443",
+        "udp:8000-8100 group:web",
+        "icmp 10.0.1.0/24",
+        "any",
+    ] {
+        assert_eq!(Rule::typed(rule).unwrap().told(), rule);
+    }
+    for wrong in ["", "gre", "tcp:443 a b"] {
+        assert!(Rule::typed(wrong).is_none(), "{wrong}");
+    }
+}
+
+#[test]
 fn a_copy_is_made_then_put_back() {
     let fake = server();
     let (mut dashboard, ctx) = with_apps(&fake);
@@ -1862,7 +2032,7 @@ fn a_copy_is_made_then_put_back() {
     for none in ["machine-images", "machine-hosts"] {
         fake.ok(&format!("/v1/{none}"), serde_json::json!([]));
     }
-    for none in ["machines", "disks", "buckets", "object-keys"] {
+    for none in ["machines", "disks", "networks", "buckets", "object-keys"] {
         let path = format!("/v1/organizations/acme/{none}");
         fake.ok(&path, serde_json::json!([]));
     }
