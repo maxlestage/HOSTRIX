@@ -39,6 +39,9 @@ repository variable `PUBLISH_RELEASES` is `true`
 - What the installation asks of itself (`[compliance]`): second factor, age of the keys,
   backups, vulnerabilities, audit log sent outside; checked each night, kept in the audit
   log (`hostrix compliance`). A build that would bring a vulnerability can be refused.
+- What people and programs never do is told, as the audit log says it: guessed passwords,
+  sign-ins from a new place, many things removed, a program that does something new
+  (`hostrix anomalies`). Nothing is stopped, nothing leaves the server.
 - MicroVMs: their disk could wait for ever for an answer lost between KVM and QEMU.
 - Before the application (`[edge]`): the proxy keeps the answers that may be shared, as
   their headers or its rules say, and gives them again, even while the application does not

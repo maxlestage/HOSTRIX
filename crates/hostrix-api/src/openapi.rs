@@ -545,6 +545,25 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Anomaly",
+        object(
+            &["id", "kind", "level", "message", "user", "ip", "entries", "at", "state", "decided_by", "decided_at"],
+            json!({
+                "id": { "type": "integer" },
+                "kind": { "type": "string", "enum": ["guessing", "guessed", "new_place", "odd_hour", "takeover", "many_removed", "new_action"] },
+                "level": { "type": "string", "enum": ["info", "warning", "critical"] },
+                "message": { "type": "string", "description": "What was seen, and what is usual." },
+                "user": { "type": ["string", "null"] },
+                "ip": { "type": ["string", "null"] },
+                "entries": { "type": "array", "items": { "type": "integer" }, "description": "The entries of the audit log it was read from." },
+                "at": { "type": "string", "format": DATE },
+                "state": { "type": "string", "enum": ["open", "expected"] },
+                "decided_by": { "type": ["string", "null"] },
+                "decided_at": { "type": ["string", "null"], "format": DATE }
+            }),
+        ),
+    )
+    .schema(
         "ComplianceRule",
         object(
             &["rule", "wanted", "state", "since", "findings"],
@@ -3934,6 +3953,22 @@ fn describe(method: &str, path: &str) -> Operation {
                 } } }
             })),
         )),
+        ("GET", "/v1/anomalies") => ok(
+            op.summary("What was unusual in the audit log")
+                .description("The latest first. `open=true`: only what nobody said was expected; `limit`: 50 unless said, 500 at most.")
+                .tag("security")
+                .operation_id("listAnomalies"),
+            "What was unusual",
+            list_of("Anomaly"),
+        ),
+        ("PUT", "/v1/anomalies/:id") => missing(invalid(ok(
+            op.summary("Say whether it was expected")
+                .tag("security")
+                .operation_id("answerAnomaly")
+                .body(body(&["expected"], json!({ "expected": { "type": "boolean" } }))),
+            "It, as it is now",
+            schema("Anomaly"),
+        ))),
         ("GET", "/v1/compliance") => ok(
             op.summary("What the installation asks of itself, and who does not follow it")
                 .description("What `[compliance]` says, checked now.")

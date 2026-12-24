@@ -409,6 +409,7 @@ What is known of [what runs](operations.md#what-runs-libraries-vulnerabilities-p
 | `vulnerabilities` | `off` | Who knows the vulnerabilities of the libraries: `off` (nobody is asked) or `osv` (osv.dev: their names and versions leave the server) |
 | `osv_url` | `https://api.osv.dev` | The address of OSV, or of a mirror of it (`https://`) |
 | `alert_from` | `high` | The least that is told: `low`, `medium`, `high` or `critical` |
+| `anomalies` | `true` | Tells [what people and programs never do](operations.md#what-is-unusual), as the audit log says it |
 
 ## `[log]`
 

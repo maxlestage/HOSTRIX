@@ -695,6 +695,27 @@ audit_forwarded = true               # the audit log is sent outside
   answer within 20 seconds the build goes on, and the next night looks.
 - It is a help to follow your own rules, not a certification (ISO 27001, SOC 2…).
 
+### What is unusual
+
+HOSTRIX reads the audit log as it is written and tells what people and programs never
+do; `hostrix anomalies` and the Users page show it:
+
+| What | When |
+| --- | --- |
+| Passwords being guessed | five accounts tried from one address within 15 minutes |
+| A password perhaps guessed | a sign-in after five failures from there within 30 minutes |
+| A sign-in from a new place | another network and a device never seen, once someone signed in five times |
+| A sign-in at an unusual hour | a device never seen, at an hour someone never signed in around, after 30 sign-ins; shown, not told |
+| An account perhaps in other hands | a new token, program, access rule or password less than an hour after one of the two sign-ins above |
+| Many things removed | ten within ten minutes by the same person |
+| A program does something new | a kind of thing it never touched, after 30 actions over a week |
+
+- Each one names the entries of the audit log it was read from. No model guesses: the
+  rules are these.
+- **Nothing is stopped**: an alert is sent, and someone says it was expected (`hostrix
+  anomalies --expected 12`), or acts. The same thing is not told twice in a day.
+- Nothing leaves the server. `[security] anomalies = false` turns it off.
+
 ### Signing in with a provider
 
 People can sign in with the account they have elsewhere (Google, GitLab,

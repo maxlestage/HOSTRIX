@@ -412,6 +412,7 @@ Ce qui est su de [ce qui tourne](operations.md#ce-qui-tourne--bibliothèques-vul
 | `vulnerabilities` | `off` | Qui connaît les vulnérabilités des bibliothèques : `off` (personne n'est interrogé) ou `osv` (osv.dev : leurs noms et leurs versions quittent le serveur) |
 | `osv_url` | `https://api.osv.dev` | L'adresse d'OSV, ou d'un miroir (`https://`) |
 | `alert_from` | `high` | Le moins qui est annoncé : `low`, `medium`, `high` ou `critical` |
+| `anomalies` | `true` | Annonce [ce que les personnes et les programmes ne font jamais](operations.md#ce-qui-est-inhabituel), d'après le journal d'audit |
 
 ## `[log]`
 

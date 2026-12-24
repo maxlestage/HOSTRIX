@@ -278,3 +278,27 @@ pub async fn compliance(hostrix: &Client, out: &Out, look: bool) -> Done {
         }),
     }
 }
+
+/// What was unusual in the audit log; `expected`: that one was.
+pub async fn anomalies(hostrix: &Client, out: &Out, all: bool, expected: Option<i64>) -> Done {
+    if let Some(id) = expected {
+        let seen = hostrix.answer_anomaly(id, true).await?;
+        return out.show(&seen, |seen| format!("Expected: {}\n", seen.message));
+    }
+    out.show(&hostrix.anomalies(!all).await?, |seen| {
+        if seen.is_empty() {
+            return "Nothing unusual.\n".into();
+        }
+        let row = |one: &hostrix_sdk::models::Anomaly| {
+            vec![
+                one.id.to_string(),
+                one.at.format("%Y-%m-%d %H:%M").to_string(),
+                one.level.clone(),
+                one.state.clone(),
+                one.message.clone(),
+            ]
+        };
+        let rows: Vec<Vec<String>> = seen.iter().map(row).collect();
+        table(&["NUMBER", "WHEN (UTC)", "LEVEL", "STATE", "WHAT"], &rows)
+    })
+}

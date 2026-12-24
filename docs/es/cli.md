@@ -79,6 +79,7 @@ servidor; `--server` gana sobre ellos.
 | `access-rules [set NOMBRE … \| enable NOMBRE [--off] \| delete NOMBRE]` | Lo que se pide además de un rol: desde dónde, a qué horas, con un segundo factor |
 | `keys [rotate secrets \| rotate identities \| rotate nodes [--leave] \| forget --yes]` | Las [claves del servidor](operations.md#las-claves-del-servidor): lo que protege cada una, su edad, y su reemplazo |
 | `audit [--action A] [--region [SERVER]] [--before N] [--limit N]`, `audit --collection` | El [registro de auditoría](operations.md#el-registro-de-auditoría): quién hizo qué; los [recogidos de las regiones](operations.md#un-solo-lugar-para-todos-los-registros); hasta dónde se recogieron y enviaron |
+| `anomalies [--all] [--expected NUMBER]` | [Lo que las personas y los programas nunca hacen](operations.md#lo-que-es-inusual), según el registro de auditoría; `--all` con lo que estaba previsto, `--expected` para decir que una lo estaba |
 | `compliance [--look]` | Lo que [la instalación se exige](operations.md#lo-que-la-instalación-se-exige), y quién no lo cumple; sale con 1 cuando una regla no se cumple |
 | `vulnerabilities [APP \| look APP \| accept APP NAME --reason WHY [--days N] \| refuse APP NAME]` | Las [vulnerabilidades](operations.md#lo-que-se-ejecuta-bibliotecas-vulnerabilidades-procedencia) conocidas de lo que ejecutan las aplicaciones; `accept` vive con una por un tiempo |
 | `sbom APP [--build BUILD]` | De qué está hecho el build en producción, u otro (CycloneDX) |

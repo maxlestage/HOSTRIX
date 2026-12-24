@@ -9,8 +9,9 @@ use memoire_orm::prelude::*;
 use super::{Stores, missing};
 use crate::db_error;
 use crate::models::{
-    BuildParts, ComplianceRecord, PartList, VulnerabilitiesTold, VulnerabilityWaiver,
+    AnomalyRecord, BuildParts, ComplianceRecord, PartList, VulnerabilitiesTold, VulnerabilityWaiver,
 };
+use chrono::{DateTime, Utc};
 
 /// What the builds are made of.
 #[derive(Debug, Clone, Copy)]
@@ -174,5 +175,82 @@ impl SecurityStore<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Keeps something unusual; `None` when the same was within a day. Those
+    /// older than 400 days are forgotten.
+    pub async fn note_anomaly(
+        &self,
+        mut seen: AnomalyRecord,
+    ) -> HostrixResult<Option<AnomalyRecord>> {
+        let same = AnomalyRecord::query()
+            .filter(AnomalyRecord::ABOUT.eq(seen.about.clone()))
+            .filter(AnomalyRecord::KIND.eq(seen.kind.clone()))
+            .filter(AnomalyRecord::AT.ge(seen.at - chrono::Duration::days(1)))
+            .first(self.0.db())
+            .await
+            .map_err(db_error)?;
+        if same.is_some() {
+            return Ok(None);
+        }
+        AnomalyRecord::delete_many()
+            .filter(AnomalyRecord::AT.lt(self.0.now() - chrono::Duration::days(400)))
+            .execute(self.0.db())
+            .await
+            .map_err(db_error)?;
+        seen.insert(self.0.db()).await.map_err(db_error)?;
+        Ok(Some(seen))
+    }
+
+    /// What was unusual, the latest first; only what nobody said was expected
+    /// when `open`.
+    pub async fn anomalies(&self, open: bool, limit: u64) -> HostrixResult<Vec<AnomalyRecord>> {
+        AnomalyRecord::query()
+            .when_some(open.then_some("open"), |q, state| {
+                q.filter(AnomalyRecord::STATE.eq(state.to_owned()))
+            })
+            .order_by(AnomalyRecord::ID.desc())
+            .limit(limit)
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// What `user` did that was unusual since `since`.
+    pub async fn anomalies_of(
+        &self,
+        user: UserId,
+        since: DateTime<Utc>,
+    ) -> HostrixResult<Vec<AnomalyRecord>> {
+        AnomalyRecord::query()
+            .filter(AnomalyRecord::USER.eq(user))
+            .filter(AnomalyRecord::AT.ge(since))
+            .order_by(AnomalyRecord::ID.desc())
+            .all(self.0.db())
+            .await
+            .map_err(db_error)
+    }
+
+    /// One of them.
+    pub async fn anomaly(&self, id: i64) -> HostrixResult<AnomalyRecord> {
+        AnomalyRecord::find(self.0.db(), id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| HostrixError::not_found("anomaly", id))
+    }
+
+    /// `by` says whether it was expected.
+    pub async fn answer_anomaly(
+        &self,
+        id: i64,
+        expected: bool,
+        by: UserId,
+    ) -> HostrixResult<AnomalyRecord> {
+        let mut record = self.anomaly(id).await?;
+        record.state = if expected { "expected" } else { "open" }.to_owned();
+        record.decided_by = Some(by);
+        record.decided_at = Some(self.0.now());
+        record.update(self.0.db()).await.map_err(db_error)?;
+        Ok(record)
     }
 }

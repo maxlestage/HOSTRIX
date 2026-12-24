@@ -481,3 +481,238 @@ async fn the_audit_log_goes_by_http_with_its_signature() {
         assert!(checked.status.success(), "{checked:?}");
     }
 }
+
+mod unusual {
+    use std::time::Duration;
+
+    use hostrix_core::clock::ManualClock;
+    use hostrix_database::audit::{Actor, NewEntry};
+    use hostrix_database::migrations::migrate;
+    use hostrix_database::models::Role;
+    use hostrix_database::stores::Stores;
+    use hostrix_database::{Database, DatabaseOptions};
+
+    use super::*;
+    use crate::anomalies::Anomalies;
+
+    /// Keeps what is told.
+    #[derive(Default)]
+    struct Told(std::sync::Mutex<Vec<String>>);
+
+    impl EventSink for Told {
+        fn publish(&self, event: Event) {
+            if let EventKind::Alert { message, .. } = event.kind {
+                self.0.lock().unwrap().push(message);
+            }
+        }
+    }
+
+    struct World {
+        _dir: tempfile::TempDir,
+        stores: Stores,
+        clock: ManualClock,
+        told: Arc<Told>,
+        anomalies: Anomalies,
+    }
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    impl World {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut options = DatabaseOptions::new(dir.path().join("db"), dir.path().join("key"));
+            options.sync = false;
+            let db = Database::open(options).unwrap();
+            migrate(&db).await.unwrap();
+            let clock = ManualClock::default();
+            let stores = Stores::new(Arc::new(db), Arc::new(clock.clone()));
+            let told = Arc::new(Told::default());
+            let anomalies = Anomalies::new(stores.clone(), told.clone());
+            Self {
+                _dir: dir,
+                stores,
+                clock,
+                told,
+                anomalies,
+            }
+        }
+
+        async fn person(&self, name: &str) -> UserId {
+            let email = format!("{name}@example.com");
+            let users = self.stores.users();
+            let user = users
+                .create(&email, name, Role::Admin, "$argon2id$x".into())
+                .await;
+            user.unwrap().id
+        }
+
+        async fn does(&self, who: UserId, action: &str) {
+            let entry = NewEntry::new(Actor::User(who), action);
+            self.stores.audit().record(entry).await.unwrap();
+        }
+
+        async fn comes(&self, who: UserId, ip: &str, new_device: bool) {
+            let entry = NewEntry::new(Actor::User(who), "user.sign_in")
+                .ip(ip)
+                .details(json!({ "new_device": new_device }));
+            self.stores.audit().record(entry).await.unwrap();
+        }
+
+        async fn fails(&self, whom: &str, ip: &str) {
+            let entry = NewEntry::new(Actor::System("auth".into()), "user.sign_in_failed");
+            let entry = entry.target(whom).ip(ip);
+            self.stores.audit().record(entry).await.unwrap();
+        }
+
+        /// What was unusual since the last time.
+        async fn seen(&self) -> Vec<String> {
+            let seen = self.anomalies.look().await.unwrap();
+            seen.into_iter().map(|one| one.kind).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stolen_account_is_seen_from_its_arrival_to_what_it_takes() {
+        let w = World::new().await;
+        let ada = w.person("ada").await;
+        // What was there before is what is usual.
+        for day in 0..6 {
+            w.comes(ada, &format!("192.0.2.{day}"), day == 0).await;
+            w.clock.advance(24 * HOUR);
+        }
+        assert!(w.seen().await.is_empty());
+        // A new telephone at home, the laptop elsewhere: people do that.
+        w.comes(ada, "192.0.2.77", true).await;
+        w.comes(ada, "198.51.100.9", false).await;
+        assert!(w.seen().await.is_empty());
+        w.does(ada, "token.create").await;
+        assert!(w.seen().await.is_empty(), "nothing came before it");
+
+        w.comes(ada, "203.0.113.4", true).await;
+        assert_eq!(w.seen().await, ["new_place"]);
+        w.does(ada, "app.update").await;
+        assert!(w.seen().await.is_empty());
+        w.does(ada, "token.create").await;
+        let taken = w.anomalies.look().await.unwrap();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(
+            (taken[0].kind.as_str(), taken[0].level.as_str()),
+            ("takeover", "critical")
+        );
+        assert_eq!(taken[0].user, Some(ada));
+        let entries: Vec<i64> = serde_json::from_str(&taken[0].entries).unwrap();
+        assert_eq!(entries.len(), 2, "what was done, and the sign-in");
+        // Told once a day.
+        w.does(ada, "token.create").await;
+        w.comes(ada, "203.0.113.5", true).await;
+        assert!(w.seen().await.is_empty());
+        let told = w.told.0.lock().unwrap().clone();
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[1].contains("other hands"), "{told:?}");
+
+        // Someone says it was expected: what follows is as any other day.
+        let store = w.stores.security();
+        for one in store.anomalies(true, 10).await.unwrap() {
+            store.answer_anomaly(one.id, true, ada).await.unwrap();
+        }
+        assert!(store.anomalies(true, 10).await.unwrap().is_empty());
+        assert_eq!(store.anomalies(false, 10).await.unwrap().len(), 2);
+        assert!(store.answer_anomaly(99, true, ada).await.is_err());
+        w.clock.advance(HOUR / 2);
+        w.does(ada, "user.create").await;
+        assert!(w.seen().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn guesses_are_seen_and_the_one_that_opens() {
+        let w = World::new().await;
+        let ada = w.person("ada").await;
+        assert!(w.seen().await.is_empty());
+        for who in ["a", "b", "c", "d"] {
+            w.fails(who, "203.0.113.4").await;
+            w.fails(who, "203.0.113.4").await;
+            w.fails(who, "198.51.100.9").await;
+        }
+        assert!(w.seen().await.is_empty(), "four accounts");
+        // Too long after.
+        w.clock.advance(HOUR);
+        w.fails("e", "203.0.113.4").await;
+        assert!(w.seen().await.is_empty());
+        for who in ["a", "b", "c", "ada"] {
+            w.fails(who, "203.0.113.4").await;
+        }
+        assert_eq!(w.seen().await, ["guessing"]);
+        w.comes(ada, "198.51.100.9", false).await;
+        assert!(w.seen().await.is_empty(), "nobody failed there lately");
+        w.comes(ada, "203.0.113.4", true).await;
+        assert_eq!(w.seen().await, ["guessed"]);
+        w.does(ada, "service.key_create").await;
+        assert_eq!(w.seen().await, ["takeover"]);
+    }
+
+    #[tokio::test]
+    async fn an_hour_that_is_not_theirs_and_many_things_removed() {
+        let w = World::new().await;
+        let ada = w.person("ada").await;
+        assert!(w.seen().await.is_empty());
+        // Each day at ten or at eleven at night: midnight is near, noon is not.
+        w.clock.advance(22 * HOUR);
+        for day in 0..30 {
+            w.comes(ada, "192.0.2.1", false).await;
+            w.clock
+                .advance(if day % 2 == 0 { 25 * HOUR } else { 23 * HOUR });
+        }
+        assert!(w.seen().await.is_empty());
+        w.clock.advance(2 * HOUR);
+        w.comes(ada, "192.0.2.1", true).await;
+        assert!(w.seen().await.is_empty(), "midnight");
+        w.clock.advance(12 * HOUR);
+        w.comes(ada, "192.0.2.1", false).await;
+        assert!(w.seen().await.is_empty(), "a device known");
+        w.clock.advance(4 * HOUR);
+        w.comes(ada, "192.0.2.1", true).await;
+        assert_eq!(w.seen().await, ["odd_hour"]);
+        assert!(w.told.0.lock().unwrap().is_empty(), "shown, not told");
+
+        for _ in 0..9 {
+            w.does(ada, "app.delete").await;
+        }
+        w.does(ada, "app.update").await;
+        assert!(w.seen().await.is_empty());
+        w.does(ada, "machine.snapshot_delete").await;
+        assert_eq!(w.seen().await, ["many_removed"]);
+        w.does(ada, "app.delete").await;
+        assert!(w.seen().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_program_that_does_something_new_and_a_log_read_once() {
+        let w = World::new().await;
+        let services = w.stores.services();
+        let (_, ci) = services
+            .create("ci", "", Role::Developer, None)
+            .await
+            .unwrap();
+        assert!(w.seen().await.is_empty());
+        for _ in 0..29 {
+            w.does(ci.id, "app.update").await;
+            w.clock.advance(8 * HOUR);
+        }
+        w.does(ci.id, "domain.add").await;
+        assert!(w.seen().await.is_empty(), "too little is known of it");
+        w.does(ci.id, "secret.set").await;
+        w.does(ci.id, "domain.add").await;
+        assert_eq!(w.seen().await, ["new_action"]);
+        w.does(ci.id, "secret.set").await;
+        assert!(w.seen().await.is_empty(), "it did it once");
+        let kept = w.stores.security().anomalies(true, 10).await.unwrap();
+        assert!(kept[0].message.contains("the program ci did secret.set"));
+
+        // Read again from the same place: nothing twice.
+        let again = Anomalies::new(w.stores.clone(), w.told.clone());
+        assert!(again.look().await.unwrap().is_empty());
+        let head = w.stores.audit().head().await.unwrap().seq;
+        let cursor = w.stores.collected().cursor("anomalies").await.unwrap();
+        assert_eq!(cursor.seq, head);
+    }
+}

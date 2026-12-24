@@ -2081,3 +2081,37 @@ pub struct ComplianceRecord {
     /// Since when.
     pub since: DateTime<Utc>,
 }
+
+/// Something unusual that was read in the audit log.
+#[derive(Model, Debug, Clone, PartialEq)]
+#[memoire(table = "anomalies")]
+pub struct AnomalyRecord {
+    /// The record.
+    #[memoire(primary_key, auto_increment)]
+    pub id: i64,
+    /// What it is (`new_place`, `guessed`…).
+    pub kind: String,
+    /// What it is about: the same is not kept twice in a day.
+    #[memoire(index)]
+    pub about: String,
+    /// `info`, `warning` or `critical`.
+    pub level: String,
+    /// What was seen, and what is usual.
+    pub message: String,
+    /// Who did it, when known.
+    #[memoire(index)]
+    pub user: Option<UserId>,
+    /// From where.
+    pub ip: Option<String>,
+    /// The entries of the audit log it was read from, a JSON list.
+    pub entries: String,
+    /// When it happened.
+    pub at: DateTime<Utc>,
+    /// `open`, or `expected` once someone said so.
+    #[memoire(index)]
+    pub state: String,
+    /// Who said so.
+    pub decided_by: Option<UserId>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+}

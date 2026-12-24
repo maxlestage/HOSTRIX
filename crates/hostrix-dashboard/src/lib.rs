@@ -348,6 +348,7 @@ pub(crate) enum Key {
     /// The keys of the server.
     ServerKeys,
     Compliance,
+    Anomalies,
     Nodes,
     NodeChanged,
     Regions,

@@ -1811,6 +1811,49 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "pas connue de tous",
         "no conocida de todos",
     ),
+    ("Unusual", "Inhabituel", "Inusual"),
+    (
+        "What people and programs never did before. Nothing was stopped.",
+        "Ce que des personnes et des programmes n'avaient jamais fait. Rien n'a été arrêté.",
+        "Lo que personas y programas nunca habían hecho. No se detuvo nada.",
+    ),
+    ("It was expected", "C'était prévu", "Estaba previsto"),
+    (
+        "Passwords being guessed",
+        "Des mots de passe sont essayés",
+        "Se están probando contraseñas",
+    ),
+    (
+        "A password perhaps guessed",
+        "Un mot de passe peut-être deviné",
+        "Una contraseña quizá adivinada",
+    ),
+    (
+        "A sign-in from a new place",
+        "Une connexion depuis un nouvel endroit",
+        "Una conexión desde un lugar nuevo",
+    ),
+    (
+        "A sign-in at an unusual hour",
+        "Une connexion à une heure inhabituelle",
+        "Una conexión a una hora inusual",
+    ),
+    (
+        "An account perhaps in other hands",
+        "Un compte peut-être en d'autres mains",
+        "Una cuenta quizá en otras manos",
+    ),
+    (
+        "Many things removed",
+        "Beaucoup de choses supprimées",
+        "Muchas cosas eliminadas",
+    ),
+    (
+        "A program does something new",
+        "Un programme fait quelque chose de nouveau",
+        "Un programa hace algo nuevo",
+    ),
+    ("Something else", "Autre chose", "Otra cosa"),
 ];
 
 /// The words the server sends that are shown as they are: states, roles,

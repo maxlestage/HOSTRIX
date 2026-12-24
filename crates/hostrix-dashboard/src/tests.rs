@@ -45,6 +45,7 @@ impl Fake {
             ("/v1/access-rules", "AccessRule"),
             ("/v1/keys", "ServerKey"),
             ("/v1/compliance", "ComplianceRule"),
+            ("/v1/anomalies?open=true", "Anomaly"),
             ("/v1/apps/shop/edge", "AppEdge"),
             ("/v1/apps/shop/vulnerabilities", "AppVulnerabilities"),
             ("/v1/apps/shop/vulnerabilities/look", "AppVulnerabilities"),
@@ -3521,6 +3522,25 @@ fn the_programs_and_the_rules_are_under_the_users() {
         })
     });
     fake.ok("/v1/compliance", serde_json::json!(rules));
+    let mut id = 0;
+    let kinds = [
+        ("guessing", "warning"),
+        ("guessed", "critical"),
+        ("new_place", "warning"),
+        ("odd_hour", "info"),
+        ("takeover", "critical"),
+        ("many_removed", "critical"),
+        ("new_action", "warning"),
+    ];
+    let unusual = kinds.map(|(kind, level)| {
+        id += 1;
+        serde_json::json!({
+            "id": id, "kind": kind, "level": level, "message": "seen", "user": null,
+            "ip": null, "entries": [4], "at": "2026-12-24T09:00:00Z", "state": "open",
+            "decided_by": null, "decided_at": null
+        })
+    });
+    fake.ok("/v1/anomalies?open=true", serde_json::json!(unusual));
     d.open(Screen::Users);
     for lang in Lang::ALL {
         d.set_lang(lang);
@@ -3529,6 +3549,7 @@ fn the_programs_and_the_rules_are_under_the_users() {
     let Load::Loaded(rules) = d.identities.rules.clone() else {
         panic!("{:?}", d.identities.rules)
     };
+    assert!(matches!(&d.identities.unusual, Load::Loaded(seen) if seen.len() == 7));
 
     // A key is shown until it is closed; the page is asked again.
     again(true);
@@ -3557,6 +3578,17 @@ fn the_programs_and_the_rules_are_under_the_users() {
     d.write_rule();
     frame(&ctx, &mut d);
     assert_eq!(d.identities.rule, Default::default());
+    again(true);
+    // Someone knows why.
+    fake.ok("/v1/anomalies/3", serde_json::json!({}));
+    d.expect_anomaly(3);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    {
+        let asked = fake.asked.lock().unwrap();
+        let said = asked.iter().find(|c| c.path == "/v1/anomalies/3").unwrap();
+        assert_eq!(said.body.as_deref(), Some(r#"{"expected":true}"#));
+    }
     again(true);
     let done = serde_json::json!({ "key": "secrets", "id": "a", "before": "b", "wrapped": 3, "awaited": [] });
     fake.ok("/v1/keys/rotate", done);

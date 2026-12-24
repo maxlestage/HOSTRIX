@@ -283,6 +283,94 @@
         ],
         "type": "object"
       },
+      "Anomaly": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "description": "The entries of the audit log it was read from.",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "guessing",
+              "guessed",
+              "new_place",
+              "odd_hour",
+              "takeover",
+              "many_removed",
+              "new_action"
+            ],
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "description": "What was seen, and what is usual.",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "expected"
+            ],
+            "type": "string"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "level",
+          "message",
+          "user",
+          "ip",
+          "entries",
+          "at",
+          "state",
+          "decided_by",
+          "decided_at"
+        ],
+        "type": "object"
+      },
       "App": {
         "properties": {
           "auto_deploy": {
@@ -11338,6 +11426,195 @@
         "x-hostrix-reach": "installation",
         "x-hostrix-roles": [
           "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/anomalies": {
+      "get": {
+        "description": "The latest first. `open=true`: only what nobody said was expected; `limit`: 50 unless said, 500 at most.",
+        "operationId": "listAnomalies",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Anomaly"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What was unusual"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What was unusual in the audit log",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-permission": "view_audit",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/anomalies/{id}": {
+      "put": {
+        "operationId": "answerAnomaly",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expected": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "expected"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anomaly"
+                }
+              }
+            },
+            "description": "It, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Say whether it was expected",
+        "tags": [
+          "security"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_users",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
           "admin",
           "owner"
         ]

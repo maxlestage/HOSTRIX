@@ -493,6 +493,9 @@ vulnerabilities = "off"
 osv_url = "https://api.osv.dev"
 # The least that is told: low, medium, high or critical.
 alert_from = "high"
+# Tells what people and programs never do, as the audit log says it: nothing
+# leaves the server, nothing is stopped.
+anomalies = true
 
 [log]
 # info, debug, or per crate: "hostrix_deploy=debug,info".

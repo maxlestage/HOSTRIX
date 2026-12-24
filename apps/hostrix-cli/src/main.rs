@@ -307,6 +307,15 @@ enum Command {
         #[arg(long, conflicts_with_all = ["action", "region", "before"])]
         collection: bool,
     },
+    /// What people and programs did that they never do, as the audit log says.
+    Anomalies {
+        /// Also what someone said was expected.
+        #[arg(long)]
+        all: bool,
+        /// Says that this one was expected.
+        #[arg(long, value_name = "NUMBER")]
+        expected: Option<i64>,
+    },
     /// What the installation asks of itself (`[compliance]`), and who does not
     /// follow it; exits with 1 when a rule is not followed.
     Compliance {
@@ -1176,6 +1185,9 @@ async fn served(session: &Session, command: Command) -> Done {
             limit,
             ..
         } => security::audit(&hostrix, out, action, region, before, limit).await,
+        Command::Anomalies { all, expected } => {
+            security::anomalies(&hostrix, out, all, expected).await
+        }
         Command::Compliance { look } => security::compliance(&hostrix, out, look).await,
         Command::Vulnerabilities { app, action } => {
             security::vulnerabilities(&hostrix, out, app, action).await

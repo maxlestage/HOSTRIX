@@ -200,6 +200,36 @@ pub struct RuleForm {
     pub two_factor: bool,
 }
 
+/// Something unusual in the audit log.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Unusual {
+    /// Its number.
+    pub id: i64,
+    /// What it is.
+    pub kind: String,
+    /// How bad.
+    pub level: String,
+    /// What was seen.
+    pub message: String,
+    /// When.
+    pub at: String,
+}
+
+impl Unusual {
+    fn what(&self) -> &'static str {
+        match self.kind.as_str() {
+            "guessing" => t("Passwords being guessed"),
+            "guessed" => t("A password perhaps guessed"),
+            "new_place" => t("A sign-in from a new place"),
+            "odd_hour" => t("A sign-in at an unusual hour"),
+            "takeover" => t("An account perhaps in other hands"),
+            "many_removed" => t("Many things removed"),
+            "new_action" => t("A program does something new"),
+            _ => t("Something else"),
+        }
+    }
+}
+
 /// Who does not follow what is asked.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Finding {
@@ -246,6 +276,8 @@ pub struct Identities {
     pub server: Load<Vec<ServerKey>>,
     /// What the installation asks of itself.
     pub asked: Load<Vec<Asked>>,
+    /// What was unusual, and nobody expected yet.
+    pub unusual: Load<Vec<Unusual>>,
     /// The name and the role typed for a new program.
     pub program: (String, String),
     /// The rule typed.
@@ -266,6 +298,9 @@ impl Dashboard {
         self.ask(Key::ServerKeys, "GET", "/v1/keys".into(), None);
         self.identities.asked = Load::Loading;
         self.ask(Key::Compliance, "GET", "/v1/compliance".into(), None);
+        self.identities.unusual = Load::Loading;
+        let unusual = "/v1/anomalies?open=true".into();
+        self.ask(Key::Anomalies, "GET", unusual, None);
     }
 
     /// Makes the program typed.
@@ -336,6 +371,12 @@ impl Dashboard {
         self.change_identity("DELETE", format!("/v1/access-rules/{name}"), None);
     }
 
+    /// Says that something unusual was expected.
+    pub fn expect_anomaly(&mut self, id: i64) {
+        let body = json!({ "expected": true });
+        self.change_identity("PUT", format!("/v1/anomalies/{id}"), Some(body));
+    }
+
     /// Replaces the key of the server that protects `what`.
     pub fn replace_key(&mut self, what: &str) {
         let body = json!({ "key": what });
@@ -354,6 +395,7 @@ impl Dashboard {
             Key::Rules => self.identities.rules = parse(answer),
             Key::ServerKeys => self.identities.server = parse(answer),
             Key::Compliance => self.identities.asked = parse(answer),
+            Key::Anomalies => self.identities.unusual = parse(answer),
             Key::ProgramGiven => {
                 #[derive(Deserialize)]
                 struct Made {
@@ -394,6 +436,10 @@ fn roles(ui: &mut egui::Ui, chosen: &mut String, none: &str, some: &[&'static st
 
 /// The programs, the rules and the keys, under the users.
 pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
+    if let Load::Loaded(unusual) = &d.identities.unusual {
+        let unusual = unusual.clone();
+        unusual_of(d, ui, &unusual);
+    }
     // Whoever may not see them, or a server without them: nothing to say.
     if let Load::Loaded(programs) = &d.identities.programs {
         let programs = programs.clone();
@@ -409,6 +455,33 @@ pub(crate) fn section(d: &mut Dashboard, ui: &mut egui::Ui) {
     }
     if let Load::Loaded(asked) = &d.identities.asked {
         asked_of(ui, asked);
+    }
+}
+
+/// What was unusual, first: nothing when nothing was.
+fn unusual_of(d: &mut Dashboard, ui: &mut egui::Ui, unusual: &[Unusual]) {
+    if unusual.is_empty() {
+        return;
+    }
+    ui.add_space(12.0);
+    ui.label(RichText::new(t("Unusual")).strong());
+    let what = t("What people and programs never did before. Nothing was stopped.");
+    ui.label(RichText::new(what).color(muted()));
+    for one in unusual {
+        ui.add_space(4.0);
+        let color = match one.level.as_str() {
+            "critical" => red(),
+            "warning" => amber(),
+            _ => muted(),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(one.what()).strong().color(color));
+            ui.label(RichText::new(day_time(&one.at)).color(muted()));
+            if ui.button(t("It was expected")).clicked() {
+                d.expect_anomaly(one.id);
+            }
+        });
+        ui.label(&one.message);
     }
 }
 

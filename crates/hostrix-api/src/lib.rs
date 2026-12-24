@@ -355,6 +355,12 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/access-rules/:name",
         Access::Needs(Permission::ManageUsers),
     ),
+    route("GET", "/v1/anomalies", Access::Needs(Permission::ViewAudit)),
+    route(
+        "PUT",
+        "/v1/anomalies/:id",
+        Access::Needs(Permission::ManageUsers),
+    ),
     route("GET", "/v1/compliance", Access::Needs(Permission::ViewAudit)),
     route("POST", "/v1/compliance/look", Access::Needs(Permission::ViewAudit)),
     route("GET", "/v1/audit/collection", Access::Needs(Permission::ViewAudit)),

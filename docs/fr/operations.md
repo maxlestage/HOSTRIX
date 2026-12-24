@@ -731,6 +731,28 @@ audit_forwarded = true               # le journal d'audit est envoyé ailleurs
 - C'est une aide à suivre vos propres règles, pas une certification (ISO 27001,
   SOC 2…).
 
+### Ce qui est inhabituel
+
+HOSTRIX lit le journal d'audit au fil de l'eau et annonce ce que les personnes et les
+programmes ne font jamais ; `hostrix anomalies` et la page Utilisateurs le montrent :
+
+| Quoi | Quand |
+| --- | --- |
+| Des mots de passe sont essayés | cinq comptes essayés depuis une adresse en 15 minutes |
+| Un mot de passe peut-être deviné | une connexion après cinq échecs depuis là en 30 minutes |
+| Une connexion depuis un nouvel endroit | un autre réseau et un appareil jamais vu, une fois que la personne s'est connectée cinq fois |
+| Une connexion à une heure inhabituelle | un appareil jamais vu, à une heure où la personne ne se connecte jamais, après 30 connexions ; montré, pas annoncé |
+| Un compte peut-être en d'autres mains | un nouveau jeton, programme, règle d'accès ou mot de passe moins d'une heure après l'une des deux connexions ci-dessus |
+| Beaucoup de choses supprimées | dix en dix minutes par la même personne |
+| Un programme fait quelque chose de nouveau | un genre de chose qu'il n'a jamais touché, après 30 actions sur une semaine |
+
+- Chacune nomme les entrées du journal d'audit où elle a été lue. Aucun modèle ne
+  devine : les règles sont celles-ci.
+- **Rien n'est arrêté** : une alerte part, et quelqu'un dit que c'était prévu (`hostrix
+  anomalies --expected 12`), ou agit. La même chose n'est pas annoncée deux fois dans la
+  journée.
+- Rien ne quitte le serveur. `[security] anomalies = false` l'éteint.
+
 ### Se connecter avec un fournisseur
 
 On peut se connecter avec le compte qu'on a ailleurs (Google, GitLab, Keycloak,

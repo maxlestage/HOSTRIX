@@ -10,6 +10,8 @@
 //! - `GET /v1/apps/:id/builds/:build/sbom`: what a build is made of
 //!   (CycloneDX); `current` is the one production runs;
 //! - `GET /v1/apps/:id/builds/:build/provenance`: what made it, signed;
+//! - `GET /v1/anomalies[?open=true&limit=]`: what was unusual in the audit
+//!   log; `PUT /v1/anomalies/:id` (`{"expected": true}`): someone knows why;
 //! - `GET /v1/compliance`, `POST /v1/compliance/look`: what the installation
 //!   asks of itself (`[compliance]`), and who does not follow it; the second
 //!   writes what changed in the audit log, as each night. Whoever sees the
@@ -20,7 +22,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use hostrix_contracts::prelude::*;
-use hostrix_database::models::{App as AppModel, Build, VulnerabilityWaiver};
+use hostrix_database::models::{AnomalyRecord, App as AppModel, Build, VulnerabilityWaiver};
 use hostrix_permissions::Permission;
 use hostrix_security::advisories::{Found, Rating};
 use hostrix_security::bill::{self, Built, Signer};
@@ -343,6 +345,81 @@ async fn look_at_compliance(req: Request) -> Result<Json<Vec<Rule>>, ApiError> {
     Ok(Json(rules))
 }
 
+/// Something unusual, for the API.
+#[derive(Debug, Serialize)]
+struct AnomalyView {
+    id: i64,
+    kind: String,
+    level: String,
+    message: String,
+    user: Option<UserId>,
+    ip: Option<String>,
+    entries: Value,
+    at: DateTime<Utc>,
+    state: String,
+    decided_by: Option<UserId>,
+    decided_at: Option<DateTime<Utc>>,
+}
+
+impl From<AnomalyRecord> for AnomalyView {
+    fn from(seen: AnomalyRecord) -> Self {
+        Self {
+            entries: serde_json::from_str(&seen.entries).unwrap_or_default(),
+            id: seen.id,
+            kind: seen.kind,
+            level: seen.level,
+            message: seen.message,
+            user: seen.user,
+            ip: seen.ip,
+            at: seen.at,
+            state: seen.state,
+            decided_by: seen.decided_by,
+            decided_at: seen.decided_at,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct AnomalyQuery {
+    open: bool,
+    limit: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnomalyAnswer {
+    expected: bool,
+}
+
+async fn anomalies(req: Request) -> Result<Json<Vec<AnomalyView>>, ApiError> {
+    require(&req, Permission::ViewAudit).await?;
+    let query: AnomalyQuery = req.query_as().unwrap_or_default();
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let store = state(&req).stores.security();
+    let seen = store.anomalies(query.open, limit).await?;
+    Ok(Json(seen.into_iter().map(Into::into).collect()))
+}
+
+async fn answer_anomaly(req: Request) -> Result<Json<AnomalyView>, ApiError> {
+    let who = require(&req, Permission::ManageUsers).await?;
+    let id = param(&req, "id");
+    let id: i64 = id
+        .parse()
+        .map_err(|_| HostrixError::not_found("anomaly", &id))?;
+    let answer: AnomalyAnswer = body(&req).await?;
+    let store = state(&req).stores.security();
+    let seen = store
+        .answer_anomaly(id, answer.expected, who.user.id)
+        .await?;
+    let actor = hostrix_database::audit::Actor::User(who.user.id);
+    let entry = hostrix_database::audit::NewEntry::new(actor, "anomaly.answer");
+    let entry = entry
+        .target(seen.about.clone())
+        .details(json!({ "id": id, "kind": seen.kind, "expected": answer.expected }));
+    crate::record(&req, entry).await;
+    Ok(Json(seen.into()))
+}
+
 /// Adds the routes.
 pub(crate) fn routes(app: &mut App) {
     use crate::openapi::operation;
@@ -352,6 +429,8 @@ pub(crate) fn routes(app: &mut App) {
     const WAIVER: &str = "/v1/apps/:id/vulnerabilities/waivers/:advisory";
     const SBOM: &str = "/v1/apps/:id/builds/:build/sbom";
     const PROVENANCE: &str = "/v1/apps/:id/builds/:build/provenance";
+    const UNUSUAL: &str = "/v1/anomalies";
+    const ONE_UNUSUAL: &str = "/v1/anomalies/:id";
     const RULES: &str = "/v1/compliance";
     const RULES_LOOK: &str = "/v1/compliance/look";
     const KEY: &str = "/v1/provenance-key";
@@ -363,6 +442,9 @@ pub(crate) fn routes(app: &mut App) {
     app.get(SBOM, sbom).doc(operation("GET", SBOM));
     app.get(PROVENANCE, provenance)
         .doc(operation("GET", PROVENANCE));
+    app.get(UNUSUAL, anomalies).doc(operation("GET", UNUSUAL));
+    app.put(ONE_UNUSUAL, answer_anomaly)
+        .doc(operation("PUT", ONE_UNUSUAL));
     app.get(RULES, compliance).doc(operation("GET", RULES));
     app.post(RULES_LOOK, look_at_compliance)
         .doc(operation("POST", RULES_LOOK));

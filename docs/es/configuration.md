@@ -413,6 +413,7 @@ Lo que se sabe de [lo que se ejecuta](operations.md#lo-que-se-ejecuta-biblioteca
 | `vulnerabilities` | `off` | Quién conoce las vulnerabilidades de las bibliotecas: `off` (no se pregunta a nadie) u `osv` (osv.dev: sus nombres y versiones salen del servidor) |
 | `osv_url` | `https://api.osv.dev` | La dirección de OSV, o de un espejo (`https://`) |
 | `alert_from` | `high` | Lo mínimo que se anuncia: `low`, `medium`, `high` o `critical` |
+| `anomalies` | `true` | Anuncia [lo que las personas y los programas nunca hacen](operations.md#lo-que-es-inusual), según el registro de auditoría |
 
 ## `[log]`
 

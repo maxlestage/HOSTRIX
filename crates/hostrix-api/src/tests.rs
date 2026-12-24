@@ -12391,3 +12391,51 @@ async fn what_the_installation_asks_of_itself_is_checked_told_and_refuses_a_buil
     assert_eq!(look.status(), 200);
     assert_eq!(count("compliance.look").await, 1);
 }
+
+#[tokio::test]
+async fn what_is_unusual_is_listed_and_said_to_be_expected() {
+    use hostrix_database::audit::{Actor, NewEntry};
+    use hostrix_security::anomalies::Anomalies;
+
+    let (_dir, state, roles) = state_with_every_role().await;
+    let of = |role: Role| roles.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let stores = state.stores.clone();
+    let anomalies = Anomalies::new(stores.clone(), hostrix_events::EventBus::new(16, 64));
+    anomalies.look().await.unwrap();
+    for who in ["a", "b", "c", "d", "e"] {
+        let entry = NewEntry::new(Actor::System("auth".into()), "user.sign_in_failed");
+        let entry = entry.target(who).ip("203.0.113.4");
+        stores.audit().record(entry).await.unwrap();
+    }
+    assert_eq!(anomalies.look().await.unwrap().len(), 1);
+
+    let client = TestClient::new(app(state));
+    let list = async |role: Role, query: &str| {
+        let request = client.get(&format!("/v1/anomalies{query}"));
+        request.header("authorization", &of(role)).await
+    };
+    assert_eq!(list(Role::Developer, "").await.status(), 403);
+    let seen: Value = list(Role::Security, "?open=true").await.json();
+    assert_eq!(seen[0]["kind"], "guessing");
+    assert_eq!(seen[0]["entries"].as_array().unwrap().len(), 5);
+    let id = seen[0]["id"].as_i64().unwrap();
+    let answer = async |role: Role, path: String| {
+        let request = client.put(&path).header("authorization", &of(role));
+        request.json(&serde_json::json!({ "expected": true })).await
+    };
+    let path = format!("/v1/anomalies/{id}");
+    assert_eq!(answer(Role::Developer, path.clone()).await.status(), 403);
+    let given = answer(Role::Owner, path).await;
+    assert_eq!(given.status(), 200);
+    assert_eq!(given.json::<Value>()["state"], "expected");
+    for unknown in ["/v1/anomalies/99", "/v1/anomalies/x"] {
+        let given = answer(Role::Owner, unknown.to_owned()).await;
+        assert_eq!(given.status(), 404, "{unknown}");
+    }
+    let open: Value = list(Role::Security, "?open=true").await.json();
+    assert_eq!(open, serde_json::json!([]));
+    let all: Value = list(Role::Security, "").await.json();
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    let log = stores.audit().list(&Default::default()).await.unwrap();
+    assert_eq!(log[0].action, "anomaly.answer");
+}

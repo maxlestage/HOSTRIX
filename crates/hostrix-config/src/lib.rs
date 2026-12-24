@@ -1635,6 +1635,9 @@ pub struct SecuritySettings {
     pub osv_url: String,
     /// The least that is told: `low`, `medium`, `high` or `critical`.
     pub alert_from: String,
+    /// Whether what people and programs never do is looked for in the audit
+    /// log: nothing leaves the server, nothing is stopped.
+    pub anomalies: bool,
 }
 
 /// What `security.alert_from` may be.
@@ -1646,6 +1649,7 @@ impl Default for SecuritySettings {
             vulnerabilities: "off".to_owned(),
             osv_url: "https://api.osv.dev".to_owned(),
             alert_from: "high".to_owned(),
+            anomalies: true,
         }
     }
 }

@@ -2903,6 +2903,33 @@ pub struct AuditCollection {
     pub regions: Vec<CollectedLog>,
 }
 
+/// Something unusual in the audit log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anomaly {
+    /// Its number.
+    pub id: i64,
+    /// What it is (`new_place`, `guessed`…).
+    pub kind: String,
+    /// `info`, `warning` or `critical`.
+    pub level: String,
+    /// What was seen, and what is usual.
+    pub message: String,
+    /// Who did it, when known.
+    pub user: Option<String>,
+    /// From where.
+    pub ip: Option<String>,
+    /// The entries of the audit log it was read from.
+    pub entries: Vec<i64>,
+    /// When.
+    pub at: DateTime<Utc>,
+    /// `open`, or `expected` once someone said so.
+    pub state: String,
+    /// Who said so.
+    pub decided_by: Option<String>,
+    /// When.
+    pub decided_at: Option<DateTime<Utc>>,
+}
+
 /// Who or what does not follow a rule, or of which it is not known.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComplianceFinding {

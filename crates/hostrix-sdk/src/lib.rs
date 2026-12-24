@@ -45,15 +45,15 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    AccessAsked, AccessRule, App, AppBackups, AppChange, AppDetail, AppEdge, AppVulnerabilities,
-    AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket, BucketListing,
-    BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail, ClusterEnrollment,
-    ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf, CreatedToken,
-    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
-    Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail, Exchanged,
-    Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation, Installed,
-    JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
-    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
+    AccessAsked, AccessRule, Anomaly, App, AppBackups, AppChange, AppDetail, AppEdge,
+    AppVulnerabilities, AuditCollection, AuditEntry, BackupPolicy, BroughtPlugin, Bucket,
+    BucketListing, BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail,
+    ClusterEnrollment, ClusterOrder, ClusterWork, CollectedEntry, ComplianceRule, CopiesOf,
+    CreatedToken, DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage,
+    Deploying, Deployment, Disk, Domain, DomainChecked, Edge, Enrollment, EnvironmentDetail,
+    Exchanged, Execution, ExecutionQuery, Health, Incident, IncidentQuery, Info, Installation,
+    Installed, JoinNetwork, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage,
+    MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me, NetworkChange, NetworkChecked,
     NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation, NewMachine, NewNetworkPeer,
     NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginOffer,
     PluginRevocation, Plugins, PrivateNetwork, ProvenanceKey, Purge, Purged, QuorumState,
@@ -637,6 +637,21 @@ impl Client {
     /// How far the audit logs were collected and sent on.
     pub async fn audit_collection(&self) -> Result<AuditCollection> {
         self.get(&["v1", "audit", "collection"], &[]).await
+    }
+
+    /// What was unusual in the audit log, the latest first; only what nobody
+    /// said was expected when `open`.
+    pub async fn anomalies(&self, open: bool) -> Result<Vec<Anomaly>> {
+        let open = open.to_string();
+        self.get(&["v1", "anomalies"], &[("open", open)]).await
+    }
+
+    /// Says whether `id` was expected.
+    pub async fn answer_anomaly(&self, id: i64, expected: bool) -> Result<Anomaly> {
+        let id = id.to_string();
+        let body = serde_json::json!({ "expected": expected });
+        self.call(Method::PUT, &["v1", "anomalies", &id], &[], Some(&body))
+            .await
     }
 
     /// What the installation asks of itself, and who does not follow it.

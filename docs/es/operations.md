@@ -710,6 +710,27 @@ audit_forwarded = true               # el registro de auditoría se envía fuera
   mira.
 - Es una ayuda para seguir sus propias reglas, no una certificación (ISO 27001, SOC 2…).
 
+### Lo que es inusual
+
+HOSTRIX lee el registro de auditoría a medida que se escribe y anuncia lo que las personas
+y los programas nunca hacen; `hostrix anomalies` y la página Usuarios lo muestran:
+
+| Qué | Cuándo |
+| --- | --- |
+| Se están probando contraseñas | cinco cuentas probadas desde una dirección en 15 minutos |
+| Una contraseña quizá adivinada | una conexión tras cinco fallos desde allí en 30 minutos |
+| Una conexión desde un lugar nuevo | otra red y un dispositivo nunca visto, una vez que la persona ha entrado cinco veces |
+| Una conexión a una hora inusual | un dispositivo nunca visto, a una hora en que la persona nunca entra, tras 30 conexiones; se muestra, no se anuncia |
+| Una cuenta quizá en otras manos | un nuevo token, programa, regla de acceso o contraseña menos de una hora después de una de las dos conexiones de arriba |
+| Muchas cosas eliminadas | diez en diez minutos por la misma persona |
+| Un programa hace algo nuevo | un tipo de cosa que nunca tocó, tras 30 acciones en una semana |
+
+- Cada una nombra las entradas del registro de auditoría donde se leyó. Ningún modelo
+  adivina: las reglas son estas.
+- **No se detiene nada**: sale una alerta, y alguien dice que estaba previsto (`hostrix
+  anomalies --expected 12`), o actúa. Lo mismo no se anuncia dos veces en un día.
+- Nada sale del servidor. `[security] anomalies = false` lo apaga.
+
 ### Iniciar sesión con un proveedor
 
 Se puede iniciar sesión con la cuenta que se tiene en otra parte (Google, GitLab,
