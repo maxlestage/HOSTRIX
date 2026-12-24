@@ -16,11 +16,18 @@
 //!   the applications are kept apart, the kernel refuses the others.
 //! - **Data is never made again in silence**: a database whose files are
 //!   gone fails, and says so.
+//! - **Any second of the last days**: each is copied whole every day, and
+//!   what it writes is kept as it writes it ([`archive`]). Put back, it is
+//!   what it was at the end of that second; when that fails, it is what it
+//!   was before.
 //! - **Watched**: what each takes, each minute, for a day; one that fills
 //!   up, or that ended, is said.
 
+pub mod archive;
 pub mod catalog;
+pub mod copies;
 pub mod engines;
+pub mod moving;
 pub mod server;
 pub mod simulated;
 
@@ -29,11 +36,13 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 pub use hostrix_contracts::cloud::Applied;
 use hostrix_contracts::cloud::{
-    Capacity, Change, DatabaseHost, DatabasePlan, DatabaseSeen, DatabaseSpec, DatabaseState,
-    DatabaseStatus, DatabaseUse, Engine, Filter, NewResource, Operation, Power, Resource,
-    ResourceId, ResourceKind, ResourceState, ResourceStore, SERVER_NAME,
+    Capacity, Change, DatabaseBackups, DatabaseHost, DatabasePlan, DatabaseRestored, DatabaseSeen,
+    DatabaseSpec, DatabaseState, DatabaseStatus, DatabaseUpdated, DatabaseUse, Engine, Filter,
+    NewResource, Operation, Power, Resource, ResourceId, ResourceKind, ResourceState,
+    ResourceStore, SERVER_NAME,
 };
 use hostrix_contracts::events::{Event, EventKind, EventSink, Severity};
 use hostrix_contracts::prelude::*;
@@ -98,6 +107,14 @@ pub enum Ask {
     TakeBack(AppId),
     /// To have another password; the applications are given it.
     NewPassword,
+    /// To be copied whole now, besides each day.
+    BackUp,
+    /// To be what it was at the end of this second; none: as it was last
+    /// kept.
+    Restore(Option<DateTime<Utc>>),
+    /// To have a later version, or the newest of a series; none: the
+    /// newest of its own.
+    Update(Option<String>),
 }
 
 /// What failed last, and when to try again.
@@ -121,6 +138,8 @@ pub struct Parts {
     pub vault: Vault,
     /// What brings the applications to them.
     pub network: Option<Network>,
+    /// For how many days one can go back to any second.
+    pub keep_days: u32,
     /// Where what goes wrong is said.
     pub events: Arc<dyn EventSink>,
     /// The time.
@@ -137,6 +156,8 @@ struct Inner {
     looks: Mutex<HashMap<ResourceId, VecDeque<DatabaseUse>>>,
     /// What was said of each, until it is no longer so.
     said: Mutex<HashSet<(ResourceId, &'static str)>>,
+    /// Those being backed up.
+    saving: Mutex<HashSet<ResourceId>>,
 }
 
 impl std::fmt::Debug for Databases {
@@ -166,6 +187,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// identifier of an application.
 fn on_network(id: ResourceId) -> AppId {
     AppId::from_uuid(*id.as_uuid())
+}
+
+/// Writes what was `seen` of a database, asked as `spec`, and its version
+/// once it has another.
+fn told(now: &mut DatabaseSpec, spec: &DatabaseSpec, seen: &DatabaseSeen) {
+    // Written apart, meanwhile.
+    let (backups, unsaved) = (now.seen.backups, now.seen.unsaved.take());
+    now.seen = seen.clone();
+    (now.seen.backups, now.seen.unsaved) = (backups, unsaved);
+    let new = seen.updates != spec.seen.updates;
+    if let Some(updated) = seen.updated.as_ref().filter(|_| new)
+        && updated.error.is_none()
+    {
+        now.version.clone_from(&updated.to);
+    }
 }
 
 fn written(spec: &DatabaseSpec) -> HostrixResult<serde_json::Value> {
@@ -212,6 +248,7 @@ impl Databases {
             troubles: Mutex::default(),
             looks: Mutex::default(),
             said: Mutex::default(),
+            saving: Mutex::default(),
         }))
     }
 
@@ -335,6 +372,42 @@ impl Databases {
                 spec.password += 1;
                 None
             }
+            Ask::BackUp if spec.power == Power::Off => {
+                return conflict(format!("`{name}` is stopped: start it"));
+            }
+            Ask::BackUp => {
+                spec.backups += 1;
+                None
+            }
+            Ask::Update(wanted) => {
+                let own = catalog::series_of(spec.engine, &spec.version).map(|series| series.name);
+                let to = catalog::version(spec.engine, wanted.as_deref().or(own))?;
+                if catalog::numbers(&to) <= catalog::numbers(&spec.version) {
+                    return conflict(format!("`{name}` has {} already", spec.version));
+                }
+                if spec.power == Power::Off {
+                    return conflict(format!("`{name}` is stopped: start it"));
+                }
+                spec.updates += 1;
+                spec.update_to = Some(to);
+                None
+            }
+            Ask::Restore(to) => {
+                let kept = self.backups(database).await?;
+                let now = self.0.parts.clock.now();
+                let has = |at: DateTime<Utc>| {
+                    let mut spans = kept.spans.iter();
+                    spans.any(|span| span.from <= at && at <= span.to.unwrap_or(now))
+                };
+                if kept.spans.is_empty() || to.is_some_and(|to| !has(to)) {
+                    return conflict(format!(
+                        "`{name}` is not kept as it was then: its backups say since when"
+                    ));
+                }
+                spec.restores += 1;
+                spec.restore_to = to;
+                None
+            }
         };
         let change = match change {
             Some(change) => change,
@@ -401,6 +474,71 @@ impl Databases {
         looks.get(&id).into_iter().flatten().cloned().collect()
     }
 
+    /// What one can be put back from.
+    pub async fn backups(&self, database: &Resource) -> HostrixResult<DatabaseBackups> {
+        let spec: DatabaseSpec = database.spec()?;
+        match spec.seen.host {
+            Some(name) => self.host(&name)?.backups(database.id).await,
+            None => Ok(DatabaseBackups::default()),
+        }
+    }
+
+    /// Keeps what each wrote since the last time, and copies whole those
+    /// that are due, or asked to be.
+    pub async fn back_up(&self) {
+        let Ok(all) = self.list(None).await else {
+            return;
+        };
+        let mut doing = JoinSet::new();
+        for one in all {
+            let Ok(spec) = one.spec::<DatabaseSpec>() else {
+                continue;
+            };
+            let gone = one.state == ResourceState::Deleting;
+            if !spec.seen.ready || gone || !lock(&self.0.saving).insert(one.id) {
+                continue;
+            }
+            let this = self.clone();
+            doing.spawn(async move {
+                this.save(&one, &spec).await;
+                lock(&this.0.saving).remove(&one.id);
+            });
+        }
+        while doing.join_next().await.is_some() {}
+    }
+
+    async fn save(&self, one: &Resource, spec: &DatabaseSpec) {
+        let Some(host) = spec.seen.host.as_deref().and_then(|h| self.host(h).ok()) else {
+            return;
+        };
+        let asked = spec.backups > spec.seen.backups;
+        let done = host.back_up(one.id, self.0.parts.keep_days, asked).await;
+        let name = &one.name;
+        let unsaved = match done {
+            Ok(()) => {
+                self.calm(one.id, "backup", || {
+                    format!("the database {name} is backed up again")
+                });
+                None
+            }
+            // It stopped, or went back to an instant, in the middle.
+            Err(error) if error.kind() == ErrorKind::Conflict => return,
+            Err(error) => {
+                self.alert(one.id, "backup", Severity::Critical, || {
+                    format!("the database {name} is not backed up: {error}")
+                });
+                Some(error.to_string())
+            }
+        };
+        if asked || unsaved != spec.seen.unsaved {
+            let note = |seen: &mut DatabaseSeen| {
+                seen.backups = spec.backups;
+                seen.unsaved.clone_from(&unsaved);
+            };
+            self.say(one.id, note, None).await;
+        }
+    }
+
     fn host(&self, name: &str) -> HostrixResult<&Arc<dyn DatabaseHost>> {
         let host = self.0.parts.hosts.get(name);
         host.ok_or_else(|| {
@@ -426,6 +564,8 @@ impl Databases {
                 looked = Instant::now();
                 let this = self.clone();
                 doing.spawn(async move { this.look().await });
+                let this = self.clone();
+                doing.spawn(async move { this.back_up().await });
             }
             while doing.try_join_next().is_some() {}
             tokio::select! {
@@ -476,7 +616,7 @@ impl Databases {
             if quiet {
                 continue;
             }
-            let Some(busy) = self.take(id) else { continue };
+            let Some(busy) = self.hold(id) else { continue };
             let Some((name, mut spec)) = self.placed(&resource, &mut free).await else {
                 continue;
             };
@@ -505,7 +645,7 @@ impl Databases {
     }
 
     /// Takes one to do something to it, alone.
-    fn take(&self, id: ResourceId) -> Option<Busy> {
+    fn hold(&self, id: ResourceId) -> Option<Busy> {
         let mut busy = lock(&self.0.busy);
         if let Some(passed) = busy.get_mut(&id) {
             *passed = true;
@@ -513,6 +653,16 @@ impl Databases {
         }
         busy.insert(id, false);
         Some(Busy(Arc::clone(&self.0), id))
+    }
+
+    /// The same, once nothing else is done to it.
+    async fn alone(&self, id: ResourceId) -> Busy {
+        loop {
+            if let Some(busy) = self.hold(id) {
+                return busy;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// The host of one, chosen now when it has none and written before
@@ -594,7 +744,13 @@ impl Databases {
                     // It starts.
                     (false, false) => None,
                 };
-                self.say(id, |now| *now = seen.clone(), state).await;
+                self.mark(id, |now| told(now, &spec, &seen), state).await;
+                let back = seen.restores != spec.seen.restores;
+                if seen.ready && (back || !spec.seen.ready) {
+                    // New, or as it was before: it is not kept yet.
+                    let this = self.clone();
+                    tokio::spawn(async move { this.back_up().await });
+                }
             }
             Err(error) => {
                 let state = if is_final(&error) && (new || !there) {
@@ -611,9 +767,20 @@ impl Databases {
                         format!("the database {} does not run: {error}", resource.name)
                     });
                 }
-                self.say(id, |now| *now = seen.clone(), state).await;
+                self.mark(id, |now| told(now, &spec, &seen), state).await;
             }
         }
+    }
+
+    async fn plan(&self, resource: &Resource, spec: &DatabaseSpec) -> HostrixResult<DatabasePlan> {
+        Ok(DatabasePlan {
+            id: resource.id,
+            name: resource.name.clone(),
+            engine: spec.engine,
+            version: spec.version.clone(),
+            capacity: resource.capacity,
+            password: self.password(resource.id, spec.password).await?,
+        })
     }
 
     /// Answers whether something is wrong, said in the note of `seen`.
@@ -626,14 +793,14 @@ impl Databases {
         seen: &mut DatabaseSeen,
     ) -> HostrixResult<bool> {
         let id = resource.id;
-        let plan = DatabasePlan {
-            id,
-            name: resource.name.clone(),
-            engine: spec.engine,
-            version: spec.version.clone(),
-            capacity: resource.capacity,
-            password: self.password(id, spec.password).await?,
-        };
+        let mut plan = self.plan(resource, spec).await?;
+        let to = spec.update_to.as_ref();
+        let to = to.filter(|_| spec.updates > seen.updates).cloned();
+        let has = status.as_ref().map(|status| &status.version);
+        if let Some(to) = to.as_ref().filter(|to| has == Some(*to)) {
+            // Done, and not written before HOSTRIX stopped.
+            plan.version.clone_from(to);
+        }
         let mut wrong = false;
         seen.note = None;
         let mut ready = false;
@@ -670,13 +837,73 @@ impl Databases {
                     DatabaseState::Crashed(_) => {}
                 }
                 let other = status.capacity != resource.capacity
-                    || status.version != spec.version
+                    || status.version != plan.version
                     || spec.restarts > seen.restarts;
                 if runs && (other || spec.power == Power::Off) {
                     host.stop(id, GRACE_SECS).await?;
                     (runs, ready) = (false, false);
                 }
             }
+        }
+        if spec.restores > seen.restores && resource.state != ResourceState::Pending {
+            (runs, ready) = (false, false);
+            let to = spec.restore_to;
+            let error = host.restore(&plan, to).await.err().map(|e| e.to_string());
+            let name = &resource.name;
+            let said = match (&error, to) {
+                (Some(error), _) => {
+                    format!("the database {name} was not put back, and is as it was: {error}")
+                }
+                (None, Some(to)) => format!(
+                    "the database {name} is again as it was on {}",
+                    to.format("%Y-%m-%d at %H:%M:%S UTC")
+                ),
+                (None, None) => format!("the database {name} is again as it was last kept"),
+            };
+            let severity = if error.is_some() {
+                Severity::Critical
+            } else {
+                Severity::Info
+            };
+            self.publish(severity, said);
+            let at = self.0.parts.clock.now();
+            seen.restored = Some(DatabaseRestored { to, at, error });
+            seen.restores = spec.restores;
+        }
+        if let Some(to) = to
+            && (ready || plan.version == to)
+        {
+            let mut error = None;
+            if plan.version != to {
+                let mut new = plan.clone();
+                new.version.clone_from(&to);
+                (runs, ready) = (false, false);
+                error = host.update(&new).await.err().map(|e| e.to_string());
+            }
+            let (name, engine) = (&resource.name, spec.engine.title());
+            let (severity, said) = match &error {
+                Some(error) => (
+                    Severity::Critical,
+                    format!(
+                        "the database {name} did not go to {engine} {to}, and is as it was: {error}"
+                    ),
+                ),
+                None => (
+                    Severity::Info,
+                    format!("the database {name} is at {engine} {to}"),
+                ),
+            };
+            self.publish(severity, said);
+            if error.is_none() {
+                plan.version.clone_from(&to);
+            }
+            seen.updated = Some(DatabaseUpdated {
+                from: spec.version.clone(),
+                to,
+                at: self.0.parts.clock.now(),
+                error,
+            });
+            seen.updates = spec.updates;
         }
         if spec.power == Power::On && !runs {
             host.start(&plan).await?;
@@ -690,7 +917,7 @@ impl Databases {
                 let before = std::mem::replace(&mut seen.password, spec.password);
                 self.0.parts.vault.forget_data_key(&key(id, before)).await?;
             }
-            seen.version = Some(spec.version.clone());
+            seen.version = Some(plan.version.clone());
             let all = host.databases().await?;
             let port = all.into_iter().find(|status| status.id == id);
             self.give(resource, spec, seen, port.map(|status| status.port))
@@ -928,6 +1155,16 @@ impl Databases {
         note: impl Fn(&mut DatabaseSeen),
         to: Option<ResourceState>,
     ) -> bool {
+        self.mark(id, |spec| note(&mut spec.seen), to).await
+    }
+
+    /// The same, of all that is written of it.
+    async fn mark(
+        &self,
+        id: ResourceId,
+        note: impl Fn(&mut DatabaseSpec),
+        to: Option<ResourceState>,
+    ) -> bool {
         // Its owner may write at the same time: what they wanted stays.
         for _ in 0..5 {
             match self.say_once(id, &note, to).await {
@@ -946,7 +1183,7 @@ impl Databases {
     async fn say_once(
         &self,
         id: ResourceId,
-        note: impl Fn(&mut DatabaseSeen),
+        note: impl Fn(&mut DatabaseSpec),
         to: Option<ResourceState>,
     ) -> HostrixResult<()> {
         let store = &self.0.parts.store;
@@ -956,7 +1193,7 @@ impl Databases {
         }
         let before: DatabaseSpec = now.spec()?;
         let mut after = before.clone();
-        note(&mut after.seen);
+        note(&mut after);
         if after != before {
             let change = Change::Update {
                 id,

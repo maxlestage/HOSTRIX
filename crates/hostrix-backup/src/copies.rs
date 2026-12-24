@@ -374,10 +374,16 @@ impl Copies {
             return Err(HostrixError::not_found("copy", &copied.name));
         }
         if let Some(into) = restore.into
-            && (into.kind() != ResourceKind::Volume || restore.of.kind() == ResourceKind::Bucket)
+            && !matches!(
+                (restore.of.kind(), into.kind()),
+                (
+                    ResourceKind::Instance | ResourceKind::Volume,
+                    ResourceKind::Volume
+                ) | (ResourceKind::Database, ResourceKind::Database)
+            )
         {
             return Err(HostrixError::invalid(
-                "only what a disk held goes into another one, a disk apart",
+                "what a disk held goes into another one, a disk apart; a database, into another one",
             ));
         }
         self.queue(restore.of, Job::Restore(restore));
@@ -518,7 +524,7 @@ impl Copies {
 
     fn every(&self, kind: ResourceKind) -> Duration {
         match kind {
-            ResourceKind::Bucket => self.0.plan.buckets_every,
+            ResourceKind::Bucket | ResourceKind::Database => self.0.plan.buckets_every,
             _ => self.0.plan.disks_every,
         }
     }

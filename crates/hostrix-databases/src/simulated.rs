@@ -3,11 +3,14 @@
 //! have it.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{
-    Capacity, DatabaseHost, DatabasePlan, DatabaseState, DatabaseStatus, DatabaseUse, ResourceId,
+    Capacity, CopyFile, DatabaseBackups, DatabaseBase, DatabaseHost, DatabasePlan, DatabaseSpan,
+    DatabaseState, DatabaseStatus, DatabaseUse, ResourceId,
 };
 use hostrix_contracts::prelude::*;
 
@@ -17,6 +20,10 @@ struct Pretended {
     status: DatabaseStatus,
     password: String,
     used: DatabaseUse,
+    /// When it was backed up.
+    bases: Vec<DateTime<Utc>>,
+    /// What it was put back to.
+    restored: Vec<Option<DateTime<Utc>>>,
 }
 
 #[derive(Debug, Default)]
@@ -26,6 +33,8 @@ struct State {
     starts: u32,
     /// Why it does nothing.
     away: Option<String>,
+    /// The version that does not start.
+    broken: Option<String>,
 }
 
 /// The server. A clone is the same one.
@@ -64,6 +73,11 @@ impl SimulatedServer {
         self.lock().away = why.map(str::to_owned);
     }
 
+    /// This version does not start from now on.
+    pub fn breaks(&self, version: &str) {
+        self.lock().broken = Some(version.to_owned());
+    }
+
     /// One ends by itself.
     pub fn crash(&self, id: ResourceId, why: &str) {
         let _ = self.at(id, |it| {
@@ -84,6 +98,11 @@ impl SimulatedServer {
     /// The password that opens one.
     pub fn password(&self, id: ResourceId) -> Option<String> {
         self.at(id, |it| it.password.clone()).ok()
+    }
+
+    /// What one was put back to, each time.
+    pub fn restored(&self, id: ResourceId) -> Vec<Option<DateTime<Utc>>> {
+        self.at(id, |it| it.restored.clone()).unwrap_or_default()
     }
 
     /// How many times one was started.
@@ -126,6 +145,8 @@ impl DatabaseHost for SimulatedServer {
             },
             password: plan.password.expose().clone(),
             used: DatabaseUse::default(),
+            bases: Vec::new(),
+            restored: Vec::new(),
         };
         state.all.insert(plan.id, made);
         Ok(())
@@ -148,6 +169,82 @@ impl DatabaseHost for SimulatedServer {
     async fn give_password(&self, plan: &DatabasePlan) -> HostrixResult<()> {
         let password = plan.password.expose().clone();
         self.at(plan.id, |it| it.password = password)
+    }
+
+    async fn back_up(&self, id: ResourceId, days: u32, now: bool) -> HostrixResult<()> {
+        let oldest = crate::archive::oldest(Utc::now(), days);
+        self.at(id, |it| {
+            if now || it.bases.is_empty() {
+                it.bases.push(Utc::now());
+            }
+            it.bases.retain(|at| *at >= oldest);
+        })
+    }
+
+    async fn backups(&self, id: ResourceId) -> HostrixResult<DatabaseBackups> {
+        self.at(id, |it| DatabaseBackups {
+            spans: it
+                .bases
+                .first()
+                .map(|from| DatabaseSpan {
+                    from: *from,
+                    to: None,
+                })
+                .into_iter()
+                .collect(),
+            bases: it
+                .bases
+                .iter()
+                .map(|at| DatabaseBase {
+                    at: *at,
+                    version: it.status.version.clone(),
+                    bytes: 0,
+                })
+                .collect(),
+            bytes: 0,
+        })
+    }
+
+    async fn restore(&self, plan: &DatabasePlan, to: Option<DateTime<Utc>>) -> HostrixResult<()> {
+        self.at(plan.id, |it| {
+            it.status.state = DatabaseState::Stopped;
+            if !it.bases.iter().any(|at| to.is_none_or(|to| *at <= to)) {
+                return Err(HostrixError::Conflict("no backup of then".into()));
+            }
+            it.restored.push(to);
+            Ok(())
+        })?
+    }
+
+    async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        self.back_up(plan.id, 365, true).await?;
+        if self.lock().broken.as_ref() == Some(&plan.version) {
+            self.stop(plan.id, 0).await?;
+            return Err(HostrixError::Unavailable("it does not start".into()));
+        }
+        self.at(plan.id, |it| {
+            it.status.state = DatabaseState::Stopped;
+            it.status.version.clone_from(&plan.version);
+        })
+    }
+
+    async fn copy_out(&self, id: ResourceId, work: &Path) -> HostrixResult<Vec<CopyFile>> {
+        let path = work.join("password");
+        std::fs::write(&path, self.at(id, |it| it.password.clone())?)?;
+        Ok(vec![CopyFile {
+            name: "password".into(),
+            path,
+            fixed: false,
+        }])
+    }
+
+    async fn copy_in(&self, plan: &DatabasePlan, from: &Path) -> HostrixResult<()> {
+        std::fs::read(from.join("password"))?;
+        self.prepare(plan).await?;
+        self.at(plan.id, |it| {
+            it.status.state = DatabaseState::Stopped;
+            it.restored.push(None);
+        })
     }
 
     async fn remove(&self, id: ResourceId) -> HostrixResult<()> {

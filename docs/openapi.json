@@ -1706,7 +1706,8 @@
             "enum": [
               "machine",
               "disk",
-              "bucket"
+              "bucket",
+              "database"
             ],
             "type": "string"
           },
@@ -1786,6 +1787,70 @@
             "type": "object"
           }
         ]
+      },
+      "DatabaseBackups": {
+        "properties": {
+          "bases": {
+            "description": "Its whole copies, the oldest first.",
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "The version that made it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "version",
+                "bytes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bytes": {
+            "description": "What all of it takes on the disk.",
+            "type": "integer"
+          },
+          "spans": {
+            "description": "When it can go back to, the oldest first: any second of each.",
+            "items": {
+              "properties": {
+                "from": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "Null: until now.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "spans",
+          "bases",
+          "bytes"
+        ],
+        "type": "object"
       },
       "DatabaseEngine": {
         "properties": {
@@ -3735,6 +3800,13 @@
             "description": "That of its user and of what it opens too, dashes made underscores.",
             "type": "string"
           },
+          "newer": {
+            "description": "The later versions this server knows, the nearest first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "note": {
             "description": "What it waits for, or why it is not as it should be.",
             "type": [
@@ -3761,6 +3833,43 @@
             "description": "Whether it answers.",
             "type": "boolean"
           },
+          "restored": {
+            "description": "The last time it was put back, or was to be.",
+            "oneOf": [
+              {
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why it was not: it is as it was before.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "to": {
+                    "description": "As it was then; null: as it was last kept.",
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "to",
+                  "at",
+                  "error"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "running_version": {
             "description": "The one that runs.",
             "type": [
@@ -3779,6 +3888,49 @@
               "deleting"
             ],
             "type": "string"
+          },
+          "unsaved": {
+            "description": "Why its last backup was not made.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated": {
+            "description": "The last time it went to another version, or was to.",
+            "oneOf": [
+              {
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why it did not: it is as it was before.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "at",
+                  "error"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "integer"
@@ -3799,6 +3951,10 @@
           "port",
           "note",
           "apps",
+          "unsaved",
+          "restored",
+          "newer",
+          "updated",
           "created_at"
         ],
         "type": "object"
@@ -23050,7 +23206,7 @@
     },
     "/v1/organizations/{org}/copies/{copy}/restore": {
       "post": {
-        "description": "The disk of a machine, stopped for it then started again; a disk apart, its machine stopped or without it: what they hold since is lost. In a bucket, what is missing comes back, and what is there stays. Done apart. Audited.",
+        "description": "The disk of a machine, stopped for it then started again; a disk apart, its machine stopped or without it: what they hold since is lost. In a bucket, what is missing comes back, and what is there stays. A database is as it was then. Done apart. Audited.",
         "operationId": "restoreCopy",
         "parameters": [
           {
@@ -23087,7 +23243,7 @@
                     ]
                   },
                   "into": {
-                    "description": "A disk apart it goes into, in place of what that one holds; null: back where it comes from.",
+                    "description": "A disk apart, or for a database another one of the same name and engine, it goes into, in place of what that one holds; null: back where it comes from.",
                     "type": [
                       "string",
                       "null"
@@ -24272,6 +24428,236 @@
         ]
       }
     },
+    "/v1/organizations/{org}/databases/{database}/backups": {
+      "get": {
+        "operationId": "listDatabaseBackups",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseBackups"
+                }
+              }
+            },
+            "description": "When it can go back to, and its whole copies"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What a database can be put back from",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "Besides the copy of each day. What it writes is kept anyway. Audited.",
+        "operationId": "backUpDatabase",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedDatabase"
+                }
+              }
+            },
+            "description": "The database, as it is now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Copies a database whole now",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/databases/{database}/password": {
       "post": {
         "description": "The one before opens nothing any more. The applications it is given to have the new one in their secret, and those in production start again with it. Audited.",
@@ -24508,6 +24894,162 @@
         "x-hostrix-reach": "scoped",
         "x-hostrix-roles": [
           "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/databases/{database}/restore": {
+      "post": {
+        "description": "As it was at the end of the second `at`, or last kept. It stops meanwhile. What it holds now can be gone back to as well; if it cannot be put back, it stays as it is, and `restored` says why. Audited.",
+        "operationId": "restoreDatabase",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confirm": {
+                    "description": "The name of the database.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedDatabase"
+                }
+              }
+            },
+            "description": "The database, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Puts a database back as it was",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
           "admin",
           "owner"
         ]
@@ -24860,6 +25402,157 @@
           }
         },
         "summary": "Stops a database",
+        "tags": [
+          "databases"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/databases/{database}/update": {
+      "post": {
+        "description": "A whole copy is made first. In its series, its files stay; in another one, all it holds is written anew. It stops meanwhile. If the new version does not start, the one before is put back, and `updated` says why. Audited.",
+        "operationId": "updateDatabase",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "engine_version": {
+                    "description": "The version, or its series; null: the newest of its own series.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedDatabase"
+                }
+              }
+            },
+            "description": "The database, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It changed in the meantime, or cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server runs no databases"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Gives a database a later version",
         "tags": [
           "databases"
         ],

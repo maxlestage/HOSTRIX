@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{DateTime, Utc};
 use hostrix_contracts::cloud::{DatabasePlan, DatabaseUse, Engine, SERVER_NAME};
 use hostrix_contracts::prelude::*;
 
@@ -100,9 +101,10 @@ fn connections(memory_mib: u64) -> u64 {
     (memory_mib / 8).clamp(40, 500)
 }
 
-/// How `plan` is started, listening on `port`; `root`: the password of who
-/// administers it, from inside only.
-pub fn launch(plan: &DatabasePlan, port: u16, root: &str) -> Launch {
+/// How `plan` is started, listening on `port`, its logs going to the line
+/// `line` of its archive; `root`: the password of who administers it, from
+/// inside only.
+pub fn launch(plan: &DatabasePlan, port: u16, root: &str, line: u32) -> Launch {
     let (account, password) = (account(&plan.name), plan.password.expose());
     let memory = plan.capacity.memory_mib;
     let mut launch = Launch::default();
@@ -149,8 +151,9 @@ pub fn launch(plan: &DatabasePlan, port: u16, root: &str) -> Launch {
                 "archive_mode=on".into(),
                 // Whole or not at all, and never over another.
                 format!(
-                    "archive_command=test -f {ARCHIVE}/logs/%f || \
-                     (cp %p {ARCHIVE}/logs/%f.partial && mv {ARCHIVE}/logs/%f.partial {ARCHIVE}/logs/%f)"
+                    "archive_command=cd {ARCHIVE}/{line}/logs && \
+                     case %f in *.backup) ;; *) test -f %f.gz || \
+                     (gzip -1 < {DATA}/pg/%p > %f.partial && mv %f.partial %f.gz) ;; esac"
                 ),
                 "archive_timeout=60s".into(),
             ];
@@ -195,6 +198,9 @@ pub fn launch(plan: &DatabasePlan, port: u16, root: &str) -> Launch {
                 "--log-bin=binlog".into(),
                 "--binlog-format=ROW".into(),
                 "--sync-binlog=1".into(),
+                // HOSTRIX keeps them longer, on its side.
+                "--binlog-expire-logs-seconds=86400".into(),
+                "--max-binlog-size=64M".into(),
                 "--innodb-flush-log-at-trx-commit=1".into(),
                 "--character-set-server=utf8mb4".into(),
                 "--skip-name-resolve".into(),
@@ -212,6 +218,7 @@ pub fn launch(plan: &DatabasePlan, port: u16, root: &str) -> Launch {
                 format!(
                     "bind * -::*\nport {port}\nrequirepass {password}\ndir {DATA}\n\
                      appendonly yes\nappendfsync everysec\naof-timestamp-enabled yes\nsave \"\"\n\
+                     auto-aof-rewrite-percentage 0\n\
                      maxmemory {most}mb\nmaxmemory-policy noeviction\nmaxclients {}\n",
                     connections(memory) * 10
                 ),
@@ -225,6 +232,206 @@ pub fn launch(plan: &DatabasePlan, port: u16, root: &str) -> Launch {
         }
     }
     launch
+}
+
+/// Changes how a database is started for it to be put back: the logs of
+/// the line `from` read up to `to`, no one but HOSTRIX being there.
+pub fn restoring(engine: Engine, launch: &mut Launch, from: u32, to: Option<DateTime<Utc>>) {
+    match engine {
+        Engine::Postgresql => {
+            // Reached by nobody until it is what it is to be, whatever its
+            // size was.
+            let mut settings = vec![
+                "hot_standby=off".to_owned(),
+                format!("restore_command=gzip -dc {ARCHIVE}/{from}/logs/%f.gz > %p"),
+                "recovery_target_timeline=current".into(),
+                "recovery_target_action=promote".into(),
+            ];
+            if let Some(to) = to {
+                let to = to.format("%Y-%m-%d %H:%M:%S.999999+00");
+                settings.push(format!("recovery_target_time={to}"));
+            }
+            for setting in settings {
+                launch.command.extend(["-c".to_owned(), setting]);
+            }
+        }
+        // Another number: it would leave out what it wrote itself.
+        Engine::Mariadb => launch.command.extend(words(&[
+            "--server-id=2",
+            "--event-scheduler=OFF",
+            "--skip-log-bin",
+        ])),
+        Engine::Mysql => launch.command.extend(words(&[
+            "--server-id=2",
+            "--event-scheduler=OFF",
+            "--skip-log-bin",
+            "--relay-log=relay",
+            // 9 numbers its transactions, 8 does not: either is read.
+            "--gtid-mode=OFF_PERMISSIVE",
+            "--enforce-gtid-consistency=OFF",
+            "--replica-parallel-workers=1",
+            "--replica-checkpoint-period=1",
+        ])),
+        Engine::Valkey | Engine::Redis => {}
+    }
+}
+
+/// What makes a whole copy of a database in the folder `into`, there and
+/// empty.
+pub fn base(engine: Engine, name: &str, port: u16, into: &str) -> Order {
+    let account = account(name);
+    match engine {
+        // The log it writes now, before the copy begins: the first to keep.
+        Engine::Postgresql => order(
+            &[
+                "sh",
+                "-c",
+                &format!(
+                    "set -e; psql -Atqd postgres -c 'SELECT pg_walfile_name(pg_current_wal_lsn())'; \
+                     exec pg_basebackup -D {into} -Ft -z -Xs -cfast"
+                ),
+            ],
+            "",
+        ),
+        Engine::Mariadb | Engine::Mysql => {
+            let dump = match engine {
+                Engine::Mariadb => ("mariadb-dump", "--master-data=2"),
+                _ => ("mysqldump", "--source-data=2 --set-gtid-purged=OFF"),
+            };
+            order(
+                &[
+                    "bash",
+                    "-c",
+                    &format!(
+                        "set -o pipefail; {} --defaults-extra-file={CONF}/root.cnf {} \
+                         --single-transaction --quick --no-tablespaces --routines --events \
+                         --triggers --hex-blob --databases {account} | gzip > {into}/dump.gz",
+                        dump.0, dump.1
+                    ),
+                ],
+                "",
+            )
+        }
+        Engine::Valkey | Engine::Redis => {
+            order(&["sh", "-c", &speak(engine, port, "BGREWRITEAOF")], "")
+        }
+    }
+}
+
+/// Has an engine go on in another log, for the one before to change no
+/// more. PostgreSQL says which that was. None: it goes on in the same.
+pub fn next_log(engine: Engine) -> Option<Order> {
+    match engine {
+        Engine::Postgresql => {
+            let sql = "SELECT pg_walfile_name(pg_switch_wal())";
+            Some(order(&["psql", "-Atqd", "postgres", "-c", sql], ""))
+        }
+        Engine::Mariadb | Engine::Mysql => Some(Order {
+            command: sql(engine),
+            input: "FLUSH BINARY LOGS;\n".into(),
+        }),
+        Engine::Valkey | Engine::Redis => None,
+    }
+}
+
+/// What writes all a database holds, and what is said of it, in the file
+/// `file`, for a PostgreSQL of another series to read.
+pub fn dump(name: &str, file: &str) -> Order {
+    let account = account(name);
+    let dump = format!(
+        "set -o pipefail; pg_dump --create --clean --if-exists {account} | gzip -1 > {file}"
+    );
+    order(&["bash", "-c", &dump], "")
+}
+
+/// What reads it there.
+pub fn load_dump(name: &str, file: &str) -> Order {
+    let account = account(name);
+    let load = format!(
+        "set -e -o pipefail; gzip -dc {file} | psql -qXv ON_ERROR_STOP=1 -d postgres >/dev/null; \
+         psql -qXd {account} -c ANALYZE"
+    );
+    order(&["bash", "-c", &load], "")
+}
+
+/// What loads the dump `file` in MariaDB or MySQL.
+pub fn load(engine: Engine, file: &str) -> Order {
+    let sql = sql(engine).join(" ");
+    let load = format!("set -o pipefail; gzip -dc {file} | {sql} --binary-mode");
+    order(&["bash", "-c", &load], "")
+}
+
+/// What makes MariaDB read `logs` again, the first one from `position`.
+pub fn replay(logs: &[String], position: u64) -> Order {
+    let (sql, logs) = (sql(Engine::Mariadb).join(" "), logs.join(" "));
+    let replay = format!(
+        "set -o pipefail; mariadb-binlog --start-position={position} {logs} | {sql} --binary-mode"
+    );
+    order(&["bash", "-c", &replay], "")
+}
+
+/// Asks MySQL to read its logs again, laid down as those of another one,
+/// from `position` of the one numbered `first`.
+pub fn relay(first: u64, position: u64) -> Order {
+    Order {
+        command: sql(Engine::Mysql),
+        input: format!(
+            "CHANGE REPLICATION SOURCE TO RELAY_LOG_FILE='relay.{first:06}', \
+             RELAY_LOG_POS={position}, SOURCE_HOST='none';\nSTART REPLICA SQL_THREAD;\n"
+        ),
+    }
+}
+
+/// Asks MySQL how far it read them.
+pub fn relayed() -> Order {
+    Order {
+        command: sql(Engine::Mysql),
+        input: "SHOW REPLICA STATUS;\n\
+                SELECT LAST_ERROR_MESSAGE FROM performance_schema.replication_applier_status_by_worker;\n"
+            .into(),
+    }
+}
+
+/// Reads what [`relayed`] was answered: the log and where in it; an error:
+/// it stopped.
+pub fn read_relayed(said: &str) -> HostrixResult<(u64, u64)> {
+    let mut lines = said.lines();
+    let parts: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+    let part = |at: usize| parts.get(at).copied().unwrap_or_default();
+    if part(11) == "No" {
+        let why = lines.next().unwrap_or_default();
+        return Err(HostrixError::Unavailable(format!(
+            "its logs are not read again: {why}"
+        )));
+    }
+    let file = part(7).strip_prefix("relay.").and_then(|n| n.parse().ok());
+    let read = file.zip(part(8).parse().ok());
+    read.ok_or_else(|| HostrixError::other("how far its logs are read is not said"))
+}
+
+/// What ends [`relay`].
+pub fn relay_done() -> Order {
+    Order {
+        command: sql(Engine::Mysql),
+        input: "STOP REPLICA;\nRESET REPLICA ALL;\n".into(),
+    }
+}
+
+/// Whether Valkey or Redis is still writing its file anew: none, or why it
+/// was not done.
+pub fn rewriting(said: &str) -> HostrixResult<bool> {
+    let known: BTreeMap<&str, &str> = said.lines().filter_map(|l| l.split_once(':')).collect();
+    let of = |name: &str| known.get(name).map(|value| value.trim());
+    let on = |name| of(name).is_some_and(|value| value != "0");
+    if on("aof_rewrite_in_progress") || on("aof_rewrite_scheduled") {
+        return Ok(true);
+    }
+    match of("aof_last_bgrewrite_status") {
+        Some("ok") => Ok(false),
+        _ => Err(HostrixError::Unavailable(
+            "it could not write its file anew".into(),
+        )),
+    }
 }
 
 /// The program that speaks to Valkey or Redis, its password read from its
@@ -288,7 +495,11 @@ pub fn give_password(plan: &DatabasePlan, port: u16) -> Order {
         ),
         Engine::Mariadb | Engine::Mysql => Order {
             command: sql(plan.engine),
-            input: format!("ALTER USER '{account}'@'%' IDENTIFIED BY '{password}';\n"),
+            // Not in its logs: put back, it has the password of then on.
+            input: format!(
+                "SET SESSION sql_log_bin = 0;\n\
+                 ALTER USER '{account}'@'%' IDENTIFIED BY '{password}';\n"
+            ),
         },
         Engine::Valkey | Engine::Redis => order(
             &["sh", "-c", &speak(plan.engine, port, "")],
@@ -407,11 +618,14 @@ mod tests {
                 },
                 password: Secret::new("verysecret".into()),
             };
-            let started = launch(&plan, 43_000, "rootsecret");
+            let mut started = launch(&plan, 43_000, "rootsecret", 1);
+            restoring(engine, &mut started, 1, None);
             let said = format!("{:?} {:?}", started.command, started.env);
             let (alive, _) = ready(engine, 43_000);
             let given = give_password(&plan, 43_000);
             let said = format!("{said} {:?} {:?}", alive.command, given.command);
+            let base = base(engine, "my-shop", 43_000, "/hostrix/archive/1/bases/x");
+            let said = format!("{said} {:?} {:?}", base.command, load(engine, "x").command);
             assert!(!said.contains("secret"), "{said}");
             assert!(given.input.contains("verysecret"));
             assert!(!said.contains("my-shop"), "{said}");
@@ -420,6 +634,27 @@ mod tests {
         }
         assert_eq!(account("postgres"), "db_postgres");
         assert_eq!(account("9lives"), "db_9lives");
+    }
+
+    #[test]
+    fn how_far_it_is_is_read() {
+        let row = |running: &str| {
+            let mut row = vec!["x"; 40];
+            (row[7], row[8], row[10], row[11]) = ("relay.000003", "656", "No", running);
+            format!("{}\n\nwhy\n", row.join("\t"))
+        };
+        assert_eq!(read_relayed(&row("Yes")).unwrap(), (3, 656));
+        assert!(read_relayed(&row("No")).is_err());
+        assert!(read_relayed("").is_err());
+        let info = |now, last| {
+            rewriting(&format!(
+                "aof_rewrite_in_progress:{now}\r\naof_rewrite_scheduled:0\r\n\
+                 aof_last_bgrewrite_status:{last}\r\n"
+            ))
+        };
+        assert!(info(1, "ok").unwrap());
+        assert!(!info(0, "ok").unwrap());
+        assert!(info(0, "err").is_err());
     }
 
     #[test]

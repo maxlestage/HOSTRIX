@@ -956,15 +956,19 @@ fn backups(notes: &mut Notes, config: &HostrixConfig, host: &dyn Host, now: Date
     }
 }
 
-/// The disks and the buckets: in no backup of the server.
+/// The disks, the buckets and the databases: in no backup of the server.
 fn copies(notes: &mut Notes, config: &HostrixConfig) {
     let machines = config.compute.enabled && config.compute.cpus > 0;
-    let what = match (machines, config.objects.enabled) {
-        (false, false) => return,
-        (true, false) => "the disks of the machines",
-        (false, true) => "the buckets",
-        (true, true) => "the disks of the machines and the buckets",
-    };
+    let all = [
+        (machines, "the disks of the machines"),
+        (config.objects.enabled, "the buckets"),
+        (config.databases.enabled, "the databases"),
+    ];
+    let there: Vec<&str> = all.iter().filter(|one| one.0).map(|one| one.1).collect();
+    if there.is_empty() {
+        return;
+    }
+    let what = there.join(", ");
     if config.copies.to.is_empty() {
         notes.advise(
             "backups",
@@ -1659,6 +1663,9 @@ url = "https://hooks.example.com/services/T0/B0/hunter2token"
         config.objects.enabled = true;
         let nowhere = said(&config).unwrap();
         assert_eq!(nowhere.verdict, Verdict::Warning);
+        config.objects.enabled = false;
+        config.databases.enabled = true;
+        assert!(said(&config).unwrap().message.contains("the databases"));
         config.copies.to = vec!["folder".into()];
         assert_eq!(said(&config).unwrap().verdict, Verdict::Ok);
     }

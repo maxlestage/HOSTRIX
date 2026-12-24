@@ -913,6 +913,26 @@ pub const ROUTES: &[RouteSpec] = &[
     ),
     route(
         "GET",
+        "/v1/organizations/:org/databases/:database/backups",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/backups",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/restore",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/update",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
         "/v1/organizations/:org/disks",
         Access::Needs(Permission::ViewApps),
     ),

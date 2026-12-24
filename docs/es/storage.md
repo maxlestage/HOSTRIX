@@ -44,6 +44,32 @@ hostrix databases show shop-db                           # lo que ocupa
 - Para una persona, `hostrix databases address shop-db` da una dirección que funciona desde el
   servidor; desde su ordenador, con `ssh -L`. Queda escrito en el registro de auditoría.
 
+### Como estaba en cualquier segundo
+
+Cada base se copia entera todos los días, en marcha, y todo lo que escribe se guarda a medida que
+lo escribe. Puede volver a ser lo que era en cualquier segundo de los últimos siete días
+(`[databases] keep_days`):
+
+```bash
+hostrix databases backups shop-db                                          # desde cuándo
+hostrix databases restore shop-db --at "2026-12-24 03:15" --confirm shop-db   # UTC
+hostrix databases restore shop-db --confirm shop-db                        # como se guardó por última vez
+hostrix databases backup shop-db                                           # una copia entera más
+```
+
+- **Es lo que era al final de ese segundo**, en su servidor, para las aplicaciones que la tienen:
+  misma dirección, misma contraseña. Se detiene mientras tanto, de unos segundos a lo que tarde
+  en releerse lo que contiene.
+- **Se puede ir y volver**: lo que contenía antes de volver atrás también se guarda, el mismo
+  tiempo.
+- **Probar no hace perder nada**: si no se puede volver, la base queda como estaba, y se dice por
+  qué.
+- **En el mismo servidor**: esto repara un error, no un disco perdido. Para eso, nombre un destino
+  en [`[copies]`](#copias-en-otro-lugar): las bases van allí con todo aquello a lo que pueden
+  volver.
+- Ocupa sitio además del tamaño de la base: `hostrix databases backups` dice cuánto.
+- Con Valkey y Redis, el segundo es el de la orden; con los demás, el de la transacción.
+
 ### De una sola organización
 
 Una base es de una organización, cuenta en lo que esta puede tener, y solo se da a sus
@@ -58,14 +84,17 @@ recibieron, antes de cualquier contraseña.
 
 - **Una versión solo cambia si usted lo pide.** `postgresql` toma la versión aconsejada,
   `postgresql:17` la más reciente conocida de la serie 17, `postgresql:17.12` esa misma.
+- **Una versión más reciente**: `hostrix databases update shop-db` va a la última de su serie,
+  `hostrix databases update shop-db 18` a otra. Primero se hace una copia entera, luego la base se
+  detiene hasta terminar: un momento dentro de una serie; si no, lo que tarde en escribirse de
+  nuevo todo lo que contiene, lo que ocupa otro tanto de disco mientras tanto. Si la nueva versión
+  no arranca, vuelve la anterior con sus datos. Todavía se puede volver a antes de la
+  actualización. Lea lo que el editor dice de una serie nueva: quizá su aplicación deba cambiar.
 - **Vigiladas**: la que se detiene se reinicia, y se dice; también la que usa el 90 % de su disco
   o de sus conexiones. El disco se vigila, no se corta: una base sin sitio para escribir se
   dañaría.
 - **Sus datos nunca se rehacen en silencio**: una base cuyos archivos han desaparecido falla, y
   lo dice.
-- **Ninguna copia de seguridad las tiene todavía**: ni las del servidor ni `[copies]`. Hasta
-  entonces, copie lo que importe con las herramientas del motor (`pg_dump`, `mariadb-dump`,
-  `mysqldump`) y su dirección.
 - Una aplicación en [otro nodo](servers.md) no las alcanza: están en este servidor.
 - Los datos están en `/var/lib/hostrix/databases`, una carpeta para cada una. HOSTRIX no los
   cifra: cifre el disco del servidor si lo necesita.
@@ -157,8 +186,8 @@ permite ver sus buckets, administrarlas permite escribir en ellos; las claves re
 
 ## Copias en otro lugar
 
-Las copias de seguridad del servidor contienen la base y los volúmenes de las aplicaciones. Los
-buckets, los discos de las máquinas virtuales y los discos aparte, mucho más pesados, se copian al
+Las copias de seguridad del servidor contienen la base de HOSTRIX y los volúmenes de las
+aplicaciones. Los buckets, las [bases de datos](#bases-de-datos) de las aplicaciones, los discos de las máquinas virtuales y los discos aparte, mucho más pesados, se copian al
 lado, en los destinos de `[backups]` que usted nombre:
 
 ```toml
@@ -175,7 +204,7 @@ Ese destino puede ser otro servidor HOSTRIX, con sus propios [buckets](#buckets)
 guardar las copias del otro. Tome allí una clave hecha solo para ese bucket
 (`hostrix buckets add-key copies --bucket copies --write`).
 
-- **Solo sale lo que cambia.** Un bucket se mira cada 15 minutos, un disco cada 24 horas. El
+- **Solo sale lo que cambia.** Un bucket o una base se mira cada 15 minutos, un disco cada 24 horas. El
   contenido se corta en trozos, y uno que ya está allí no se vuelve a enviar.
 - **Cifradas** con `data_dir/secrets/backup.key`, como las copias de seguridad: el destino no lee ni
   el contenido ni los nombres. Sin esa clave, son ilegibles.
@@ -196,10 +225,13 @@ hostrix copies restore data --confirm data  # la más reciente, de vuelta en su 
 hostrix copies restore data --at 2026-12-20T03:00:00Z --into prueba --confirm prueba
 ```
 
-Las páginas **Máquinas** y **Buckets** también las muestran, y reponen la que elija.
+Las páginas **Máquinas**, **Buckets** y **Bases de datos** también las muestran, y reponen la que elija.
 
 - **En un bucket**, vuelve lo que falta, y lo que está se queda. Un bucket eliminado no vuelve: su
   clave se destruyó con él.
+- **Una base se reemplaza**, tal como en su última copia; `hostrix databases restore` va después a
+  cualquier segundo que su copia tenga. La que se eliminó vuelve con `--into` en otra, creada con el
+  mismo nombre y el mismo motor.
 - **Un disco se reemplaza**: lo que contiene desde entonces se pierde, y sus instantáneas también. Su
   copia se trae primero entera y se comprueba; si falta algo, nada cambia. Una máquina en marcha se
   detiene para ello y luego se vuelve a iniciar. Un disco aparte se desconecta antes, o se detiene su máquina.
@@ -209,4 +241,5 @@ Las páginas **Máquinas** y **Buckets** también las muestran, y reponen la que
 **¿Ha perdido el servidor?** En el nuevo, restaure la
 [copia de seguridad del servidor](operations.md#copias-de-seguridad): sus claves, y la lista de lo que
 había. Ponga la misma sección `[copies]`, arranque, y `hostrix copies` dice lo que puede volver, y
-`hostrix copies restore` repone cada máquina, cada disco y cada bucket.
+`hostrix copies restore` repone cada máquina, cada disco, cada bucket y cada base de
+datos.

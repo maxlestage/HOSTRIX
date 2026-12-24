@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 use async_trait::async_trait;
@@ -18,7 +19,7 @@ use hostrix_core::id::AppId;
 use hostrix_core::secret::Secret;
 use serde::{Deserialize, Serialize};
 
-use super::{Capacity, Power, ResourceId};
+use super::{Capacity, CopyFile, Power, ResourceId};
 
 /// The most applications a database is given to.
 const MAX_APPS: usize = 50;
@@ -125,6 +126,21 @@ pub struct DatabaseSpec {
     /// How many times its password was replaced.
     #[serde(default)]
     pub password: u64,
+    /// How many times a backup was asked for, besides those of each day.
+    #[serde(default)]
+    pub backups: u64,
+    /// How many times it was asked to be as it was before.
+    #[serde(default)]
+    pub restores: u64,
+    /// The instant it goes back to; none: the last one there is.
+    #[serde(default)]
+    pub restore_to: Option<DateTime<Utc>>,
+    /// How many times another version was asked for.
+    #[serde(default)]
+    pub updates: u64,
+    /// The version it goes to; [`version`](Self::version) once it is there.
+    #[serde(default)]
+    pub update_to: Option<String>,
     /// The applications it is given to, and the secret each reads its
     /// address in.
     #[serde(default)]
@@ -143,6 +159,11 @@ impl DatabaseSpec {
             power: Power::On,
             restarts: 0,
             password: 0,
+            backups: 0,
+            restores: 0,
+            restore_to: None,
+            updates: 0,
+            update_to: None,
             apps: BTreeMap::new(),
             seen: DatabaseSeen::default(),
         }
@@ -196,10 +217,77 @@ pub struct DatabaseSeen {
     pub restarts: u64,
     /// Which of its [`password`](DatabaseSpec::password)s it has.
     pub password: u64,
+    /// How many of the [`backups`](DatabaseSpec::backups) asked were made.
+    pub backups: u64,
+    /// Why its last backup was not made.
+    pub unsaved: Option<String>,
+    /// How many of the [`restores`](DatabaseSpec::restores) asked were done.
+    pub restores: u64,
+    /// The last time it was to go back.
+    pub restored: Option<DatabaseRestored>,
+    /// How many of the [`updates`](DatabaseSpec::updates) asked were tried.
+    pub updates: u64,
+    /// The last time it was to have another version.
+    pub updated: Option<DatabaseUpdated>,
     /// The applications that have its address, and the secret it is in.
     pub given: BTreeMap<AppId, String>,
     /// What it waits for, or why it is not as it should be.
     pub note: Option<String>,
+}
+
+/// How a database going back to an instant went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseRestored {
+    /// The instant; none: the last one there was.
+    pub to: Option<DateTime<Utc>>,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Why it was not, the database left as it was.
+    pub error: Option<String>,
+}
+
+/// How a database going to another version went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseUpdated {
+    /// The version it had.
+    pub from: String,
+    /// The one it was to have.
+    pub to: String,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Why it was not, the database left as it was.
+    pub error: Option<String>,
+}
+
+/// What a database can be put back from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseBackups {
+    /// When it can go back to, the oldest first: any second of each.
+    pub spans: Vec<DatabaseSpan>,
+    /// Its whole copies, the oldest first.
+    pub bases: Vec<DatabaseBase>,
+    /// What all of it takes on the disk.
+    pub bytes: u64,
+}
+
+/// A time a database is kept as it was in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSpan {
+    /// From when.
+    pub from: DateTime<Utc>,
+    /// Until when; none: until now.
+    pub to: Option<DateTime<Utc>>,
+}
+
+/// A whole copy of a database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseBase {
+    /// When it was made.
+    pub at: DateTime<Utc>,
+    /// The version that made it.
+    pub version: String,
+    /// What it takes on the disk.
+    pub bytes: u64,
 }
 
 /// What a host needs to run a database.
@@ -300,6 +388,33 @@ pub trait DatabaseHost: Send + Sync {
     /// Gives it the password of `plan`, in place of the one before. It
     /// answers.
     async fn give_password(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// Keeps what it wrote since the last time, forgets what is older than
+    /// `days`, and makes a whole copy of it when the newest one is a day
+    /// old, or `now`. It answers.
+    async fn back_up(&self, id: ResourceId, days: u32, now: bool) -> HostrixResult<()>;
+
+    /// What it can be put back from.
+    async fn backups(&self, id: ResourceId) -> HostrixResult<DatabaseBackups>;
+
+    /// Makes its data what it was at the end of the second `to`, or last:
+    /// stopped first, and left stopped. When that fails, its data is what
+    /// it was before.
+    async fn restore(&self, plan: &DatabasePlan, to: Option<DateTime<Utc>>) -> HostrixResult<()>;
+
+    /// Brings its data to the version of `plan`, later than its own, a
+    /// whole copy of it made first. It answers, and is left stopped. When
+    /// that fails, it is what it was before, at the version it had.
+    async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()>;
+
+    /// The files of a copy of it, as it is now: those made for the copy are
+    /// written in `work`. It answers.
+    async fn copy_out(&self, id: ResourceId, work: &Path) -> HostrixResult<Vec<CopyFile>>;
+
+    /// Makes it what a copy has, the files of [`DatabaseHost::copy_out`]
+    /// being in `from`: stopped first, and left stopped. When that fails,
+    /// its data is what it was before.
+    async fn copy_in(&self, plan: &DatabasePlan, from: &Path) -> HostrixResult<()>;
 
     /// Takes it away with its data. Gone already: nothing.
     async fn remove(&self, id: ResourceId) -> HostrixResult<()>;

@@ -70,6 +70,7 @@ impl World {
             hosts: BTreeMap::from([("server".to_owned(), host)]),
             vault: vault.clone(),
             network,
+            keep_days: 7,
             events: Arc::clone(&alerts) as Arc<dyn EventSink>,
             clock,
         });
@@ -84,11 +85,15 @@ impl World {
     }
 
     pub async fn make(&self, name: &str, engine: Engine) -> ResourceId {
+        self.make_at(name, engine, None).await
+    }
+
+    pub async fn make_at(&self, name: &str, engine: Engine, version: Option<&str>) -> ResourceId {
         let new = NewDatabase {
             organization: self.organization,
             name: name.to_owned(),
             engine,
-            version: None,
+            version: version.map(str::to_owned),
             capacity: hostrix_contracts::cloud::Capacity {
                 cpu_millis: 1000,
                 memory_mib: 768,

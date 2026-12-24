@@ -139,7 +139,7 @@ pub fn seal_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> Hostrix
 }
 
 /// Encrypts what `from` gives into the file `to`, as the backup `name`.
-pub(crate) fn seal(key: &BackupKey, name: &str, from: impl Read, to: &Path) -> HostrixResult<()> {
+pub fn seal(key: &BackupKey, name: &str, from: impl Read, to: &Path) -> HostrixResult<()> {
     let cipher = key.cipher()?;
     let mut base = [0u8; 16];
     getrandom::fill(&mut base).map_err(|e| HostrixError::other(format!("no randomness: {e}")))?;
@@ -199,12 +199,7 @@ pub fn open_file(key: &BackupKey, name: &str, from: &Path, to: &Path) -> Hostrix
 }
 
 /// Decrypts the backup `name` in the file `from` into `output`.
-pub(crate) fn open(
-    key: &BackupKey,
-    name: &str,
-    from: &Path,
-    output: &mut impl Write,
-) -> HostrixResult<()> {
+pub fn open(key: &BackupKey, name: &str, from: &Path, mut output: impl Write) -> HostrixResult<()> {
     let refused = |why: &str| HostrixError::Conflict(format!("the backup {name} {why}"));
     let cipher = key.cipher()?;
     let mut input = std::io::BufReader::new(std::fs::File::open(from)?);

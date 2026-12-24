@@ -19,7 +19,11 @@ repository variable `PUBLISH_RELEASES` is `true`
   address: nobody copies a password, and another one is given in one command. Of one
   organisation, on the loopback of the server; where applications are kept apart, the
   kernel refuses them to those they were not given to. Started again when they end,
-  watched, and said when they fill up. Off by default; no backup has them yet.
+  watched, and said when they fill up. Each can be put back as it was at any second of the
+  last seven days (`hostrix databases restore`), and goes elsewhere with that (`[copies]`).
+  A later version is one command, a copy made first; the one before comes back when it fails.
+  They go with the server to another VPS (`--move-out`).
+  Off by default.
 - An application deleted stops at once, and is routed no more: until now what ran went on
   until the next start of `hostrixd`. What the applications in containers write is in their
   logs, as for the others, and Docker keeps 30 MiB of it for each at most.

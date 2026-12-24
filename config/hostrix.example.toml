@@ -328,6 +328,8 @@ enabled = false
 cpus = 2
 memory_mib = 2048
 disk_mib = 20480
+# For how many days each can be put back as it was at any second.
+keep_days = 7
 # Where they listen, on the loopback: one port each.
 port_start = 43000
 port_end = 43099

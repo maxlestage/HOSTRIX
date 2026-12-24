@@ -278,6 +278,7 @@ the one of HOSTRIX itself. Needs Docker. After a change: `systemctl restart host
 | `cpus` | `2` | The processors they have, all together |
 | `memory_mib` | `2048` | Their memory, all together |
 | `disk_mib` | `20480` | Their disk, all together |
+| `keep_days` | `7` | For how many days each can be put back [as it was at any second](storage.md#as-it-was-at-any-second), 365 at most |
 | `port_start`, `port_end` | `43000`, `43099` | The ports of the loopback they listen on, one for each |
 
 ## `[objects]`
@@ -299,7 +300,7 @@ The disks of the virtual machines, the disks apart and the buckets, copied elsew
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `to` | none | The destinations of `[backups]` they go to, by name (`folder`, `bucket`, or yours); empty: nothing is copied |
-| `buckets_every_minutes` | `15` | After how many minutes a bucket is looked at again |
+| `buckets_every_minutes` | `15` | After how many minutes a bucket or a database is looked at again |
 | `disks_every_hours` | `24` | After how many hours a disk is |
 | `keep`, `keep_daily`, `keep_weekly` | `3`, `7`, `4` | Those kept of each: the newest, then the last one of each day, of each week |
 | `keep_removed_days` | `30` | For how many days those of what was removed are kept |

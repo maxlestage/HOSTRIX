@@ -49,6 +49,7 @@ impl From<CopiesOf> for CopyView {
             kind: match of.id.kind() {
                 ResourceKind::Instance => "machine",
                 ResourceKind::Volume => "disk",
+                ResourceKind::Database => "database",
                 _ => "bucket",
             },
             id: of.id,
@@ -131,7 +132,8 @@ struct Back {
     /// Which copy; none: the newest.
     #[serde(default)]
     at: Option<Timestamp>,
-    /// The disk apart it goes into; none: back where it comes from.
+    /// The disk apart, or for a database the other one, it goes into; none:
+    /// back where it comes from.
     #[serde(default)]
     into: Option<String>,
 }
@@ -143,13 +145,16 @@ async fn restore_copy(req: Request) -> Result<Response, ApiError> {
     let into = match &back.into {
         None => None,
         Some(wanted) => {
-            let disks = compute(&req)?.volumes(Some(organization.id)).await?;
-            let mut disks = disks.into_iter();
-            let disk = disks.find(|disk| disk.name == *wanted || disk.id.to_string() == *wanted);
-            Some(
-                disk.ok_or_else(|| HostrixError::not_found("disk", wanted))?
-                    .id,
-            )
+            let here = Some(organization.id);
+            let (what, all) = match (of.id.kind(), &state(&req).databases) {
+                (ResourceKind::Database, Some(databases)) => {
+                    ("database", databases.list(here).await?)
+                }
+                _ => ("disk", compute(&req)?.volumes(here).await?),
+            };
+            let mut all = all.into_iter();
+            let one = all.find(|one| one.name == *wanted || one.id.to_string() == *wanted);
+            Some(one.ok_or_else(|| HostrixError::not_found(what, wanted))?.id)
         }
     };
     copies.ask_restore(Restore {

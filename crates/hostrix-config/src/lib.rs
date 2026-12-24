@@ -1264,6 +1264,8 @@ pub struct DatabasesSettings {
     pub memory_mib: u64,
     /// The disk they have, all together, in MiB.
     pub disk_mib: u64,
+    /// For how many days each can be put back as it was at any second.
+    pub keep_days: u32,
     /// The first port of the loopback they listen on, one for each.
     pub port_start: u16,
     /// The last one.
@@ -1277,6 +1279,7 @@ impl Default for DatabasesSettings {
             cpus: 2,
             memory_mib: 2048,
             disk_mib: 20_480,
+            keep_days: 7,
             port_start: 43_000,
             port_end: 43_099,
         }
@@ -2120,6 +2123,9 @@ impl HostrixConfig {
                         .into(),
                 );
             }
+            if !(1..=365).contains(&d.keep_days) {
+                out.push("databases.keep_days is from 1 to 365".into());
+            }
             let (from, to) = (d.port_start, d.port_end);
             if from < 1024 || from > to {
                 out.push(format!(
@@ -2616,6 +2622,7 @@ mod tests {
         assert_eq!(said(""), None);
         for (wrong, why) in [
             ("memory_mib = 1", "too little"),
+            ("keep_days = 0", "365"),
             ("port_start = 80", "1024"),
             ("port_start = 40500", "overlaps"),
         ] {

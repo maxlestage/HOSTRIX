@@ -47,14 +47,14 @@ pub mod models;
 use models::{
     App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
     Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
-    DatabaseAddress, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk,
-    Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident, IncidentQuery, Info,
-    LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot,
-    MachineUsage, ManagedDatabase, Me, NewApp, NewDatabase, NewDisk, NewMachine, NewObjectKey,
-    Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation, Plugins,
-    QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable,
-    RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink, Variables, VariablesChange,
-    VariablesChanged, VirtualMachine,
+    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
+    Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Health, Incident,
+    IncidentQuery, Info, LogLine, LogQuery, MachineConsole, MachineHost, MachineImage, MachineSize,
+    MachineSnapshot, MachineUsage, ManagedDatabase, Me, NewApp, NewDatabase, NewDisk, NewMachine,
+    NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery, Organization, Plugin, PluginRevocation,
+    Plugins, QuorumState, QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting,
+    Restorable, RollingBack, Scale, SignedIn, Status, Token, Updates, Uplink, Variables,
+    VariablesChange, VariablesChanged, VirtualMachine,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1353,7 +1353,8 @@ impl Client {
         self.call(Method::PUT, &path, &[], Some(&body)).await
     }
 
-    /// Asks a database to `start`, `stop`, `restart` or `retry`.
+    /// Asks a database to `start`, `stop`, `restart` or `retry`, to have
+    /// another `password`, or one more of its `backups` now.
     pub async fn ask_database(
         &self,
         organization: &str,
@@ -1408,6 +1409,45 @@ impl Client {
         let path = ["v1", "organizations", organization, "databases", name];
         let path = [&path[..], &["usage"]].concat();
         self.get(&path, &[]).await
+    }
+
+    /// What a database can be put back from.
+    pub async fn database_backups(
+        &self,
+        organization: &str,
+        name: &str,
+    ) -> Result<DatabaseBackups> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["backups"]].concat();
+        self.get(&path, &[]).await
+    }
+
+    /// Gives a database a later version, or the newest of a series; none:
+    /// the newest of its own.
+    pub async fn update_database(
+        &self,
+        organization: &str,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["update"]].concat();
+        let body = serde_json::json!({ "engine_version": version });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Puts a database back as it was at the end of the second `at`; none:
+    /// as it was last kept.
+    pub async fn restore_database(
+        &self,
+        organization: &str,
+        name: &str,
+        at: Option<DateTime<Utc>>,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["restore"]].concat();
+        let body = serde_json::json!({ "at": at, "confirm": name });
+        self.call(Method::POST, &path, &[], Some(&body)).await
     }
 
     /// Removes a database and its data.

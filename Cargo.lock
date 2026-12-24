@@ -3655,6 +3655,7 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "hostrix-container",
@@ -3666,6 +3667,7 @@ dependencies = [
  "hostrix-testkit",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "tokio",
  "tracing",

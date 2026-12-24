@@ -355,6 +355,7 @@ impl Dashboard {
             | Key::DatabaseEngines
             | Key::Databases(_)
             | Key::DatabaseUsage(_)
+            | Key::DatabaseBackups(_)
             | Key::DatabaseAddress(_)
             | Key::DatabaseChanged) => self.databases_data(&key, &answer),
             key @ (Key::BucketOrganizations

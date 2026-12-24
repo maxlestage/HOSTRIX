@@ -48,8 +48,9 @@ pub use capacity::{Capacity, Exceeded, Meter, Quota, Usage};
 pub use contract::{Contract, ContractVersion, Envelope};
 pub use copies::{COPY_DISK, CopyFile, CopySource};
 pub use database::{
-    DatabaseHost, DatabasePlan, DatabaseSeen, DatabaseSpec, DatabaseState, DatabaseStatus,
-    DatabaseUse, Engine, SERVER_NAME, password_in,
+    DatabaseBackups, DatabaseBase, DatabaseHost, DatabasePlan, DatabaseRestored, DatabaseSeen,
+    DatabaseSpan, DatabaseSpec, DatabaseState, DatabaseStatus, DatabaseUpdated, DatabaseUse,
+    Engine, SERVER_NAME, password_in,
 };
 pub use machine::{
     Checksum, Hypervisor, Image, MAX_VOLUMES, MachinePlan, MachineSnapshot, MachineSpec,

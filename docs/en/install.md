@@ -202,7 +202,9 @@ Then point the DNS of your domains to it. Each application is built again there
 from its commit (its repository must be reachable), and the certificates are
 issued again. Put the new addresses in `domains.server_addresses` if it was
 set. Add `HOSTRIX_DOCKER=1` for applications in containers, and
-`HOSTRIX_MACHINES=1` for virtual machines, which come too. If
+`HOSTRIX_MACHINES=1` for virtual machines, which come too. The databases of
+`[databases]` stop, then come with all they can go back to: they need
+`HOSTRIX_DOCKER=1`, and a disk that has room for them once more in the folder. If
 `[database] encryption_key` was set, the new server needs the same one first.
 Keep the old server until the new one answers: nothing is deleted from it. The
 folder holds everything: delete it from both once done.

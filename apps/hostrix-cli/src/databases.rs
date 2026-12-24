@@ -1,9 +1,10 @@
 //! `hostrix databases`: the databases of the applications.
 
+use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::{Args, Subcommand};
 use hostrix_sdk::Client;
 use hostrix_sdk::models::{
-    DatabaseEngine, DatabaseSize, DatabaseUsage, ManagedDatabase, NewDatabase,
+    DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, ManagedDatabase, NewDatabase,
 };
 
 use crate::machines::organization;
@@ -112,6 +113,37 @@ enum Action {
         /// The database.
         name: String,
     },
+    /// When a database can go back to, and its whole copies.
+    Backups {
+        /// The database.
+        name: String,
+    },
+    /// Copies it whole now, besides each day.
+    Backup {
+        /// The database.
+        name: String,
+    },
+    /// Puts it back as it was at the end of a second. What it holds now can
+    /// be gone back to as well.
+    Restore {
+        /// The database.
+        name: String,
+        /// When: `2026-12-24T03:15:00Z`, or `2026-12-24 03:15` (UTC); without
+        /// it, as it was last kept.
+        #[arg(long, value_name = "DATE", value_parser = instant)]
+        at: Option<DateTime<Utc>>,
+        /// Its name again: nothing is replaced without it.
+        #[arg(long, value_name = "NAME")]
+        confirm: String,
+    },
+    /// Gives it a later version, a whole copy made first.
+    Update {
+        /// The database.
+        name: String,
+        /// The version, or its series; without it, the newest of its own
+        /// series.
+        version: Option<String>,
+    },
     /// Removes a database and its data.
     Remove {
         /// The database.
@@ -120,6 +152,19 @@ enum Action {
         #[arg(long, value_name = "NAME")]
         confirm: String,
     },
+}
+
+/// Reads a date, in UTC unless it says otherwise.
+fn instant(text: &str) -> Result<DateTime<Utc>, String> {
+    let text = text.trim();
+    if let Ok(at) = DateTime::parse_from_rfc3339(text) {
+        return Ok(at.to_utc());
+    }
+    ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"]
+        .iter()
+        .find_map(|form| NaiveDateTime::parse_from_str(text, form).ok())
+        .map(|at| at.and_utc())
+        .ok_or_else(|| "a date like 2026-12-24T03:15:00Z, or \"2026-12-24 03:15\"".to_owned())
 }
 
 /// Does what is asked.
@@ -144,6 +189,10 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
         Some(Action::Address { name }) => {
             let address = hostrix.database_address(&org, &name).await?;
             return out.show(&address, |it| format!("{}\n", it.address));
+        }
+        Some(Action::Backups { name }) => {
+            let kept = hostrix.database_backups(&org, &name).await?;
+            return out.show(&kept, backups);
         }
         Some(Action::Create {
             name,
@@ -201,6 +250,19 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
         Some(Action::Stop { name }) => hostrix.ask_database(&org, &name, "stop").await?,
         Some(Action::Restart { name }) => hostrix.ask_database(&org, &name, "restart").await?,
         Some(Action::Retry { name }) => hostrix.ask_database(&org, &name, "retry").await?,
+        Some(Action::Backup { name }) => hostrix.ask_database(&org, &name, "backups").await?,
+        Some(Action::Restore { name, at, confirm }) => {
+            if name != confirm {
+                return Err(Failure::usage(format!(
+                    "nothing is replaced: say --confirm {name}"
+                )));
+            }
+            hostrix.restore_database(&org, &name, at).await?
+        }
+        Some(Action::Update { name, version }) => {
+            let version = version.as_deref();
+            hostrix.update_database(&org, &name, version).await?
+        }
         Some(Action::Remove { name, confirm }) => {
             if name != confirm {
                 return Err(Failure::usage(format!(
@@ -264,8 +326,54 @@ fn databases(all: &[ManagedDatabase]) -> String {
     )
 }
 
+fn when(at: DateTime<Utc>) -> String {
+    at.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn backups(kept: &DatabaseBackups) -> String {
+    if kept.spans.is_empty() {
+        return "Nothing yet: the first copy is to come.\n".into();
+    }
+    let mut text = "It can go back to any second (UTC):\n".to_owned();
+    for span in &kept.spans {
+        let to = span.to.map_or_else(|| "now".to_owned(), when);
+        text.push_str(&format!("  from {} to {to}\n", when(span.from)));
+    }
+    let rows: Vec<Vec<String>> = kept
+        .bases
+        .iter()
+        .map(|base| {
+            let kib = base.bytes.div_ceil(1024).to_string();
+            vec![when(base.at), base.version.clone(), kib]
+        })
+        .collect();
+    text.push_str(&table(&["WHOLE COPY OF", "VERSION", "KIB"], &rows));
+    text.push_str(&format!("All of it takes {} MiB.\n", kept.bytes >> 20));
+    text
+}
+
 fn shown(one: &ManagedDatabase, usage: Option<&DatabaseUsage>) -> String {
     let mut text = databases(std::slice::from_ref(one));
+    if let Some(why) = &one.unsaved {
+        text.push_str(&format!("NOT BACKED UP: {why}\n"));
+    }
+    if let Some(back) = &one.restored {
+        let to = back.to.map_or_else(|| "it was last kept".to_owned(), when);
+        text.push_str(&match &back.error {
+            None => format!("Put back on {}, as on: {to}\n", when(back.at)),
+            Some(why) => format!("NOT PUT BACK on {}: {why}\n", when(back.at)),
+        });
+    }
+    if let Some(new) = &one.updated {
+        let (from, to) = (&new.from, &new.to);
+        text.push_str(&match &new.error {
+            None => format!("Went from {from} to {to} on {}\n", when(new.at)),
+            Some(why) => format!("DID NOT GO to {to} on {}: {why}\n", when(new.at)),
+        });
+    }
+    if !one.newer.is_empty() {
+        text.push_str(&format!("Later versions: {}\n", one.newer.join(", ")));
+    }
     let Some(now) = usage.map(|usage| &usage.now) else {
         return text;
     };
@@ -338,6 +446,21 @@ mod tests {
         assert!(line("new").contains("on its way"), "{text}");
         assert!(line("bad").contains("its data is lost"), "{text}");
         assert!(databases(&[]).contains("create"));
+        let mut lost = one("lost", "active", "on", true);
+        lost.unsaved = Some("no room".into());
+        lost.newer = vec!["19.0".into()];
+        assert!(shown(&lost, None).contains("Later versions: 19.0"));
+        assert!(shown(&lost, None).contains("NOT BACKED UP: no room"));
+        let at = instant("2026-12-24 03:15").unwrap();
+        assert_eq!(instant("2026-12-24T04:15:00+01:00").unwrap(), at);
+        assert!(instant("yesterday").is_err());
+        let kept = serde_json::json!({
+            "spans": [{ "from": "2026-12-23T00:00:00Z", "to": null }],
+            "bases": [{ "at": "2026-12-23T00:00:00Z", "version": "18.7", "bytes": 4096 }],
+            "bytes": 4096,
+        });
+        let text = backups(&serde_json::from_value(kept).unwrap());
+        assert!(text.contains("from 2026-12-23 00:00:00 to now"), "{text}");
         let used = serde_json::json!({
             "now": {
                 "cpu_percent": 3.0, "memory_bytes": 104857600, "disk_bytes": 52428800,

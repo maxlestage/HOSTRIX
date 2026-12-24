@@ -1853,7 +1853,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "newer", "updated", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -1878,6 +1878,31 @@ fn schemas(spec: OpenApi) -> OpenApi {
                         "given": { "type": "boolean", "description": "Whether the secret is there: its instances have it from their next start." }
                     }))
                 },
+                "unsaved": { "type": ["string", "null"], "description": "Why its last backup was not made." },
+                "restored": {
+                    "description": "The last time it was put back, or was to be.",
+                    "oneOf": [
+                        object(&["to", "at", "error"], json!({
+                            "to": { "type": ["string", "null"], "format": "date-time", "description": "As it was then; null: as it was last kept." },
+                            "at": { "type": "string", "format": "date-time" },
+                            "error": { "type": ["string", "null"], "description": "Why it was not: it is as it was before." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "newer": { "type": "array", "items": { "type": "string" }, "description": "The later versions this server knows, the nearest first." },
+                "updated": {
+                    "description": "The last time it went to another version, or was to.",
+                    "oneOf": [
+                        object(&["from", "to", "at", "error"], json!({
+                            "from": { "type": "string" },
+                            "to": { "type": "string" },
+                            "at": { "type": "string", "format": "date-time" },
+                            "error": { "type": ["string", "null"], "description": "Why it did not: it is as it was before." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
                 "created_at": { "type": "string", "format": "date-time" }
             }),
         ),
@@ -1895,6 +1920,32 @@ fn schemas(spec: OpenApi) -> OpenApi {
                 "queries": { "type": ["integer", "null"], "description": "Since it started: transactions of PostgreSQL, queries of MariaDB and MySQL, commands of Valkey and Redis." },
                 "up_secs": { "type": ["integer", "null"] },
                 "at": { "type": "string", "format": "date-time" }
+            }),
+        ),
+    )
+    .schema(
+        "DatabaseBackups",
+        object(
+            &["spans", "bases", "bytes"],
+            json!({
+                "spans": {
+                    "type": "array",
+                    "description": "When it can go back to, the oldest first: any second of each.",
+                    "items": object(&["from", "to"], json!({
+                        "from": { "type": "string", "format": "date-time" },
+                        "to": { "type": ["string", "null"], "format": "date-time", "description": "Null: until now." }
+                    }))
+                },
+                "bases": {
+                    "type": "array",
+                    "description": "Its whole copies, the oldest first.",
+                    "items": object(&["at", "version", "bytes"], json!({
+                        "at": { "type": "string", "format": "date-time" },
+                        "version": { "type": "string", "description": "The version that made it." },
+                        "bytes": { "type": "integer" }
+                    }))
+                },
+                "bytes": { "type": "integer", "description": "What all of it takes on the disk." }
             }),
         ),
     )
@@ -2123,7 +2174,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
             &["id", "kind", "name", "bytes", "copies", "same_at", "doing", "error", "proved_at", "proof_error", "restored_at", "restore_error"],
             json!({
                 "id": { "type": "string" },
-                "kind": { "type": "string", "enum": ["machine", "disk", "bucket"] },
+                "kind": { "type": "string", "enum": ["machine", "disk", "bucket", "database"] },
                 "name": { "type": "string" },
                 "bytes": { "type": "integer", "description": "What it held at its last copy." },
                 "copies": {
@@ -5015,6 +5066,44 @@ fn describe(method: &str, path: &str) -> Operation {
             "Now, and since a day",
             schema("DatabaseUsage"),
         ),
+        ("GET", "/v1/organizations/:org/databases/:database/backups") => ok(
+            of_database(
+                op.summary("What a database can be put back from")
+                    .operation_id("listDatabaseBackups"),
+            ),
+            "When it can go back to, and its whole copies",
+            schema("DatabaseBackups"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/backups") => database_asked(
+            op.summary("Copies a database whole now")
+                .description("Besides the copy of each day. What it writes is kept anyway. Audited.")
+                .operation_id("backUpDatabase"),
+        ),
+        ("POST", "/v1/organizations/:org/databases/:database/restore") => database_asked(invalid(
+            op.summary("Puts a database back as it was")
+                .description(
+                    "As it was at the end of the second `at`, or last kept. It stops meanwhile. What \
+                     it holds now can be gone back to as well; if it cannot be put back, it stays as \
+                     it is, and `restored` says why. Audited.",
+                )
+                .operation_id("restoreDatabase")
+                .body(body(&["confirm"], json!({
+                    "at": { "type": ["string", "null"], "format": "date-time" },
+                    "confirm": { "type": "string", "description": "The name of the database." }
+                }))),
+        )),
+        ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(
+            op.summary("Gives a database a later version")
+                .description(
+                    "A whole copy is made first. In its series, its files stay; in another one, all it \
+                     holds is written anew. It stops meanwhile. If the new version does not start, the \
+                     one before is put back, and `updated` says why. Audited.",
+                )
+                .operation_id("updateDatabase")
+                .body(body(&[], json!({
+                    "engine_version": { "type": ["string", "null"], "description": "The version, or its series; null: the newest of its own series." }
+                }))),
+        )),
         ("GET", "/v1/organizations/:org/machines") => missing(ok(
             org(op.summary("The virtual machines of an organisation")
                 .tag("machines")
@@ -5296,13 +5385,14 @@ fn describe(method: &str, path: &str) -> Operation {
                 .description(
                     "The disk of a machine, stopped for it then started again; a disk apart, its \
                      machine stopped or without it: what they hold since is lost. In a bucket, what \
-                     is missing comes back, and what is there stays. Done apart. Audited.",
+                     is missing comes back, and what is there stays. A database is as it was \
+                     then. Done apart. Audited.",
                 )
                 .tag("copies")
                 .operation_id("restoreCopy")
                 .body(body(&[], json!({
                     "at": { "type": ["string", "null"], "format": "date-time", "description": "Which one; null: the newest." },
-                    "into": { "type": ["string", "null"], "description": "A disk apart it goes into, in place of what that one holds; null: back where it comes from." }
+                    "into": { "type": ["string", "null"], "description": "A disk apart, or for a database another one of the same name and engine, it goes into, in place of what that one holds; null: back where it comes from." }
                 }))),
         )),
         ("GET", "/v1/organizations/:org/buckets") => ok(
