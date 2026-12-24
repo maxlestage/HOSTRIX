@@ -1399,6 +1399,38 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "{} processeur(s), {} Gio de mémoire, {} Gio de disque",
         "{} procesador(es), {} GiB de memoria, {} GiB de disco",
     ),
+    ("Executions", "Exécutions", "Ejecuciones"),
+    (
+        "Asked: refresh to see how it goes.",
+        "Demandé : actualisez pour voir où ça en est.",
+        "Pedido: actualice para ver cómo va.",
+    ),
+    (
+        "Nothing was called yet.",
+        "Rien n'a encore été appelé.",
+        "Todavía no se ha llamado nada.",
+    ),
+    ("tried {} of {}", "essayée {} sur {}", "intentada {} de {}"),
+    (
+        "Tried again: {} (UTC)",
+        "Nouvel essai : {} (UTC)",
+        "Nuevo intento: {} (UTC)",
+    ),
+    ("Details", "Détails", "Detalles"),
+    (
+        "Nothing calls it by itself: its hostrix.toml may give it queues, triggers and workflows.",
+        "Rien ne l'appelle tout seul : son hostrix.toml peut lui donner des files, des déclencheurs et des workflows.",
+        "Nada la llama por sí solo: su hostrix.toml puede darle colas, disparadores y flujos.",
+    ),
+    (
+        "Queue {} ({}): {} waiting, {} running",
+        "File {} ({}) : {} en attente, {} en cours",
+        "Cola {} ({}): {} en espera, {} en curso",
+    ),
+    ("On {}: {}", "À {} : {}", "Al {}: {}"),
+    ("Workflow {}: {}", "Workflow {} : {}", "Flujo {}: {}"),
+    ("Sent", "Envoyé", "Enviado"),
+    ("Answered", "Répondu", "Respondido"),
 ];
 
 /// The words the server sends that are shown as they are: states, roles,
@@ -1450,4 +1482,10 @@ pub(crate) static WORDS: &[(&str, &str, &str)] = &[
     ("skipped", "remise à plus tard", "aplazada"),
     ("manual", "manuel", "manual"),
     ("rollback", "retour en arrière", "vuelta atrás"),
+    ("asked", "demandée", "pedida"),
+    ("queue", "file", "cola"),
+    ("event", "événement", "evento"),
+    ("schedule", "horaire", "horario"),
+    ("workflow", "workflow", "flujo"),
+    ("step", "étape", "paso"),
 ];

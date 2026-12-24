@@ -416,6 +416,11 @@ fn start(program: &std::path::Path) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // Asked to host a function, inside the confinement of an instance, this
+    // program does nothing else.
+    if let Some(code) = hostrix_functions::asked() {
+        return code;
+    }
     let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -13,6 +13,7 @@ repository to an application, push. Each listens on `$PORT`, answers
 | `php-site` | a PHP site, served by PHP's own server |
 | `static-site` | plain files, served as they are |
 | `rythme-app` | a Facile application, in Rythme |
+| `rust-function` | a function in Rust, compiled to WebAssembly |
 
 `hostrixd --template <name> <folder>` writes one into a folder;
 `GET /v1/templates` lists them.

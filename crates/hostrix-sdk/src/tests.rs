@@ -909,6 +909,9 @@ fn every_model_reads_what_the_reference_promises() {
     reads::<Release>(&doc, "ReleaseSummary", &named("ReleaseSummary"));
     reads::<Scale>(&doc, "Scale", &named("Scale"));
     reads::<RollingBack>(&doc, "RollingBack", &named("RollingBack"));
+    reads::<Execution>(&doc, "Execution", &named("Execution"));
+    reads::<WholeExecution>(&doc, "WholeExecution", &named("WholeExecution"));
+    reads::<Triggers>(&doc, "Triggers", &named("Triggers"));
     reads::<LogLine>(&doc, "LogLine", &named("LogLine"));
     reads::<Domain>(&doc, "Domain", &named("Domain"));
     reads::<DomainChecked>(&doc, "DomainChecked", &named("DomainChecked"));
@@ -1056,6 +1059,19 @@ fn every_model_reads_what_the_reference_promises() {
             "/v1/organizations/{org}/databases/{database}/usage",
             "200",
             "DatabaseUsage",
+        ),
+        ("get", "/v1/apps/{id}/triggers", "200", "Triggers"),
+        (
+            "get",
+            "/v1/apps/{id}/executions/{execution}",
+            "200",
+            "WholeExecution",
+        ),
+        (
+            "post",
+            "/v1/apps/{id}/executions/{execution}",
+            "200",
+            "Execution",
         ),
         ("get", "/v1/quorum", "200", "Quorum"),
         (
@@ -1244,6 +1260,7 @@ fn every_model_reads_what_the_reference_promises() {
         ("/v1/apps/{id}/environments", "EnvironmentDetail"),
         ("/v1/apps/{id}/deployments", "Deployment"),
         ("/v1/apps/{id}/releases", "ReleaseSummary"),
+        ("/v1/apps/{id}/executions", "Execution"),
         ("/v1/apps/{id}/logs", "LogLine"),
         ("/v1/apps/{id}/logs/follow", "LogLine"),
         ("/v1/apps/{id}/domains", "Domain"),
@@ -1276,6 +1293,11 @@ fn every_model_reads_what_the_reference_promises() {
             "get {path}"
         );
     }
+
+    assert_eq!(
+        answered("post", "/v1/apps/{id}/executions", "202")["items"]["$ref"],
+        "#/components/schemas/Execution"
+    );
 
     // What the SDK sends holds nothing the API would refuse.
     let accepted = |method: &str, path: &str| -> Vec<String> {
@@ -1353,6 +1375,24 @@ fn every_model_reads_what_the_reference_promises() {
             "/v1/apps/{id}/domains",
             vec!["hostname", "environment"],
         ),
+        ("post", "/v1/apps/{id}/executions/{execution}", vec!["do"]),
+        (
+            "post",
+            "/v1/apps/{id}/executions",
+            vec![
+                "path",
+                "queue",
+                "workflow",
+                "event",
+                "payload",
+                "content_type",
+                "delay_secs",
+                "key",
+                "attempts",
+                "timeout_secs",
+                "backoff_secs",
+            ],
+        ),
         ("post", "/v1/nodes", vec!["name"]),
         (
             "post",
@@ -1377,6 +1417,10 @@ fn every_model_reads_what_the_reference_promises() {
             vec!["q", "instance", "since", "until", "after", "limit"],
         ),
         ("/v1/apps/{id}/logs/follow", vec!["after", "wait"]),
+        (
+            "/v1/apps/{id}/executions",
+            vec!["state", "source", "name", "before", "limit"],
+        ),
         ("/v1/apps/{id}/deployments", vec!["limit"]),
         ("/v1/apps/{id}/releases", vec!["limit"]),
         ("/v1/apps/{id}/metrics", vec!["window"]),

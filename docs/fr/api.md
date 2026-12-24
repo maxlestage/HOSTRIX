@@ -254,6 +254,11 @@ existe ou non.
 | `PUT /v1/apps/:id/backups` | manage_apps |
 | `POST /v1/apps/:id/backups` | deploy |
 | `POST /v1/apps/:id/backups/check` | deploy |
+| `GET /v1/apps/:id/triggers` | view_apps |
+| `GET /v1/apps/:id/executions` | view_logs |
+| `POST /v1/apps/:id/executions` | deploy |
+| `GET /v1/apps/:id/executions/:execution` | view_logs |
+| `POST /v1/apps/:id/executions/:execution` | deploy |
 | `GET /v1/apps/:id/backups/restorable` | view_apps |
 | `POST /v1/apps/:id/backups/restore` | delete_apps |
 | `GET /v1/recovery` | view_apps |

@@ -680,6 +680,117 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Execution",
+        object(
+            &["id", "source", "name", "path", "state", "attempts", "max_attempts", "timeout_secs", "created_at", "due_at", "started_at", "finished_at", "status", "error"],
+            json!({
+                "id": id("exe"),
+                "source": { "type": "string", "enum": ["asked", "queue", "event", "schedule", "workflow", "step"], "description": "What started it." },
+                "name": { "type": "string", "description": "The queue, the event, the schedule or the workflow; the path of one asked for." },
+                "step": { "type": "string", "description": "Of a workflow." },
+                "path": { "type": "string", "description": "What is called; nothing for a workflow." },
+                "state": { "type": "string", "enum": ["waiting", "running", "succeeded", "failed", "cancelled"] },
+                "attempts": { "type": "integer" },
+                "max_attempts": { "type": "integer" },
+                "timeout_secs": { "type": "integer" },
+                "created_at": date(),
+                "due_at": nullable_date(),
+                "started_at": nullable_date(),
+                "finished_at": nullable_date(),
+                "status": { "type": ["integer", "null"], "description": "Of the last answer." },
+                "error": { "type": ["string", "null"], "description": "Why the last attempt failed." }
+            }),
+        ),
+    )
+    .schema(
+        "ExecutionStep",
+        object(
+            &["id", "source", "name", "path", "state", "attempts", "max_attempts", "timeout_secs", "created_at", "due_at", "started_at", "finished_at", "status", "error", "content_type", "payload", "answer"],
+            json!({
+                "id": id("exe"),
+                "source": { "type": "string", "enum": ["asked", "queue", "event", "schedule", "workflow", "step"], "description": "What started it." },
+                "name": { "type": "string", "description": "The queue, the event, the schedule or the workflow; the path of one asked for." },
+                "step": { "type": "string", "description": "Of a workflow." },
+                "path": { "type": "string", "description": "What is called; nothing for a workflow." },
+                "state": { "type": "string", "enum": ["waiting", "running", "succeeded", "failed", "cancelled"] },
+                "attempts": { "type": "integer" },
+                "max_attempts": { "type": "integer" },
+                "timeout_secs": { "type": "integer" },
+                "created_at": date(),
+                "due_at": nullable_date(),
+                "started_at": nullable_date(),
+                "finished_at": nullable_date(),
+                "status": { "type": ["integer", "null"], "description": "Of the last answer." },
+                "error": { "type": ["string", "null"], "description": "Why the last attempt failed." },
+                "content_type": { "type": "string" },
+                "payload": { "type": "string", "description": "What was sent." },
+                "answer": { "type": ["string", "null"], "description": "The last answer, 256 KiB at most." }
+            }),
+        ),
+    )
+    .schema(
+        "WholeExecution",
+        object(
+            &["id", "source", "name", "path", "state", "attempts", "max_attempts", "timeout_secs", "created_at", "due_at", "started_at", "finished_at", "status", "error", "content_type", "payload", "answer", "steps"],
+            json!({
+                "id": id("exe"),
+                "source": { "type": "string", "enum": ["asked", "queue", "event", "schedule", "workflow", "step"], "description": "What started it." },
+                "name": { "type": "string", "description": "The queue, the event, the schedule or the workflow; the path of one asked for." },
+                "step": { "type": "string", "description": "Of a workflow." },
+                "path": { "type": "string", "description": "What is called; nothing for a workflow." },
+                "state": { "type": "string", "enum": ["waiting", "running", "succeeded", "failed", "cancelled"] },
+                "attempts": { "type": "integer" },
+                "max_attempts": { "type": "integer" },
+                "timeout_secs": { "type": "integer" },
+                "created_at": date(),
+                "due_at": nullable_date(),
+                "started_at": nullable_date(),
+                "finished_at": nullable_date(),
+                "status": { "type": ["integer", "null"], "description": "Of the last answer." },
+                "error": { "type": ["string", "null"], "description": "Why the last attempt failed." },
+                "content_type": { "type": "string" },
+                "payload": { "type": "string", "description": "What was sent." },
+                "answer": { "type": ["string", "null"], "description": "The last answer, 256 KiB at most." },
+                "steps": list_of("ExecutionStep")
+            }),
+        ),
+    )
+    .schema(
+        "Triggers",
+        object(
+            &["queues", "triggers", "workflows"],
+            json!({
+                "queues": { "type": "object", "description": "By name.", "additionalProperties": object(&["path", "waiting", "running"], json!({
+                    "path": { "type": "string" },
+                    "concurrency": { "type": "integer" },
+                    "attempts": { "type": "integer" },
+                    "timeout_secs": { "type": "integer" },
+                    "backoff_secs": { "type": "integer" },
+                    "waiting": { "type": "integer", "description": "The messages that wait, those to be tried again too." },
+                    "running": { "type": "integer" }
+                })) },
+                "triggers": { "type": "array", "items": object(&["path"], json!({
+                    "event": { "type": "string" },
+                    "schedule": { "type": "string", "description": "A cron expression, in UTC." },
+                    "path": { "type": "string" },
+                    "attempts": { "type": "integer" },
+                    "timeout_secs": { "type": "integer" },
+                    "backoff_secs": { "type": "integer" }
+                })) },
+                "workflows": { "type": "object", "description": "By name.", "additionalProperties": object(&["steps"], json!({
+                    "steps": { "type": "array", "items": object(&["name", "path"], json!({
+                        "name": { "type": "string" },
+                        "path": { "type": "string" },
+                        "after": { "type": "array", "items": { "type": "string" } },
+                        "attempts": { "type": "integer" },
+                    "timeout_secs": { "type": "integer" },
+                    "backoff_secs": { "type": "integer" }
+                    })) }
+                })) }
+            }),
+        ),
+    )
+    .schema(
         "HostMetrics",
         object(
             &["latest", "points"],
@@ -3908,6 +4019,105 @@ fn describe(method: &str, path: &str) -> Operation {
                     .response_json(503, "The server keeps no metrics, or not the hours of use", schema("Problem")),
             )),
         )),
+        ("GET", "/v1/apps/:id/triggers") => missing(ok(
+            app_id(
+                op.summary("What calls an application without a visitor")
+                    .description(
+                        "Its queues, the events and the hours that call it, its workflows, as its \
+                         release in production says (`[queues]`, `[[triggers]]`, `[workflows]` of \
+                         `hostrix.toml`), with what waits in each queue.",
+                    )
+                    .tag("apps")
+                    .operation_id("listTriggers")
+                    .response_json(503, "The server makes no executions", schema("Problem")),
+            ),
+            "What calls it",
+            schema("Triggers"),
+        )),
+        ("GET", "/v1/apps/:id/executions") => missing(invalid(ok(
+            app_id(
+                op.summary("The executions of an application")
+                    .description(
+                        "The calls HOSTRIX made to it, or will: asked by the API, messages of its \
+                         queues, events, hours, workflows (their steps are in the detail). The newest \
+                         first, 50 by default (500 at most); what ended is kept 14 days.",
+                    )
+                    .tag("apps")
+                    .operation_id("listExecutions")
+                    .query("state", "Those in this state", json!({ "type": "string", "enum": ["waiting", "running", "succeeded", "failed", "cancelled"] }))
+                    .query("source", "Those started by this", json!({ "type": "string", "enum": ["asked", "queue", "event", "schedule", "workflow"] }))
+                    .query("name", "Those of this queue, event, schedule, workflow or path", json!({ "type": "string" }))
+                    .query("before", "Those older than this one", id("exe"))
+                    .query("limit", "How many: 1 to 500", json!({ "type": "integer", "minimum": 1, "maximum": 500 }))
+                    .response_json(503, "The server makes no executions", schema("Problem")),
+            ),
+            "The executions",
+            list_of("Execution"),
+        ))),
+        ("POST", "/v1/apps/:id/executions") => missing(invalid(app_id(
+            op.summary("Has HOSTRIX call an application")
+                .description(
+                    "One of `path` (called as it is), `queue` (a message), `workflow` (a run) or \
+                     `event` (one of applications, with a dot in its name: the applications of the \
+                     same project that ask for it are called). HOSTRIX sends a POST with `payload`, \
+                     and tries again after 408, 425, 429, 5xx or no answer, later each time. Made at \
+                     least once: `X-Hostrix-Execution` is the same at each attempt. Answered at once \
+                     (202) with what was started of this application; with a `key` used before, what \
+                     was started then.",
+                )
+                .tag("apps")
+                .operation_id("startExecution")
+                .body(body(&[], json!({
+                    "path": { "type": "string", "description": "The path called, as /emails." },
+                    "queue": { "type": "string" },
+                    "workflow": { "type": "string" },
+                    "event": { "type": "string", "description": "As order.paid." },
+                    "payload": { "description": "What is sent: any JSON; a text goes as it is with a content_type. 256 KiB at most." },
+                    "content_type": { "type": "string", "description": "application/json without it." },
+                    "delay_secs": { "type": "integer", "minimum": 0, "maximum": 2_592_000, "description": "How long it waits first." },
+                    "key": { "type": "string", "description": "Asked twice with the same one, it is made once." },
+                    "attempts": { "type": "integer", "minimum": 1, "maximum": 20, "description": "With path only: 5 without it." },
+                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path only: 60 without it." },
+                    "backoff_secs": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "With path only: 10 without it. It doubles each time." }
+                })))
+                .response_json(202, "What was started", list_of("Execution"))
+                .response_json(429, "Too many wait already, or what is sent is too large", schema("Problem"))
+                .response_json(503, "The server makes no executions", schema("Problem")),
+        ))),
+        ("GET", "/v1/apps/:id/executions/:execution") => missing(invalid(ok(
+            app_id(
+                op.summary("One execution")
+                    .description(
+                        "With what was sent, the last answer, and the steps of a workflow.",
+                    )
+                    .tag("apps")
+                    .operation_id("getExecution")
+                    .path_param("execution", "Its id", id("exe"))
+                    .response_json(503, "The server makes no executions", schema("Problem")),
+            ),
+            "The execution",
+            schema("WholeExecution"),
+        ))),
+        ("POST", "/v1/apps/:id/executions/:execution") => missing(invalid(ok(
+            app_id(
+                op.summary("Tries an execution again, or stops it")
+                    .description(
+                        "`retry`: one that failed or was cancelled, with all its attempts; of a \
+                         workflow, the steps that did not succeed. `cancel`: one that waits or runs; \
+                         the application may have done part of it. Audited.",
+                    )
+                    .tag("apps")
+                    .operation_id("changeExecution")
+                    .path_param("execution", "Its id", id("exe"))
+                    .body(body(&["do"], json!({
+                        "do": { "type": "string", "enum": ["retry", "cancel"] }
+                    })))
+                    .response_json(409, "Not in a state where this can be done", schema("Problem"))
+                    .response_json(503, "The server makes no executions", schema("Problem")),
+            ),
+            "The execution, as it is now",
+            schema("Execution"),
+        ))),
         ("GET", "/v1/apps/:id/traces") => missing(invalid(ok(
             app_id(
                 op.summary("The newest requests recorded for an application")

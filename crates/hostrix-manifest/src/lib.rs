@@ -7,7 +7,7 @@
 //!
 //! ```toml
 //! [app]
-//! stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker
+//! stack = "rust"            # rust, node, python, go, php, ruby, java, dotnet, rythme, static, docker, wasm
 //! mode = "native"           # or "container"
 //! root = "services/api"     # where the project is, in a monorepo
 //!
@@ -26,6 +26,13 @@
 //! memory_mib = 512
 //! volumes = { data = "/var/lib/data" }   # kept across deployments (containers)
 //!
+//! [function]                # a WebAssembly component answering HTTP requests
+//! file = "dist/app.wasm"    # found by itself in a Rust project (`wstd`)
+//! memory_mib = 128          # those of one request
+//! timeout_secs = 30
+//! concurrency = 64          # requests answered at once by an instance
+//! outbound = ["api.example.com"]   # what it may call; nothing by default
+//!
 //! [health]
 //! path = "/health"         # or command = "./healthcheck", or tcp = true
 //! interval_secs = 10
@@ -41,6 +48,18 @@
 //! [placement]               # in a cluster: on its nodes
 //! nodes = true
 //!
+//! [queues.emails]           # its messages, given to a path one by one
+//! path = "/emails"
+//!
+//! [[triggers]]              # or event = "deployment_succeeded"
+//! schedule = "0 3 * * *"
+//! path = "/clean"
+//!
+//! [[workflows.order.steps]] # each step after those it names
+//! name = "ship"
+//! path = "/ship"
+//! after = ["pay"]
+//!
 //! [env]                     # plain settings; secrets go in the dashboard
 //! RUST_LOG = "info"
 //! ```
@@ -54,8 +73,11 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+use hostrix_contracts::execution::{Queue, Trigger, Triggers, Workflow};
+use hostrix_contracts::function::FunctionSpec;
 use hostrix_contracts::model::{ExecutionMode, Stack};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
+use hostrix_scheduler::Schedule;
 use serde::{Deserialize, Serialize};
 
 pub mod credentials;
@@ -87,6 +109,8 @@ pub struct Manifest {
     pub build: BuildSection,
     /// How it runs.
     pub run: RunSection,
+    /// How it is hosted, when it is a function.
+    pub function: FunctionSection,
     /// How its health is checked.
     pub health: HealthSection,
     /// When it is deployed.
@@ -106,6 +130,12 @@ pub struct Manifest {
     /// Its database migrations, for what they forbid: going back over a
     /// destructive one.
     pub migrations: MigrationsSection,
+    /// Its queues: the path their messages go to.
+    pub queues: BTreeMap<String, Queue>,
+    /// The paths events and hours call.
+    pub triggers: Vec<Trigger>,
+    /// Its workflows: steps in an order, each a path.
+    pub workflows: BTreeMap<String, Workflow>,
     /// Plain environment variables, for the build and the run.
     pub env: BTreeMap<String, String>,
 }
@@ -166,9 +196,44 @@ pub struct RunSection {
     pub memory_mib: Option<u32>,
     /// Thousandths of a CPU for an instance (1000 = one CPU).
     pub cpu_millis: Option<u32>,
+    /// Stopped after this many seconds without a request, in production; the
+    /// next request starts it again. Nothing: it always runs.
+    pub sleep_after_secs: Option<u32>,
     /// Persistent volumes: their name and where they are mounted
     /// (containers).
     pub volumes: BTreeMap<String, String>,
+}
+
+/// `[function]`: a WebAssembly component that answers HTTP requests.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FunctionSection {
+    /// The component, relative to the project, when it is not found by
+    /// itself.
+    pub file: Option<String>,
+    /// The memory a request may use, in mebibytes.
+    pub memory_mib: Option<u32>,
+    /// The time a request may take, in seconds.
+    pub timeout_secs: Option<u32>,
+    /// How many requests an instance answers at once.
+    pub concurrency: Option<u16>,
+    /// The hosts it may call over HTTP: `api.example.com`, `*.example.com`,
+    /// or `*`.
+    pub outbound: Vec<String>,
+}
+
+impl FunctionSection {
+    /// The function of `file`, as this section says.
+    pub fn spec(&self, file: &str) -> FunctionSpec {
+        let usual = FunctionSpec::new(file.trim_start_matches("./"));
+        FunctionSpec {
+            memory_mib: self.memory_mib.unwrap_or(usual.memory_mib),
+            timeout_secs: self.timeout_secs.unwrap_or(usual.timeout_secs),
+            concurrency: self.concurrency.unwrap_or(usual.concurrency),
+            outbound: self.outbound.clone(),
+            file: usual.file,
+        }
+    }
 }
 
 /// `[health]`.
@@ -260,6 +325,15 @@ impl Manifest {
         Self::parse(text)
     }
 
+    /// What starts executions of the application.
+    pub fn triggers(&self) -> Triggers {
+        Triggers {
+            queues: self.queues.clone(),
+            triggers: self.triggers.clone(),
+            workflows: self.workflows.clone(),
+        }
+    }
+
     /// Every problem of the manifest, at once.
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -268,6 +342,20 @@ impl Manifest {
         }
         if let Some(output) = &self.build.output {
             check_relative("build.output", output, &mut out);
+        }
+        if self.function != FunctionSection::default() {
+            let file = self.function.file.as_deref().unwrap_or("app.wasm");
+            if let Err(error) = self.function.spec(file).check() {
+                out.push(error.to_string());
+            }
+            if self.app.mode == Some(ExecutionMode::Container) {
+                out.push(
+                    "app.mode: a function needs no container, HOSTRIX hosts it itself".to_owned(),
+                );
+            }
+            if self.run.command.is_some() {
+                out.push("run.command: a function is started by HOSTRIX itself".to_owned());
+            }
         }
         for (name, command) in [
             ("build.command", &self.build.command),
@@ -283,6 +371,21 @@ impl Manifest {
                     out.push(format!("{name} contains a NUL character"));
                 }
             }
+        }
+        out.extend(self.triggers().problems());
+        for trigger in &self.triggers {
+            if let Some(schedule) = &trigger.schedule
+                && let Err(error) = Schedule::parse(schedule)
+            {
+                out.push(format!("triggers ({}): {error}", trigger.path));
+            }
+        }
+        if let Some(secs) = self.run.sleep_after_secs
+            && !(60..=86_400).contains(&secs)
+        {
+            out.push(format!(
+                "run.sleep_after_secs ({secs}) must be between 60 and 86400"
+            ));
         }
         if let Some(port) = self.run.port
             && port < 1024

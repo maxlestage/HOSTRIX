@@ -808,7 +808,7 @@ fn resources(detection: &Detection, hints: &Hints) -> Option<ResourceNeed> {
         Stack::Java => (1024, 1000, "a Java virtual machine"),
         Stack::Dotnet => (384, 1000, "an ASP.NET Core application"),
         Stack::Docker => (256, 500, "a container whose needs are unknown"),
-        Stack::Static => return None,
+        Stack::Static | Stack::Wasm => return None,
     };
     Some(ResourceNeed {
         memory_mib,

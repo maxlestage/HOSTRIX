@@ -2265,3 +2265,166 @@ pub struct Plugins {
     /// What is revoked.
     pub revocations: Vec<PluginRevocation>,
 }
+
+/// A call HOSTRIX makes to an application, or a workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Execution {
+    /// Its id.
+    pub id: String,
+    /// What started it: `asked`, `queue`, `event`, `schedule`, `workflow`
+    /// or `step`.
+    pub source: String,
+    /// The queue, the event, the schedule or the workflow; the path of one
+    /// asked for.
+    pub name: String,
+    /// Which step of its workflow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// What is called.
+    pub path: String,
+    /// `waiting`, `running`, `succeeded`, `failed` or `cancelled`.
+    pub state: String,
+    /// How many times it was tried.
+    pub attempts: u32,
+    /// How many times it may be.
+    pub max_attempts: u32,
+    /// The time each attempt has, in seconds.
+    pub timeout_secs: u32,
+    /// When it was asked.
+    pub created_at: DateTime<Utc>,
+    /// When it is tried next, while it waits.
+    pub due_at: Option<DateTime<Utc>>,
+    /// When it last started.
+    pub started_at: Option<DateTime<Utc>>,
+    /// When it ended.
+    pub finished_at: Option<DateTime<Utc>>,
+    /// The status of the last answer.
+    pub status: Option<u16>,
+    /// Why the last attempt failed.
+    pub error: Option<String>,
+}
+
+/// An execution, with what was said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeExecution {
+    /// The execution.
+    #[serde(flatten)]
+    pub execution: Execution,
+    /// The type of what was sent.
+    pub content_type: String,
+    /// What was sent.
+    pub payload: String,
+    /// The last answer.
+    pub answer: Option<String>,
+    /// The steps of a workflow.
+    #[serde(default)]
+    pub steps: Vec<WholeExecution>,
+}
+
+/// Which executions of an application.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExecutionQuery {
+    /// In this state.
+    pub state: Option<String>,
+    /// Started by this.
+    pub source: Option<String>,
+    /// Of this queue, event, schedule or workflow.
+    pub name: Option<String>,
+    /// Older than this one.
+    pub before: Option<String>,
+    /// How many: 50 when not said.
+    pub limit: Option<u32>,
+}
+
+/// What HOSTRIX is asked to call: one of `path`, `queue`, `workflow` and
+/// `event`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct StartExecution {
+    /// The path called.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The queue a message goes to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+    /// The workflow started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    /// The event that happened, as `order.paid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// What is sent; a text goes as it is with a `content_type`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+    /// Its type; JSON when not said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    /// How long it waits first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay_secs: Option<u32>,
+    /// Asked twice with the same one, it is made once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// How many times it is tried, with `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u32>,
+    /// The time each attempt has, with `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u32>,
+    /// The wait before the second attempt, with `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backoff_secs: Option<u32>,
+}
+
+/// A queue of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppQueue {
+    /// Where its messages go.
+    pub path: String,
+    /// How many wait, those to be tried again too.
+    pub waiting: u64,
+    /// How many are being given.
+    pub running: u64,
+}
+
+/// What calls a path of an application by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    /// The event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// The hour, a cron expression in UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    /// What is called.
+    pub path: String,
+}
+
+/// A step of a workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowStep {
+    /// Its name.
+    pub name: String,
+    /// What is called.
+    pub path: String,
+    /// The steps before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
+}
+
+/// A workflow of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppWorkflow {
+    /// Its steps.
+    pub steps: Vec<WorkflowStep>,
+}
+
+/// What starts the executions of an application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Triggers {
+    /// Its queues, by name.
+    pub queues: std::collections::BTreeMap<String, AppQueue>,
+    /// What events and hours call.
+    pub triggers: Vec<Trigger>,
+    /// Its workflows, by name.
+    pub workflows: std::collections::BTreeMap<String, AppWorkflow>,
+}

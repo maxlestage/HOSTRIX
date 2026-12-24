@@ -23,6 +23,7 @@ hostrix-core = { workspace = true }
 hostrix-databases = { workspace = true }
 hostrix-dependency = { workspace = true }
 hostrix-deploy = { workspace = true }
+hostrix-functions = { workspace = true }
 hostrix-metrics = { workspace = true }
 hostrix-nodes = { workspace = true }
 hostrix-storage = { workspace = true }

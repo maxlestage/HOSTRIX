@@ -43,6 +43,7 @@ chrono = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-dependency = { workspace = true }
 hostrix-events = { workspace = true }
+hostrix-executions = { workspace = true }
 hostrix-github = { workspace = true }
 hostrix-webhooks = { workspace = true }
 paquets = { workspace = true }

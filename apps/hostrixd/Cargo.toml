@@ -26,6 +26,8 @@ hostrix-backup = { workspace = true }
 hostrix-auth = { workspace = true }
 hostrix-database = { workspace = true }
 hostrix-events = { workspace = true }
+hostrix-executions = { workspace = true }
+hostrix-functions = { workspace = true }
 hostrix-github = { workspace = true }
 hostrix-repository = { workspace = true }
 hostrix-artifacts = { workspace = true }
@@ -80,6 +82,7 @@ hostrix-git = { workspace = true, features = ["testing"] }
 toml = { workspace = true }
 hostrix-webhooks = { workspace = true }
 command-fds = { workspace = true }
+reqwest = { workspace = true }
 tokio-rustls = { workspace = true }
 tempfile = { workspace = true }
 

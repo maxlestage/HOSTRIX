@@ -4,6 +4,7 @@
 
 use memoire_orm::{ColumnType, Error, FromValue, IntoValue, SqlType, ToValue, Value};
 
+use crate::execution::{ExecutionState, Source};
 use crate::model::{ExecutionMode, InstanceState, Stack};
 
 /// Enums stored as the name they have in JSON (`"rust"`, `"native"`…).
@@ -45,7 +46,7 @@ macro_rules! name_columns {
     )*};
 }
 
-name_columns!(Stack, ExecutionMode, InstanceState);
+name_columns!(Stack, ExecutionMode, InstanceState, ExecutionState, Source);
 
 #[cfg(test)]
 mod tests {

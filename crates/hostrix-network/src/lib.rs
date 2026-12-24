@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
+use hostrix_contracts::activity::Activity;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_core::id::AppId;
 pub use hostrix_native::broker::{Reach, Segmenter};
@@ -167,13 +168,21 @@ async fn serve(
     listener: TcpListener,
     upstreams: Arc<RwLock<Vec<SocketAddr>>>,
     next: Arc<AtomicUsize>,
+    (app, activity): (AppId, Activity),
 ) {
     loop {
         let Ok((client, _)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
-        tokio::spawn(forward(client, Arc::clone(&upstreams), Arc::clone(&next)));
+        let (upstreams, next) = (Arc::clone(&upstreams), Arc::clone(&next));
+        let activity = activity.clone();
+        tokio::spawn(async move {
+            let _using = activity.using(app);
+            if activity.ready(app).await {
+                forward(client, upstreams, next).await;
+            }
+        });
     }
 }
 
@@ -240,6 +249,8 @@ pub struct Network {
     enforcement: Arc<Enforcement>,
     /// What is exposed without its name being told to the instances.
     untold: Arc<RwLock<BTreeSet<AppId>>>,
+    /// Shared with who has the applications nobody uses sleep.
+    activity: Activity,
 }
 
 impl std::fmt::Debug for Network {
@@ -294,7 +305,16 @@ impl Network {
             addresses: Arc::default(),
             enforcement: Arc::default(),
             untold: Arc::default(),
+            activity: Activity::default(),
         }
+    }
+
+    /// The same network, telling `activity` which applications are used,
+    /// and waking those that sleep.
+    #[must_use]
+    pub fn with_activity(mut self, activity: Activity) -> Self {
+        self.activity = activity;
+        self
     }
 
     /// From now on the containers of `app` have these addresses (none:
@@ -513,6 +533,7 @@ impl Network {
                 listener,
                 Arc::clone(&shared),
                 Arc::clone(&next),
+                (app, self.activity.clone()),
             )));
         }
         tracing::info!(%app, name, port, "service exposed");
@@ -568,6 +589,7 @@ impl Network {
                 listener,
                 Arc::clone(&service.upstreams),
                 Arc::clone(&service.next),
+                (id, self.activity.clone()),
             )));
         }
         Ok(port)
@@ -590,6 +612,7 @@ impl Network {
     /// Stops exposing `app` and gives its port back (it is deleted).
     pub fn forget(&self, app: AppId) -> HostrixResult<()> {
         self.withdraw(app);
+        self.activity.forget(app);
         self.ports.release(app)?;
         self.set_addresses(app, BTreeSet::new());
         // What it was given, and what was given it, go with it.

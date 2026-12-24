@@ -84,6 +84,7 @@ pub mod disks;
 pub mod domains;
 pub mod environments;
 pub mod events;
+pub mod executions;
 pub mod github;
 pub mod incidents;
 pub mod inventory;
@@ -563,6 +564,32 @@ pub const ROUTES: &[RouteSpec] = &[
     route(
         "POST",
         "/v1/apps/:id/environments/:env/advice/apply",
+        Access::Needs(Permission::Deploy),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/triggers",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "GET",
+        "/v1/apps/:id/executions",
+        Access::Needs(Permission::ViewLogs),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/executions",
+        Access::Needs(Permission::Deploy),
+    )
+    .audited_when("a call and a workflow; the messages of a queue and the events, which programs send by the thousand, are in the history of the executions"),
+    route(
+        "GET",
+        "/v1/apps/:id/executions/:execution",
+        Access::Needs(Permission::ViewLogs),
+    ),
+    route(
+        "POST",
+        "/v1/apps/:id/executions/:execution",
         Access::Needs(Permission::Deploy),
     ),
     route(
@@ -1421,6 +1448,8 @@ pub struct ApiState {
     pub compute: Option<hostrix_compute::Compute>,
     /// Their private networks.
     pub networks: Option<hostrix_network::private::Networks>,
+    /// What is called of the applications without a visitor.
+    pub executions: Option<hostrix_executions::Executions>,
     /// The databases of the applications, when this server runs some.
     pub databases: Option<hostrix_databases::Databases>,
     /// The buckets, when this server has some.
@@ -1485,6 +1514,7 @@ impl ApiState {
             quorum: None,
             compute: None,
             networks: None,
+            executions: None,
             databases: None,
             buckets: None,
             copies: None,
@@ -1906,6 +1936,7 @@ pub fn app(state: ApiState) -> App {
     recovery::routes(&mut app);
     reports::routes(&mut app);
     incidents::routes(&mut app);
+    executions::routes(&mut app);
     repairs::routes(&mut app);
     status::routes(&mut app);
     alerts::routes(&mut app);

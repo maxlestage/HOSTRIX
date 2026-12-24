@@ -43,6 +43,8 @@ hostrix-detector = { path = "crates/hostrix-detector" }
 hostrix-domains = { path = "crates/hostrix-domains" }
 hostrix-events = { path = "crates/hostrix-events" }
 hostrix-firewall = { path = "crates/hostrix-firewall" }
+hostrix-executions = { path = "crates/hostrix-executions" }
+hostrix-functions = { path = "crates/hostrix-functions" }
 hostrix-git = { path = "crates/hostrix-git" }
 hostrix-github = { path = "crates/hostrix-github" }
 hostrix-healing = { path = "crates/hostrix-healing" }
@@ -161,6 +163,11 @@ memoire-orm = { git = "https://github.com/maxlestage/Memoire", rev = "d084b91", 
 # Consensus: the election of the leader among the global Control Planes, and
 # the log they share (Raft).
 openraft = { version = "0.10.2", default-features = false, features = ["serde", "tokio-rt"] }
+
+# Functions: WebAssembly components, compiled to machine code and confined.
+wasmtime = { version = "52.0.1", default-features = false, features = ["async", "component-model", "cranelift", "parallel-compilation", "runtime", "std"] }
+wasmtime-wasi = { version = "52.0.1", default-features = false, features = ["p2"] }
+wasmtime-wasi-http = { version = "52.0.1", default-features = false, features = ["p2"] }
 
 # Schedules
 croner = "5.1.1"

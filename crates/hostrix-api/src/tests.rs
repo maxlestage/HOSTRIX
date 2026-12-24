@@ -5419,7 +5419,8 @@ async fn templates_are_listed_and_read() {
             "go-api",
             "php-site",
             "static-site",
-            "rythme-app"
+            "rythme-app",
+            "rust-function"
         ]
     );
     assert_eq!(listed[0]["stack"], "rust");
@@ -7169,6 +7170,7 @@ mod audited {
                 "/v1/auth/oidc/start",
                 "/v1/me/totp/setup",
                 "/v1/invitations/look",
+                "/v1/apps/:id/executions",
                 "/v1/apps/:id/placement",
                 "/v1/events/ticket",
                 "/v1/webhooks/github",
@@ -10631,4 +10633,192 @@ mod machines {
             );
         }
     }
+}
+
+/// An application that always answers 503.
+struct Busy;
+
+#[async_trait::async_trait]
+impl hostrix_executions::Caller for Busy {
+    async fn call(
+        &self,
+        _execution: &hostrix_database::models::Execution,
+    ) -> hostrix_core::error::HostrixResult<hostrix_executions::Answer> {
+        Ok(hostrix_executions::Answer {
+            status: 503,
+            body: "busy".into(),
+            cut: false,
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_application_is_called_without_a_visitor() {
+    use hostrix_contracts::model::{Artifact, ExecutionMode};
+    use hostrix_core::id::ExecutionId;
+    use hostrix_database::stores::NewApp;
+    use serde_json::json;
+
+    let (_dir, mut state, sessions) = state_with_every_role().await;
+    let stores = state.stores.clone();
+    let id = stores.apps().create(NewApp::new("shop")).await.unwrap().id;
+    let production = stores.environments().production(id).await.unwrap();
+    let build = stores.builds().create(id, &"1".repeat(40)).await.unwrap();
+    stores.builds().start(build.id).await.unwrap();
+    let artifact = Artifact {
+        build: build.id,
+        location: "/srv/shop".into(),
+        sha256: "0".repeat(64),
+        mode: ExecutionMode::Native,
+        start_command: Some("./shop".into()),
+    };
+    stores
+        .builds()
+        .finish(build.id, Ok(&artifact))
+        .await
+        .unwrap();
+    let config = json!({
+        "schema": hostrix_release::SCHEMA, "artifact": artifact, "mode": "native",
+        "mode_decided_by": "server", "mode_reasons": [], "stack": "rust", "framework": null,
+        "port": null, "instances": 1, "health": null,
+        "limits": hostrix_contracts::model::ResourceLimits::default(),
+        "env": {}, "secrets": [], "volumes": [], "commit": "1".repeat(40), "branch": null,
+        "triggers": {
+            "queues": { "emails": { "path": "/emails", "attempts": 1 } },
+            "triggers": [{ "event": "order.paid", "path": "/stock" }],
+            "workflows": { "order": { "steps": [
+                { "name": "pay", "path": "/pay", "attempts": 1 },
+                { "name": "ship", "path": "/ship", "after": ["pay"] }
+            ] } }
+        }
+    });
+    hostrix_release::ReleaseConfig::parse(&config.to_string()).unwrap();
+    let release = stores
+        .releases()
+        .create(production.id, build.id, &config)
+        .await
+        .unwrap();
+    stores
+        .environments()
+        .set_current_release(production.id, release.id)
+        .await
+        .unwrap();
+    let executions = hostrix_executions::Executions::new(
+        stores,
+        Arc::new(hostrix_contracts::events::NoEvents),
+        Arc::new(Busy),
+    );
+    state.executions = Some(executions.clone());
+    let client = TestClient::new(app(state));
+    let of = |role: Role| sessions.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    let (dev, viewer) = (of(Role::Developer), of(Role::Viewer));
+    let start = async |body: Value| {
+        client
+            .post("/v1/apps/shop/executions")
+            .header("authorization", &dev)
+            .json(&body)
+            .await
+    };
+    let read = async |path: &str| -> Value {
+        let res = client
+            .get(&format!("/v1/apps/shop/{path}"))
+            .header("authorization", &dev)
+            .await;
+        assert_eq!(res.status(), 200, "{path}: {}", res.text());
+        res.json()
+    };
+
+    let message = json!({ "queue": "emails", "payload": { "to": 7 }, "key": "m-7" });
+    let sent = start(message.clone()).await;
+    assert_eq!(sent.status(), 202, "{}", sent.text());
+    let sent: Value = sent.json();
+    assert_eq!(sent[0]["source"], "queue");
+    assert_eq!(sent[0]["path"], "/emails");
+    assert_eq!(sent[0]["state"], "waiting");
+    let again: Value = start(message).await.json();
+    assert_eq!(again[0]["id"], sent[0]["id"], "the same key, the same one");
+    let said: Value = start(json!({ "event": "order.paid", "payload": 1 }))
+        .await
+        .json();
+    assert_eq!(said[0]["path"], "/stock");
+    let flow: Value = start(json!({ "workflow": "order", "payload": {} }))
+        .await
+        .json();
+    let later = json!({ "path": "/report", "delay_secs": 60, "payload": "now",
+        "content_type": "text/plain", "attempts": 2 });
+    let later: Value = start(later).await.json();
+    assert_eq!(later[0]["max_attempts"], 2);
+
+    let known = read("triggers").await;
+    assert_eq!(known["queues"]["emails"]["waiting"], 1);
+    assert_eq!(known["triggers"][0]["event"], "order.paid");
+    assert_eq!(known["workflows"]["order"]["steps"][1]["after"][0], "pay");
+
+    // What is wrong is said, and starts nothing.
+    for (wrong, status) in [
+        (json!({}), 400),
+        (json!({ "path": "/a", "queue": "emails" }), 400),
+        (json!({ "path": "a" }), 400),
+        (json!({ "queue": "emails", "attempts": 3 }), 400),
+        (json!({ "path": "/a", "delay_secs": 99_999_999 }), 400),
+        (json!({ "queue": "nope" }), 404),
+        (json!({ "workflow": "nope" }), 404),
+    ] {
+        let res = start(wrong.clone()).await;
+        assert_eq!(res.status(), status, "{wrong}: {}", res.text());
+    }
+
+    // Made: the application is busy, the queue and the workflow gave it one try.
+    for _ in 0..3 {
+        for one in executions.turn().await.unwrap() {
+            one.await.unwrap();
+        }
+    }
+    let failed = read("executions?state=failed").await;
+    let sources: std::collections::BTreeSet<&str> = failed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["source"].as_str().unwrap())
+        .collect();
+    assert!(
+        sources.contains("queue") && sources.contains("workflow"),
+        "{failed}"
+    );
+    assert_eq!(
+        read("executions?source=queue&name=emails&limit=1").await[0]["status"],
+        503
+    );
+    let id = sent[0]["id"].as_str().unwrap();
+    let whole = read(&format!("executions/{id}")).await;
+    assert_eq!(whole["payload"], "{\"to\":7}");
+    assert_eq!(whole["answer"], "busy");
+    assert_eq!(whole["steps"], json!([]));
+    let flow = read(&format!("executions/{}", flow[0]["id"].as_str().unwrap())).await;
+    let pay = flow["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["step"] == "pay");
+    assert_eq!(pay.unwrap()["state"], "failed", "{flow}");
+    assert!(pay.unwrap().get("steps").is_none());
+
+    // Tried again, then stopped; what is over is not stopped.
+    let change = async |id: &str, order: &str, who: &str| {
+        client
+            .post(&format!("/v1/apps/shop/executions/{id}"))
+            .header("authorization", who)
+            .json(&json!({ "do": order }))
+            .await
+    };
+    assert_eq!(change(id, "retry", &viewer).await.status(), 403);
+    assert_eq!(change(id, "cancel", &dev).await.status(), 409);
+    let retried = change(id, "retry", &dev).await;
+    assert_eq!(retried.status(), 200, "{}", retried.text());
+    assert_eq!(retried.json::<Value>()["state"], "waiting");
+    let stopped = change(id, "cancel", &dev).await;
+    assert_eq!(stopped.json::<Value>()["state"], "cancelled");
+    assert_eq!(change(id, "stop", &dev).await.status(), 400);
+    let nobody = ExecutionId::new().to_string();
+    assert_eq!(change(&nobody, "retry", &dev).await.status(), 404);
 }

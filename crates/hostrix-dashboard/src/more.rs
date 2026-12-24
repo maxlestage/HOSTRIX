@@ -330,6 +330,10 @@ impl Dashboard {
             }
             Key::Runtimes => self.runtimes = parse(&answer),
             Key::Database => self.database = parse(&answer),
+            key @ (Key::Triggers(_)
+            | Key::Executions(_)
+            | Key::Execution(_)
+            | Key::ExecutionChanged(_)) => self.executions_data(key, &answer),
             key @ (Key::Backups(_) | Key::Recovery(_) | Key::BackupAsked(..)) => {
                 self.backups_data(key, &answer);
             }

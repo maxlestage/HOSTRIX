@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use hostrix_contracts::execution::Triggers;
+use hostrix_contracts::function::FunctionSpec;
 use hostrix_contracts::model::{ExecutionMode, HealthCheck, ResourceLimits, Stack};
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_detector::{Analysis, Candidate, Hints};
@@ -108,6 +110,9 @@ pub struct Plan {
     pub output: Option<String>,
     /// The command that starts the application; `None` for static files.
     pub run: Option<String>,
+    /// How it is hosted, when it is a function.
+    #[serde(default)]
+    pub function: Option<FunctionSpec>,
     /// Whether the files of `output` are served as they are.
     pub serve_static: bool,
     /// A fixed port; `None`: HOSTRIX chooses one and gives it in `$PORT`.
@@ -144,6 +149,12 @@ pub struct Plan {
     /// Where its instances run, in a cluster.
     #[serde(default)]
     pub placement: hostrix_contracts::model::Placement,
+    /// What starts its executions.
+    #[serde(default)]
+    pub triggers: Triggers,
+    /// Stopped after this many seconds without a request, in production.
+    #[serde(default)]
+    pub sleep_after_secs: Option<u32>,
     /// How a canary release takes the traffic.
     pub canary: hostrix_contracts::model::CanaryPolicy,
     /// Its database migrations.
@@ -188,6 +199,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     };
     let stack = match (m.app.stack, candidate) {
         (Some(stack), _) => stack,
+        // The component it names says enough.
+        (None, None) if m.function.file.is_some() => Stack::Wasm,
         (None, Some(c)) => c.finding.detection.stack,
         (None, None) => {
             return Err(HostrixError::invalid(
@@ -226,6 +239,27 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
     origins.insert("build".to_owned(), build_origin);
     let (output, _) = pick(m.build.output.clone(), hints.output.clone());
     let (run, run_origin) = pick(m.run.command.clone(), hints.run.clone());
+    // A command of its own wins over the component found.
+    let (component, component_origin) = pick(m.function.file.clone(), hints.function.clone());
+    let function = component
+        .filter(|_| m.run.command.is_none())
+        .map(|file| m.function.spec(&file));
+    if let Some(function) = &function {
+        function.check()?;
+    } else if m.function != crate::FunctionSection::default() {
+        return Err(HostrixError::invalid(
+            "function: no WebAssembly component was found: name it with function.file in \
+             hostrix.toml",
+        ));
+    }
+    let (output, run, run_origin) = match &function {
+        Some(function) => (
+            Some(function.file.clone()),
+            Some(function.command()),
+            component_origin,
+        ),
+        None => (output, run, run_origin),
+    };
     origins.insert("run".to_owned(), run_origin);
 
     let serve_static = run.is_none()
@@ -266,6 +300,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
                 let (path, origin) = pick(m.health.path.clone(), hints.health.clone());
                 match path {
                     Some(path) => (HealthCheck::Http { path }, origin),
+                    // Its host listens once the component is compiled.
+                    None if function.is_some() => (HealthCheck::Tcp, Origin::Detected),
                     None => (HealthCheck::Tcp, origin),
                 }
             }
@@ -333,6 +369,7 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         test: m.build.test.clone(),
         output,
         run,
+        function,
         serve_static,
         port,
         instances: m.run.instances.unwrap_or(1),
@@ -365,6 +402,8 @@ pub fn plan(manifest: Option<&Manifest>, analysis: &Analysis) -> HostrixResult<P
         strategy: m.deploy.strategy.unwrap_or_default(),
         routing: m.routing,
         placement: m.placement.clone(),
+        triggers: m.triggers(),
+        sleep_after_secs: m.run.sleep_after_secs,
         canary: m.canary.clone(),
         migrations: m.migrations.clone(),
         origins,
@@ -405,7 +444,23 @@ impl Plan {
         if let Some(build) = &self.build {
             let _ = writeln!(text, "Build: {build} ({}).", self.origin("build"));
         }
+        if let Some(function) = &self.function {
+            let _ = writeln!(
+                text,
+                "Function: {} ({}), {} MiB and {} s a request, {} at once.",
+                function.file,
+                self.origin("run"),
+                function.memory_mib,
+                function.timeout_secs,
+                function.concurrency
+            );
+            let _ = match function.outbound.as_slice() {
+                [] => writeln!(text, "Calls nothing outside (function.outbound)."),
+                hosts => writeln!(text, "Calls {}.", hosts.join(", ")),
+            };
+        }
         match (&self.run, &self.output) {
+            _ if self.function.is_some() => {}
             (Some(run), _) => {
                 let _ = writeln!(text, "Start: {run} ({}).", self.origin("run"));
             }
@@ -438,6 +493,25 @@ impl Plan {
         }
         if self.instances > 1 {
             let _ = writeln!(text, "Instances: {}.", self.instances);
+        }
+        if let Some(secs) = self.sleep_after_secs {
+            let _ = writeln!(text, "Sleeps after {secs} s without a request.");
+        }
+        for (name, queue) in &self.triggers.queues {
+            let _ = writeln!(text, "Queue {name}: {}.", queue.path);
+        }
+        for trigger in &self.triggers.triggers {
+            let on = trigger.event.as_ref().or(trigger.schedule.as_ref());
+            let _ = writeln!(
+                text,
+                "On {}: {}.",
+                on.map_or("", String::as_str),
+                trigger.path
+            );
+        }
+        for (name, workflow) in &self.triggers.workflows {
+            let steps: Vec<&str> = workflow.steps.iter().map(|s| s.name.as_str()).collect();
+            let _ = writeln!(text, "Workflow {name}: {}.", steps.join(", "));
         }
         if let Some(version) = &self.runtime_version {
             let _ = writeln!(text, "Version: {version}.");

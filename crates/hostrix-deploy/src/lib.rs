@@ -89,6 +89,7 @@ pub mod node;
 pub mod previews;
 pub mod repairs;
 pub mod room;
+pub mod sleep;
 
 pub use mode::{Decider, Selection};
 
@@ -193,6 +194,9 @@ pub struct Deployer {
     /// Where the backups of this server go: an application whose data stays
     /// in some countries looks at them.
     pub kept_in: Vec<KeptIn>,
+    /// Which applications are used, shared with what brings them requests:
+    /// those nobody uses may sleep ([`sleep`]).
+    pub activity: hostrix_contracts::activity::Activity,
 }
 
 /// What is asked of each application, one at a time and in order; the
@@ -311,6 +315,8 @@ struct Tracker<'a> {
     next: u8,
     running: Option<(u8, Instant)>,
     records: Vec<StepRecord>,
+    /// No deployment follows it: nothing is written nor said.
+    quiet: bool,
 }
 
 impl Tracker<'_> {
@@ -321,6 +327,9 @@ impl Tracker<'_> {
         duration_ms: Option<u64>,
         note: Option<String>,
     ) {
+        if self.quiet {
+            return;
+        }
         self.deployer.publish(
             self.app,
             EventKind::DeploymentStep {
@@ -338,11 +347,13 @@ impl Tracker<'_> {
     async fn begin(&mut self) -> HostrixResult<()> {
         self.next += 1;
         let step = self.next;
-        self.deployer
-            .stores
-            .deployments()
-            .step(self.deployment, step)
-            .await?;
+        if !self.quiet {
+            self.deployer
+                .stores
+                .deployments()
+                .step(self.deployment, step)
+                .await?;
+        }
         self.running = Some((step, Instant::now()));
         self.publish(step, StepStatus::Running, None, None);
         Ok(())
@@ -436,6 +447,7 @@ impl Deployer {
             next: 0,
             running: None,
             records: Vec::new(),
+            quiet: false,
         };
         let result = self
             .run(&mut tracker, environment.id, &deployment.commit)
@@ -1490,6 +1502,22 @@ impl Deployer {
                     spec.env.entry(name).or_insert(value);
                 }
             }
+            // What tells it that HOSTRIX calls.
+            if let Some(vault) = &self.secrets {
+                match vault.call_token(app).await {
+                    Ok(token) => {
+                        let name = hostrix_contracts::execution::TOKEN_VARIABLE;
+                        spec.env
+                            .entry(name.to_owned())
+                            .or_insert_with(|| token.expose().clone());
+                        spec.secrets.insert(name.to_owned());
+                    }
+                    Err(error) => {
+                        abandon(started).await;
+                        return Err(error);
+                    }
+                }
+            }
             if let Err(error) = self.node.start(&spec).await {
                 abandon(started).await;
                 return Err(error);
@@ -1593,6 +1621,7 @@ impl Deployer {
         if switch.production {
             self.expose(app, &started.iter().map(|(_, p)| *p).collect::<Vec<_>>())
                 .await;
+            self.activity.awake(app);
         }
 
         // 16. Stop the previous instances, once what they were answering is
@@ -2182,10 +2211,12 @@ impl Deployer {
                 })
                 .map(|i| i.port)
                 .collect();
-            if ports.is_empty() {
+            let production = environment.name == "production";
+            // Asleep, its domains lead to what will start.
+            if ports.is_empty() && !(production && self.activity.asleep(app)) {
                 continue;
             }
-            if environment.name == "production" {
+            if production {
                 self.expose(app, &ports).await;
             }
             let routing = match environment.current_release {
@@ -2251,6 +2282,7 @@ impl Deployer {
             next: 0,
             running: None,
             records: Vec::new(),
+            quiet: false,
         };
         let result = self
             .switch_back_steps(&mut tracker, environment, &release, standby.clone())
@@ -2408,6 +2440,7 @@ impl Deployer {
             next: 0,
             running: None,
             records: Vec::new(),
+            quiet: false,
         };
         let result = self
             .go_back(&mut tracker, environment, release, frozen)
@@ -2524,6 +2557,7 @@ impl Deployer {
             next: 0,
             running: None,
             records: Vec::new(),
+            quiet: false,
         };
         let result = self
             .go_back(&mut tracker, environment.id, &release, &frozen)

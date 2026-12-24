@@ -158,6 +158,11 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    // Asked to host a function, inside the confinement of an instance, this
+    // program does nothing else.
+    if let Some(code) = hostrix_functions::asked() {
+        return code;
+    }
     let cli = Cli::parse();
     if let Some(args) = &cli.template {
         return template_command(args);
@@ -718,6 +723,26 @@ impl hostrix_scheduler::Job for Cleanup {
     }
 }
 
+/// Where the executions find the applications.
+struct CallPlaces {
+    network: Option<hostrix_network::Network>,
+    vault: hostrix_secrets::Vault,
+}
+
+#[async_trait::async_trait]
+impl hostrix_executions::Places for CallPlaces {
+    fn port(&self, app: AppId) -> Option<u16> {
+        self.network.as_ref().and_then(|network| network.port(app))
+    }
+
+    async fn token(
+        &self,
+        app: AppId,
+    ) -> HostrixResult<Option<hostrix_core::secret::Secret<String>>> {
+        self.vault.call_token(app).await.map(Some)
+    }
+}
+
 /// What the deployer shares with the rest of `hostrixd`.
 struct Parts {
     secrets: hostrix_secrets::Vault,
@@ -879,6 +904,9 @@ fn deployer(
         )),
         confiner: confiner(config, cgroups)?,
     };
+    // What brings requests to the applications says which are used.
+    let activity = proxy.activity().clone();
+    let network = network(config)?.with_activity(activity.clone());
     let deployer = hostrix_deploy::Deployer {
         stores: stores.clone(),
         repositories,
@@ -918,10 +946,11 @@ fn deployer(
         safeguard: None,
         canaries: Default::default(),
         kept_in: kept_in(config),
+        activity,
         blue_green: hostrix_deploy::bluegreen::BlueGreen::new(std::time::Duration::from_secs(
             u64::from(config.deployments.blue_green_keep_mins) * 60,
         )),
-        network: Some(network(config)?),
+        network: Some(network),
     };
     Ok((deployer, node))
 }
@@ -2503,6 +2532,24 @@ async fn run(
         tokio::spawn(databases.run(stopped.clone()));
     }
     api_state.databases = databases;
+    // What is called of the applications without a visitor.
+    let executions = hostrix_executions::Executions::new(
+        stores.clone(),
+        events.clone(),
+        Arc::new(hostrix_executions::Http::new(CallPlaces {
+            network: deployer.network.clone(),
+            vault: secrets.clone(),
+        })?),
+    );
+    api_state.executions = Some(executions.clone());
+    tokio::spawn(executions.run(Arc::clone(&events), stopped.clone()));
+    // Those nobody uses sleep, when they ask for it; a request wakes them.
+    deployer.activity.woken_by(Arc::new(deployer.clone()));
+    tokio::spawn(
+        deployer
+            .clone()
+            .put_to_sleep(std::time::Duration::from_secs(15), stopped.clone()),
+    );
     // The copies elsewhere of the disks, the buckets and the databases.
     let copies = copies::copies(
         &config,
@@ -2543,6 +2590,7 @@ async fn run(
         events.clone(),
         Arc::clone(&clock),
     );
+    monitor = monitor.with_activity(deployer.activity.clone());
     if let Some(supervisor) = node.supervisor() {
         monitor = monitor.with_supervisor(supervisor.clone());
     }

@@ -1,0 +1,7 @@
+[function]
+memory_mib = 64
+timeout_secs = 10
+# What it may call, nothing by default: outbound = ["api.example.com"]
+
+[health]
+path = "/health"

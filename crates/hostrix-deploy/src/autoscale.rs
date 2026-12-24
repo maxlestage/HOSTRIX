@@ -238,6 +238,10 @@ impl Autoscaler {
             if self.deployer.canaries.status(place.id).is_some() {
                 continue;
             }
+            // Asleep, it is not to be started to be made smaller.
+            if place.name == "production" && self.deployer.activity.asleep(place.app) {
+                continue;
+            }
             let Some(current) = place.current_release else {
                 continue;
             };

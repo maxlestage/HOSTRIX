@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 
+use hostrix_contracts::execution::Triggers;
 use hostrix_contracts::model::{
     Artifact, ExecutionMode, InstanceSpec, ResourceLimits, Stack, VolumeMount,
 };
@@ -92,6 +93,12 @@ pub struct ReleaseConfig {
     /// How it takes the traffic, when it is a canary.
     #[serde(default)]
     pub canary: hostrix_contracts::model::CanaryPolicy,
+    /// What starts its executions.
+    #[serde(default, skip_serializing_if = "Triggers::is_empty")]
+    pub triggers: Triggers,
+    /// Stopped after this many seconds without a request, in production.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_after_secs: Option<u32>,
     /// The database migrations it was made with; `None` before HOSTRIX
     /// looked at them.
     #[serde(default)]
@@ -137,6 +144,8 @@ impl ReleaseConfig {
             routing: plan.routing,
             placement: plan.placement.clone(),
             canary: plan.canary.clone(),
+            triggers: plan.triggers.clone(),
+            sleep_after_secs: plan.sleep_after_secs,
             migrations: None,
         }
     }

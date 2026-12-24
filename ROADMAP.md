@@ -444,18 +444,18 @@ Objectif : un réseau cloud programmable.
 ### Phase 41 · Serverless et workflows
 Objectif : exécuter du code sans gérer de serveur.
 
-- [ ] 41.1 Runtime de fonctions Rust
-- [ ] 41.2 Runtime WebAssembly
-- [ ] 41.3 Déclencheurs HTTP
-- [ ] 41.4 Déclencheurs événementiels
-- [ ] 41.5 Scale-to-zero
-- [ ] 41.6 Files de messages
-- [ ] 41.7 Exécution asynchrone
-- [ ] 41.8 Workflows déclaratifs
-- [ ] 41.9 Tentatives et délais
-- [ ] 41.10 Isolation des fonctions
-- [ ] 41.11 Limites de ressources
-- [ ] 41.12 Historique des exécutions
+- [x] 41.1 Runtime de fonctions Rust (`hostrixd --template rust-function` en écrit une, déployée comme une autre application ; le modèle est compilé et appelé pour de vrai à chaque essai)
+- [x] 41.2 Runtime WebAssembly (un composant `wasi:http/proxy`, hébergé par `hostrixd function` avec wasmtime, sans conteneur ni serveur à elle)
+- [x] 41.3 Déclencheurs HTTP (une fonction a ses domaines et son certificat, comme toute application)
+- [x] 41.4 Déclencheurs événementiels (`[[triggers]] event` : ceux des applications du projet (`order.paid`) et ceux de HOSTRIX ; `schedule` : à une heure, en UTC)
+- [x] 41.5 Scale-to-zero (`[run] sleep_after_secs` : les instances s'arrêtent quand personne ne s'en sert, la requête suivante les démarre et les attend, sans déploiement ni alerte ; éprouvé avec le vrai proxy et dix visiteurs à la fois)
+- [x] 41.6 Files de messages (`[queues]`, `hostrix call --queue` : gardées dans la base, une clé évite les doubles)
+- [x] 41.7 Exécution asynchrone (`hostrix call shop /report --delay 3600` : un appel que l'on n'attend pas)
+- [x] 41.8 Workflows déclaratifs (`[[workflows.<nom>.steps]]` : les étapes reçoivent les résultats d'avant ; une exécution garde les étapes avec lesquelles elle a commencé)
+- [x] 41.9 Tentatives et délais (`attempts`, `timeout_secs`, `backoff_secs` : de plus en plus tard, au moins une fois, même si le serveur s'arrête au milieu)
+- [x] 41.10 Isolation des fonctions (une instance par requête, ni fichier ni processus, aucun réseau hors des hôtes écrits dans `outbound`)
+- [x] 41.11 Limites de ressources (mémoire et temps par requête, requêtes à la fois par instance, messages à la fois par file)
+- [x] 41.12 Historique des exécutions (`hostrix executions`, l'onglet *Exécutions* et l'API : envoyé, répondu, essais ; relancer, arrêter ; 14 jours)
 
 ### Phase 42 · Cloud Marketplace
 Objectif : un catalogue de services et de modèles.

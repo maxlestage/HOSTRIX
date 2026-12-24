@@ -4,6 +4,7 @@
 //! are in UTC. Secrets are not here: they live encrypted in their own store.
 
 use chrono::{DateTime, Utc};
+use hostrix_contracts::execution::{ExecutionState, Source};
 use hostrix_contracts::prelude::*;
 use memoire_orm::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -1700,6 +1701,72 @@ pub struct StoredObject {
     pub checked_at: Option<DateTime<Utc>>,
     /// Why its files are not right.
     pub broken: Option<String>,
+}
+
+/// An execution: a call HOSTRIX makes to an application, or a workflow, the
+/// parent of its steps.
+#[derive(Model, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[memoire(table = "executions", unique(app, dedup))]
+pub struct Execution {
+    /// The execution.
+    #[memoire(primary_key)]
+    pub id: ExecutionId,
+    /// The application called.
+    #[memoire(index)]
+    pub app: AppId,
+    /// What started it.
+    pub source: Source,
+    /// The queue, the event, the schedule or the workflow; of one asked for,
+    /// its path.
+    pub name: String,
+    /// The workflow it is a step of.
+    #[memoire(index)]
+    pub parent: Option<ExecutionId>,
+    /// Which step.
+    pub step: Option<String>,
+    /// The path called; of a workflow, nothing.
+    pub path: String,
+    /// The type of `payload`.
+    pub content_type: String,
+    /// What is sent.
+    pub payload: String,
+    /// Of a workflow, what it was made of when it started, in JSON.
+    pub definition: Option<String>,
+    /// Where it is.
+    #[memoire(index)]
+    pub state: ExecutionState,
+    /// How many times it was tried.
+    pub attempts: i32,
+    /// How many times it may be, in all.
+    pub max_attempts: i32,
+    /// The time each attempt has.
+    pub timeout_secs: i32,
+    /// The wait before the second attempt.
+    pub backoff_secs: i32,
+    /// What is made a few at a time: the queue of its application.
+    #[memoire(index)]
+    pub lane: String,
+    /// How many at a time.
+    pub lane_width: i32,
+    /// Never made twice with the same one, for an application.
+    pub dedup: Option<String>,
+    /// When its next attempt is.
+    #[memoire(index)]
+    pub due_at: DateTime<Utc>,
+    /// The status of the last answer.
+    pub status: Option<i32>,
+    /// The last answer, or what the steps answered.
+    pub answer: Option<String>,
+    /// Why the last attempt failed.
+    pub error: Option<String>,
+    /// When it was asked.
+    #[memoire(index)]
+    pub created_at: DateTime<Utc>,
+    /// When it last started.
+    pub started_at: Option<DateTime<Utc>>,
+    /// When it ended.
+    #[memoire(index)]
+    pub finished_at: Option<DateTime<Utc>>,
 }
 
 /// A key programs reach the objects of an organisation with. Its secret is

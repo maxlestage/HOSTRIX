@@ -13,6 +13,10 @@
 //! candidates are listed in the reasons. The framework comes from the
 //! dependencies of the chosen package, the toolchain from
 //! `rust-toolchain.toml`, `rust-toolchain` or `rust-version`.
+//!
+//! A package that depends on `wstd`, or says `package.metadata.hostrix.function
+//! = true`, is a function: compiled to a WebAssembly component
+//! (`wasm32-wasip2`), a binary or a `cdylib` alike.
 
 use std::path::Path;
 
@@ -38,6 +42,9 @@ const FRAMEWORKS: &[(&str, &str)] = &[
     ("hyper", "hyper"),
 ];
 
+/// The target of functions: WebAssembly components, for WASI 0.2.
+const FUNCTIONS: &str = "wasm32-wasip2";
+
 /// A package of the project.
 #[derive(Debug, Clone)]
 struct Package {
@@ -49,6 +56,17 @@ struct Package {
     hostrix_bin: Option<String>,
     rust_version: Option<String>,
     dependencies: Vec<String>,
+    /// What is compiled when it is a function: the binary, or the `cdylib`.
+    function: Option<Function>,
+}
+
+/// How a function is compiled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Function {
+    /// The package has binaries.
+    Binary,
+    /// A library that makes a file of this name (`cdylib`).
+    Library(String),
 }
 
 /// A binary, and the package it belongs to.
@@ -131,10 +149,27 @@ fn package(project: &Path, dir: &str, manifest: &toml::Value) -> HostrixResult<O
             dependencies.push(real.to_owned());
         }
     }
-    let hostrix_bin = pkg
-        .get("metadata")
-        .and_then(|m| m.get("hostrix"))
-        .and_then(|h| string(h, "bin"));
+    let said = pkg.get("metadata").and_then(|m| m.get("hostrix"));
+    let hostrix_bin = said.and_then(|h| string(h, "bin"));
+    let function = said
+        .and_then(|h| h.get("function"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or_else(|| dependencies.iter().any(|d| d == "wstd"));
+    let function = function.then(|| {
+        let library = manifest.get("lib");
+        let cdylib = library
+            .and_then(|l| l.get("crate-type"))
+            .and_then(toml::Value::as_array)
+            .is_some_and(|kinds| kinds.iter().any(|k| k.as_str() == Some("cdylib")));
+        if cdylib && bins.is_empty() {
+            let name = library
+                .and_then(|l| string(l, "name"))
+                .unwrap_or_else(|| name.clone());
+            Function::Library(name.replace('-', "_"))
+        } else {
+            Function::Binary
+        }
+    });
     Ok(Some(Package {
         name,
         dir: dir.to_owned(),
@@ -143,6 +178,7 @@ fn package(project: &Path, dir: &str, manifest: &toml::Value) -> HostrixResult<O
         hostrix_bin,
         rust_version: string(pkg, "rust-version"),
         dependencies,
+        function,
     }))
 }
 
@@ -286,6 +322,8 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         (Some(bin), "named like the package".to_owned(), 75)
     } else if let Some(bin) = named(&dir_name) {
         (Some(bin), "named like the directory".to_owned(), 70)
+    } else if let Some(library) = function_library(&packages) {
+        (Some(library), "the only function".to_owned(), 95)
     } else if binaries.is_empty() {
         (None, String::new(), 30)
     } else {
@@ -304,10 +342,29 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
             if packages.len() > 1 {
                 build.push_str(&format!(" -p {}", bin.package));
             }
-            build.push_str(&format!(" --bin {}", bin.name));
+            let function = packages
+                .iter()
+                .find(|p| p.name == bin.package)
+                .and_then(|p| p.function.as_ref());
+            match function {
+                None => {
+                    build.push_str(&format!(" --bin {}", bin.name));
+                    hints.output = Some(format!("target/release/{}", bin.name));
+                    hints.run = Some(format!("./target/release/{}", bin.name));
+                }
+                Some(kind) => {
+                    reasons.push("a function: compiled to WebAssembly".to_owned());
+                    match kind {
+                        Function::Binary => build.push_str(&format!(" --bin {}", bin.name)),
+                        Function::Library(_) => build.push_str(" --lib"),
+                    }
+                    build.push_str(&format!(" --target {FUNCTIONS}"));
+                    let file = format!("target/{FUNCTIONS}/release/{}.wasm", bin.name);
+                    hints.output = Some(file.clone());
+                    hints.function = Some(file);
+                }
+            }
             hints.build = Some(build);
-            hints.output = Some(format!("target/release/{}", bin.name));
-            hints.run = Some(format!("./target/release/{}", bin.name));
         }
         None if binaries.is_empty() => {
             reasons.push("no binary: a library has nothing to run".to_owned());
@@ -357,6 +414,21 @@ pub fn detect(dir: &Path) -> HostrixResult<Option<Finding>> {
         },
         hints,
     }))
+}
+
+/// The library that is a function, when there is one only.
+fn function_library(packages: &[Package]) -> Option<Binary> {
+    let mut libraries = packages
+        .iter()
+        .filter_map(|package| match &package.function {
+            Some(Function::Library(name)) => Some(Binary {
+                name: name.clone(),
+                package: package.name.clone(),
+            }),
+            _ => None,
+        });
+    let first = libraries.next()?;
+    libraries.next().is_none().then_some(first)
 }
 
 fn first_line(text: &str) -> &str {

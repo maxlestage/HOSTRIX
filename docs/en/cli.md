@@ -13,6 +13,7 @@ hostrix create shop --repository you/shop --branch main
 hostrix deploy shop --wait                  # exits with 1 when the deployment fails
 hostrix logs shop -f --grep error
 hostrix rollback shop
+hostrix call shop /report                   # asked, without waiting
 hostrix status                              # exits with 1 when something is critical
 hostrix doctor
 ```

@@ -28,6 +28,7 @@ mod config;
 mod copies;
 mod databases;
 mod disks;
+mod executions;
 mod machines;
 mod networks;
 mod plugins;
@@ -253,6 +254,18 @@ enum Command {
         /// Even over what would hold it back.
         #[arg(long)]
         force: bool,
+    },
+    /// Has HOSTRIX call an application: a path, a message for a queue, a
+    /// workflow or an event.
+    Call(executions::Call),
+    /// The calls HOSTRIX made to an application, or will: what became of
+    /// them, tried again, stopped.
+    Executions(executions::Executions),
+    /// What calls an application without a visitor: its queues, the events
+    /// and the hours it asks for, its workflows.
+    Triggers {
+        /// The application.
+        app: String,
     },
     /// Starts the instances of an application again.
     Restart {
@@ -1175,6 +1188,9 @@ async fn served(session: &Session, command: Command) -> Done {
         } => out.show(&hostrix.rollback(&app, version, force).await?, |back| {
             format!("{app} goes back to v{}\n", back.to_version)
         }),
+        Command::Call(asked) => executions::call(&hostrix, out, asked).await,
+        Command::Executions(asked) => executions::run(&hostrix, out, asked).await,
+        Command::Triggers { app } => executions::triggers(&hostrix, out, &app).await,
         Command::Restart { app } => out.show(&hostrix.restart(&app).await?, |restarting| {
             format!("{app} starts again (v{})\n", restarting.version)
         }),

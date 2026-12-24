@@ -14,7 +14,7 @@
 //! application runs the way it does.
 
 use hostrix_contracts::model::{ExecutionMode, Stack};
-use hostrix_contracts::prelude::HostrixResult;
+use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use hostrix_dependency::{Capabilities, RuntimeRequest, choose};
 use hostrix_manifest::{Origin, Plan};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,30 @@ pub fn select(
     capabilities: &Capabilities,
     installable: impl Fn(hostrix_dependency::Runtime) -> bool,
 ) -> HostrixResult<Selection> {
+    if plan.function.is_some() {
+        if dashboard == Some(ExecutionMode::Container) {
+            return Err(HostrixError::invalid(
+                "a function needs no container, HOSTRIX hosts it itself: choose native, or let \
+                 HOSTRIX choose",
+            ));
+        }
+        // What compiles it has to be on the server.
+        let decision = choose(
+            requests,
+            capabilities,
+            Some(ExecutionMode::Native),
+            false,
+            installable,
+        )
+        .map_err(|error| error.context("a function is compiled on the server"))?;
+        return Ok(Selection {
+            mode: ExecutionMode::Native,
+            decided_by: Decider::Project,
+            base_image: None,
+            to_install: decision.to_install,
+            reasons: vec!["a function: HOSTRIX hosts it itself".to_owned()],
+        });
+    }
     let manifest = (plan.origins.get("mode") == Some(&Origin::Manifest)).then_some(plan.mode);
     let (asked, decided_by, why) = match (dashboard, manifest) {
         (Some(mode), _) => (
@@ -89,4 +113,44 @@ pub fn select(
         to_install: decision.to_install,
         reasons,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_function_runs_without_a_container() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+        // Of no use to a function.
+        std::fs::write(dir.path().join("Dockerfile"), "FROM scratch\n").unwrap();
+        std::fs::write(
+            dir.path().join("hostrix.toml"),
+            "[function]\nfile = \"app.wasm\"\n",
+        )
+        .unwrap();
+        let plan = hostrix_manifest::plan_for(dir.path()).unwrap();
+        let select = |mode, requests: &[RuntimeRequest]| {
+            select(
+                mode,
+                &plan,
+                true,
+                requests,
+                &Capabilities::default(),
+                |_| false,
+            )
+        };
+        let chosen = select(None, &[]).unwrap();
+        assert_eq!(chosen.mode, ExecutionMode::Native);
+        assert_eq!(chosen.decided_by, Decider::Project);
+        assert!(select(Some(ExecutionMode::Container), &[]).is_err());
+        // What compiles it has to be there.
+        std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
+        let rust = hostrix_dependency::requests(dir.path(), Stack::Rust).unwrap();
+        let error = select(None, &rust).unwrap_err().to_string();
+        assert!(error.contains("compiled on the server"), "{error}");
+    }
 }

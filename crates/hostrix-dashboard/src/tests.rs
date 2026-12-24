@@ -874,6 +874,67 @@ fn the_backups_of_an_application_and_how_far_it_is_from_its_objectives() {
 }
 
 #[test]
+fn what_is_called_of_an_application_is_shown_tried_again_and_stopped() {
+    let fake = server();
+    let (mut d, ctx) = on_shop(&fake);
+    let one = |id: &str, state: &str| {
+        serde_json::json!({
+            "id": id, "source": "queue", "name": "emails", "path": "/emails", "state": state,
+            "attempts": 2, "max_attempts": 5, "timeout_secs": 60,
+            "created_at": "2026-12-24T07:00:00Z", "due_at": "2026-12-24T07:01:00Z",
+            "started_at": null, "finished_at": null, "status": 503, "error": "answered 503"
+        })
+    };
+    let states = ["waiting", "running", "succeeded", "failed", "cancelled"];
+    let all: Vec<_> = states.iter().map(|state| one(state, state)).collect();
+    fake.ok("/v1/apps/shop/executions?limit=50", serde_json::json!(all));
+    fake.ok(
+        "/v1/apps/shop/triggers",
+        serde_json::json!({
+            "queues": { "emails": { "path": "/emails", "waiting": 3, "running": 1 } },
+            "triggers": [{ "schedule": "@hourly", "path": "/clean" }],
+            "workflows": { "order": { "steps": [{ "name": "pay", "path": "/pay" }] } }
+        }),
+    );
+    d.open_tab(AppTab::Executions);
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.executions, Load::Loaded(all) if all.len() == 5));
+    assert!(matches!(&d.triggers, Load::Loaded(t) if t.queues["emails"].waiting == 3));
+
+    let mut whole = one("failed", "failed");
+    whole["payload"] = "é".repeat(5000).into();
+    whole["answer"] = "no".into();
+    let mut step = one("s", "succeeded");
+    step["step"] = "pay".into();
+    step["payload"] = "{}".into();
+    step["answer"] = serde_json::Value::Null;
+    whole["steps"] = serde_json::json!([step]);
+    fake.ok("/v1/apps/shop/executions/failed", whole);
+    d.open_execution("failed");
+    frame(&ctx, &mut d);
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.execution, Load::Loaded(w) if w.steps.len() == 1));
+
+    fake.ok("/v1/apps/shop/executions/failed", one("failed", "waiting"));
+    d.change_execution("failed", "retry");
+    let call = last_call(&fake, "/v1/apps/shop/executions/failed");
+    assert_eq!(call.method, "POST");
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((true, _))));
+    fake.answer(
+        "/v1/apps/shop/executions/failed",
+        Err(Failure {
+            status: 409,
+            message: "this execution is succeeded".into(),
+        }),
+    );
+    d.change_execution("failed", "retry");
+    frame(&ctx, &mut d);
+    assert!(matches!(&d.said, Some((false, why)) if why.contains("succeeded")));
+}
+
+#[test]
 fn domains_are_added_with_what_to_do() {
     let fake = server();
     let (mut d, ctx) = on_shop(&fake);
@@ -1244,6 +1305,7 @@ fn every_text_has_its_french_and_its_spanish() {
     use crate::i18n::{TEXTS, WORDS};
     let sources = [
         include_str!("backups.rs"),
+        include_str!("executions.rs"),
         include_str!("lib.rs"),
         include_str!("model.rs"),
         include_str!("more.rs"),

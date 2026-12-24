@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hostrix_contracts::activity::{Activity, InUse};
 use hostrix_contracts::model::AppTraffic;
 use hostrix_core::id::AppId;
 
@@ -19,6 +20,8 @@ use hostrix_core::id::AppId;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Traffic {
     apps: Arc<Mutex<HashMap<AppId, AppTraffic>>>,
+    /// Shared with who has those nobody uses sleep.
+    pub(crate) activity: Activity,
 }
 
 /// What a request or an upgraded connection holds until it ends.
@@ -27,6 +30,7 @@ pub(crate) struct Open {
     traffic: Traffic,
     app: AppId,
     upgraded: bool,
+    _using: InUse,
 }
 
 impl Drop for Open {
@@ -56,6 +60,7 @@ impl Traffic {
             traffic: self.clone(),
             app,
             upgraded: false,
+            _using: self.activity.using(app),
         }
     }
 
@@ -66,6 +71,7 @@ impl Traffic {
             traffic: self.clone(),
             app,
             upgraded: true,
+            _using: self.activity.using(app),
         }
     }
 

@@ -472,7 +472,7 @@ fn needed(dir: &Path, stack: Stack) -> HostrixResult<Vec<Runtime>> {
         Stack::Dotnet => vec![Runtime::Dotnet],
         Stack::Rythme if has("app.ry") => vec![Runtime::Rythme, Runtime::Facile],
         Stack::Rythme => vec![Runtime::Rythme],
-        Stack::Static | Stack::Docker => Vec::new(),
+        Stack::Static | Stack::Docker | Stack::Wasm => Vec::new(),
     })
 }
 

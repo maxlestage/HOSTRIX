@@ -115,6 +115,11 @@ impl Stores {
         objects::ObjectStore(self)
     }
 
+    /// The calls HOSTRIX makes to the applications.
+    pub fn executions(&self) -> executions::ExecutionStore<'_> {
+        executions::ExecutionStore(self)
+    }
+
     /// Which application may reach which on the internal network.
     pub fn links(&self) -> AppLinkStore<'_> {
         AppLinkStore(self)
@@ -578,6 +583,10 @@ impl AppStore<'_> {
                         .await?;
                     RepairRecord::delete_many()
                         .filter(RepairRecord::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    Execution::delete_many()
+                        .filter(Execution::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Quarantine::delete_many()
@@ -3120,6 +3129,7 @@ impl SecretRecordStore<'_> {
 
 mod backups;
 pub mod clusters;
+pub mod executions;
 mod links;
 pub mod objects;
 mod organizations;

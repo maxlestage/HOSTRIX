@@ -13,6 +13,15 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- Functions: a WebAssembly component deployed as any application, each request in an
+  instance of its own, with its limits (`[function]`), no file, no process, and no network
+  but the hosts written. `hostrixd --template rust-function` writes one in Rust.
+- Calls without a visitor: queues (`[queues]`), events and hours (`[[triggers]]`),
+  workflows (`[[workflows.<name>.steps]]`) and calls one does not wait for (`hostrix call`).
+  Tried again later and later, kept 14 days with what was sent and answered
+  (`hostrix executions`, the Executions tab), tried again or stopped by hand.
+- An application nobody uses can sleep (`[run] sleep_after_secs`): the next request starts
+  it and waits for it.
 - Databases (`[databases]`, `hostrix databases`, the Databases page): PostgreSQL, MariaDB,
   MySQL, Valkey and Redis, as their publishers make them, each in a container without any
   privilege. Given to an application, whose secret `DATABASE_URL` or `REDIS_URL` has the
