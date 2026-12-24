@@ -743,6 +743,20 @@ impl Plugins {
         self.0.dir.join("incoming")
     }
 
+    /// Puts a package a publisher offers in `incoming/`, where it waits to be
+    /// approved as any other; its digest.
+    pub async fn receive(&self, bytes: Vec<u8>) -> HostrixResult<String> {
+        let inner = Arc::clone(&self.0);
+        blocking(move || {
+            let package = Package::open(&bytes, &inner.keys)?;
+            let path = inner.dir.join("incoming");
+            let name = format!("{}.{EXTENSION}", package.digest);
+            files::write(&path.join(name), &bytes)?;
+            Ok(package.digest)
+        })
+        .await
+    }
+
     /// All there is to show. Reads the beginning of each package.
     pub fn list(&self) -> PluginsView {
         self.0.list()

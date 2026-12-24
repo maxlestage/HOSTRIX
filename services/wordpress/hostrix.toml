@@ -1,0 +1,14 @@
+[app]
+stack = "docker"
+mode = "container"
+
+[run]
+memory_mib = 512
+volumes = { site = "/var/www/html" }
+
+[health]
+path = "/wp-includes/images/blank.gif"
+grace_secs = 120
+
+[deploy]
+strategy = "standard"  # its data is written by one at a time

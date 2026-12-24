@@ -27,6 +27,7 @@ mod home;
 #[cfg(all(test, unix))]
 mod journey;
 mod machines;
+mod marketplace;
 mod objects;
 mod plugins;
 mod quorum;
@@ -2422,14 +2423,12 @@ async fn run(
         Some(engine) => Arc::new(hostrix_snapshot::ContainerFreezer::new(Arc::clone(engine))),
         None => Arc::new(hostrix_snapshot::NoFreezer),
     };
-    let mut before_update = BeforeUpdate::Snapshot(
-        hostrix_snapshot::Snapshots::new(
-            config.paths.data_dir.join("snapshots"),
-            storage.clone(),
-            Arc::clone(&freezer),
-        ),
-        Arc::clone(&database),
+    let snapshots = hostrix_snapshot::Snapshots::new(
+        config.paths.data_dir.join("snapshots"),
+        storage.clone(),
+        Arc::clone(&freezer),
     );
+    let mut before_update = BeforeUpdate::Snapshot(snapshots.clone(), Arc::clone(&database));
     if config.backups.is_configured() {
         let every = std::time::Duration::from_secs(u64::from(config.backups.every_hours) * 3600);
         let backups = backups(
@@ -2554,6 +2553,18 @@ async fn run(
         tokio::spawn(databases.run(stopped.clone()));
     }
     api_state.databases = databases;
+    // What is installed from the catalogue.
+    let marketplace = marketplace::open(
+        &config,
+        &deployer,
+        snapshots,
+        secrets.clone(),
+        api_state.databases.clone(),
+        api_state.domains.clone(),
+        events.clone(),
+    )?;
+    tokio::spawn(marketplace.clone().run(stopped.clone()));
+    api_state.marketplace = Some(marketplace);
     // What is called of the applications without a visitor.
     let executions = hostrix_executions::Executions::new(
         stores.clone(),

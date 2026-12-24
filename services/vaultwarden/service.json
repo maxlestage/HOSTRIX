@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "name": "vaultwarden",
+  "version": "1.38.0",
+  "title": "Vaultwarden",
+  "category": "passwords",
+  "about": {
+    "en": "Keeps your passwords, for the Bitwarden applications",
+    "fr": "Garde vos mots de passe, pour les applications Bitwarden",
+    "es": "Guarda sus contraseñas, para las aplicaciones Bitwarden"
+  },
+  "site": "https://github.com/dani-garcia/vaultwarden",
+  "licence": "AGPL-3.0",
+  "databases": [],
+  "settings": [
+    {
+      "name": "DOMAIN",
+      "about": {
+        "en": "Its address, for the links it writes",
+        "fr": "Son adresse, pour les liens qu'il écrit",
+        "es": "Su dirección, para los enlaces que escribe"
+      },
+      "fill": "url"
+    },
+    {
+      "name": "SIGNUPS_ALLOWED",
+      "about": {
+        "en": "Whether anyone may make an account: false once yours is made",
+        "fr": "Si n'importe qui peut créer un compte : false une fois le tien créé",
+        "es": "Si cualquiera puede crear una cuenta: false cuando la tuya esté creada"
+      },
+      "default": "true"
+    }
+  ],
+  "first": {
+    "en": "It needs HTTPS. Make your account, then set SIGNUPS_ALLOWED to false.",
+    "fr": "Il lui faut HTTPS. Créez votre compte, puis mettez SIGNUPS_ALLOWED à false.",
+    "es": "Necesita HTTPS. Cree su cuenta y ponga SIGNUPS_ALLOWED en false."
+  }
+}

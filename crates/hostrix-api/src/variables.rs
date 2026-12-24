@@ -280,13 +280,8 @@ async fn change_variables(req: Request) -> Result<Json<Changed>, ApiError> {
     let place = Place::environment(app.id, environment.id);
     if input.apply {
         caller.access.check(Permission::Deploy, &place)?;
-        if app.repository.is_none() {
-            return Err(HostrixError::invalid(format!(
-                "the application {} has no repository to deploy from",
-                app.name
-            ))
-            .into());
-        }
+        let stores = &state(&req).stores;
+        stores.installations().deployable(&app).await?;
     }
     let by = caller.who.user.id;
     let stores = &state(&req).stores;

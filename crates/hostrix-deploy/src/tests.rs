@@ -629,6 +629,96 @@ mod modes {
     }
 
     #[tokio::test]
+    async fn what_was_installed_is_deployed_from_its_edition() {
+        use hostrix_contracts::installation::InstallationState;
+        use hostrix_database::models::Installation;
+        use hostrix_database::stores::installations::commit_of;
+        use hostrix_templates::service::Edition;
+
+        let (_origin, dir, engine, stores, app, mut deployer, listener, _, instances) =
+            container_world(&[("README.md", "")], None).await;
+        drop(listener);
+        let port = two_ports().await;
+        deployer.node = Arc::new(node::LocalNode::new(
+            instances.clone(),
+            Ports::with_probe(port..=port + 1, |_| true).unwrap(),
+        ));
+        let mut record = stores.apps().get(app).await.unwrap();
+        record.repository = None;
+        stores.apps().update(record).await.unwrap();
+        let edition = |greeting: &str| -> Edition {
+            let manifest =
+                format!("[app]\nmode = \"container\"\n[env]\nGREETING = \"{greeting}\"\n{HEALTH}");
+            let files = [
+                ("hostrix.toml".to_owned(), manifest),
+                ("Dockerfile".to_owned(), "FROM scratch\n".to_owned()),
+            ];
+            std::collections::BTreeMap::from(files).try_into().unwrap()
+        };
+        let (one, two) = (edition("one"), edition("two"));
+        let installations = stores.installations();
+        for edition in [&one, &two] {
+            let (digest, content) = (edition.digest(), edition.text());
+            installations.keep(app, &digest, &content).await.unwrap();
+        }
+        let (first, second) = (one.digest(), two.digest());
+        let commits = [commit_of(&first), commit_of(&second)];
+
+        let greeting = |instance| {
+            let handle = instances.get(instance).unwrap().status.handle.unwrap();
+            engine.spec_of(&handle).unwrap().env["GREETING"].clone()
+        };
+        let done = deployer
+            .deploy(app, commits[0], Trigger::Manual)
+            .await
+            .unwrap();
+        assert_eq!(greeting(done.instance), "one");
+        let done = deployer
+            .deploy(app, commits[1], Trigger::Manual)
+            .await
+            .unwrap();
+        assert_eq!(greeting(done.instance), "two");
+        // An edition it never had is not made up.
+        let other = "0".repeat(40);
+        assert!(deployer.deploy(app, &other, Trigger::Manual).await.is_err());
+
+        // Nothing said: that of what is installed.
+        assert!(installations.of_app(app).await.unwrap().is_none());
+        let organization = stores.organizations().create("acme", "Acme", None).await;
+        let now = stores.now();
+        let installed = Installation {
+            id: hostrix_core::id::InstallationId::new(),
+            organization: organization.unwrap().id,
+            app,
+            name: "api".into(),
+            service: None,
+            title: "Api".into(),
+            infrastructure: None,
+            publisher: None,
+            digest: first.clone(),
+            version: "1.0.0".into(),
+            next: None,
+            databases: "[]".into(),
+            before: None,
+            state: InstallationState::Running,
+            since: now,
+            keeps_data: false,
+            error: None,
+            created_by: None,
+            created_at: now,
+        };
+        installations.add(installed).await.unwrap();
+        let deployments = stores.deployments();
+        deployer
+            .deploy_requested(app, "production", None)
+            .await
+            .unwrap();
+        let newest = deployments.recent(app, 1).await.unwrap().remove(0);
+        assert_eq!(newest.commit, commits[0]);
+        drop(dir);
+    }
+
+    #[tokio::test]
     async fn a_switch_keeps_the_configuration_and_volumes_guard_native() {
         let manifest = format!(
             "[app]\nstack = \"python\"\n[run]\ncommand = \"python3 -m http.server $PORT\"\n[env]\nGREETING = \"bonjour\"\n{HEALTH}"

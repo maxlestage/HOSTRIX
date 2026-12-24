@@ -738,6 +738,10 @@ version à l'autre, dans `data_dir`, dans la limite de
 `DELETE /v1/apps/:id/volumes/:name` en supprime un (et son contenu), réservé
 aux rôles qui peuvent supprimer des applications.
 
+Un conteneur avec un volume tourne sous l'utilisateur à qui est le volume, jamais
+root : celui de hostrixd, qui peut alors le mesurer, le sauvegarder et le retirer.
+Une image à qui il faut un utilisateur précis ne peut pas garder de données ici.
+
 ## Le site de HOSTRIX
 
 HOSTRIX héberge son propre site : le `hostrix.toml` à la racine de son dépôt

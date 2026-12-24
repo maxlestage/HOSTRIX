@@ -719,6 +719,10 @@ entre sus versiones, en `data_dir`, dentro de `storage.volume_quota_mib`.
 `GET /v1/apps/:id/volumes` los lista; `DELETE /v1/apps/:id/volumes/:name` borra
 uno (y su contenido), reservado a los roles que pueden borrar aplicaciones.
 
+Un contenedor con un volumen se ejecuta como el usuario dueño del volumen, nunca
+root: el de hostrixd, que así puede medirlo, copiarlo y quitarlo. Una imagen que
+necesita un usuario concreto no puede guardar datos aquí.
+
 ## El sitio de HOSTRIX
 
 HOSTRIX aloja su propio sitio: el `hostrix.toml` en la raíz de su repositorio

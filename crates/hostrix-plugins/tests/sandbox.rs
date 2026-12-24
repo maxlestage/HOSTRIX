@@ -93,6 +93,8 @@ impl Server {
                 name: "acme".into(),
                 keys: vec![key.public()],
                 plugins: vec!["probe".into()],
+                services: Vec::new(),
+                url: None,
             }],
             given: [(
                 "probe".to_owned(),

@@ -3702,6 +3702,7 @@ dependencies = [
  "hostrix-healing",
  "hostrix-logs",
  "hostrix-manifest",
+ "hostrix-marketplace",
  "hostrix-metrics",
  "hostrix-monitor",
  "hostrix-network",
@@ -3868,6 +3869,7 @@ dependencies = [
  "hostrix-events",
  "hostrix-executions",
  "hostrix-logs",
+ "hostrix-marketplace",
  "hostrix-monitor",
  "hostrix-objects",
  "hostrix-plugin-protocol",
@@ -3877,6 +3879,7 @@ dependencies = [
  "hostrix-secrets",
  "hostrix-snapshot",
  "hostrix-storage",
+ "hostrix-templates",
  "hostrix-update",
  "qrcode",
  "reqwest",
@@ -4083,6 +4086,7 @@ dependencies = [
  "hostrix-secrets",
  "hostrix-storage",
  "hostrix-supervisor",
+ "hostrix-templates",
  "hostrix-webhooks",
  "paquets",
  "serde",
@@ -4306,6 +4310,30 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "hostrix-marketplace"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hostrix-contracts",
+ "hostrix-core",
+ "hostrix-database",
+ "hostrix-databases",
+ "hostrix-domains",
+ "hostrix-secrets",
+ "hostrix-storage",
+ "hostrix-templates",
+ "hostrix-update",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -4882,7 +4910,9 @@ dependencies = [
  "hostrix-contracts",
  "hostrix-detector",
  "hostrix-manifest",
+ "hostrix-update",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -4977,6 +5007,7 @@ dependencies = [
  "hostrix-github",
  "hostrix-healing",
  "hostrix-logs",
+ "hostrix-marketplace",
  "hostrix-metrics",
  "hostrix-monitor",
  "hostrix-native",

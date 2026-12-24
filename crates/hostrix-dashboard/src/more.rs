@@ -60,11 +60,12 @@ pub(crate) struct Grouped {
 }
 
 /// The pages, with the title each has in the menu.
-pub(crate) const PAGES: [(Screen, &str); 13] = [
+pub(crate) const PAGES: [(Screen, &str); 14] = [
     (Screen::Overview, n("Overview")),
     (Screen::Apps, n("Applications")),
     // A name: the same in every language.
     (Screen::Github, "GitHub"),
+    (Screen::Services, n("Services")),
     (Screen::Machines, n("Machines")),
     (Screen::Databases, n("Databases")),
     (Screen::Buckets, n("Buckets")),
@@ -356,6 +357,13 @@ impl Dashboard {
             | Key::MachineSnapshots(..)
             | Key::MachineUsage(_)) => self.machines_data(&key, &answer),
             key @ (Key::Copies(_) | Key::CopyAsked) => self.copies_data(&key, &answer),
+            key @ (Key::ServiceOrganizations
+            | Key::ServiceProjects(_)
+            | Key::Catalog
+            | Key::ServiceRead(_)
+            | Key::Installations(_)
+            | Key::InstallationRead(_)
+            | Key::InstallationChanged) => self.services_data(&key, &answer),
             key @ (Key::DatabaseOrganizations
             | Key::DatabaseEngines
             | Key::Databases(_)

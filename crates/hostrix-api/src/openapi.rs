@@ -1951,6 +1951,118 @@ fn schemas(spec: OpenApi) -> OpenApi {
         ),
     )
     .schema(
+        "Words",
+        object(
+            &["en", "fr", "es"],
+            json!({
+                "en": { "type": "string" },
+                "fr": { "type": "string" },
+                "es": { "type": "string" }
+            }),
+        ),
+    )
+    .schema("CatalogService", catalog_service(&["publisher", "versions"], json!({})))
+    .schema(
+        "CatalogEdition",
+        catalog_service(
+            &["publisher", "versions", "digest", "report", "files"],
+            json!({
+                "digest": { "type": "string", "description": "What to give back to install this and nothing else." },
+                "report": object(&["refused", "points"], json!({
+                    "refused": { "type": "array", "items": { "type": "string" }, "description": "Why it is not installed; empty: it may be." },
+                    "points": { "type": "array", "description": "What to know of it: its image, what is run to make it, what it keeps, its databases, its memory.", "items": object(&["kind"], json!({
+                        "kind": { "type": "string", "enum": ["image", "runs", "keeps", "database", "memory", "called"] },
+                        "image": { "type": "string" },
+                        "command": { "type": "string" },
+                        "volume": { "type": "string" },
+                        "path": { "type": "string" },
+                        "engine": { "type": "string" },
+                        "mib": { "type": "integer" }
+                    })) }
+                })),
+                "files": { "type": "object", "description": "Its files, by path.", "additionalProperties": { "type": "string" } }
+            }),
+        ),
+    )
+    .schema(
+        "Infrastructure",
+        object(
+            &["format", "name", "title", "about", "parts"],
+            json!({
+                "format": { "type": "integer" },
+                "name": { "type": "string" },
+                "title": schema("Words"),
+                "about": schema("Words"),
+                "parts": { "type": "array", "items": object(&["name"], json!({
+                    "name": { "type": "string", "description": "What its name ends with." },
+                    "service": { "type": "string", "description": "The service it is." },
+                    "project": { "type": "string", "description": "Or the project it starts from, to be replaced by a repository." },
+                    "databases": list_of("NeededDatabase")
+                })) }
+            }),
+        ),
+    )
+    .schema(
+        "NeededDatabase",
+        object(
+            &["engine", "secret"],
+            json!({
+                "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+                "secret": { "type": "string", "description": "The secret its address is given in." }
+            }),
+        ),
+    )
+    .schema(
+        "Catalog",
+        object(
+            &["services", "infrastructures", "troubles"],
+            json!({
+                "services": list_of("CatalogService"),
+                "infrastructures": list_of("Infrastructure"),
+                "troubles": { "type": "object", "description": "The publishers whose offers could not be read, and why.", "additionalProperties": { "type": "string" } }
+            }),
+        ),
+    )
+    .schema("Installation", installation(&[], json!({})))
+    .schema(
+        "Installed",
+        installation(
+            &["told"],
+            json!({
+                "told": { "type": "object", "additionalProperties": { "type": "string" }, "description": "What HOSTRIX made to sign in with, by setting: answered this once, and never again." }
+            }),
+        ),
+    )
+    .schema(
+        "WholeInstallation",
+        installation(
+            &["removal"],
+            json!({
+                "removal": object(&["domains", "volumes", "databases", "shared"], json!({
+                    "domains": { "type": "array", "items": { "type": "string" } },
+                    "volumes": { "type": "array", "items": object(&["name", "bytes"], json!({
+                        "name": { "type": "string" },
+                        "bytes": { "type": "integer" }
+                    })) },
+                    "databases": { "type": "array", "items": installed_database() },
+                    "shared": { "type": "array", "items": { "type": "string" }, "description": "The databases another application uses too: they stay." }
+                }))
+            }),
+        ),
+    )
+    .schema(
+        "PluginOffer",
+        object(
+            &["name", "version", "about", "publisher"],
+            json!({
+                "name": { "type": "string" },
+                "version": { "type": "string" },
+                "about": { "type": "string" },
+                "publisher": { "type": "string" }
+            }),
+        ),
+    )
+    .schema(
         "DatabaseSize",
         object(
             &["cpu_millis", "memory_mib", "disk_mib"],
@@ -2621,6 +2733,7 @@ pub fn spec() -> OpenApi {
             .tag("machines", "Virtual machines, opened by SSH")
             .tag("networks", "Private networks of the virtual machines")
             .tag("databases", "The databases of the applications")
+            .tag("catalog", "The services installed in one click")
             .tag("quorum", "The servers the Control Plane goes on with")
             .tag("regions", "The regions and their availability zones")
             .tag("plugins", "The external plugins: approved, run apart, stopped")
@@ -2630,6 +2743,112 @@ pub fn spec() -> OpenApi {
             )
             .security("bearer"),
     )
+}
+
+/// `more` with what `of` says too.
+fn with(of: Value, more: Value) -> Value {
+    let mut of = of;
+    if let (Some(all), Value::Object(more)) = (of.as_object_mut(), more) {
+        all.extend(more);
+    }
+    of
+}
+
+/// A service of the catalogue, and `more` of it.
+fn catalog_service(required: &[&str], more: Value) -> Value {
+    let mut all = vec![
+        "format",
+        "name",
+        "version",
+        "title",
+        "category",
+        "about",
+        "site",
+        "licence",
+        "databases",
+        "settings",
+        "first",
+    ];
+    all.extend(required);
+    let its = json!({
+        "format": { "type": "integer" },
+        "name": { "type": "string" },
+        "version": { "type": "string", "description": "The newest there is." },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "about": schema("Words"),
+        "site": { "type": "string" },
+        "licence": { "type": "string" },
+        "databases": list_of("NeededDatabase"),
+        "settings": { "type": "array", "items": object(&["name", "about"], json!({
+            "name": { "type": "string" },
+            "about": schema("Words"),
+            "default": { "type": "string" },
+            "fill": { "type": "string", "enum": ["url"], "description": "HOSTRIX gives it: the address it answers at." },
+            "generate": { "type": "integer", "description": "HOSTRIX makes it, of so many characters." },
+            "secret": { "type": "boolean" },
+            "told": { "type": "boolean", "description": "What HOSTRIX makes is answered once, when it is installed." }
+        })) },
+        "first": schema("Words"),
+        "publisher": { "type": ["string", "null"], "description": "Who signed it; null: it comes with HOSTRIX." },
+        "versions": { "type": "array", "items": { "type": "string" }, "description": "The newest first." }
+    });
+    object(&all, with(its, more))
+}
+
+fn installed_database() -> Value {
+    object(
+        &["engine", "secret", "id", "name"],
+        json!({
+            "engine": { "type": "string", "enum": ["postgresql", "mariadb", "mysql", "valkey", "redis"] },
+            "secret": { "type": "string" },
+            "id": { "type": "string" },
+            "name": { "type": "string" }
+        }),
+    )
+}
+
+/// Something installed, and `more` of it.
+fn installation(required: &[&str], more: Value) -> Value {
+    let mut all = vec![
+        "id",
+        "name",
+        "app",
+        "service",
+        "title",
+        "infrastructure",
+        "publisher",
+        "version",
+        "newer",
+        "state",
+        "error",
+        "databases",
+        "before",
+        "url",
+        "created_at",
+    ];
+    all.extend(required);
+    let its = json!({
+        "id": id("inl"),
+        "name": { "type": "string" },
+        "app": id("app"),
+        "service": { "type": ["string", "null"], "description": "Null for a project to replace by a repository." },
+        "title": { "type": "string" },
+        "infrastructure": { "type": ["string", "null"], "description": "What it came with, and its name: `team/office`." },
+        "publisher": { "type": ["string", "null"], "description": "Who signed it; null: it comes with HOSTRIX." },
+        "version": { "type": "string" },
+        "newer": { "type": ["string", "null"], "description": "A later version there is." },
+        "state": { "type": "string", "enum": ["preparing", "deploying", "running", "failed", "saving", "updating", "restoring", "going_back", "removing"] },
+        "error": { "type": ["string", "null"], "description": "Why the last thing asked was not done." },
+        "databases": { "type": "array", "items": installed_database() },
+        "before": { "type": ["object", "null"], "description": "What it may go back to.", "required": ["version", "at"], "properties": {
+            "version": { "type": "string" },
+            "at": date()
+        } },
+        "url": { "type": ["string", "null"] },
+        "created_at": date()
+    });
+    object(&all, with(its, more))
 }
 
 /// How an application is backed up, as asked and answered.
@@ -2875,6 +3094,29 @@ fn describe(method: &str, path: &str) -> Operation {
             .response_json(
                 409,
                 "It changed in the meantime, or cannot",
+                schema("Problem"),
+            )
+    };
+    let marketplace_off = |op: Operation| {
+        op.tag("catalog").response_json(
+            503,
+            "This server installs nothing from the catalogue, or a publisher does not answer",
+            schema("Problem"),
+        )
+    };
+    let of_installation = |op: Operation| {
+        missing(org(marketplace_off(op))).path_param(
+            "installation",
+            "Its name or its identifier",
+            json!({ "type": "string" }),
+        )
+    };
+    let installation_asked = |op: Operation| {
+        of_installation(op)
+            .response_json(202, "It, as it is now", schema("Installation"))
+            .response_json(
+                409,
+                "Something else is being done to it, or it cannot",
                 schema("Problem"),
             )
     };
@@ -4700,7 +4942,7 @@ fn describe(method: &str, path: &str) -> Operation {
             op.summary("Installs a plugin")
                 .description(
                     "A package put on the server in `<data_dir>/plugins/incoming` (none is sent \
-                     here), signed by a publisher the configuration trusts for this name. \
+                     here; `POST /v1/plugin-offers/:name` brings one), signed by a publisher the configuration trusts for this name. \
                      `permissions` approves what it asks for: all of it and nothing else. It is \
                      tried first, in its sandbox and without the network. 400 when no package \
                      has this digest, when it does not open, or when the trial fails; 409 when its \
@@ -5320,6 +5562,144 @@ fn describe(method: &str, path: &str) -> Operation {
             "The engines",
             list_of("DatabaseEngine"),
         ),
+        ("GET", "/v1/catalog") => ok(
+            marketplace_off(
+                op.summary("What may be installed in one click")
+                    .description(
+                        "The services and the infrastructures that come with HOSTRIX, and the \
+                         services of the publishers of the configuration, as they were last read \
+                         (an hour ago at most).",
+                    )
+                    .operation_id("listCatalog")
+                    .query("refresh", "Whether the publishers are asked again", json!({ "type": "boolean" })),
+            ),
+            "The catalogue",
+            schema("Catalog"),
+        ),
+        ("GET", "/v1/catalog/:service") => missing(ok(
+            marketplace_off(
+                op.summary("A service, before it is installed")
+                    .description("With its files, and what it would do.")
+                    .operation_id("readCatalogService")
+                    .path_param("service", "Its name", json!({ "type": "string" }))
+                    .query("version", "One of its versions; the newest without it", json!({ "type": "string" })),
+            ),
+            "The service",
+            schema("CatalogEdition"),
+        )),
+        ("GET", "/v1/organizations/:org/installations") => ok(
+            missing(org(marketplace_off(
+                op.summary("What an organisation has installed").operation_id("listInstallations"),
+            ))),
+            "What is installed",
+            list_of("Installation"),
+        ),
+        ("POST", "/v1/organizations/:org/installations") => invalid(missing(org(marketplace_off(
+            op.summary("Installs a service or an infrastructure")
+                .description(
+                    "Its application, its settings, its secrets and its databases are made and \
+                     answered now; it is deployed in a moment: `state` says it. An infrastructure \
+                     is installed whole or not at all, each part named after `name`. What does not \
+                     come with HOSTRIX takes the `digest` of what was read. Audited, without the \
+                     value of the settings.",
+                )
+                .operation_id("install")
+                .body(body(&["name", "project"], json!({
+                    "service": { "type": "string", "description": "This, or `infrastructure`." },
+                    "infrastructure": { "type": "string" },
+                    "name": { "type": "string", "maxLength": 28 },
+                    "project": { "type": "string", "description": "A project of the organisation: its name or its identifier." },
+                    "version": { "type": ["string", "null"], "description": "The newest without it." },
+                    "digest": { "type": ["string", "null"], "description": "Of what was read: anything else is refused." },
+                    "settings": { "type": "object", "additionalProperties": { "type": "string" } }
+                })))
+                .response_json(202, "What is being installed", list_of("Installed"))
+                .response_json(409, "Its name is taken, there is no room, or it is not what was read", schema("Problem")),
+        )))),
+        ("GET", "/v1/organizations/:org/installations/:installation") => ok(
+            of_installation(
+                op.summary("Something installed")
+                    .description("With what goes away with it.")
+                    .operation_id("readInstallation"),
+            ),
+            "What is installed",
+            schema("WholeInstallation"),
+        ),
+        ("DELETE", "/v1/organizations/:org/installations/:installation") => invalid(of_installation(
+            op.summary("Uninstalls something")
+                .description(
+                    "Its application, its addresses, its secrets, its images, its volumes and its \
+                     databases; those another application uses stay. Audited.",
+                )
+                .operation_id("uninstall")
+                .query("confirm", "Its name, repeated", json!({ "type": "string" }))
+                .query("keep_data", "Whether its volumes and its databases stay", json!({ "type": "boolean" }))
+                .response(202, "It goes away")
+                .response_json(409, "It is going away already", schema("Problem")),
+        )),
+        ("POST", "/v1/organizations/:org/installations/:installation/update") => installation_asked(invalid(
+            op.summary("Goes to another version")
+                .description(
+                    "The newest without `version`. Its volumes are copied first, and its databases \
+                     must have a backup; when the other version does not start, the one it had goes \
+                     on. Audited.",
+                )
+                .operation_id("updateInstallation")
+                .body(json!({
+                    "type": "object",
+                    "properties": {
+                        "version": { "type": ["string", "null"] },
+                        "digest": { "type": ["string", "null"], "description": "Of what was read; needed for what does not come with HOSTRIX." }
+                    }
+                })),
+        )),
+        ("POST", "/v1/organizations/:org/installations/:installation/rollback") => installation_asked(invalid(
+            op.summary("Goes back to the version before the last update")
+                .description("Audited.")
+                .operation_id("rollbackInstallation")
+                .body(json!({
+                    "type": "object",
+                    "properties": {
+                        "data": { "type": "boolean", "description": "With its data as it was then: what was written since is lost." }
+                    }
+                })),
+        )),
+        ("POST", "/v1/organizations/:org/installations/:installation/retry") => installation_asked(
+            op.summary("Tries what never ran again")
+                .description("Audited.")
+                .operation_id("retryInstallation"),
+        ),
+        ("GET", "/v1/plugin-offers") => ok(
+            op.summary("The plugins the publishers offer")
+                .tag("plugins")
+                .operation_id("listPluginOffers")
+                .query("refresh", "Whether the publishers are asked again", json!({ "type": "boolean" }))
+                .response_json(503, "This server installs nothing from the catalogue", schema("Problem")),
+            "The plugins, the newest version first",
+            list_of("PluginOffer"),
+        ),
+        ("POST", "/v1/plugin-offers/:name") => invalid(missing(
+            op.summary("Brings a plugin a publisher offers")
+                .description(
+                    "Its package is put with those that wait to be approved (`GET /v1/plugins`): \
+                     nothing of it runs until then. Audited.",
+                )
+                .tag("plugins")
+                .operation_id("bringPlugin")
+                .path_param("name", "The plugin", json!({ "type": "string" }))
+                .body(json!({
+                    "type": "object",
+                    "properties": { "version": { "type": ["string", "null"], "description": "The newest without it." } }
+                }))
+                .response_json(201, "It waits to be approved", object(&["name", "version", "about", "publisher", "digest"], json!({
+                    "name": { "type": "string" },
+                    "version": { "type": "string" },
+                    "about": { "type": "string" },
+                    "publisher": { "type": "string" },
+                    "digest": { "type": "string", "description": "What to approve it with." }
+                })))
+                .response_json(503, "Its publisher does not answer, or this server runs no external plugins", schema("Problem")),
+        )),
         ("GET", "/v1/organizations/:org/databases") => ok(
             databases_off(
                 op.summary("The databases of an organisation")

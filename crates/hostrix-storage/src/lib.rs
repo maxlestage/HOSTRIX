@@ -181,7 +181,9 @@ impl Storage {
             if let Some((uid, gid)) = self.owner
                 && let Err(error) = std::os::unix::fs::chown(path, Some(uid), Some(gid))
             {
-                tracing::warn!(path = %path.display(), %error, "volume not given to the container user");
+                // A server without any privilege: the container is then of
+                // the user of the folder.
+                tracing::debug!(path = %path.display(), %error, "volume kept by the server's user");
             }
         }
         Ok(())

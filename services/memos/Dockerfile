@@ -1,0 +1,2 @@
+FROM docker.io/neosmemo/memos:26.11.3@sha256:544d36b5f2a0747addb16e320bd601fddf626e29d71ddcbd371c3443c2636274
+ENTRYPOINT ["/bin/sh", "-c", "MEMOS_PORT=$PORT exec /usr/local/memos/memos"]

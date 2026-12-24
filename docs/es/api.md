@@ -318,6 +318,15 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `DELETE /v1/organizations/:org/machines/:machine/snapshots/:snapshot` | delete_apps |
 | `POST /v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore` | delete_apps |
 | `GET /v1/database-engines` | con sesión |
+| `GET /v1/catalog` | view_apps |
+| `GET /v1/catalog/:service` | view_apps |
+| `GET /v1/organizations/:org/installations` | view_apps |
+| `POST /v1/organizations/:org/installations` | manage_apps |
+| `GET /v1/organizations/:org/installations/:installation` | view_apps |
+| `DELETE /v1/organizations/:org/installations/:installation` | delete_apps |
+| `POST /v1/organizations/:org/installations/:installation/update` | manage_apps |
+| `POST /v1/organizations/:org/installations/:installation/rollback` | delete_apps |
+| `POST /v1/organizations/:org/installations/:installation/retry` | manage_apps |
 | `GET /v1/organizations/:org/databases` | view_apps |
 | `POST /v1/organizations/:org/databases` | manage_apps |
 | `GET /v1/organizations/:org/databases/:database` | view_apps |
@@ -385,6 +394,8 @@ Sin él, la respuesta es 403, exista o no la aplicación.
 | `POST /v1/plugins/:name/enable` | manage_plugins |
 | `POST /v1/plugins/:name/disable` | manage_settings |
 | `DELETE /v1/plugins/:name` | manage_plugins |
+| `GET /v1/plugin-offers` | manage_settings |
+| `POST /v1/plugin-offers/:name` | manage_plugins |
 | `POST /v1/plugin-revocations` | manage_plugins |
 | `POST /v1/apps/:id/placement` | deploy |
 | `GET /v1/apps/:id/needs` | view_apps |

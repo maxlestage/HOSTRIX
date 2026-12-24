@@ -194,7 +194,7 @@ Ce qui change ici compte au redémarrage de hostrixd.
 | `timeout_secs` | `20` | Le temps que peut prendre une exécution (5 à 60) |
 | `memory_mib` | `128` | La mémoire d'une exécution, sans compter les fichiers du plugin (32 à 1024) |
 | `private_hosts` | aucun | Les noms qui peuvent mener à une adresse privée (un ntfy chez vous) : refusée partout ailleurs |
-| `[[plugins.publishers]]` | aucun | À qui l'on fait confiance : `name`, `keys` (clés publiques, deux pendant un changement), `plugins` (les seuls noms qu'il peut signer) |
+| `[[plugins.publishers]]` | aucun | À qui l'on fait confiance : `name`, `keys` (clés publiques, deux pendant un changement), `plugins` et `services` (les seuls noms qu'il peut signer), `url` (où on les lit, nécessaire pour `services` : une adresse en https, ou un dossier du serveur). Voir [Services](services.md#les-services-que-dautres-publient) |
 | `[plugins.given.<plugin>]` | aucun | Ce qu'un plugin reçoit : `settings` (il les lit : jamais un secret), `secrets` (il ne les voit jamais ; plutôt par `HOSTRIX_PLUGINS__GIVEN__<PLUGIN>__SECRETS__<NOM>`), `hosts` (ce qu'est `$server` dans son manifeste) |
 
 ## `[repositories]`

@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "meilisearch",
+  "version": "1.60.2",
+  "title": "Meilisearch",
+  "category": "search",
+  "about": {
+    "en": "A search engine for your applications",
+    "fr": "Un moteur de recherche pour vos applications",
+    "es": "Un motor de búsqueda para sus aplicaciones"
+  },
+  "site": "https://www.meilisearch.com",
+  "licence": "MIT",
+  "databases": [],
+  "settings": [
+    {
+      "name": "MEILI_MASTER_KEY",
+      "about": {
+        "en": "The key of its API",
+        "fr": "La clé de son API",
+        "es": "La clave de su API"
+      },
+      "generate": 32,
+      "told": true
+    }
+  ],
+  "first": {
+    "en": "Your applications send its key with each request.",
+    "fr": "Tes applications envoient sa clé avec chaque requête.",
+    "es": "Tus aplicaciones envían su clave con cada petición."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "name": "uptime-kuma",
+  "version": "2.5.13",
+  "title": "Uptime Kuma",
+  "category": "monitoring",
+  "about": {
+    "en": "Watches your sites and tells you when one is down",
+    "fr": "Surveille vos sites et prévient quand l'un tombe",
+    "es": "Vigila sus sitios y avisa cuando uno cae"
+  },
+  "site": "https://uptime.kuma.pet",
+  "licence": "MIT",
+  "databases": [],
+  "settings": [],
+  "first": {
+    "en": "Open it at once: the first visitor chooses the account and the database (SQLite).",
+    "fr": "Ouvrez-le tout de suite : le premier visiteur choisit le compte et la base (SQLite).",
+    "es": "Ábralo enseguida: el primer visitante elige la cuenta y la base (SQLite)."
+  }
+}

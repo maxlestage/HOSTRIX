@@ -633,12 +633,7 @@ impl ThisRegion {
         }
         let (kind, said) = match &order.work {
             Work::Deploy { commit, .. } => {
-                if app.repository.is_none() {
-                    return Err(HostrixError::invalid(format!(
-                        "the application {} has no repository",
-                        app.name
-                    )));
-                }
+                self.stores.installations().deployable(&app).await?;
                 (
                     EventKind::DeployRequested {
                         environment: name.to_owned(),

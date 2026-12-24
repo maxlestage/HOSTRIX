@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "wordpress",
+  "version": "7.2.0",
+  "title": "WordPress",
+  "category": "site",
+  "about": {
+    "en": "A site or a blog, written in the browser",
+    "fr": "Un site ou un blog, écrit dans le navigateur",
+    "es": "Un sitio o un blog, escrito en el navegador"
+  },
+  "site": "https://wordpress.org",
+  "licence": "GPL-2.0",
+  "databases": [
+    {
+      "engine": "mariadb",
+      "secret": "DATABASE_URL"
+    }
+  ],
+  "settings": [],
+  "first": {
+    "en": "Open it at once: the first visitor chooses the account.",
+    "fr": "Ouvrez-le tout de suite : le premier visiteur choisit le compte.",
+    "es": "Ábralo enseguida: el primer visitante elige la cuenta."
+  }
+}

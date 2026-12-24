@@ -4,12 +4,19 @@
 //! built into HOSTRIX): each listens on `$PORT`, answers `/health` and
 //! stops cleanly when HOSTRIX stops it. [`write()`] puts one into a folder,
 //! to push to a repository; `GET /v1/templates` lists them.
+//!
+//! [`service`] holds what is installed without a repository: the services of
+//! the catalogue, and the infrastructures made of them; [`check`] reads a
+//! service before it is.
 
 use std::path::Path;
 
 use hostrix_contracts::model::Stack;
 use hostrix_contracts::prelude::{HostrixError, HostrixResult};
 use serde::Serialize;
+
+pub mod check;
+pub mod service;
 
 /// A project ready to deploy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

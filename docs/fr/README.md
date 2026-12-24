@@ -18,6 +18,7 @@ pare-feu et les mises à jour.
 | [Exploitation](operations.md) | Sauvegardes, surveillance, alertes, sécurité, pare-feu, mises à jour, dépannage |
 | [Architecture](architecture.md) | Les programmes, le chemin d'un push, ce qui est gardé et où, à qui l'on fait confiance |
 | [Stockage](storage.md) | Les bases de données des applications ; les buckets, pour les programmes qui parlent S3 |
+| [Services](services.md) | Installés en un clic : un coffre à mots de passe, une surveillance, un blog ; ceux que d'autres publient |
 | [Plusieurs serveurs](servers.md) | Des serveurs côte à côte, un cluster et ce qu'il fait aujourd'hui |
 | [API](api.md) | Authentification, chaque route, événements en direct |
 | [Ligne de commande](cli.md) | `hostrix` : connexion, plusieurs serveurs, chaque commande, scripts |

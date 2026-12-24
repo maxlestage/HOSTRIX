@@ -45,18 +45,19 @@ use serde_json::Value;
 pub mod models;
 
 use models::{
-    App, AppBackups, AppChange, AppDetail, BackupPolicy, Bucket, BucketListing, BucketSettings,
-    Cluster, ClusterDetail, ClusterEnrollment, ClusterOrder, ClusterWork, CopiesOf, CreatedToken,
-    DatabaseAddress, DatabaseBackups, DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying,
-    Deployment, Disk, Domain, DomainChecked, Enrollment, EnvironmentDetail, Execution,
-    ExecutionQuery, Health, Incident, IncidentQuery, Info, JoinNetwork, LogLine, LogQuery,
-    MachineConsole, MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage,
-    ManagedDatabase, Me, NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase,
-    NewDisk, NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery,
-    Organization, Plugin, PluginRevocation, Plugins, PrivateNetwork, QuorumState, QuorumTicket,
-    Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack, Scale,
-    SignedIn, StartExecution, Status, Token, Triggers, Updates, Uplink, Variables, VariablesChange,
-    VariablesChanged, VirtualMachine, WholeExecution,
+    App, AppBackups, AppChange, AppDetail, BackupPolicy, BroughtPlugin, Bucket, BucketListing,
+    BucketSettings, Catalog, CatalogEdition, Cluster, ClusterDetail, ClusterEnrollment,
+    ClusterOrder, ClusterWork, CopiesOf, CreatedToken, DatabaseAddress, DatabaseBackups,
+    DatabaseEngine, DatabaseSize, DatabaseUsage, Deploying, Deployment, Disk, Domain,
+    DomainChecked, Enrollment, EnvironmentDetail, Execution, ExecutionQuery, Health, Incident,
+    IncidentQuery, Info, Installation, Installed, JoinNetwork, LogLine, LogQuery, MachineConsole,
+    MachineHost, MachineImage, MachineSize, MachineSnapshot, MachineUsage, ManagedDatabase, Me,
+    NetworkChange, NetworkChecked, NetworkWelcome, NewApp, NewDatabase, NewDisk, NewInstallation,
+    NewMachine, NewNetworkPeer, NewObjectKey, Node, ObjectKey, ObjectLink, ObjectQuery,
+    Organization, Plugin, PluginOffer, PluginRevocation, Plugins, PrivateNetwork, QuorumState,
+    QuorumTicket, Recovery, RecoveryOverview, Region, Release, Restarting, Restorable, RollingBack,
+    Scale, SignedIn, StartExecution, Status, Token, Triggers, Updates, Uplink, Variables,
+    VariablesChange, VariablesChanged, VirtualMachine, WholeExecution, WholeInstallation,
 };
 
 /// How long an answer is waited for, unless said otherwise.
@@ -1653,6 +1654,142 @@ impl Client {
     pub async fn remove_database(&self, organization: &str, name: &str) -> Result<ManagedDatabase> {
         let path = ["v1", "organizations", organization, "databases", name];
         self.call(Method::DELETE, &path, &[], NOTHING).await
+    }
+
+    // What is installed in one click.
+
+    /// What may be installed; `refresh`: the publishers are asked again.
+    pub async fn catalog(&self, refresh: bool) -> Result<Catalog> {
+        self.get(&["v1", "catalog"], &[("refresh", refresh.to_string())])
+            .await
+    }
+
+    /// A service before it is installed, at `version` or the newest.
+    pub async fn catalog_service(
+        &self,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<CatalogEdition> {
+        let query: Vec<_> = version
+            .map(|v| ("version", v.to_owned()))
+            .into_iter()
+            .collect();
+        self.get(&["v1", "catalog", name], &query).await
+    }
+
+    /// What an organisation has installed.
+    pub async fn installations(&self, organization: &str) -> Result<Vec<Installation>> {
+        let path = ["v1", "organizations", organization, "installations"];
+        self.get(&path, &[]).await
+    }
+
+    /// Something installed, by its name or its identifier.
+    pub async fn installation(&self, organization: &str, name: &str) -> Result<WholeInstallation> {
+        let path = ["v1", "organizations", organization, "installations", name];
+        self.get(&path, &[]).await
+    }
+
+    /// Installs a service, or every part of an infrastructure.
+    pub async fn install(
+        &self,
+        organization: &str,
+        new: &NewInstallation,
+    ) -> Result<Vec<Installed>> {
+        let path = ["v1", "organizations", organization, "installations"];
+        self.call(Method::POST, &path, &[], Some(new)).await
+    }
+
+    /// Takes something installed away with everything of it, or leaves its
+    /// data; `name` is given twice, against mistakes.
+    pub async fn uninstall(
+        &self,
+        organization: &str,
+        name: &str,
+        confirm: &str,
+        keep_data: bool,
+    ) -> Result<()> {
+        let path = ["v1", "organizations", organization, "installations", name];
+        let query = [
+            ("confirm", confirm.to_owned()),
+            ("keep_data", keep_data.to_string()),
+        ];
+        self.send(Method::DELETE, &path, &query, NOTHING)
+            .await
+            .map(drop)
+    }
+
+    async fn ask_installation(
+        &self,
+        organization: &str,
+        name: &str,
+        what: &str,
+        body: Value,
+    ) -> Result<Installation> {
+        let path = [
+            "v1",
+            "organizations",
+            organization,
+            "installations",
+            name,
+            what,
+        ];
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
+    /// Goes to another version, the newest without `version`; `digest`: of
+    /// what was read.
+    pub async fn update_installation(
+        &self,
+        organization: &str,
+        name: &str,
+        version: Option<&str>,
+        digest: Option<&str>,
+    ) -> Result<Installation> {
+        let body = serde_json::json!({ "version": version, "digest": digest });
+        self.ask_installation(organization, name, "update", body)
+            .await
+    }
+
+    /// Goes back to the version before the last update; `data`: with its
+    /// data as it was then.
+    pub async fn rollback_installation(
+        &self,
+        organization: &str,
+        name: &str,
+        data: bool,
+    ) -> Result<Installation> {
+        let body = serde_json::json!({ "data": data });
+        self.ask_installation(organization, name, "rollback", body)
+            .await
+    }
+
+    /// Tries again what never ran.
+    pub async fn retry_installation(&self, organization: &str, name: &str) -> Result<Installation> {
+        let body = serde_json::json!({});
+        self.ask_installation(organization, name, "retry", body)
+            .await
+    }
+
+    /// The plugins the publishers offer.
+    pub async fn plugin_offers(&self, refresh: bool) -> Result<Vec<PluginOffer>> {
+        self.get(
+            &["v1", "plugin-offers"],
+            &[("refresh", refresh.to_string())],
+        )
+        .await
+    }
+
+    /// Brings a plugin a publisher offers to the server, where it waits to
+    /// be approved.
+    pub async fn bring_plugin(&self, name: &str, version: Option<&str>) -> Result<BroughtPlugin> {
+        let body = serde_json::json!({ "version": version });
+        self.call(
+            Method::POST,
+            &["v1", "plugin-offers", name],
+            &[],
+            Some(&body),
+        )
+        .await
     }
 
     /// The buckets of an organisation.

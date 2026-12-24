@@ -1,0 +1,18 @@
+[app]
+stack = "docker"
+mode = "container"
+
+[run]
+memory_mib = 1024
+volumes = { data = "/meili_data" }
+
+[health]
+path = "/health"
+grace_secs = 60
+
+[deploy]
+strategy = "standard"  # its data is written by one at a time
+
+[env]
+MEILI_ENV = "production"
+MEILI_NO_ANALYTICS = "true"

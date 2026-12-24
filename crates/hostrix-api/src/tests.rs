@@ -3816,7 +3816,7 @@ async fn an_application_is_backed_up_as_asked() {
         if now["running"] == false && now["health"] != "waiting" {
             break now;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     };
     assert_eq!(made["health"], "fine", "{made}");
     assert_eq!(made["backups"][0]["destinations"], json!(["far"]));
@@ -3854,7 +3854,7 @@ async fn an_application_is_backed_up_as_asked() {
         if now["restores"][0].is_object() {
             break now;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     };
     assert_eq!(done["restores"][0]["volumes"], json!(["data"]));
     assert_eq!(done["restores"][0]["error"], Value::Null);
@@ -3946,7 +3946,7 @@ async fn an_application_is_backed_up_as_asked() {
         if now["checks"][0].is_object() {
             break now;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     };
     assert_eq!(done["checks"][0]["outcome"], "passed", "{done}");
     assert_eq!(done["checks"][0]["files"], 1);
@@ -5572,7 +5572,7 @@ async fn an_update_is_prepared_for_the_agent_and_for_who_manages_the_server() {
         if !now["preparation"]["ended_at"].is_null() {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     documented::conforms(&doc, "GET", "/v1/updates", 200, &now);
     assert_eq!(now["preparation"]["phase"], "ready", "{now}");
@@ -8411,6 +8411,8 @@ mod plugins {
                     name: "acme".into(),
                     keys: vec![key.public()],
                     plugins: vec!["pushover".into()],
+                    services: Vec::new(),
+                    url: None,
                 }],
                 given: [(
                     "pushover".to_owned(),
@@ -9620,6 +9622,138 @@ mod machines {
             assert!(entries.contains(action), "{action}");
         }
         assert!(!entries.contains(key["secret"].as_str().unwrap()));
+    }
+
+    /// A server that has nothing to copy, and where nothing runs.
+    #[derive(Debug)]
+    struct Quiet;
+
+    #[async_trait::async_trait]
+    impl hostrix_marketplace::Platform for Quiet {
+        async fn back_up(&self, _: AppId) -> HostrixResult<Option<String>> {
+            Ok(None)
+        }
+
+        async fn restore(&self, _: AppId, _: &str) -> HostrixResult<()> {
+            Ok(())
+        }
+
+        fn running(&self, _: AppId) -> usize {
+            0
+        }
+
+        async fn forget(&self, _: AppId) -> HostrixResult<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_is_read_installed_and_taken_away() {
+        let mut made = None;
+        let w = world_with(|state, dir| {
+            let secrets = dir.join("keys");
+            std::fs::create_dir_all(&secrets).unwrap();
+            let keyring = hostrix_secrets::Keyring::open(&secrets).unwrap();
+            let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+            let marketplace = hostrix_marketplace::Marketplace::new(hostrix_marketplace::Parts {
+                stores: state.stores.clone(),
+                vault: vault.clone(),
+                databases: None,
+                domains: None,
+                storage: None,
+                platform: Arc::new(Quiet),
+                events: Arc::clone(&state.events) as _,
+                publishers: Vec::new(),
+            });
+            state.secrets = Some(vault);
+            state.marketplace = marketplace.ok();
+            made.clone_from(&state.marketplace);
+        })
+        .await;
+        let marketplace = made.unwrap();
+        let doc: Value = w.client.get(openapi::PATH).await.json();
+        let (admin, developer) = (w.of(Role::Admin), w.of(Role::Developer));
+        let guest = w.of(Role::Guest);
+        let new = serde_json::json!({ "name": "acme" });
+        assert_eq!(w.status("POST", "/v1/organizations", admin, new).await, 201);
+        let new = serde_json::json!({ "name": "tools" });
+        let projects = "/v1/organizations/acme/projects";
+        assert_eq!(w.status("POST", projects, admin, new).await, 201);
+
+        let (_, all) = w.get("/v1/catalog", guest).await;
+        documented::conforms(&doc, "GET", "/v1/catalog", 200, &all);
+        assert!(all["services"].as_array().unwrap().len() >= 10);
+        let (_, one) = w.get("/v1/catalog/vaultwarden", guest).await;
+        documented::conforms(&doc, "GET", "/v1/catalog/:service", 200, &one);
+        assert_eq!(one["report"]["refused"], serde_json::json!([]));
+        assert!(
+            one["files"]["Dockerfile"]
+                .as_str()
+                .unwrap()
+                .contains("@sha256:")
+        );
+        assert_eq!(w.get("/v1/catalog/nothing", guest).await.0, 404);
+
+        let all = "/v1/organizations/acme/installations";
+        let route = "/v1/organizations/:org/installations";
+        let order = |service: &str, name: &str| {
+            serde_json::json!({
+                "service": service, "name": name, "project": "tools",
+            })
+        };
+        assert_eq!(
+            w.status("POST", all, guest, order("ntfy", "alerts")).await,
+            403
+        );
+        let (status, one) = w
+            .call("POST", all, developer, order("ntfy", "alerts"))
+            .await;
+        assert_eq!(status, 202, "{one}");
+        documented::conforms(&doc, "POST", route, 202, &one);
+        assert_eq!(one[0]["state"], "preparing");
+        let taken = w.status("POST", all, developer, order("ntfy", "alerts"));
+        assert_eq!(taken.await, 409);
+        // This server runs no databases.
+        let (status, said) = w
+            .call("POST", all, developer, order("miniflux", "news"))
+            .await;
+        assert_eq!(status, 503, "{said}");
+        let (_, list) = w.get(all, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &list);
+        assert_eq!(list.as_array().unwrap().len(), 1);
+
+        // Without a repository, it is deployed all the same.
+        let app = one[0]["app"].as_str().unwrap();
+        let deploy = format!("/v1/apps/{app}/environments/production/deploy");
+        let nothing = serde_json::json!({});
+        let asked = w.status("POST", &deploy, developer, nothing.clone()).await;
+        assert_eq!(asked, 202);
+
+        let path = "/v1/organizations/acme/installations/alerts";
+        let route = "/v1/organizations/:org/installations/:installation";
+        let (_, one) = w.get(path, developer).await;
+        documented::conforms(&doc, "GET", route, 200, &one);
+        for what in ["update", "rollback", "retry"] {
+            let path = format!("{path}/{what}");
+            let status = w.status("POST", &path, admin, nothing.clone()).await;
+            assert_eq!(status, 409, "{what}: it is being installed");
+        }
+        assert_eq!(w.status("DELETE", path, admin, nothing.clone()).await, 400);
+        let sure = format!("{path}?confirm=alerts");
+        assert_eq!(
+            w.status("DELETE", &sure, developer, nothing.clone()).await,
+            403
+        );
+        assert_eq!(w.status("DELETE", &sure, admin, nothing.clone()).await, 202);
+        marketplace.settle().await.unwrap();
+        assert_eq!(w.get(path, developer).await.0, 404);
+        let (_, entries) = w.get("/v1/audit", admin).await;
+        let entries = entries.to_string();
+        for action in ["service.install", "service.remove"] {
+            assert!(entries.contains(action), "{action}");
+        }
+        let (_, offers) = w.get("/v1/plugin-offers", admin).await;
+        documented::conforms(&doc, "GET", "/v1/plugin-offers", 200, &offers);
     }
 
     #[tokio::test]

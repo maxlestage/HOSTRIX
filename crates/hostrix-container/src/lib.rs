@@ -1218,6 +1218,24 @@ pub fn container_name(instance: InstanceId) -> String {
     format!("hostrix-{instance}")
 }
 
+/// Who the folder of a volume is of, unless it is root. A server without any
+/// privilege cannot give the folder to the user of the containers: the
+/// container is then of the user of its folder, without which it could not
+/// write there, nor the server keep, copy and remove what it wrote.
+fn owner(folder: &str) -> HostrixResult<Option<String>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let of = std::fs::metadata(folder)?;
+        Ok((of.uid() != 0).then(|| format!("{}:{}", of.uid(), of.gid())))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        Ok(None)
+    }
+}
+
 /// The user containers run as, unless told otherwise: not root.
 pub const DEFAULT_USER: &str = "10001:10001";
 /// The most processes a container may run at once.
@@ -1533,6 +1551,11 @@ impl Runtime for ContainerRuntime {
             extra_hosts: vec!["host.docker.internal:host-gateway".to_owned()],
         };
         let mut container = container;
+        if let (Some(_), Some(_), Some((folder, _))) =
+            (&self.user, &self.storage, container.volumes.first())
+        {
+            container.user = owner(folder)?.or(container.user);
+        }
         if let Some(dir) = self.write_secrets(spec)? {
             container
                 .volumes

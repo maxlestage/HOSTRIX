@@ -120,6 +120,11 @@ impl Stores {
         executions::ExecutionStore(self)
     }
 
+    /// What is installed from the catalogue.
+    pub fn installations(&self) -> installations::InstallationStore<'_> {
+        installations::InstallationStore(self)
+    }
+
     /// Which application may reach which on the internal network.
     pub fn links(&self) -> AppLinkStore<'_> {
         AppLinkStore(self)
@@ -587,6 +592,10 @@ impl AppStore<'_> {
                         .await?;
                     Execution::delete_many()
                         .filter(Execution::APP.eq(id))
+                        .execute(tx)
+                        .await?;
+                    AppEdition::delete_many()
+                        .filter(AppEdition::APP.eq(id))
                         .execute(tx)
                         .await?;
                     Quarantine::delete_many()
@@ -3130,6 +3139,7 @@ impl SecretRecordStore<'_> {
 mod backups;
 pub mod clusters;
 pub mod executions;
+pub mod installations;
 mod links;
 pub mod objects;
 mod organizations;

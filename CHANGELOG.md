@@ -13,6 +13,16 @@ repository variable `PUBLISH_RELEASES` is `true`
 
 ## 0.2.0 — 2026-12-23
 
+- Services installed in one click (`hostrix services`, the Services page): ten to start
+  with (Gitea, Grafana, Meilisearch, Memos, Miniflux, ntfy, Umami, Uptime Kuma,
+  Vaultwarden, WordPress) and four infrastructures, with their settings, their secrets and
+  their databases. Later versions with the data copied first, back to the version before
+  with its data, and taken away without anything left.
+- Services and plugins of others: signed, by the publishers named in `hostrix.toml`, read
+  before they are accepted (`hostrix service publish`, `hostrix plugin publish`,
+  `hostrix plugins bring`).
+- Repaired: an application in a container could not write in its volumes when hostrixd has
+  no privilege, as it is installed. The container now runs as the user of its volume.
 - Functions: a WebAssembly component deployed as any application, each request in an
   instance of its own, with its limits (`[function]`), no file, no process, and no network
   but the hosts written. `hostrixd --template rust-function` writes one in Rust.

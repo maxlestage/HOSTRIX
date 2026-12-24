@@ -554,6 +554,9 @@ menos posible:
 
 ### Instalar uno
 
+De un editor que tiene una `url`, `hostrix plugins available` y `hostrix plugins
+bring ntfy` hacen la copia del paso 2 ([cómo publicar](services.md#publicar-uno)).
+
 1. En `hostrix.toml`, y luego reinicie hostrixd:
 
    ```toml

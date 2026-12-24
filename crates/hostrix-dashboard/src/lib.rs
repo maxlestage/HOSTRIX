@@ -38,6 +38,7 @@ mod more;
 pub mod networks;
 mod pages;
 pub mod regions;
+pub mod services;
 mod ui;
 mod ui_more;
 mod ui_pages;
@@ -253,6 +254,8 @@ pub enum Screen {
     Machines,
     /// The databases of the applications.
     Databases,
+    /// What is installed from the catalogue.
+    Services,
     /// The buckets.
     Buckets,
 }
@@ -337,6 +340,13 @@ pub(crate) enum Key {
     DatabaseEngines,
     /// Those of an organisation.
     Databases(String),
+    ServiceOrganizations,
+    ServiceProjects(String),
+    Catalog,
+    ServiceRead(String),
+    Installations(String),
+    InstallationRead(String),
+    InstallationChanged,
     /// Of that database.
     DatabaseUsage(String),
     /// What a database can be put back from.
@@ -538,6 +548,8 @@ pub struct Dashboard {
     pub machines: machines::Machines,
     /// The databases of the applications.
     pub databases: databases::Databases,
+    /// What is installed from the catalogue.
+    pub services: services::Services,
     /// The buckets.
     pub buckets: buckets::Buckets,
     /// What is copied elsewhere.
@@ -615,6 +627,7 @@ impl Dashboard {
             region_form: regions::RegionForm::default(),
             machines: machines::Machines::default(),
             databases: databases::Databases::default(),
+            services: services::Services::default(),
             buckets: buckets::Buckets::default(),
             copies: copies::Copies::default(),
             incidents: Load::NotAsked,
@@ -850,6 +863,7 @@ impl Dashboard {
         self.region_form = regions::RegionForm::default();
         self.machines = machines::Machines::default();
         self.databases = databases::Databases::default();
+        self.services = services::Services::default();
         self.buckets = buckets::Buckets::default();
         self.copies = copies::Copies::default();
         self.incidents = Load::NotAsked;
@@ -899,6 +913,10 @@ impl Dashboard {
             Screen::Machines => {
                 self.said = None;
                 self.ask_machines();
+            }
+            Screen::Services => {
+                self.said = None;
+                self.ask_services();
             }
             Screen::Databases => {
                 self.said = None;
@@ -1203,6 +1221,7 @@ impl Dashboard {
             || self.region_form.sending
             || self.machines.waiting()
             || self.databases.waiting()
+            || self.services.waiting()
             || self.buckets.waiting()
             || self.copies.sending
             || matches!(self.incidents, Load::Loading)

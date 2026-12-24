@@ -568,6 +568,9 @@ confiance le moins possible :
 
 ### En installer un
 
+D'un éditeur qui a une `url`, `hostrix plugins available` et `hostrix plugins
+bring ntfy` font la copie de l'étape 2 ([comment publier](services.md#en-publier-un)).
+
 1. Dans `hostrix.toml`, puis redémarrez hostrixd :
 
    ```toml

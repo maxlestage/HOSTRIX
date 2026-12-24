@@ -1271,6 +1271,320 @@
         ],
         "type": "object"
       },
+      "Catalog": {
+        "properties": {
+          "infrastructures": {
+            "items": {
+              "$ref": "#/components/schemas/Infrastructure"
+            },
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogService"
+            },
+            "type": "array"
+          },
+          "troubles": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The publishers whose offers could not be read, and why.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "services",
+          "infrastructures",
+          "troubles"
+        ],
+        "type": "object"
+      },
+      "CatalogEdition": {
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/Words"
+          },
+          "category": {
+            "type": "string"
+          },
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/NeededDatabase"
+            },
+            "type": "array"
+          },
+          "digest": {
+            "description": "What to give back to install this and nothing else.",
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its files, by path.",
+            "type": "object"
+          },
+          "first": {
+            "$ref": "#/components/schemas/Words"
+          },
+          "format": {
+            "type": "integer"
+          },
+          "licence": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "description": "Who signed it; null: it comes with HOSTRIX.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "properties": {
+              "points": {
+                "description": "What to know of it: its image, what is run to make it, what it keeps, its databases, its memory.",
+                "items": {
+                  "properties": {
+                    "command": {
+                      "type": "string"
+                    },
+                    "engine": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "image",
+                        "runs",
+                        "keeps",
+                        "database",
+                        "memory",
+                        "called"
+                      ],
+                      "type": "string"
+                    },
+                    "mib": {
+                      "type": "integer"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "volume": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "refused": {
+                "description": "Why it is not installed; empty: it may be.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "refused",
+              "points"
+            ],
+            "type": "object"
+          },
+          "settings": {
+            "items": {
+              "properties": {
+                "about": {
+                  "$ref": "#/components/schemas/Words"
+                },
+                "default": {
+                  "type": "string"
+                },
+                "fill": {
+                  "description": "HOSTRIX gives it: the address it answers at.",
+                  "enum": [
+                    "url"
+                  ],
+                  "type": "string"
+                },
+                "generate": {
+                  "description": "HOSTRIX makes it, of so many characters.",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "told": {
+                  "description": "What HOSTRIX makes is answered once, when it is installed.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "about"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "site": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The newest there is.",
+            "type": "string"
+          },
+          "versions": {
+            "description": "The newest first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "name",
+          "version",
+          "title",
+          "category",
+          "about",
+          "site",
+          "licence",
+          "databases",
+          "settings",
+          "first",
+          "publisher",
+          "versions",
+          "digest",
+          "report",
+          "files"
+        ],
+        "type": "object"
+      },
+      "CatalogService": {
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/Words"
+          },
+          "category": {
+            "type": "string"
+          },
+          "databases": {
+            "items": {
+              "$ref": "#/components/schemas/NeededDatabase"
+            },
+            "type": "array"
+          },
+          "first": {
+            "$ref": "#/components/schemas/Words"
+          },
+          "format": {
+            "type": "integer"
+          },
+          "licence": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "description": "Who signed it; null: it comes with HOSTRIX.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settings": {
+            "items": {
+              "properties": {
+                "about": {
+                  "$ref": "#/components/schemas/Words"
+                },
+                "default": {
+                  "type": "string"
+                },
+                "fill": {
+                  "description": "HOSTRIX gives it: the address it answers at.",
+                  "enum": [
+                    "url"
+                  ],
+                  "type": "string"
+                },
+                "generate": {
+                  "description": "HOSTRIX makes it, of so many characters.",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "told": {
+                  "description": "What HOSTRIX makes is answered once, when it is installed.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "about"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "site": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The newest there is.",
+            "type": "string"
+          },
+          "versions": {
+            "description": "The newest first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "name",
+          "version",
+          "title",
+          "category",
+          "about",
+          "site",
+          "licence",
+          "databases",
+          "settings",
+          "first",
+          "publisher",
+          "versions"
+        ],
+        "type": "object"
+      },
       "CloudCapacity": {
         "properties": {
           "limits": {
@@ -3515,6 +3829,369 @@
         ],
         "type": "object"
       },
+      "Infrastructure": {
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/Words"
+          },
+          "format": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "properties": {
+                "databases": {
+                  "items": {
+                    "$ref": "#/components/schemas/NeededDatabase"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "description": "What its name ends with.",
+                  "type": "string"
+                },
+                "project": {
+                  "description": "Or the project it starts from, to be replaced by a repository.",
+                  "type": "string"
+                },
+                "service": {
+                  "description": "The service it is.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Words"
+          }
+        },
+        "required": [
+          "format",
+          "name",
+          "title",
+          "about",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "Installation": {
+        "properties": {
+          "app": {
+            "description": "An identifier starting with `app_`.",
+            "type": "string"
+          },
+          "before": {
+            "description": "What it may go back to.",
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "databases": {
+            "items": {
+              "properties": {
+                "engine": {
+                  "enum": [
+                    "postgresql",
+                    "mariadb",
+                    "mysql",
+                    "valkey",
+                    "redis"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "engine",
+                "secret",
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "error": {
+            "description": "Why the last thing asked was not done.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `inl_`.",
+            "type": "string"
+          },
+          "infrastructure": {
+            "description": "What it came with, and its name: `team/office`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "newer": {
+            "description": "A later version there is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "description": "Who signed it; null: it comes with HOSTRIX.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "description": "Null for a project to replace by a repository.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "preparing",
+              "deploying",
+              "running",
+              "failed",
+              "saving",
+              "updating",
+              "restoring",
+              "going_back",
+              "removing"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "app",
+          "service",
+          "title",
+          "infrastructure",
+          "publisher",
+          "version",
+          "newer",
+          "state",
+          "error",
+          "databases",
+          "before",
+          "url",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "Installed": {
+        "properties": {
+          "app": {
+            "description": "An identifier starting with `app_`.",
+            "type": "string"
+          },
+          "before": {
+            "description": "What it may go back to.",
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "databases": {
+            "items": {
+              "properties": {
+                "engine": {
+                  "enum": [
+                    "postgresql",
+                    "mariadb",
+                    "mysql",
+                    "valkey",
+                    "redis"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "engine",
+                "secret",
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "error": {
+            "description": "Why the last thing asked was not done.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `inl_`.",
+            "type": "string"
+          },
+          "infrastructure": {
+            "description": "What it came with, and its name: `team/office`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "newer": {
+            "description": "A later version there is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "description": "Who signed it; null: it comes with HOSTRIX.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "description": "Null for a project to replace by a repository.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "preparing",
+              "deploying",
+              "running",
+              "failed",
+              "saving",
+              "updating",
+              "restoring",
+              "going_back",
+              "removing"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "told": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What HOSTRIX made to sign in with, by setting: answered this once, and never again.",
+            "type": "object"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "app",
+          "service",
+          "title",
+          "infrastructure",
+          "publisher",
+          "version",
+          "newer",
+          "state",
+          "error",
+          "databases",
+          "before",
+          "url",
+          "created_at",
+          "told"
+        ],
+        "type": "object"
+      },
       "Invitation": {
         "properties": {
           "created_at": {
@@ -4493,6 +5170,29 @@
         ],
         "type": "object"
       },
+      "NeededDatabase": {
+        "properties": {
+          "engine": {
+            "enum": [
+              "postgresql",
+              "mariadb",
+              "mysql",
+              "valkey",
+              "redis"
+            ],
+            "type": "string"
+          },
+          "secret": {
+            "description": "The secret its address is given in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "secret"
+        ],
+        "type": "object"
+      },
       "Needs": {
         "properties": {
           "commit": {
@@ -4918,6 +5618,29 @@
           "approved_at",
           "last_run_at",
           "last_error"
+        ],
+        "type": "object"
+      },
+      "PluginOffer": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "about",
+          "publisher"
         ],
         "type": "object"
       },
@@ -8336,6 +9059,252 @@
           "payload",
           "answer",
           "steps"
+        ],
+        "type": "object"
+      },
+      "WholeInstallation": {
+        "properties": {
+          "app": {
+            "description": "An identifier starting with `app_`.",
+            "type": "string"
+          },
+          "before": {
+            "description": "What it may go back to.",
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "databases": {
+            "items": {
+              "properties": {
+                "engine": {
+                  "enum": [
+                    "postgresql",
+                    "mariadb",
+                    "mysql",
+                    "valkey",
+                    "redis"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "engine",
+                "secret",
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "error": {
+            "description": "Why the last thing asked was not done.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "An identifier starting with `inl_`.",
+            "type": "string"
+          },
+          "infrastructure": {
+            "description": "What it came with, and its name: `team/office`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "newer": {
+            "description": "A later version there is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "description": "Who signed it; null: it comes with HOSTRIX.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removal": {
+            "properties": {
+              "databases": {
+                "items": {
+                  "properties": {
+                    "engine": {
+                      "enum": [
+                        "postgresql",
+                        "mariadb",
+                        "mysql",
+                        "valkey",
+                        "redis"
+                      ],
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "secret": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "engine",
+                    "secret",
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "domains": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "shared": {
+                "description": "The databases another application uses too: they stay.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "volumes": {
+                "items": {
+                  "properties": {
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bytes"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "domains",
+              "volumes",
+              "databases",
+              "shared"
+            ],
+            "type": "object"
+          },
+          "service": {
+            "description": "Null for a project to replace by a repository.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "preparing",
+              "deploying",
+              "running",
+              "failed",
+              "saving",
+              "updating",
+              "restoring",
+              "going_back",
+              "removing"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "app",
+          "service",
+          "title",
+          "infrastructure",
+          "publisher",
+          "version",
+          "newer",
+          "state",
+          "error",
+          "databases",
+          "before",
+          "url",
+          "created_at",
+          "removal"
+        ],
+        "type": "object"
+      },
+      "Words": {
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "es": {
+            "type": "string"
+          },
+          "fr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "en",
+          "fr",
+          "es"
         ],
         "type": "object"
       },
@@ -18992,6 +19961,171 @@
         "x-hostrix-audit": "always"
       }
     },
+    "/v1/catalog": {
+      "get": {
+        "description": "The services and the infrastructures that come with HOSTRIX, and the services of the publishers of the configuration, as they were last read (an hour ago at most).",
+        "operationId": "listCatalog",
+        "parameters": [
+          {
+            "description": "Whether the publishers are asked again",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalogue"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What may be installed in one click",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/v1/catalog/{service}": {
+      "get": {
+        "description": "With its files, and what it would do.",
+        "operationId": "readCatalogService",
+        "parameters": [
+          {
+            "description": "Its name",
+            "in": "path",
+            "name": "service",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of its versions; the newest without it",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEdition"
+                }
+              }
+            },
+            "description": "The service"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "A service, before it is installed",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
     "/v1/clusters": {
       "get": {
         "description": "Each is a server of HOSTRIX of its own, in another region: how it is, whether it is connected, what its server has free, its nodes. 503 without `[cluster] listen`.",
@@ -29260,6 +30394,957 @@
         ]
       }
     },
+    "/v1/organizations/{org}/installations": {
+      "get": {
+        "operationId": "listInstallations",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Installation"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What is installed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "What an organisation has installed",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      },
+      "post": {
+        "description": "Its application, its settings, its secrets and its databases are made and answered now; it is deployed in a moment: `state` says it. An infrastructure is installed whole or not at all, each part named after `name`. What does not come with HOSTRIX takes the `digest` of what was read. Audited, without the value of the settings.",
+        "operationId": "install",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "digest": {
+                    "description": "Of what was read: anything else is refused.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "infrastructure": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 28,
+                    "type": "string"
+                  },
+                  "project": {
+                    "description": "A project of the organisation: its name or its identifier.",
+                    "type": "string"
+                  },
+                  "service": {
+                    "description": "This, or `infrastructure`.",
+                    "type": "string"
+                  },
+                  "settings": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "version": {
+                    "description": "The newest without it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "project"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Installed"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What is being installed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its name is taken, there is no room, or it is not what was read"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Installs a service or an infrastructure",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/installations/{installation}": {
+      "delete": {
+        "description": "Its application, its addresses, its secrets, its images, its volumes and its databases; those another application uses stay. Audited.",
+        "operationId": "uninstall",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "installation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name, repeated",
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Whether its volumes and its databases stay",
+            "in": "query",
+            "name": "keep_data",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "It goes away"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is going away already"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Uninstalls something",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      },
+      "get": {
+        "description": "With what goes away with it.",
+        "operationId": "readInstallation",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "installation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WholeInstallation"
+                }
+              }
+            },
+            "description": "What is installed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Something installed",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-permission": "view_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "viewer",
+          "billing",
+          "developer",
+          "operator",
+          "security",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/installations/{installation}/retry": {
+      "post": {
+        "description": "Audited.",
+        "operationId": "retryInstallation",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "installation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Installation"
+                }
+              }
+            },
+            "description": "It, as it is now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Something else is being done to it, or it cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Tries what never ran again",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/installations/{installation}/rollback": {
+      "post": {
+        "description": "Audited.",
+        "operationId": "rollbackInstallation",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "installation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "data": {
+                    "description": "With its data as it was then: what was written since is lost.",
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Installation"
+                }
+              }
+            },
+            "description": "It, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Something else is being done to it, or it cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Goes back to the version before the last update",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "delete_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/organizations/{org}/installations/{installation}/update": {
+      "post": {
+        "description": "The newest without `version`. Its volumes are copied first, and its databases must have a backup; when the other version does not start, the one it had goes on. Audited.",
+        "operationId": "updateInstallation",
+        "parameters": [
+          {
+            "description": "The organisation: its id or its name",
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its name or its identifier",
+            "in": "path",
+            "name": "installation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "digest": {
+                    "description": "Of what was read; needed for what does not come with HOSTRIX.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Installation"
+                }
+              }
+            },
+            "description": "It, as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Something else is being done to it, or it cannot"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue, or a publisher does not answer"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Goes to another version",
+        "tags": [
+          "catalog"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_apps",
+        "x-hostrix-reach": "scoped",
+        "x-hostrix-roles": [
+          "developer",
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/organizations/{org}/invitations": {
       "get": {
         "operationId": "listInvitations",
@@ -34859,6 +36944,252 @@
         ]
       }
     },
+    "/v1/plugin-offers": {
+      "get": {
+        "operationId": "listPluginOffers",
+        "parameters": [
+          {
+            "description": "Whether the publishers are asked again",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginOffer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The plugins, the newest version first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server installs nothing from the catalogue"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "The plugins the publishers offer",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-permission": "manage_settings",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "operator",
+          "admin",
+          "owner"
+        ]
+      }
+    },
+    "/v1/plugin-offers/{name}": {
+      "post": {
+        "description": "Its package is put with those that wait to be approved (`GET /v1/plugins`): nothing of it runs until then. Audited.",
+        "operationId": "bringPlugin",
+        "parameters": [
+          {
+            "description": "The plugin",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "version": {
+                    "description": "The newest without it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "about": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "description": "What to approve it with.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "publisher": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version",
+                    "about",
+                    "publisher",
+                    "digest"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "It waits to be approved"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body or the query is not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed, or the credential is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role held allows it"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests: wait for `Retry-After`"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Its publisher does not answer, or this server runs no external plugins"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An error"
+          }
+        },
+        "summary": "Brings a plugin a publisher offers",
+        "tags": [
+          "plugins"
+        ],
+        "x-hostrix-audit": "always",
+        "x-hostrix-permission": "manage_plugins",
+        "x-hostrix-reach": "installation",
+        "x-hostrix-roles": [
+          "admin",
+          "owner"
+        ]
+      }
+    },
     "/v1/plugin-revocations": {
       "post": {
         "description": "Final: what runs of it stops at once, and it is never installed nor enabled again on this server. To stop a plugin for a while, disable it. Audited.",
@@ -35042,7 +37373,7 @@
         ]
       },
       "post": {
-        "description": "A package put on the server in `<data_dir>/plugins/incoming` (none is sent here), signed by a publisher the configuration trusts for this name. `permissions` approves what it asks for: all of it and nothing else. It is tried first, in its sandbox and without the network. 400 when no package has this digest, when it does not open, or when the trial fails; 409 when its publisher is not trusted for it, it is revoked, what is approved is not what it asks for, the configuration lacks something it needs, or it is a step back without `older`. Audited, before the trial and once installed.",
+        "description": "A package put on the server in `<data_dir>/plugins/incoming` (none is sent here; `POST /v1/plugin-offers/:name` brings one), signed by a publisher the configuration trusts for this name. `permissions` approves what it asks for: all of it and nothing else. It is tried first, in its sandbox and without the network. 400 when no package has this digest, when it does not open, or when the trial fails; 409 when its publisher is not trusted for it, it is revoked, what is approved is not what it asks for, the configuration lacks something it needs, or it is a step back without `older`. Audited, before the trial and once installed.",
         "operationId": "installPlugin",
         "requestBody": {
           "content": {
@@ -39075,6 +41406,10 @@
     {
       "description": "The databases of the applications",
       "name": "databases"
+    },
+    {
+      "description": "The services installed in one click",
+      "name": "catalog"
     },
     {
       "description": "The servers the Control Plane goes on with",

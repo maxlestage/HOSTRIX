@@ -2428,3 +2428,324 @@ pub struct Triggers {
     /// Its workflows, by name.
     pub workflows: std::collections::BTreeMap<String, AppWorkflow>,
 }
+
+/// A few words, in the languages of HOSTRIX.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Words {
+    /// In English.
+    pub en: String,
+    /// In French.
+    pub fr: String,
+    /// In Spanish.
+    pub es: String,
+}
+
+/// A database something needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeededDatabase {
+    /// `postgresql`, `mariadb`, `mysql`, `valkey` or `redis`.
+    pub engine: String,
+    /// The secret its address is given in.
+    pub secret: String,
+}
+
+/// A setting of a service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceSetting {
+    /// The variable.
+    pub name: String,
+    /// What it is.
+    pub about: Words,
+    /// What it is when nobody says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// What HOSTRIX fills it with: `url`, the address it answers at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// HOSTRIX makes it, of so many characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generate: Option<u8>,
+    /// Whether it is kept as a secret.
+    #[serde(default)]
+    pub secret: bool,
+    /// What HOSTRIX makes is said once, when it is installed.
+    #[serde(default)]
+    pub told: bool,
+}
+
+/// A service that may be installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogService {
+    /// Its name.
+    pub name: String,
+    /// Its version, the newest there is.
+    pub version: String,
+    /// Its name, for people.
+    pub title: String,
+    /// What it is for.
+    pub category: String,
+    /// What it does.
+    pub about: Words,
+    /// The site of its authors.
+    pub site: String,
+    /// Its licence.
+    pub licence: String,
+    /// The databases it needs.
+    pub databases: Vec<NeededDatabase>,
+    /// What may be set.
+    pub settings: Vec<ServiceSetting>,
+    /// What to do first, once it runs.
+    pub first: Words,
+    /// Who signed it; none: it comes with HOSTRIX.
+    pub publisher: Option<String>,
+    /// The versions there are, the newest first.
+    pub versions: Vec<String>,
+}
+
+/// A part of an infrastructure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InfrastructurePart {
+    /// What its name ends with.
+    pub name: String,
+    /// The service it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// Or the project it starts from, to be replaced by a repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The databases of that project.
+    #[serde(default)]
+    pub databases: Vec<NeededDatabase>,
+}
+
+/// Several things installed at once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Infrastructure {
+    /// Its name.
+    pub name: String,
+    /// Its name, for people.
+    pub title: Words,
+    /// What it is made of.
+    pub about: Words,
+    /// Each part.
+    pub parts: Vec<InfrastructurePart>,
+}
+
+/// What may be installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catalog {
+    /// The services.
+    pub services: Vec<CatalogService>,
+    /// The infrastructures.
+    pub infrastructures: Vec<Infrastructure>,
+    /// The publishers whose offers could not be read, and why.
+    #[serde(default)]
+    pub troubles: BTreeMap<String, String>,
+}
+
+/// Something to know of a service: `kind` says which of the others are
+/// there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServicePoint {
+    /// `image`, `runs`, `keeps`, `database`, `memory` or `called`.
+    pub kind: String,
+    /// The image it starts from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// What is run to make its image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A volume it keeps data in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
+    /// Where it sees it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The engine of a database it is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// The memory it is given at most, in MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mib: Option<u32>,
+}
+
+/// What a service would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceReport {
+    /// Why it is not installed; empty: it may be.
+    pub refused: Vec<String>,
+    /// What to know of it.
+    pub points: Vec<ServicePoint>,
+}
+
+/// One version of a service, read before it is installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogEdition {
+    /// What it is.
+    #[serde(flatten)]
+    pub service: CatalogService,
+    /// What to give back to install this and nothing else.
+    pub digest: String,
+    /// What it would do.
+    pub report: ServiceReport,
+    /// Its files, by path.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+}
+
+/// What to install.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct NewInstallation {
+    /// A service…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// … or an infrastructure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub infrastructure: Option<String>,
+    /// The name it gets.
+    pub name: String,
+    /// The project it goes in.
+    pub project: String,
+    /// Its version; none: the newest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The digest of what was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    /// Its settings, by variable.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, String>,
+}
+
+/// A database made for something installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledDatabase {
+    /// Its engine.
+    pub engine: String,
+    /// The secret its address is given in.
+    pub secret: String,
+    /// Its identifier.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+}
+
+/// What something installed may go back to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionBefore {
+    /// The version.
+    pub version: String,
+    /// When its data was copied.
+    pub at: DateTime<Utc>,
+}
+
+/// Something installed from the catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installation {
+    /// Its identifier.
+    pub id: String,
+    /// Its name, that of its application.
+    pub name: String,
+    /// Its application.
+    pub app: String,
+    /// The service it is; none for a project to replace by a repository.
+    pub service: Option<String>,
+    /// What it is, for people.
+    pub title: String,
+    /// What it came with, and its name: `team/office`.
+    pub infrastructure: Option<String>,
+    /// Who signed it; none: it comes with HOSTRIX.
+    pub publisher: Option<String>,
+    /// Its version.
+    pub version: String,
+    /// A later version there is.
+    pub newer: Option<String>,
+    /// `preparing`, `deploying`, `running`, `failed`, `saving`, `updating`,
+    /// `restoring`, `going_back` or `removing`.
+    pub state: String,
+    /// Why the last thing asked was not done.
+    pub error: Option<String>,
+    /// Its databases.
+    pub databases: Vec<InstalledDatabase>,
+    /// What it may go back to.
+    pub before: Option<VersionBefore>,
+    /// Where it answers.
+    pub url: Option<String>,
+    /// When it was installed.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Something that was just installed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installed {
+    /// It.
+    #[serde(flatten)]
+    pub installation: Installation,
+    /// What HOSTRIX made to sign in with, by setting: said this once.
+    #[serde(default)]
+    pub told: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for Installed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Installed")
+            .field("installation", &self.installation)
+            .field("told", &self.told.keys())
+            .finish()
+    }
+}
+
+/// A volume that goes away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeavingVolume {
+    /// Its name.
+    pub name: String,
+    /// What it holds.
+    pub bytes: u64,
+}
+
+/// What goes away with something installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removal {
+    /// Its addresses.
+    pub domains: Vec<String>,
+    /// Its volumes.
+    pub volumes: Vec<LeavingVolume>,
+    /// Its databases.
+    pub databases: Vec<InstalledDatabase>,
+    /// Those of them another application uses too: they stay.
+    pub shared: Vec<String>,
+}
+
+/// Something installed, and what goes away with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeInstallation {
+    /// What it is.
+    #[serde(flatten)]
+    pub installation: Installation,
+    /// What goes away with it.
+    pub removal: Removal,
+}
+
+/// A plugin a publisher offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginOffer {
+    /// Its name.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// What it does.
+    pub about: String,
+    /// Who signed it.
+    pub publisher: String,
+}
+
+/// A plugin brought to the server, that waits to be approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BroughtPlugin {
+    /// Which it is.
+    #[serde(flatten)]
+    pub offer: PluginOffer,
+    /// What to approve it with.
+    pub digest: String,
+}

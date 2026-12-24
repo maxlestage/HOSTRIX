@@ -33,6 +33,7 @@ mod machines;
 mod networks;
 mod plugins;
 mod quorum;
+mod services;
 
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
@@ -399,6 +400,13 @@ enum Command {
     /// The databases of the applications: PostgreSQL, MariaDB, MySQL, Valkey
     /// and Redis.
     Databases(databases::Databases),
+    /// Services installed in one click: a wiki, a monitor, a password store.
+    Services(services::Services),
+    /// Makes a service others can install.
+    Service {
+        #[command(subcommand)]
+        action: services::Author,
+    },
     /// The disks and the buckets copied away from the server, and put back.
     Copies(copies::Copies),
     /// Buckets: files kept by name, for the programs that speak S3.
@@ -786,6 +794,9 @@ async fn run(cli: Cli) -> Done {
     if let Command::Plugin { action } = cli.command {
         return plugins::author(action, cli.json).await;
     }
+    if let Command::Service { action } = cli.command {
+        return services::author(action, cli.json);
+    }
     let file = config::path(cli.config.as_deref());
     let servers = match &file {
         Some(file) => config::load(file).map_err(Failure::usage)?,
@@ -798,7 +809,7 @@ async fn run(cli: Cli) -> Done {
         asked: cli.server,
     };
     match cli.command {
-        Command::Completions { .. } | Command::Plugin { .. } => Ok(()),
+        Command::Completions { .. } | Command::Plugin { .. } | Command::Service { .. } => Ok(()),
         Command::Login {
             url,
             name,
@@ -1021,6 +1032,7 @@ async fn served(session: &Session, command: Command) -> Done {
         | Command::Servers
         | Command::Use { .. }
         | Command::Plugin { .. }
+        | Command::Service { .. }
         | Command::Completions { .. } => Ok(()),
         Command::Whoami => out.show(&hostrix.me().await?, |me| {
             format!(
@@ -1320,6 +1332,7 @@ async fn served(session: &Session, command: Command) -> Done {
         Command::Networks(asked) => networks::run(&hostrix, out, asked).await,
         Command::Disks(asked) => disks::run(&hostrix, out, asked).await,
         Command::Databases(asked) => databases::run(&hostrix, out, asked).await,
+        Command::Services(asked) => services::run(&hostrix, out, asked).await,
         Command::Copies(asked) => copies::run(&hostrix, out, asked).await,
         Command::Buckets(asked) => buckets::run(&hostrix, out, asked).await,
         Command::Quorum(asked) => quorum::run(&hostrix, out, asked).await,

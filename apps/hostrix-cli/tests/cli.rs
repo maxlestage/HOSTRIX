@@ -864,6 +864,8 @@ async fn a_plugin_is_written_then_approved_then_revoked() {
             name: "acme".into(),
             keys: vec![public.clone()],
             plugins: vec!["horn".into()],
+            services: Vec::new(),
+            url: None,
         }],
         given: [(
             "horn".to_owned(),
@@ -1221,4 +1223,159 @@ async fn an_application_is_called_from_a_terminal() {
         2
     );
     assert_eq!(run(&["call", "shop", "--queue", "q"], None).await.code, 4);
+}
+
+/// A server where nothing runs, and that has nothing to copy.
+#[derive(Debug)]
+struct Quiet;
+
+#[async_trait::async_trait]
+impl hostrix_marketplace::Platform for Quiet {
+    async fn back_up(
+        &self,
+        _: hostrix_core::id::AppId,
+    ) -> hostrix_core::error::HostrixResult<Option<String>> {
+        Ok(None)
+    }
+
+    async fn restore(
+        &self,
+        _: hostrix_core::id::AppId,
+        _: &str,
+    ) -> hostrix_core::error::HostrixResult<()> {
+        Ok(())
+    }
+
+    fn running(&self, _: hostrix_core::id::AppId) -> usize {
+        0
+    }
+
+    async fn forget(&self, _: hostrix_core::id::AppId) -> hostrix_core::error::HostrixResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_is_published_then_installed_from_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("config.toml");
+    // Who makes one.
+    let made = root.join("notes");
+    std::fs::create_dir_all(&made).unwrap();
+    let words = |text: &str| format!(r#"{{"en":"{text}","fr":"{text}","es":"{text}"}}"#);
+    let description = format!(
+        r#"{{"format":1,"name":"notes","version":"1.0.0","title":"Notes","category":"notes",
+        "about":{},"site":"https://example.org","licence":"MIT","first":{},
+        "settings":[{{"name":"THEME","about":{},"default":"dark"}},
+            {{"name":"ADMIN_PASSWORD","about":{},"generate":24,"told":true}}]}}"#,
+        words("Keeps notes"),
+        words("Open it"),
+        words("Its colours"),
+        words("Its password")
+    );
+    std::fs::write(made.join("service.json"), description).unwrap();
+    let manifest = "[app]\nmode = \"container\"\n[run]\nmemory_mib = 128\n";
+    std::fs::write(made.join("hostrix.toml"), manifest).unwrap();
+    let image = format!("docker.io/acme/notes:1.0.0@sha256:{}", "a".repeat(64));
+    let recipe = made.join("Dockerfile");
+    std::fs::write(&recipe, "FROM docker.io/acme/notes:latest\n").unwrap();
+    let (folder, offers) = (made.display().to_string(), root.join("offers"));
+    let to = offers.display().to_string();
+    let author = async |args: &[&str], key: &str| {
+        let mut command = hostrix(&file);
+        command.args(args).env("PLUGIN_KEY", key);
+        ran(command, None).await
+    };
+    let (key, secret) = hostrix_update::ReleaseKey::generate().unwrap();
+    // An image that may become another one is refused before it is signed.
+    let wrong = author(&["service", "publish", &folder, "--to", &to], &secret).await;
+    assert_eq!(wrong.code, 5, "{}{}", wrong.out, wrong.err);
+    assert!(!offers.exists());
+    std::fs::write(&recipe, format!("FROM {image}\n")).unwrap();
+    let fine = author(&["service", "check", &folder], "").await;
+    assert_eq!(fine.code, 0, "{}{}", fine.out, fine.err);
+    assert!(fine.out.contains(&image), "{}", fine.out);
+    let done = author(&["service", "publish", &folder, "--to", &to], &secret).await;
+    assert_eq!(done.code, 0, "{}", done.err);
+
+    // Who installs it.
+    let from = hostrix_update::DirReleases(offers);
+    let keys = hostrix_update::Keys::parse(&[key.public()]).unwrap();
+    let served = served_with(|dir, mut state| async move {
+        let secrets = dir.join("keys");
+        std::fs::create_dir_all(&secrets).unwrap();
+        let keyring = hostrix_secrets::Keyring::open(&secrets).unwrap();
+        let vault = hostrix_secrets::Vault::new(state.stores.clone(), keyring);
+        let parts = hostrix_marketplace::Parts {
+            stores: state.stores.clone(),
+            vault,
+            databases: None,
+            domains: None,
+            storage: None,
+            platform: Arc::new(Quiet),
+            events: Arc::new(hostrix_contracts::events::NoEvents),
+            publishers: vec![hostrix_marketplace::Publisher {
+                name: "acme".into(),
+                keys,
+                services: vec!["notes".into()],
+                plugins: Vec::new(),
+                from: Arc::new(from),
+            }],
+        };
+        state.marketplace = hostrix_marketplace::Marketplace::new(parts).ok();
+        state
+    })
+    .await;
+    let mut login = hostrix(&file);
+    login
+        .args(["login", &served.address, "--email", "owner@example.com"])
+        .env("HOSTRIX_PASSWORD", PASSWORD);
+    assert_eq!(ran(login, None).await.code, 0);
+    let run = async |args: &[&str]| {
+        let mut command = hostrix(&file);
+        command.args(args);
+        ran(command, None).await
+    };
+    let organizations = served.stores.organizations();
+    let acme = organizations.create("acme", "Acme", None).await.unwrap();
+    let project = organizations.create_project(acme.id, "tools", None).await;
+    assert_eq!(project.unwrap().name, "tools");
+    let all = run(&["services", "catalog"]).await.out;
+    assert!(
+        all.contains("notes") && all.contains("vaultwarden"),
+        "{all}"
+    );
+    let read = run(&["services", "install", "notes", "mine"]).await;
+    assert_eq!(read.code, 2, "{}", read.err);
+    assert!(read.out.contains(&image), "{}", read.out);
+    let digest = read.err.split("--accept ").nth(1).unwrap().trim();
+    let done = run(&[
+        "services",
+        "install",
+        "notes",
+        "mine",
+        "--set",
+        "THEME=light",
+        "--accept",
+        digest,
+    ])
+    .await;
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("preparing"), "{}", done.out);
+    // The password made for it is said this once.
+    let told = done.out.split("mine, ADMIN_PASSWORD: ").nth(1).unwrap();
+    let password = told.lines().next().unwrap();
+    assert_eq!(password.len(), 24, "{}", done.out);
+    let shown = run(&["services", "show", "mine"]).await.out;
+    assert!(shown.contains("takes with it"), "{shown}");
+    // One of HOSTRIX, at once.
+    let done = run(&["services", "install", "ntfy"]).await;
+    assert_eq!(done.code, 0, "{}", done.err);
+    let gone = run(&["services", "remove", "mine", "--confirm", "other"]).await;
+    assert_eq!(gone.code, 2);
+    let gone = run(&["services", "remove", "mine", "--confirm", "mine"]).await;
+    assert_eq!(gone.code, 0, "{}", gone.err);
+    let left = run(&["services"]).await.out;
+    assert!(left.contains("ntfy"), "{left}");
 }

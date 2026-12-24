@@ -91,6 +91,7 @@ pub mod inventory;
 pub mod live;
 pub mod logs;
 pub mod machines;
+pub mod marketplace;
 pub mod metrics;
 pub mod needs;
 pub mod network;
@@ -868,6 +869,53 @@ pub const ROUTES: &[RouteSpec] = &[
         "/v1/organizations/:org/machines/:machine/snapshots/:snapshot/restore",
         Access::Needs(Permission::DeleteApps),
     ),
+    route("GET", "/v1/catalog", Access::Signed),
+    route("GET", "/v1/catalog/:service", Access::Signed),
+    route(
+        "GET",
+        "/v1/organizations/:org/installations",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/organizations/:org/installations/:installation",
+        Access::Needs(Permission::ViewApps),
+    ),
+    route(
+        "DELETE",
+        "/v1/organizations/:org/installations/:installation",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations/:installation/update",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations/:installation/rollback",
+        Access::Needs(Permission::DeleteApps),
+    ),
+    route(
+        "POST",
+        "/v1/organizations/:org/installations/:installation/retry",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
+        "GET",
+        "/v1/plugin-offers",
+        Access::Needs(Permission::ManageSettings),
+    ),
+    route(
+        "POST",
+        "/v1/plugin-offers/:name",
+        Access::Needs(Permission::ManagePlugins),
+    ),
     route("GET", "/v1/database-engines", Access::Signed),
     route(
         "GET",
@@ -1450,6 +1498,8 @@ pub struct ApiState {
     pub networks: Option<hostrix_network::private::Networks>,
     /// What is called of the applications without a visitor.
     pub executions: Option<hostrix_executions::Executions>,
+    /// What is installed from the catalogue.
+    pub marketplace: Option<hostrix_marketplace::Marketplace>,
     /// The databases of the applications, when this server runs some.
     pub databases: Option<hostrix_databases::Databases>,
     /// The buckets, when this server has some.
@@ -1515,6 +1565,7 @@ impl ApiState {
             compute: None,
             networks: None,
             executions: None,
+            marketplace: None,
             databases: None,
             buckets: None,
             copies: None,
@@ -1921,6 +1972,7 @@ pub fn app(state: ApiState) -> App {
     networks::routes(&mut app);
     copies::routes(&mut app);
     databases::routes(&mut app);
+    marketplace::routes(&mut app);
     buckets::routes(&mut app);
     quorum::routes(&mut app);
     regions::routes(&mut app);

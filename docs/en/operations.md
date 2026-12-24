@@ -542,6 +542,9 @@ possible:
 
 ### Installing one
 
+From a publisher with a `url`, `hostrix plugins available` and `hostrix plugins
+bring ntfy` do the copy of step 2 ([how to publish](services.md#publishing-one)).
+
 1. In `hostrix.toml`, then restart hostrixd:
 
    ```toml

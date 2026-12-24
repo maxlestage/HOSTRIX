@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "watch",
+  "title": {
+    "en": "A watch over your servers",
+    "fr": "Une veille sur vos serveurs",
+    "es": "Una vigilancia de sus servidores"
+  },
+  "about": {
+    "en": "Uptime Kuma to watch, ntfy to tell your phone, Grafana to draw",
+    "fr": "Uptime Kuma pour surveiller, ntfy pour prévenir votre téléphone, Grafana pour dessiner",
+    "es": "Uptime Kuma para vigilar, ntfy para avisar a su teléfono, Grafana para dibujar"
+  },
+  "parts": [
+    {
+      "name": "uptime",
+      "service": "uptime-kuma"
+    },
+    {
+      "name": "alerts",
+      "service": "ntfy"
+    },
+    {
+      "name": "graphs",
+      "service": "grafana"
+    }
+  ]
+}
