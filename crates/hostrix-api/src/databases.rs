@@ -14,7 +14,8 @@
 //! - `GET …/:database/usage`: what it takes, now and since a day;
 //! - `GET`, `POST …/:database/backups`: what it can be put back from, and one
 //!   more now;
-//! - `POST …/:database/restore`: as it was at the end of a second.
+//! - `POST …/:database/restore`: as it was at the end of a second;
+//! - `POST …/:database/update`: a later version.
 //!
 //! What is asked is written, answered, then done: `state`, `ready` and
 //! `note` say how far it is. A `POST` may carry `Idempotency-Key`. Without
@@ -23,8 +24,8 @@
 use std::collections::BTreeMap;
 
 use hostrix_contracts::cloud::{
-    Capacity, DatabaseBackups, DatabaseRestored, DatabaseSpec, DatabaseUse, Engine, Power,
-    Resource, ResourceId, ResourceState,
+    Capacity, DatabaseBackups, DatabaseRestored, DatabaseSpec, DatabaseUpdated, DatabaseUse,
+    Engine, Power, Resource, ResourceId, ResourceState,
 };
 use hostrix_contracts::prelude::*;
 use hostrix_database::audit::{Actor, NewEntry};
@@ -128,6 +129,10 @@ struct DatabaseView {
     unsaved: Option<String>,
     /// The last time it was put back, or was to be.
     restored: Option<DatabaseRestored>,
+    /// The later versions this server knows, the nearest first.
+    newer: Vec<String>,
+    /// The last time it went to another version, or was to.
+    updated: Option<DatabaseUpdated>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -150,6 +155,7 @@ fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<Da
         id: database.id,
         name: database.name,
         engine: spec.engine,
+        newer: catalog::newer(spec.engine, &spec.version),
         engine_version: spec.version,
         running_version: seen.version,
         state: database.state,
@@ -162,6 +168,7 @@ fn view(names: &BTreeMap<AppId, String>, database: Resource) -> HostrixResult<Da
         note: seen.note,
         unsaved: seen.unsaved,
         restored: seen.restored,
+        updated: seen.updated,
         created_at: database.audit.created_at,
     })
 }
@@ -351,9 +358,11 @@ struct GivenInput {
 
 async fn give_database(req: Request) -> Result<Response, ApiError> {
     let (_, organization, _, database) = database_of(&req, Permission::ManageSecrets).await?;
-    let input: GivenInput = match req.header("content-length") {
-        None | Some("0") => GivenInput::default(),
-        Some(_) => body(&req).await?,
+    let empty = req.bytes().await.map_or(true, |bytes| bytes.is_empty());
+    let input: GivenInput = if empty {
+        GivenInput::default()
+    } else {
+        body(&req).await?
     };
     let stores = &state(&req).stores;
     let wanted = req.param("app").unwrap_or_default();
@@ -457,6 +466,26 @@ async fn restore_database(req: Request) -> Result<Response, ApiError> {
     asked(req, permission, "database.restore", None, ask).await
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Newer {
+    /// The version, or its series; none: the newest of its own.
+    engine_version: Option<String>,
+}
+
+async fn update_database(req: Request) -> Result<Response, ApiError> {
+    let permission = Permission::ManageApps;
+    database_of(&req, permission).await?;
+    let empty = req.bytes().await.map_or(true, |bytes| bytes.is_empty());
+    let to: Newer = if empty {
+        Newer::default()
+    } else {
+        body(&req).await?
+    };
+    let ask = Ask::Update(to.engine_version);
+    asked(req, permission, "database.update", None, ask).await
+}
+
 /// An application goes away from its organisation, or altogether: the
 /// databases it was given are taken back.
 pub(crate) async fn left(req: &Request, by: UserId, app: AppId) {
@@ -522,4 +551,7 @@ pub fn routes(app: &mut App) {
     let restore = "/v1/organizations/:org/databases/:database/restore";
     app.post(restore, restore_database)
         .doc(operation("POST", restore));
+    let update = "/v1/organizations/:org/databases/:database/update";
+    app.post(update, update_database)
+        .doc(operation("POST", update));
 }

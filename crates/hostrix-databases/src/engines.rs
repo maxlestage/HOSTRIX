@@ -266,6 +266,9 @@ pub fn restoring(engine: Engine, launch: &mut Launch, from: u32, to: Option<Date
             "--event-scheduler=OFF",
             "--skip-log-bin",
             "--relay-log=relay",
+            // 9 numbers its transactions, 8 does not: either is read.
+            "--gtid-mode=OFF_PERMISSIVE",
+            "--enforce-gtid-consistency=OFF",
             "--replica-parallel-workers=1",
             "--replica-checkpoint-period=1",
         ])),
@@ -329,6 +332,26 @@ pub fn next_log(engine: Engine) -> Option<Order> {
         }),
         Engine::Valkey | Engine::Redis => None,
     }
+}
+
+/// What writes all a database holds, and what is said of it, in the file
+/// `file`, for a PostgreSQL of another series to read.
+pub fn dump(name: &str, file: &str) -> Order {
+    let account = account(name);
+    let dump = format!(
+        "set -o pipefail; pg_dump --create --clean --if-exists {account} | gzip -1 > {file}"
+    );
+    order(&["bash", "-c", &dump], "")
+}
+
+/// What reads it there.
+pub fn load_dump(name: &str, file: &str) -> Order {
+    let account = account(name);
+    let load = format!(
+        "set -e -o pipefail; gzip -dc {file} | psql -qXv ON_ERROR_STOP=1 -d postgres >/dev/null; \
+         psql -qXd {account} -c ANALYZE"
+    );
+    order(&["bash", "-c", &load], "")
 }
 
 /// What loads the dump `file` in MariaDB or MySQL.

@@ -42,7 +42,11 @@ impl CopySource for Databases {
         let _busy = loop {
             let busy = self.alone(of.id).await;
             let now: DatabaseSpec = self.one(of.id).await?.spec()?;
-            if now.seen.ready || Instant::now() > end {
+            // What was written of it may be from before the server started.
+            let all = host.databases().await?;
+            let runs = |it: &DatabaseStatus| it.id == of.id && it.state == DatabaseState::Ready;
+            let ready = all.iter().any(runs);
+            if (now.seen.ready && ready) || Instant::now() > end {
                 break busy;
             }
             drop(busy);

@@ -49,7 +49,7 @@ const BASE_HOURS: i64 = 24;
 /// they start: beyond this, and four times the base, another one is made.
 const MUCH: u64 = 256 << 20;
 /// How long one that goes back to an instant has to stop.
-const GRACE_SECS: u32 = 60;
+pub(crate) const GRACE_SECS: u32 = 60;
 
 /// What this server gives to its databases.
 #[derive(Debug, Clone)]
@@ -178,7 +178,7 @@ impl Server {
         })
     }
 
-    fn folder(&self, id: ResourceId) -> PathBuf {
+    pub(crate) fn folder(&self, id: ResourceId) -> PathBuf {
         self.settings.folder.join(id.to_string())
     }
 
@@ -218,6 +218,19 @@ impl Server {
         }
         all.sort_by_key(|(id, _)| *id);
         Ok(all)
+    }
+
+    /// The names of those that are here.
+    pub(crate) fn names(&self) -> HostrixResult<Vec<(ResourceId, String)>> {
+        let all = self.all()?.into_iter();
+        Ok(all.map(|(id, about)| (id, about.name)).collect())
+    }
+
+    /// One whose folder came from another server; its name.
+    pub(crate) fn arrived(&self, id: ResourceId) -> HostrixResult<String> {
+        let about = self.known(id)?;
+        self.link(id, &about)?;
+        Ok(about.name)
     }
 
     /// Runs an order beside the engine.
@@ -570,7 +583,16 @@ impl Server {
         to: Option<DateTime<Utc>>,
     ) -> HostrixResult<()> {
         let (id, engine) = (plan.id, plan.engine);
+        let series = |version| catalog::series_of(engine, version).map(|series| series.name);
         let dir = self.folder(id);
+        if engine == Engine::Postgresql && series(&base.version) != series(&plan.version) {
+            // Its files are read by its series only: put back there, then
+            // written for the other to read.
+            let mut old = plan.clone();
+            old.version.clone_from(&base.version);
+            Box::pin(self.rebuild(&old, about, (line, base), to)).await?;
+            return self.cross(plan, about).await;
+        }
         let kept = dir.join(format!("archive/{line}/logs"));
         let logs = archive::logs(engine, &kept, base.first)?;
         let root = self.root(&dir)?;
@@ -632,6 +654,39 @@ impl Server {
                 self.awaited(id, about).await
             }
         }
+    }
+
+    /// Has all that a PostgreSQL of another series, which runs, holds read
+    /// by the one of `plan`, in its place.
+    async fn cross(&self, plan: &DatabasePlan, about: &About) -> HostrixResult<()> {
+        let id = plan.id;
+        let next = about.restoring.unwrap_or(about.line);
+        let dir = self.folder(id);
+        let logs = dir.join(format!("archive/{next}/logs"));
+        let file = format!("{ARCHIVE}/{next}/all.gz");
+        self.done(id, &engines::dump(&plan.name, &file)).await?;
+        DatabaseHost::stop(self, id, GRACE_SECS).await?;
+        // Its logs are not those of the other.
+        empty(&logs)?;
+        empty(&dir.join("data"))?;
+        let launch = engines::launch(plan, about.port, &self.root(&dir)?, next);
+        self.begin(plan, about, launch, false).await?;
+        self.awaited(id, about).await?;
+        self.done(id, &engines::load_dump(&plan.name, &file))
+            .await?;
+        Ok(std::fs::remove_file(
+            dir.join(format!("archive/{next}/all.gz")),
+        )?)
+    }
+
+    /// Starts one on the data it has, seen by nobody, until it answers;
+    /// then stops it.
+    async fn tried(&self, plan: &DatabasePlan, about: &About) -> HostrixResult<()> {
+        let root = self.root(&self.folder(plan.id))?;
+        let launch = engines::launch(plan, about.port, &root, about.line);
+        self.begin(plan, about, launch, false).await?;
+        self.awaited(plan.id, about).await?;
+        DatabaseHost::stop(self, plan.id, GRACE_SECS).await
     }
 
     /// Has MariaDB or MySQL, which has a base, read the logs after it.
@@ -895,6 +950,42 @@ impl DatabaseHost for Server {
         let (_, archive) = self.archive(plan.id)?;
         let (line, base) = archive.choose(to)?;
         self.go_back(plan, about, (line.number, base), to).await
+    }
+
+    async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        let id = plan.id;
+        let mut about = self.known(id)?;
+        if !about.made || about.restoring.is_some() {
+            return Err(HostrixError::Conflict("it does not answer yet".into()));
+        }
+        // Before it is stopped: what takes long, or fails, stops nothing.
+        let image = catalog::image(plan.engine, &plan.version)?;
+        if !self.engine.has_image(&image).await? {
+            self.engine.pull(&image).await?;
+        }
+        self.base(id, &about).await?;
+        let (_, archive) = self.archive(id)?;
+        let base = archive.newest(about.line).cloned();
+        let base = base.ok_or_else(|| HostrixError::other("its copy is not there"))?;
+        let line = about.line;
+        let series = |version| catalog::series_of(plan.engine, version).map(|series| series.name);
+        if series(&about.version) != series(&plan.version) {
+            return self.go_back(plan, about, (line, &base), None).await;
+        }
+        // The same files are read by all of a series.
+        DatabaseHost::stop(self, id, GRACE_SECS).await?;
+        let Err(error) = self.tried(plan, &about).await else {
+            about.version.clone_from(&plan.version);
+            return self.keep(id, &about);
+        };
+        tracing::warn!(%id, %error, "the version before is put back");
+        let mut old = plan.clone();
+        old.version.clone_from(&about.version);
+        self.engine.remove(&container(id)).await?;
+        if self.tried(&old, &about).await.is_err() {
+            self.go_back(&old, about, (line, &base), None).await?;
+        }
+        Err(error)
     }
 
     async fn copy_out(&self, id: ResourceId, work: &Path) -> HostrixResult<Vec<CopyFile>> {

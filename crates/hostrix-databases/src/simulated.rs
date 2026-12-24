@@ -33,6 +33,8 @@ struct State {
     starts: u32,
     /// Why it does nothing.
     away: Option<String>,
+    /// The version that does not start.
+    broken: Option<String>,
 }
 
 /// The server. A clone is the same one.
@@ -69,6 +71,11 @@ impl SimulatedServer {
     /// Nothing is answered any more, for this reason; none: again.
     pub fn away(&self, why: Option<&str>) {
         self.lock().away = why.map(str::to_owned);
+    }
+
+    /// This version does not start from now on.
+    pub fn breaks(&self, version: &str) {
+        self.lock().broken = Some(version.to_owned());
     }
 
     /// One ends by itself.
@@ -207,6 +214,18 @@ impl DatabaseHost for SimulatedServer {
             it.restored.push(to);
             Ok(())
         })?
+    }
+
+    async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()> {
+        self.back_up(plan.id, 365, true).await?;
+        if self.lock().broken.as_ref() == Some(&plan.version) {
+            self.stop(plan.id, 0).await?;
+            return Err(HostrixError::Unavailable("it does not start".into()));
+        }
+        self.at(plan.id, |it| {
+            it.status.state = DatabaseState::Stopped;
+            it.status.version.clone_from(&plan.version);
+        })
     }
 
     async fn copy_out(&self, id: ResourceId, work: &Path) -> HostrixResult<Vec<CopyFile>> {

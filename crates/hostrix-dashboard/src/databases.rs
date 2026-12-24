@@ -84,6 +84,21 @@ pub struct Database {
     /// The last time it was put back, or was to be.
     #[serde(default)]
     pub restored: Option<Restored>,
+    /// The later versions there are, the nearest first.
+    #[serde(default)]
+    pub newer: Vec<String>,
+    /// The last time it went to another version, or was to.
+    #[serde(default)]
+    pub updated: Option<Updated>,
+}
+
+/// How a database going to another version went.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Updated {
+    /// The version it was to have.
+    pub to: String,
+    /// Why it was not.
+    pub error: Option<String>,
 }
 
 /// How a database being put back went.
@@ -178,6 +193,8 @@ pub struct DatabaseForm {
     pub disk: String,
     /// The one about to be removed.
     pub removing: Option<String>,
+    /// The one about to go to another version, and which.
+    pub updating: Option<(String, String)>,
     /// The one about to be put back, and the date typed.
     pub restoring: Option<(String, String)>,
     /// The one being given, and the application typed.
@@ -197,6 +214,7 @@ impl Default for DatabaseForm {
             memory: "0.75".into(),
             disk: "5".into(),
             removing: None,
+            updating: None,
             restoring: None,
             giving: None,
             sending: false,
@@ -344,6 +362,15 @@ impl Dashboard {
         self.ask(Key::DatabaseUsage(name.to_owned()), "GET", path, None);
     }
 
+    /// Gives the one chosen its later version.
+    pub fn update_database(&mut self) {
+        if let Some((name, to)) = &self.databases.form.updating {
+            let body = serde_json::json!({ "engine_version": to }).to_string();
+            let what = format!("/{}/update", model::encode(name));
+            self.change_database("POST", &what, Some(body));
+        }
+    }
+
     /// Asks when one can go back to, to choose.
     pub fn choose_database_backup(&mut self, name: &str) {
         self.databases.address = None;
@@ -433,6 +460,7 @@ impl Dashboard {
                         let form = &mut self.databases.form;
                         form.name.clear();
                         form.removing = None;
+                        form.updating = None;
                         form.restoring = None;
                         form.giving = None;
                         self.read_databases();
@@ -602,6 +630,14 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
             ui.label(RichText::new(why).color(red()));
         }
     }
+    if let Some((to, why)) = database
+        .updated
+        .as_ref()
+        .and_then(|new| Some((&new.to, new.error.as_ref()?)))
+    {
+        let text = fill(t("It did not go to the version {}: {}"), &[to, why]);
+        ui.label(RichText::new(text).color(red()));
+    }
     if database.state == "deleting" {
         return;
     }
@@ -624,6 +660,24 @@ fn one(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
             }
             if ui.button(t("Cancel")).clicked() {
                 d.databases.form.removing = None;
+            }
+        });
+        return;
+    }
+    let updating = d.databases.form.updating.clone();
+    if let Some((_, to)) = updating.filter(|it| it.0 == database.name) {
+        ui.label(fill(t("To the version {}"), &[&to]));
+        let text = t(
+            "It is copied whole first, then stops until it is done. If the new version does not start, the one before comes back.",
+        );
+        ui.label(RichText::new(text).color(amber()));
+        ui.horizontal_wrapped(|ui| {
+            let button = egui::Button::new(t("Confirm"));
+            if ui.add_enabled(!sending, button).clicked() {
+                d.update_database();
+            }
+            if ui.button(t("Cancel")).clicked() {
+                d.databases.form.updating = None;
             }
         });
         return;
@@ -707,6 +761,12 @@ fn buttons(d: &mut Dashboard, ui: &mut egui::Ui, database: &Database) {
         }
         if database.ready && ui.button(t("Back it up now")).clicked() {
             d.ask_of_database(name, "backups");
+        }
+        for version in &database.newer {
+            let label = fill(t("Update to {}"), &[version]);
+            if database.ready && ui.button(label).clicked() {
+                d.databases.form.updating = Some((name.clone(), version.clone()));
+            }
         }
         if ui.button(t("Go back to…")).clicked() {
             d.choose_database_backup(name);

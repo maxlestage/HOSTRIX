@@ -82,6 +82,12 @@ applications that were not given it, before any password.
 
 - **A version changes only when you ask.** `postgresql` takes the version advised,
   `postgresql:17` the newest known of the series 17, `postgresql:17.12` that very one.
+- **A later version**: `hostrix databases update shop-db` goes to the newest of its series,
+  `hostrix databases update shop-db 18` to another. A whole copy is made first, then the database
+  stops until it is done: a moment within a series; the time to write all it holds anew
+  otherwise, which takes as much disk again meanwhile. If the new version does not start, the one
+  before comes back with its data. One can still go back to before the update.
+  Read what the publisher says of a new series: your application may have to change.
 - **Watched**: one that ends is started again, and said; so is one that uses 90 % of its disk or
   of its connections. The disk is watched, not cut: a database without room for its writing
   would be damaged.

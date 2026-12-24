@@ -135,6 +135,12 @@ pub struct DatabaseSpec {
     /// The instant it goes back to; none: the last one there is.
     #[serde(default)]
     pub restore_to: Option<DateTime<Utc>>,
+    /// How many times another version was asked for.
+    #[serde(default)]
+    pub updates: u64,
+    /// The version it goes to; [`version`](Self::version) once it is there.
+    #[serde(default)]
+    pub update_to: Option<String>,
     /// The applications it is given to, and the secret each reads its
     /// address in.
     #[serde(default)]
@@ -156,6 +162,8 @@ impl DatabaseSpec {
             backups: 0,
             restores: 0,
             restore_to: None,
+            updates: 0,
+            update_to: None,
             apps: BTreeMap::new(),
             seen: DatabaseSeen::default(),
         }
@@ -217,6 +225,10 @@ pub struct DatabaseSeen {
     pub restores: u64,
     /// The last time it was to go back.
     pub restored: Option<DatabaseRestored>,
+    /// How many of the [`updates`](DatabaseSpec::updates) asked were tried.
+    pub updates: u64,
+    /// The last time it was to have another version.
+    pub updated: Option<DatabaseUpdated>,
     /// The applications that have its address, and the secret it is in.
     pub given: BTreeMap<AppId, String>,
     /// What it waits for, or why it is not as it should be.
@@ -228,6 +240,19 @@ pub struct DatabaseSeen {
 pub struct DatabaseRestored {
     /// The instant; none: the last one there was.
     pub to: Option<DateTime<Utc>>,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Why it was not, the database left as it was.
+    pub error: Option<String>,
+}
+
+/// How a database going to another version went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseUpdated {
+    /// The version it had.
+    pub from: String,
+    /// The one it was to have.
+    pub to: String,
     /// When it was done.
     pub at: DateTime<Utc>,
     /// Why it was not, the database left as it was.
@@ -376,6 +401,11 @@ pub trait DatabaseHost: Send + Sync {
     /// stopped first, and left stopped. When that fails, its data is what
     /// it was before.
     async fn restore(&self, plan: &DatabasePlan, to: Option<DateTime<Utc>>) -> HostrixResult<()>;
+
+    /// Brings its data to the version of `plan`, later than its own, a
+    /// whole copy of it made first. It answers, and is left stopped. When
+    /// that fails, it is what it was before, at the version it had.
+    async fn update(&self, plan: &DatabasePlan) -> HostrixResult<()>;
 
     /// The files of a copy of it, as it is now: those made for the copy are
     /// written in `work`. It answers.

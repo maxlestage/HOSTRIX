@@ -1320,6 +1320,25 @@ pub struct ManagedDatabase {
     /// The last time it was put back, or was to be.
     #[serde(default)]
     pub restored: Option<DatabaseRestored>,
+    /// The later versions the server knows, the nearest first.
+    #[serde(default)]
+    pub newer: Vec<String>,
+    /// The last time it went to another version, or was to.
+    #[serde(default)]
+    pub updated: Option<DatabaseUpdated>,
+}
+
+/// How a database going to another version went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseUpdated {
+    /// The version it had.
+    pub from: String,
+    /// The one it was to have.
+    pub to: String,
+    /// When it was done.
+    pub at: DateTime<Utc>,
+    /// Why it was not: it is as it was before.
+    pub error: Option<String>,
 }
 
 /// How a database being put back went.

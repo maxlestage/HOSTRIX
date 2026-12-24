@@ -140,6 +140,18 @@ pub(crate) static TEXTS: &[(&str, &str, &str)] = &[
         "No tiene copia de seguridad: {}",
     ),
     (
+        "It did not go to the version {}: {}",
+        "Elle n'est pas passée à la version {} : {}",
+        "No pasó a la versión {}: {}",
+    ),
+    ("To the version {}", "Vers la version {}", "A la versión {}"),
+    (
+        "It is copied whole first, then stops until it is done. If the new version does not start, the one before comes back.",
+        "Elle est d'abord copiée en entier, puis s'arrête jusqu'à la fin. Si la nouvelle version ne démarre pas, la précédente revient.",
+        "Primero se copia entera, luego se detiene hasta terminar. Si la nueva versión no arranca, vuelve la anterior.",
+    ),
+    ("Update to {}", "Passer à {}", "Pasar a {}"),
+    (
         "It could not be put back: {} (UTC)",
         "Elle n'a pas pu revenir en arrière : {} (UTC)",
         "No pudo volver atrás: {} (UTC)",

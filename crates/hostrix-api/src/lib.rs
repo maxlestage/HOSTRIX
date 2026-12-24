@@ -927,6 +927,11 @@ pub const ROUTES: &[RouteSpec] = &[
         Access::Needs(Permission::DeleteApps),
     ),
     route(
+        "POST",
+        "/v1/organizations/:org/databases/:database/update",
+        Access::Needs(Permission::ManageApps),
+    ),
+    route(
         "GET",
         "/v1/organizations/:org/disks",
         Access::Needs(Permission::ViewApps),

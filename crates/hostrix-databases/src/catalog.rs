@@ -91,6 +91,19 @@ pub fn version(engine: Engine, wanted: Option<&str>) -> HostrixResult<String> {
     Ok(wanted.to_owned())
 }
 
+/// The later versions one at `version` may go to: the newest of its series,
+/// then those of the later series, the nearest first.
+pub fn newer(engine: Engine, version: &str) -> Vec<String> {
+    let mut all: Vec<&str> = SERIES
+        .iter()
+        .filter(|series| series.engine == engine)
+        .map(|series| series.newest)
+        .filter(|newest| numbers(newest) > numbers(version))
+        .collect();
+    all.sort_by_key(|newest| numbers(newest));
+    all.into_iter().map(str::to_owned).collect()
+}
+
 /// The numbers of a version, to compare them.
 pub fn numbers(version: &str) -> Vec<u32> {
     let parts = version.split('.');
@@ -136,5 +149,7 @@ mod tests {
             "docker.io/library/mysql:8.4.13-oraclelinux9"
         );
         assert!(numbers("10.11.20") > numbers("10.11.9"));
+        assert_eq!(newer(Engine::Mariadb, "11.8.9"), ["11.8.10", "12.3.4"]);
+        assert!(newer(Engine::Postgresql, "20.0").is_empty());
     }
 }

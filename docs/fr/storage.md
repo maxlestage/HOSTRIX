@@ -85,6 +85,13 @@ reçue, avant tout mot de passe.
 
 - **Une version ne change que si vous le demandez.** `postgresql` prend la version conseillée,
   `postgresql:17` la plus récente connue de la série 17, `postgresql:17.12` celle-là même.
+- **Une version plus récente** : `hostrix databases update shop-db` va à la dernière de sa série,
+  `hostrix databases update shop-db 18` à une autre. Une copie entière est faite d'abord, puis la
+  base s'arrête jusqu'à la fin : un instant dans une même série ; sinon le temps d'écrire de
+  nouveau tout ce qu'elle contient, ce qui prend autant de disque en plus pendant ce temps. Si la
+  nouvelle version ne démarre pas, la précédente revient avec ses données. On peut encore revenir
+  à avant la mise à jour. Lisez ce que l'éditeur dit d'une nouvelle série : votre application
+  devra peut-être changer.
 - **Surveillées** : celle qui s'arrête est redémarrée, et c'est dit ; de même pour celle qui
   utilise 90 % de son disque ou de ses connexions. Le disque est surveillé, pas coupé : une
   base sans place pour écrire serait abîmée.

@@ -1422,6 +1422,20 @@ impl Client {
         self.get(&path, &[]).await
     }
 
+    /// Gives a database a later version, or the newest of a series; none:
+    /// the newest of its own.
+    pub async fn update_database(
+        &self,
+        organization: &str,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<ManagedDatabase> {
+        let path = ["v1", "organizations", organization, "databases", name];
+        let path = [&path[..], &["update"]].concat();
+        let body = serde_json::json!({ "engine_version": version });
+        self.call(Method::POST, &path, &[], Some(&body)).await
+    }
+
     /// Puts a database back as it was at the end of the second `at`; none:
     /// as it was last kept.
     pub async fn restore_database(

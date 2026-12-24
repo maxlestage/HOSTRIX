@@ -136,6 +136,14 @@ enum Action {
         #[arg(long, value_name = "NAME")]
         confirm: String,
     },
+    /// Gives it a later version, a whole copy made first.
+    Update {
+        /// The database.
+        name: String,
+        /// The version, or its series; without it, the newest of its own
+        /// series.
+        version: Option<String>,
+    },
     /// Removes a database and its data.
     Remove {
         /// The database.
@@ -251,6 +259,10 @@ pub async fn run(hostrix: &Client, out: &Out, asked: Databases) -> Done {
             }
             hostrix.restore_database(&org, &name, at).await?
         }
+        Some(Action::Update { name, version }) => {
+            let version = version.as_deref();
+            hostrix.update_database(&org, &name, version).await?
+        }
         Some(Action::Remove { name, confirm }) => {
             if name != confirm {
                 return Err(Failure::usage(format!(
@@ -352,6 +364,16 @@ fn shown(one: &ManagedDatabase, usage: Option<&DatabaseUsage>) -> String {
             Some(why) => format!("NOT PUT BACK on {}: {why}\n", when(back.at)),
         });
     }
+    if let Some(new) = &one.updated {
+        let (from, to) = (&new.from, &new.to);
+        text.push_str(&match &new.error {
+            None => format!("Went from {from} to {to} on {}\n", when(new.at)),
+            Some(why) => format!("DID NOT GO to {to} on {}: {why}\n", when(new.at)),
+        });
+    }
+    if !one.newer.is_empty() {
+        text.push_str(&format!("Later versions: {}\n", one.newer.join(", ")));
+    }
     let Some(now) = usage.map(|usage| &usage.now) else {
         return text;
     };
@@ -426,6 +448,8 @@ mod tests {
         assert!(databases(&[]).contains("create"));
         let mut lost = one("lost", "active", "on", true);
         lost.unsaved = Some("no room".into());
+        lost.newer = vec!["19.0".into()];
+        assert!(shown(&lost, None).contains("Later versions: 19.0"));
         assert!(shown(&lost, None).contains("NOT BACKED UP: no room"));
         let at = instant("2026-12-24 03:15").unwrap();
         assert_eq!(instant("2026-12-24T04:15:00+01:00").unwrap(), at);

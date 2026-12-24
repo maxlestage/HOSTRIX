@@ -325,6 +325,7 @@ exists or not.
 | `GET /v1/organizations/:org/databases/:database/backups` | view_apps |
 | `POST /v1/organizations/:org/databases/:database/backups` | manage_apps |
 | `POST /v1/organizations/:org/databases/:database/restore` | delete_apps |
+| `POST /v1/organizations/:org/databases/:database/update` | manage_apps |
 | `GET /v1/organizations/:org/disks` | view_apps |
 | `POST /v1/organizations/:org/disks` | manage_apps |
 | `GET /v1/organizations/:org/disks/:disk` | view_apps |

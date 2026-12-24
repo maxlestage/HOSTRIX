@@ -359,9 +359,9 @@ versions = [
       ["39.7" true false "Sauvegardes et restaurations, à un instant précis"]
       ["39.8" false false "Réplication"]
       ["39.9" false false "Haute disponibilité"]
-      ["39.10" false false "Mise à jour contrôlée"]
+      ["39.10" true false "Mise à jour contrôlée"]
       ["39.11" true false "Monitoring des bases"]
-      ["39.12" false false "Migration entre serveurs"]
+      ["39.12" true false "Migration entre serveurs"]
     ]]
   ]]
   ["3.1" "Cloud Services" [

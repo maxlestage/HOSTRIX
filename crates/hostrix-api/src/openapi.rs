@@ -1853,7 +1853,7 @@ fn schemas(spec: OpenApi) -> OpenApi {
     .schema(
         "ManagedDatabase",
         object(
-            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "created_at"],
+            &["id", "name", "engine", "engine_version", "running_version", "state", "version", "capacity", "power", "ready", "host", "port", "note", "apps", "unsaved", "restored", "newer", "updated", "created_at"],
             json!({
                 "id": { "type": "string" },
                 "name": { "type": "string", "description": "That of its user and of what it opens too, dashes made underscores." },
@@ -1886,6 +1886,19 @@ fn schemas(spec: OpenApi) -> OpenApi {
                             "to": { "type": ["string", "null"], "format": "date-time", "description": "As it was then; null: as it was last kept." },
                             "at": { "type": "string", "format": "date-time" },
                             "error": { "type": ["string", "null"], "description": "Why it was not: it is as it was before." }
+                        })),
+                        { "type": "null" }
+                    ]
+                },
+                "newer": { "type": "array", "items": { "type": "string" }, "description": "The later versions this server knows, the nearest first." },
+                "updated": {
+                    "description": "The last time it went to another version, or was to.",
+                    "oneOf": [
+                        object(&["from", "to", "at", "error"], json!({
+                            "from": { "type": "string" },
+                            "to": { "type": "string" },
+                            "at": { "type": "string", "format": "date-time" },
+                            "error": { "type": ["string", "null"], "description": "Why it did not: it is as it was before." }
                         })),
                         { "type": "null" }
                     ]
@@ -5077,6 +5090,18 @@ fn describe(method: &str, path: &str) -> Operation {
                 .body(body(&["confirm"], json!({
                     "at": { "type": ["string", "null"], "format": "date-time" },
                     "confirm": { "type": "string", "description": "The name of the database." }
+                }))),
+        )),
+        ("POST", "/v1/organizations/:org/databases/:database/update") => database_asked(invalid(
+            op.summary("Gives a database a later version")
+                .description(
+                    "A whole copy is made first. In its series, its files stay; in another one, all it \
+                     holds is written anew. It stops meanwhile. If the new version does not start, the \
+                     one before is put back, and `updated` says why. Audited.",
+                )
+                .operation_id("updateDatabase")
+                .body(body(&[], json!({
+                    "engine_version": { "type": ["string", "null"], "description": "The version, or its series; null: the newest of its own series." }
                 }))),
         )),
         ("GET", "/v1/organizations/:org/machines") => missing(ok(

@@ -49,8 +49,8 @@ pub use contract::{Contract, ContractVersion, Envelope};
 pub use copies::{COPY_DISK, CopyFile, CopySource};
 pub use database::{
     DatabaseBackups, DatabaseBase, DatabaseHost, DatabasePlan, DatabaseRestored, DatabaseSeen,
-    DatabaseSpan, DatabaseSpec, DatabaseState, DatabaseStatus, DatabaseUse, Engine, SERVER_NAME,
-    password_in,
+    DatabaseSpan, DatabaseSpec, DatabaseState, DatabaseStatus, DatabaseUpdated, DatabaseUse,
+    Engine, SERVER_NAME, password_in,
 };
 pub use machine::{
     Checksum, Hypervisor, Image, MAX_VOLUMES, MachinePlan, MachineSnapshot, MachineSpec,

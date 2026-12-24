@@ -203,7 +203,10 @@ Apunte después el DNS de sus dominios hacia él. Cada aplicación se reconstruy
 allí desde su commit (su repositorio debe ser accesible), y los certificados se
 emiten de nuevo. Ponga las nuevas direcciones en `domains.server_addresses` si
 estaba definido. Añada `HOSTRIX_DOCKER=1` para aplicaciones en contenedores, y
-`HOSTRIX_MACHINES=1` para las máquinas virtuales, que también vienen. Si
+`HOSTRIX_MACHINES=1` para las máquinas virtuales, que también vienen. Las
+bases de `[databases]` se detienen, luego vienen con todo aquello a lo que pueden
+volver: necesitan `HOSTRIX_DOCKER=1`, y un disco donde quepan una vez más en la
+carpeta. Si
 `[database] encryption_key` estaba definido, el servidor nuevo necesita antes el
 mismo. Conserve el antiguo hasta que el nuevo responda: nada se borra de él. La
 carpeta lo contiene todo: bórrela de ambos al terminar.

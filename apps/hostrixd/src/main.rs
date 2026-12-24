@@ -417,6 +417,10 @@ fn move_command(
             eprintln!("hostrixd: the machines: {error}");
             return ExitCode::FAILURE;
         }
+        if let Err(error) = databases::move_out(&config, folder) {
+            eprintln!("hostrixd: the databases: {error}");
+            return ExitCode::FAILURE;
+        }
         if let Err(error) = objects::move_out(&config, folder) {
             eprintln!("hostrixd: the buckets: {error}");
             return ExitCode::FAILURE;
@@ -444,6 +448,12 @@ fn move_command(
                 && let Err(error) = objects::move_in(&config, folder)
             {
                 eprintln!("hostrixd: the server is here, its buckets are not: {error}");
+                return ExitCode::FAILURE;
+            }
+            if done == ExitCode::SUCCESS
+                && let Err(error) = databases::move_in(&config, folder)
+            {
+                eprintln!("hostrixd: the server is here, its databases are not: {error}");
                 return ExitCode::FAILURE;
             }
             if done == ExitCode::SUCCESS

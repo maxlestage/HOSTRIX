@@ -206,7 +206,10 @@ reconstruite depuis son commit (son dépôt doit être joignable), et les
 certificats sont émis de nouveau. Mettez les nouvelles adresses dans
 `domains.server_addresses` s'il était réglé. Ajoutez `HOSTRIX_DOCKER=1` pour des
 applications en conteneurs, et `HOSTRIX_MACHINES=1` pour les machines
-virtuelles, qui viennent aussi. Si `[database] encryption_key` était réglé, le
+virtuelles, qui viennent aussi. Les bases de `[databases]` s'arrêtent, puis
+viennent avec tout ce à quoi elles peuvent revenir : il leur faut
+`HOSTRIX_DOCKER=1`, et un disque où elles tiennent une fois de plus dans le
+dossier. Si `[database] encryption_key` était réglé, le
 nouveau serveur a d'abord besoin du même. Gardez l'ancien serveur jusqu'à ce que
 le nouveau réponde : rien n'y est supprimé. Le dossier contient tout :
 supprimez-le des deux côtés une fois fini.
